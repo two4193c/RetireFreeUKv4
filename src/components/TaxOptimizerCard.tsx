@@ -29,66 +29,12 @@ export const TaxOptimizerCard: React.FC<TaxOptimizerCardProps> = ({
   pots,
   onOptimizeTaxTrap,
 }) => {
-  if (!primaryTaxResult) {
-    return null;
-  }
-
-  const isCouple = Boolean(profile.isCouplePlanning);
-  const partnerTaxResult = isCouple ? calculatePartnerUKTax(profile, profile.partnerPots) : null;
-
   const [activeView, setActiveView] = useState<'combined' | 'primary' | 'partner'>('combined');
   const [showAllTaxYears, setShowAllTaxYears] = useState(false);
 
-  // Determine current effective tax result to show for single-mode or specific view tab
-  const currentView = isCouple ? activeView : 'primary';
-
-  // Calculate combined metrics
-  const primaryPensionLimit = primaryTaxResult?.pensionAnnualAllowanceLimit || 60000;
-  const partnerPensionLimit = partnerTaxResult?.pensionAnnualAllowanceLimit || 60000;
-  const combinedPensionAllowanceLimit = primaryPensionLimit + (isCouple ? partnerPensionLimit : 0);
-  const combinedTotalTaxRelief = primaryTaxResult.totalPensionTaxRelief + (partnerTaxResult?.totalPensionTaxRelief || 0);
-  const combinedPersonalAllowance = primaryTaxResult.personalAllowance + (partnerTaxResult?.personalAllowance || 0);
-  const combinedPensionAllowanceUsed = primaryTaxResult.pensionAnnualAllowanceUsed + (partnerTaxResult?.pensionAnnualAllowanceUsed || 0);
-  const combinedIsaAllowanceUsed = primaryTaxResult.isaAllowanceUsed + (partnerTaxResult?.isaAllowanceUsed || 0);
-
-  // Personal Savings Allowance & Interest Tax metrics
-  const primaryPsa = primaryTaxResult.personalSavingsAllowance ?? 1000;
-  const primaryInterest = primaryTaxResult.savingsInterestEarned ?? 0;
-  const primarySavingsTax = primaryTaxResult.savingsInterestTax ?? 0;
-
-  const partnerPsa = partnerTaxResult?.personalSavingsAllowance ?? 1000;
-  const partnerInterest = partnerTaxResult?.savingsInterestEarned ?? 0;
-  const partnerSavingsTax = partnerTaxResult?.savingsInterestTax ?? 0;
-
-  const combinedPsa = primaryPsa + (isCouple ? partnerPsa : 0);
-  const combinedInterest = primaryInterest + (isCouple ? partnerInterest : 0);
-  const combinedSavingsTax = primarySavingsTax + (isCouple ? partnerSavingsTax : 0);
-
-  // Allowance percentage usages
-  const primaryPensionPct = primaryPensionLimit > 0 ? Math.min(100, (primaryTaxResult.pensionAnnualAllowanceUsed / primaryPensionLimit) * 100) : 0;
-  const partnerPensionPct = (partnerTaxResult && partnerPensionLimit > 0) ? Math.min(100, (partnerTaxResult.pensionAnnualAllowanceUsed / partnerPensionLimit) * 100) : 0;
-  const combinedPensionPct = combinedPensionAllowanceLimit > 0 ? Math.min(100, (combinedPensionAllowanceUsed / combinedPensionAllowanceLimit) * 100) : 0;
-
-  const primaryIsaPct = Math.min(100, (primaryTaxResult.isaAllowanceUsed / primaryTaxResult.isaAllowanceLimit) * 100);
-  const partnerIsaPct = partnerTaxResult ? Math.min(100, (partnerTaxResult.isaAllowanceUsed / partnerTaxResult.isaAllowanceLimit) * 100) : 0;
-  const combinedIsaPct = Math.min(100, (combinedIsaAllowanceUsed / 40000) * 100);
-
-  const activePensionPct =
-    currentView === 'combined'
-      ? combinedPensionPct
-      : currentView === 'partner'
-      ? partnerPensionPct
-      : primaryPensionPct;
-
-  const activeIsaPct =
-    currentView === 'combined'
-      ? combinedIsaPct
-      : currentView === 'partner'
-      ? partnerIsaPct
-      : primaryIsaPct;
-
-  // Yearly Tax & Allowances Breakdown Calculation until Retirement
+  // Yearly Tax & Allowances Breakdown Calculation until Retirement (must run unconditionally before early return)
   const yearlyTaxBreakdown = useMemo(() => {
+    if (!primaryTaxResult) return [];
     const currentYear = new Date().getFullYear();
     const isCouplePlanning = Boolean(profile.isCouplePlanning);
 
@@ -120,7 +66,7 @@ export const TaxOptimizerCard: React.FC<TaxOptimizerCardProps> = ({
       const pAccumulating = pAgeAtYear < primaryRetAge;
       const partAccumulating = isCouplePlanning ? partAgeAtYear < partnerRetAge : false;
 
-      const proj = projections.find(p => p.year === yearNum);
+      const proj = projections.find(p => p.age === pAgeAtYear || p.year === yearNum);
 
       const pPotsThisYear = proj ? {
         ...pPots,
@@ -134,12 +80,16 @@ export const TaxOptimizerCard: React.FC<TaxOptimizerCardProps> = ({
         giaBalance: proj.partnerGiaPot ?? partnerPots.giaBalance,
       } : partnerPots;
 
-      // Primary
       const pSalary = pAccumulating ? basePrimarySalary : 0;
       const partSalary = partAccumulating ? basePartnerSalary : 0;
 
-      // Personal Allowance & Tax calculations for Primary
-      const pTaxYr = calculateUKTax(profile, pPotsThisYear, false, pAgeAtYear);
+      const yearProfile: UserProfile = {
+        ...profile,
+        grossAnnualSalary: pSalary,
+        partnerGrossAnnualSalary: partSalary,
+      };
+
+      const pTaxYr = calculateUKTax(yearProfile, pPotsThisYear, false, pAgeAtYear);
       const pPersonalAllowance = pTaxYr?.personalAllowance || 12570;
       const pIsTaxTrap = pTaxYr?.is60PercentTaxTrap || false;
       const pTaxReliefGained = pAccumulating ? (pTaxYr?.totalPensionTaxRelief || 0) : 0;
@@ -147,8 +97,7 @@ export const TaxOptimizerCard: React.FC<TaxOptimizerCardProps> = ({
       const pIsaAnnual = pAccumulating ? (pTaxYr?.totalIsaContributionsAnnual || 0) : 0;
       const pPensionLimit = pTaxYr?.actualPensionAllowance || 60000;
 
-      // Personal Allowance & Tax calculations for Partner
-      const partTaxYr = profile.isCouplePlanning ? calculatePartnerUKTax(profile, partnerPotsThisYear, partAgeAtYear) : null;
+      const partTaxYr = profile.isCouplePlanning ? calculatePartnerUKTax(yearProfile, partnerPotsThisYear, partAgeAtYear) : null;
       const partPersonalAllowance = partTaxYr?.personalAllowance || (profile.isCouplePlanning ? 12570 : 0);
       const partIsTaxTrap = partTaxYr?.is60PercentTaxTrap || false;
       const partTaxReliefGained = (profile.isCouplePlanning && partAccumulating) ? (partTaxYr?.totalPensionTaxRelief || 0) : 0;
@@ -166,7 +115,6 @@ export const TaxOptimizerCard: React.FC<TaxOptimizerCardProps> = ({
         pSalary,
         partSalary,
         combinedSalary: pSalary + partSalary,
-        // Primary
         pGrossPensionAnnual,
         pIsaAnnual,
         pPersonalAllowance,
@@ -175,7 +123,6 @@ export const TaxOptimizerCard: React.FC<TaxOptimizerCardProps> = ({
         pIsTaxTrap,
         pPensionLimit,
         pIsaLimit: 20000,
-        // Partner
         partGrossPensionAnnual,
         partIsaAnnual,
         partPersonalAllowance,
@@ -184,7 +131,6 @@ export const TaxOptimizerCard: React.FC<TaxOptimizerCardProps> = ({
         partIsTaxTrap,
         partPensionLimit,
         partIsaLimit: 20000,
-        // Combined
         combinedGrossPensionAnnual: pGrossPensionAnnual + partGrossPensionAnnual,
         combinedIsaAnnual: pIsaAnnual + partIsaAnnual,
         combinedPersonalAllowance: pPersonalAllowance + partPersonalAllowance,
@@ -197,7 +143,69 @@ export const TaxOptimizerCard: React.FC<TaxOptimizerCardProps> = ({
     }
 
     return rows;
-  }, [profile, pots]);
+  }, [primaryTaxResult, profile, pots]);
+
+  if (!primaryTaxResult) {
+    return null;
+  }
+
+  const isCouple = Boolean(profile.isCouplePlanning);
+  const partnerTaxResult = isCouple ? calculatePartnerUKTax(profile, profile.partnerPots) : null;
+
+  // Determine current effective tax result to show for single-mode or specific view tab
+  const currentView = isCouple ? activeView : 'primary';
+
+  // Calculate combined metrics
+  const primaryPensionLimit = primaryTaxResult?.pensionAnnualAllowanceLimit || 60000;
+  const partnerPensionLimit = partnerTaxResult?.pensionAnnualAllowanceLimit || 60000;
+  const combinedPensionAllowanceLimit = primaryPensionLimit + (isCouple ? partnerPensionLimit : 0);
+  const combinedTotalTaxRelief = primaryTaxResult.totalPensionTaxRelief + (partnerTaxResult?.totalPensionTaxRelief || 0);
+  const combinedPersonalAllowance = primaryTaxResult.personalAllowance + (partnerTaxResult?.personalAllowance || 0);
+  const combinedPensionAllowanceUsed = primaryTaxResult.pensionAnnualAllowanceUsed + (partnerTaxResult?.pensionAnnualAllowanceUsed || 0);
+  const combinedIsaAllowanceUsed = primaryTaxResult.isaAllowanceUsed + (partnerTaxResult?.isaAllowanceUsed || 0);
+
+  // Personal Savings Allowance & Interest Tax metrics
+  const primaryPsa = primaryTaxResult.personalSavingsAllowance ?? 1000;
+  const primaryInterest = primaryTaxResult.savingsInterestEarned ?? 0;
+  const primarySavingsTax = primaryTaxResult.savingsInterestTax ?? 0;
+
+  const partnerPsa = partnerTaxResult?.personalSavingsAllowance ?? 1000;
+  const partnerInterest = partnerTaxResult?.savingsInterestEarned ?? 0;
+  const partnerSavingsTax = partnerTaxResult?.savingsInterestTax ?? 0;
+
+  const combinedPsa = primaryPsa + (isCouple ? partnerPsa : 0);
+  const combinedInterest = primaryInterest + (isCouple ? partnerInterest : 0);
+  const combinedSavingsTax = primarySavingsTax + (isCouple ? partnerSavingsTax : 0);
+
+  // Allowance percentage usages
+  const primaryPensionPct = primaryPensionLimit > 0 ? Math.min(100, (primaryTaxResult.pensionAnnualAllowanceUsed / primaryPensionLimit) * 100) : 0;
+  const partnerPensionPct = (partnerTaxResult && partnerPensionLimit > 0) ? Math.min(100, (partnerTaxResult.pensionAnnualAllowanceUsed / partnerPensionLimit) * 100) : 0;
+  const combinedPensionPct = combinedPensionAllowanceLimit > 0 ? Math.min(100, (combinedPensionAllowanceUsed / combinedPensionAllowanceLimit) * 100) : 0;
+
+  const primaryIsaPct = primaryTaxResult.isaAllowanceLimit > 0
+    ? Math.min(100, (primaryTaxResult.isaAllowanceUsed / primaryTaxResult.isaAllowanceLimit) * 100)
+    : 0;
+  const partnerIsaPct = (partnerTaxResult && partnerTaxResult.isaAllowanceLimit > 0)
+    ? Math.min(100, (partnerTaxResult.isaAllowanceUsed / partnerTaxResult.isaAllowanceLimit) * 100)
+    : 0;
+  const combinedIsaLimit = (primaryTaxResult.isaAllowanceLimit || 0) + (partnerTaxResult?.isaAllowanceLimit || 0);
+  const combinedIsaPct = combinedIsaLimit > 0
+    ? Math.min(100, (combinedIsaAllowanceUsed / combinedIsaLimit) * 100)
+    : 0;
+
+  const activePensionPct =
+    currentView === 'combined'
+      ? combinedPensionPct
+      : currentView === 'partner'
+      ? partnerPensionPct
+      : primaryPensionPct;
+
+  const activeIsaPct =
+    currentView === 'combined'
+      ? combinedIsaPct
+      : currentView === 'partner'
+      ? partnerIsaPct
+      : primaryIsaPct;
 
   return (
     <div className="space-y-4">

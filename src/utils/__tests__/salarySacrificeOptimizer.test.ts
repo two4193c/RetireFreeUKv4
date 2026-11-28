@@ -25,17 +25,19 @@ describe('salarySacrificeOptimizer', () => {
     it('calculates 50% clawback at £70,000 midpoint', () => {
       const cb = calculateChildBenefitDetails(70000, 2);
       const expectedAnnual = CB_FIRST_CHILD_ANNUAL + CB_ADDITIONAL_CHILD_ANNUAL;
-      // £10,000 excess / 200 = 50%
+      const expectedCharge = Math.floor((expectedAnnual * 50) / 100);
+      // £10,000 excess / 200 = 50%, statutory charge rounded down to nearest £1
       expect(cb.clawbackPercent).toBe(50);
-      expect(cb.clawbackTaxCharge).toBeCloseTo(expectedAnnual * 0.5, 2);
-      expect(cb.netBenefitRetained).toBeCloseTo(expectedAnnual * 0.5, 2);
+      expect(cb.clawbackTaxCharge).toBe(expectedCharge);
+      expect(cb.netBenefitRetained).toBeCloseTo(expectedAnnual - expectedCharge, 2);
     });
 
     it('calculates 100% clawback at or above £80,000 ceiling', () => {
       const cb = calculateChildBenefitDetails(85000, 1);
+      const expectedCharge = Math.floor(CB_FIRST_CHILD_ANNUAL);
       expect(cb.clawbackPercent).toBe(100);
-      expect(cb.clawbackTaxCharge).toBeCloseTo(CB_FIRST_CHILD_ANNUAL, 2);
-      expect(cb.netBenefitRetained).toBe(0);
+      expect(cb.clawbackTaxCharge).toBe(expectedCharge);
+      expect(cb.netBenefitRetained).toBeCloseTo(CB_FIRST_CHILD_ANNUAL - expectedCharge, 2);
     });
   });
 

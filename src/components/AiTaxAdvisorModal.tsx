@@ -20,8 +20,13 @@ export const AiTaxAdvisorModal: React.FC<AiTaxAdvisorModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<GeminiAnalysisResponse | null>(null);
+  const [analysisSource, setAnalysisSource] = useState<'gemini_ai' | 'local_fallback' | null>(null);
   const [customApiKey, setCustomApiKey] = useState<string>(() => {
-    return localStorage.getItem('user_gemini_api_key') || '';
+    try {
+      return localStorage.getItem('user_gemini_api_key') || '';
+    } catch {
+      return '';
+    }
   });
   const [showApiKeyInput, setShowApiKeyInput] = useState(false);
 
@@ -98,42 +103,83 @@ export const AiTaxAdvisorModal: React.FC<AiTaxAdvisorModalProps> = ({
 
   const saveCustomApiKey = (key: string) => {
     setCustomApiKey(key);
-    localStorage.setItem('user_gemini_api_key', key);
+    try {
+      localStorage.setItem('user_gemini_api_key', key);
+    } catch {
+      // ignore storage access errors
+    }
   };
 
   const runAiAnalysis = async () => {
     setLoading(true);
     setError(null);
 
-    try {
-      const res = await fetch('/api/gemini/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          profile,
-          pots,
-          taxResult,
-          projectedAtRetirement,
-          depletionAge: depletedYear?.age,
-          customApiKey: customApiKey || undefined,
-        }),
-      });
+    const requestPayload = {
+      profile,
+      pots,
+      taxResult,
+      projectedAtRetirement,
+      depletionAge: depletedYear?.age,
+      apiKey: customApiKey || undefined,
+      customApiKey: customApiKey || undefined,
+    };
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.taxEfficiencyScore) {
-          setAnalysis(data);
+    if (typeof window !== 'undefined' && window.electronAPI?.analyzeTaxPlan) {
+      try {
+        const ipcData = await window.electronAPI.analyzeTaxPlan(requestPayload);
+        if (typeof ipcData?.taxEfficiencyScore === 'number') {
+          setAnalysis(ipcData);
+          setAnalysisSource('gemini_ai');
           setLoading(false);
           return;
         }
+      } catch (ipcErr: any) {
+        if (customApiKey) {
+          setError(ipcErr?.message || 'Gemini API request failed; showing offline deterministic UK Tax Audit.');
+        }
+        console.warn('Electron Gemini IPC unavailable, running deterministic UK Tax Audit local engine...');
       }
-    } catch (err: any) {
-      console.warn('Backend Gemini endpoint unavailable, running deterministic UK Tax Audit local engine...');
+    } else {
+      try {
+        const res = await fetch('/api/gemini/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestPayload),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data?.taxEfficiencyScore === 'number') {
+            setAnalysis(data);
+            setAnalysisSource('gemini_ai');
+            setLoading(false);
+            return;
+          }
+        } else {
+          let serverMsg = '';
+          try {
+            const errBody = await res.json();
+            serverMsg = errBody?.error || '';
+          } catch {
+            // ignore non-json error body
+          }
+          if (customApiKey || res.status === 429) {
+            setError(serverMsg || `Gemini API returned HTTP ${res.status}; showing offline deterministic UK Tax Audit.`);
+          }
+          console.warn('Backend Gemini endpoint unavailable, running deterministic UK Tax Audit local engine...');
+        }
+      } catch (err: any) {
+        if (customApiKey) {
+          setError(err?.message || 'Could not reach Gemini API; showing offline deterministic UK Tax Audit.');
+        }
+        console.warn('Backend Gemini endpoint unavailable, running deterministic UK Tax Audit local engine...');
+      }
     }
 
     // Fallback to local deterministic UK Tax Audit engine
     const localAudit = generateLocalTaxAudit();
     setAnalysis(localAudit);
+    setAnalysisSource('local_fallback');
     setLoading(false);
   };
 
@@ -237,7 +283,29 @@ export const AiTaxAdvisorModal: React.FC<AiTaxAdvisorModalProps> = ({
           {/* Analysis Results */}
           {analysis && !loading && (
             <div className="space-y-5 text-slate-800 dark:text-slate-200 text-xs">
-              
+              {/* Source Badge & Optional API Warning */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold border ${
+                    analysisSource === 'gemini_ai'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {analysisSource === 'gemini_ai'
+                    ? 'Live Gemini 2.5 Flash Analysis'
+                    : 'Offline Deterministic UK Tax Audit'}
+                </span>
+              </div>
+
+              {error && (
+                <div className="flex items-start gap-2.5 p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>{error}</span>
+                </div>
+              )}
+
               {/* Score & Summary */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-slate-900 text-white p-5 rounded-2xl border border-slate-800 shadow-md">
                 <div className="space-y-1 shrink-0">

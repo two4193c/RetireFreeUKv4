@@ -156,7 +156,7 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                   {primaryAccessAge}
                 </span>
                 <span className="text-[10px] text-slate-400 dark:text-slate-500 ml-1">
-                  ({primaryAccessAge === 57 ? 'Born ≥ 6 Apr 1971' : 'Born < 6 Apr 1971'})
+                  ({primaryAccessAge === 57 ? 'Born ≥ 6 Apr 1973' : 'Born < 6 Apr 1973'})
                 </span>
               </div>
             </div>
@@ -172,7 +172,7 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                     {partnerAccessAge}
                   </span>
                   <span className="text-[10px] text-indigo-400 dark:text-indigo-400/80 ml-1">
-                    ({partnerAccessAge === 57 ? 'Born ≥ 6 Apr 1971' : 'Born < 6 Apr 1971'})
+                    ({partnerAccessAge === 57 ? 'Born ≥ 6 Apr 1973' : 'Born < 6 Apr 1973'})
                   </span>
                 </div>
               </div>
@@ -275,12 +275,14 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                 <select
                   id="projection-horizon-select"
                   value={getProjectionEndAge(profile)}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
                     onChange({
                       ...profile,
-                      monteCarloParams: { ...(profile.monteCarloParams || {}), maxAge: Number(e.target.value) } as UserProfile['monteCarloParams'],
-                    })
-                  }
+                      lifeExpectancyAge: val,
+                      monteCarloParams: { ...(profile.monteCarloParams || {}), maxAge: val } as UserProfile['monteCarloParams'],
+                    });
+                  }}
                   className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
                 >
                   {Array.from(new Set([85, 90, 95, 100, getProjectionEndAge(profile)])).sort((x, y) => x - y).map((a) => (
@@ -602,6 +604,31 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                 });
               }}
             />
+
+            {/* Projection Horizon — single end age used by every chart and simulation */}
+            <div className="space-y-1.5 sm:col-span-2">
+              <label htmlFor="projection-horizon-select" className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                <span>Projection Horizon</span>
+                <span className="text-[10px] font-semibold text-slate-400">All charts</span>
+              </label>
+              <select
+                id="projection-horizon-select"
+                value={getProjectionEndAge(profile)}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  onChange({
+                    ...profile,
+                    lifeExpectancyAge: val,
+                    monteCarloParams: { ...(profile.monteCarloParams || {}), maxAge: val } as UserProfile['monteCarloParams'],
+                  });
+                }}
+                className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
+              >
+                {Array.from(new Set([85, 90, 95, 100, getProjectionEndAge(profile)])).sort((x, y) => x - y).map((a) => (
+                  <option key={a} value={a}>To Age {a}</option>
+                ))}
+              </select>
+            </div>
 
             {/* Private Pension Access Age Input */}
             <div className="space-y-1.5 sm:col-span-2">

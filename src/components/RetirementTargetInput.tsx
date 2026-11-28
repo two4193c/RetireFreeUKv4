@@ -30,6 +30,7 @@ export const RetirementTargetInput: React.FC<RetirementTargetInputProps> = ({
   onChange,
 }) => {
   const [mode, setMode] = useState<'age' | 'date'>(initialMode);
+  const [ageDraft, setAgeDraft] = useState<string | null>(null);
 
   // Sync mode with props if initialMode changes
   useEffect(() => {
@@ -64,6 +65,7 @@ export const RetirementTargetInput: React.FC<RetirementTargetInputProps> = ({
     : 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs';
 
   const handleModeSwitch = (newMode: 'age' | 'date') => {
+    setAgeDraft(null);
     setMode(newMode);
     if (newMode === 'date') {
       // Ensure targetDate is synced
@@ -75,21 +77,22 @@ export const RetirementTargetInput: React.FC<RetirementTargetInputProps> = ({
   };
 
   const handleAgeChange = (raw: string) => {
+    setAgeDraft(raw);
     if (raw === '') {
-      onChange('' as any, effectiveDate, 'age');
       return;
     }
     const val = Number(raw);
-    if (!isNaN(val)) {
+    if (Number.isFinite(val)) {
       const newComputedDate = calculateRetirementDateFromAge(dob, currentAge, val);
       onChange(val, newComputedDate, 'age');
     }
   };
 
   const handleAgeBlur = (raw: string) => {
+    setAgeDraft(null);
     let val = Number(raw);
     const minAge = currentAge + 1;
-    if (isNaN(val) || raw === '' || val < minAge) {
+    if (!Number.isFinite(val) || raw === '' || val < minAge) {
       val = minAge;
     }
     val = Math.min(95, val);
@@ -154,7 +157,7 @@ export const RetirementTargetInput: React.FC<RetirementTargetInputProps> = ({
               min={currentAge + 1}
               max="95"
               step="1"
-              value={targetAge ?? ''}
+              value={ageDraft !== null ? ageDraft : (targetAge ?? '')}
               onChange={(e) => handleAgeChange(e.target.value)}
               onBlur={(e) => handleAgeBlur(e.target.value)}
               placeholder="e.g. 60"

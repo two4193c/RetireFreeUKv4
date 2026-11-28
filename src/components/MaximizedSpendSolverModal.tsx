@@ -41,8 +41,6 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
   pots,
   onApplyMaximizedSpend,
 }) => {
-  if (!isOpen) return null;
-
   const currentRetirementAge = profile.targetRetirementAge || 60;
   const initialEndAge = profile.lifeExpectancyAge || 95;
   const pensionAccessAge = getPensionAccessAge(profile);
@@ -125,6 +123,7 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
   const workerRef = useRef<Worker | null>(null);
 
   useEffect(() => {
+    if (!isOpen) return;
     workerRef.current = new Worker(new URL('../workers/solverWorker.ts', import.meta.url), { type: 'module' });
     workerRef.current.onmessage = (e) => {
       if (e.data.type === 'SOLVE_MAX_SPEND_SUCCESS') {
@@ -134,11 +133,12 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
     };
     return () => {
       workerRef.current?.terminate();
+      workerRef.current = null;
     };
-  }, []);
+  }, [isOpen]);
 
   useEffect(() => {
-    if (!workerRef.current) return;
+    if (!isOpen || !workerRef.current) return;
     setIsCalculating(true);
     workerRef.current.postMessage({
       id: Date.now(),
@@ -164,6 +164,7 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
       }
     });
   }, [
+    isOpen,
     profile,
     pots,
     coupleScope,
@@ -208,7 +209,7 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
 
   // Candidate profile for adjusted max target income
   const adjustedCandidateProfile = useMemo(() => {
-    if (!solverResult) return profile;
+    if (!isOpen || !solverResult) return profile;
     return createCandidateProfile(
       profile,
       effectiveDrawdownTarget,
@@ -234,6 +235,7 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
       coupleScope
     );
   }, [
+    isOpen,
     solverResult,
     effectiveDrawdownTarget,
     effectiveSpendingTarget,
@@ -258,8 +260,7 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
 
   // Generate projections for adjusted target income
   const adjustedProjections = useMemo(() => {
-    if (!adjustedCandidateProfile) return [];
-    const isCouple = adjustedCandidateProfile.isCouplePlanning;
+    if (!isOpen || !adjustedCandidateProfile) return [];
     const { evalProfile, evalPots } = getScopeEvaluationInputs(adjustedCandidateProfile, pots, coupleScope);
     return generateProjections(
       evalProfile,
@@ -267,10 +268,11 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
       undefined,
       100
     );
-  }, [adjustedCandidateProfile, pots, coupleScope]);
+  }, [isOpen, adjustedCandidateProfile, pots, coupleScope]);
 
   // Prepare chart comparison data (Solved Max vs Adjusted Target)
   const chartData = useMemo(() => {
+    if (!isOpen) return [];
     // For the ceiling "Solved Max Wealth" line, we prefer the raw unreinvested projections if available, so it accurately depicts the ceiling hitting 0.
     const ceilingProjections = rawMaxProjections || projectionsWithMaxSpend || [];
     const maxMap = new Map(ceilingProjections.map((p: any) => [p.age, p]));
@@ -309,7 +311,9 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
         adjustedTargetIncome: adjP ? Math.round((adjP as any).targetRetirementIncome || (adjP as any).netRetirementIncome || 0) : maxP ? Math.round((maxP as any).targetRetirementIncome || (maxP as any).netRetirementIncome || 0) : 0,
       };
     });
-  }, [projectionsWithMaxSpend, rawMaxProjections, adjustedProjections, currentRetirementAge, targetEndAge]);
+  }, [isOpen, projectionsWithMaxSpend, rawMaxProjections, adjustedProjections, currentRetirementAge, targetEndAge]);
+
+  if (!isOpen) return null;
 
   const maxPlottedAge = chartData.length > 0 ? chartData[chartData.length - 1].age : targetEndAge;
 

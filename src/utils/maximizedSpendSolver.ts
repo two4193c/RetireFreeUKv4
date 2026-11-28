@@ -1,6 +1,6 @@
 import { UserProfile, InvestmentPots, YearProjection, SpendingPhasesConfig, AnnuityType, AnnuityDurationOption, CoupleMaxSpendScope } from '../types';
 import { generateProjections } from './projectionEngine';
-import { calculateUKTax, getPensionAccessAge } from './ukTaxEngine';
+import { calculateUKTax, getPensionAccessAge, getProjectedPensionAtTakeAge } from './ukTaxEngine';
 import { DEFAULT_PARTNER_POTS } from './defaultData';
 
 export type AnnuityFloorMode = 'none' | 'target_floor' | 'custom_percent';
@@ -259,8 +259,16 @@ export function getScopeEvaluationInputs(
     evalProfile.fixedIncomeStreams = (profileInput.fixedIncomeStreams || []).filter((s) => s.owner === 'partner').map((s) => ({ ...s, owner: 'primary' as const }));
     evalProfile.oneOffContributions = (profileInput.oneOffContributions || []).filter((c) => c.owner === 'partner').map((c) => ({ ...c, owner: 'primary' as const }));
     evalProfile.decumulationLifeEvents = (profileInput.decumulationLifeEvents || []).filter((e) => e.owner === 'partner').map((e) => ({ ...e, owner: 'primary' as const }));
-    evalProfile.crystallisationTranches = (profileInput.partnerCrystallisationTranches || profileInput.crystallisationTranches || []).filter((t) => t.owner === 'partner').map((t) => ({ ...t, owner: 'primary' as const }));
-    evalProfile.potTransfers = (profileInput.potTransfers || []).filter((t) => t.owner === 'partner').map((t) => ({ ...t, owner: 'primary' as const, destinationOwner: 'primary' as const }));
+    evalProfile.crystallisationTranches = profileInput.partnerCrystallisationTranches
+      ? profileInput.partnerCrystallisationTranches
+          .filter((t) => (t.owner ?? 'partner') === 'partner')
+          .map((t) => ({ ...t, owner: 'primary' as const }))
+      : (profileInput.crystallisationTranches || [])
+          .filter((t) => t.owner === 'partner')
+          .map((t) => ({ ...t, owner: 'primary' as const }));
+    evalProfile.potTransfers = (profileInput.potTransfers || [])
+      .filter((t) => t.owner === 'partner' && (t.destinationOwner ?? 'partner') !== 'primary')
+      .map((t) => ({ ...t, owner: 'primary' as const, destinationOwner: 'primary' as const }));
   }
 
   return { evalProfile, evalPots };
@@ -314,15 +322,17 @@ export function createCandidateProfile(
     const aType = annuityFloorOpts.annuityType || 'inflation_linked_single';
 
     let allocPercent = 0;
-    const totalPensionPot = (pots?.workplacePensionBalance || 0) + (pots?.sippBalance || 0);
 
     if (mode === 'custom_percent') {
       allocPercent = Math.min(100, Math.max(1, annuityFloorOpts.annuityFloorPercent || 30));
     } else if (mode === 'target_floor') {
       const targetFloorIncome = annuityFloorOpts.annuityFloorIncomeTarget || 15000;
       const capitalNeeded = targetFloorIncome / (ratePercent / 100);
-      if (totalPensionPot > 0) {
-        allocPercent = Math.min(100, Math.max(1, Math.round((capitalNeeded / totalPensionPot) * 100)));
+      const projectedPensionPot = pots
+        ? getProjectedPensionAtTakeAge(candidate, pots, purchaseAge, false)
+        : 0;
+      if (projectedPensionPot > 0) {
+        allocPercent = Math.min(100, Math.max(1, Math.round((capitalNeeded / projectedPensionPot) * 100)));
       } else {
         allocPercent = 50;
       }
@@ -656,9 +666,9 @@ export function solveMaximizedSpend(options: SolveMaximizedSpendOptions): SolveM
 
   const { evalProfile, evalPots } = getScopeEvaluationInputs(profile, pots, coupleScope);
 
-  const originalAnnualIncome = Math.round(getOriginalBaseIncome(profile));
-  const retAge = profile.targetRetirementAge || 60;
-  const pensionAccessAge = getPensionAccessAge(profile);
+  const originalAnnualIncome = Math.round(getOriginalBaseIncome(evalProfile));
+  const retAge = evalProfile.targetRetirementAge || 60;
+  const pensionAccessAge = getPensionAccessAge(evalProfile);
   const clampedEndAge = Math.max(retAge + 1, Math.min(100, targetEndAge));
 
   let low = 0;
@@ -734,8 +744,8 @@ export function solveMaximizedSpend(options: SolveMaximizedSpendOptions): SolveM
   }
 
   // Calculate extra lifetime spend across retirement years
-  const origTax = calculateUKTax(profile, pots);
-  const originalProjections = generateProjections(profile, pots, origTax);
+  const origTax = calculateUKTax(evalProfile, evalPots);
+  const originalProjections = generateProjections(evalProfile, evalPots, origTax);
   
   let origLifetimeIncome = 0;
   let maxLifetimeIncome = 0;

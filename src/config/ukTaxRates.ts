@@ -12,9 +12,9 @@ export const RUK_ADDITIONAL_RATE = 0.45;
 
 // Scottish Income Tax Bands
 export const SCOT_STARTER_RATE = 0.19;
-export const SCOT_STARTER_THRESHOLD = 2_297;
+export const SCOT_STARTER_THRESHOLD = 3_967;
 export const SCOT_BASIC_RATE = 0.20;
-export const SCOT_BASIC_THRESHOLD = 13_991; // cumulative
+export const SCOT_BASIC_THRESHOLD = 16_956; // cumulative
 export const SCOT_INTERMEDIATE_RATE = 0.21;
 export const SCOT_INTERMEDIATE_THRESHOLD = 31_092;
 export const SCOT_HIGHER_RATE = 0.42;

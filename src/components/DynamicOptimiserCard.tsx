@@ -276,7 +276,7 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
     let initialPot = 1;
     let initialWithdrawal = 0;
     let sp = 0;
-    const targetIncome = profile.targetAnnualSpendRetirement ?? 30000;
+    const targetIncome = profile.targetRetirementIncomeAnnual || 30000;
     let effectiveTarget = targetIncome;
 
     if (retRows.length > 0) {
@@ -284,18 +284,24 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
         finalPot = retRows[retRows.length - 1]?.totalPot ?? 0;
         initialPot = retRows[0]?.totalPot ?? 1;
         initialWithdrawal = retRows[0]?.totalWithdrawalAmount ?? 0;
-        sp = (profile.includeStatePension ? profile.statePensionAmountAnnual ?? 0 : 0) + (isCouple && profile.partnerIncludeStatePension ? profile.partnerStatePensionAmountAnnual ?? 0 : 0);
+        const dbFloor = (profile.dbPensions || []).filter(d => d.enabled !== false && (isCouple || d.owner !== 'partner')).reduce((s, d) => s + (d.annualIncome || 0), 0);
+        const annFloor = Math.max(...retRows.map(r => r.annuityIncomeReceived || 0), 0);
+        sp = (profile.includeStatePension !== false ? profile.statePensionAmountAnnual ?? 0 : 0) + (isCouple && profile.partnerIncludeStatePension !== false ? profile.partnerStatePensionAmountAnnual ?? 0 : 0) + dbFloor + annFloor;
       } else if (viewMode === 'primary') {
         finalPot = retRows[retRows.length - 1]?.primaryTotalPot ?? 0;
         initialPot = retRows[0]?.primaryTotalPot ?? 1;
         initialWithdrawal = (retRows[0]?.primaryPensionDrawdown ?? 0) + (retRows[0]?.primaryIsaDrawdown ?? 0) + (retRows[0]?.primaryCashDrawdown ?? 0);
-        sp = profile.includeStatePension ? profile.statePensionAmountAnnual ?? 0 : 0;
-        effectiveTarget = targetIncome / 2;
+        const dbFloor = (profile.dbPensions || []).filter(d => d.enabled !== false && d.owner !== 'partner').reduce((s, d) => s + (d.annualIncome || 0), 0);
+        const annFloor = Math.max(...retRows.map(r => r.primaryAnnuityIncomeReceived || (!isCouple ? (r.annuityIncomeReceived || 0) : 0)), 0);
+        sp = (profile.includeStatePension !== false ? profile.statePensionAmountAnnual ?? 0 : 0) + dbFloor + annFloor;
+        effectiveTarget = isCouple ? targetIncome / 2 : targetIncome;
       } else if (viewMode === 'partner') {
         finalPot = retRows[retRows.length - 1]?.partnerTotalPot ?? 0;
         initialPot = retRows[0]?.partnerTotalPot ?? 1;
         initialWithdrawal = (retRows[0]?.partnerPensionDrawdown ?? 0) + (retRows[0]?.partnerIsaDrawdown ?? 0) + (retRows[0]?.partnerCashDrawdown ?? 0);
-        sp = isCouple && profile.partnerIncludeStatePension ? profile.partnerStatePensionAmountAnnual ?? 0 : 0;
+        const dbFloor = (profile.dbPensions || []).filter(d => d.enabled !== false && d.owner === 'partner').reduce((s, d) => s + (d.annualIncome || 0), 0);
+        const annFloor = Math.max(...retRows.map(r => r.partnerAnnuityIncomeReceived || 0), 0);
+        sp = (isCouple && profile.partnerIncludeStatePension !== false ? profile.partnerStatePensionAmountAnnual ?? 0 : 0) + dbFloor + annFloor;
         effectiveTarget = targetIncome / 2;
       }
     }

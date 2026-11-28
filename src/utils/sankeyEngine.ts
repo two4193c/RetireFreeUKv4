@@ -155,7 +155,8 @@ export function computeCashFlowSankeyData(
     const priCashGiaContribs = (priTax.totalCashGiaContributionsAnnual || 0) * accumScale;
     const priIncomeTax = (priTax.totalIncomeTax || 0) * accumScale;
     const priNI = (priTax.totalNationalInsurance || 0) * accumScale;
-    const priNetTakeHome = Math.max(0, ((priTax.netTakeHomePay || 0) - (priTax.totalIsaContributionsAnnual || 0) - (priTax.totalCashGiaContributionsAnnual || 0))) * accumScale;
+    // Note: ukTaxEngine.netTakeHomePay already deducts SIPP, ISA, GIA & Cash Savings contributions
+    const priNetTakeHome = Math.max(0, priTax.netTakeHomePay || 0) * accumScale;
 
     const partEmpPension = (partTax?.employeePensionContributionsAnnual || 0) * accumScale;
     const partEmprPension = (partTax?.employerPensionContributionsAnnual || 0) * accumScale;
@@ -164,7 +165,7 @@ export function computeCashFlowSankeyData(
     const partCashGiaContribs = (partTax?.totalCashGiaContributionsAnnual || 0) * accumScale;
     const partIncomeTax = (partTax ? partTax.totalIncomeTax : 0) * accumScale;
     const partNI = (partTax ? partTax.totalNationalInsurance : 0) * accumScale;
-    const partNetTakeHome = Math.max(0, ((partTax?.netTakeHomePay || 0) - (partTax?.totalIsaContributionsAnnual || 0) - (partTax?.totalCashGiaContributionsAnnual || 0))) * accumScale;
+    const partNetTakeHome = Math.max(0, partTax?.netTakeHomePay || 0) * accumScale;
 
     const isIndividualShare = isCouple && (activeViewMode === 'primary' || activeViewMode === 'partner');
     const effectiveEssentialFloor = isIndividualShare ? combinedEssentialFloor / 2 : combinedEssentialFloor;
@@ -175,8 +176,16 @@ export function computeCashFlowSankeyData(
 
     if (activeViewMode === 'split' && isCouple) {
       // SPLIT VIEW MODE: COMBINED HOUSEHOLD DATA SPLIT BY PERSON
-      const priGross = priSalary + priEmprPension;
-      const partGross = partSalary + partEmprPension;
+      const priNetSpendableHubAmount = priNetTakeHome + priIsaContribs + priCashGiaContribs;
+      const partNetSpendableHubAmount = partNetTakeHome + partIsaContribs + partCashGiaContribs;
+      const priOutflows = priIncomeTax + priNI + priPensionTotal + priNetSpendableHubAmount;
+      const partOutflows = partIncomeTax + partNI + partPensionTotal + partNetSpendableHubAmount;
+      const priHmrcTopUp = Math.max(0, priOutflows - (priSalary + priEmprPension));
+      const partHmrcTopUp = Math.max(0, partOutflows - (partSalary + partEmprPension));
+      const priOtherDed = Math.max(0, (priSalary + priEmprPension) - priOutflows);
+      const partOtherDed = Math.max(0, (partSalary + partEmprPension) - partOutflows);
+      const priGross = priSalary + priEmprPension + priHmrcTopUp;
+      const partGross = partSalary + partEmprPension + partHmrcTopUp;
       const totalGrossIncome = priGross + partGross;
       const totalTaxAndNI = priIncomeTax + priNI + partIncomeTax + partNI;
       const totalSavingsInvested = priPensionTotal + partPensionTotal + priIsaContribs + partIsaContribs + priCashGiaContribs + partCashGiaContribs;
@@ -245,6 +254,29 @@ export function computeCashFlowSankeyData(
         });
       }
 
+      if (priHmrcTopUp > 0.5) {
+        nodes.push({
+          id: 'pri_hmrc_relief',
+          label: `${primaryName} HMRC Tax Relief`,
+          sublabel: '20% Relief at Source Top-up',
+          amount: priHmrcTopUp,
+          color: '#14b8a6',
+          category: 'source',
+          column: 0,
+        });
+      }
+      if (partHmrcTopUp > 0.5) {
+        nodes.push({
+          id: 'part_hmrc_relief',
+          label: `${partnerName} HMRC Tax Relief`,
+          sublabel: '20% Relief at Source Top-up',
+          amount: partHmrcTopUp,
+          color: '#2dd4bf',
+          category: 'source',
+          column: 0,
+        });
+      }
+
       // Column 1: Gross Inflow Hubs
       nodes.push({
         id: 'pri_gross_hub',
@@ -257,6 +289,7 @@ export function computeCashFlowSankeyData(
       });
       if (priSalary > 0) links.push({ sourceId: 'pri_salary', targetId: 'pri_gross_hub', amount: priSalary, color: '#0284c7' });
       if (priEmprPension > 0) links.push({ sourceId: 'pri_empr_pension', targetId: 'pri_gross_hub', amount: priEmprPension, color: '#10b981' });
+      if (priHmrcTopUp > 0.5) links.push({ sourceId: 'pri_hmrc_relief', targetId: 'pri_gross_hub', amount: priHmrcTopUp, color: '#14b8a6' });
 
       nodes.push({
         id: 'part_gross_hub',
@@ -269,6 +302,7 @@ export function computeCashFlowSankeyData(
       });
       if (partSalary > 0) links.push({ sourceId: 'part_salary', targetId: 'part_gross_hub', amount: partSalary, color: '#38bdf8' });
       if (partEmprPension > 0) links.push({ sourceId: 'part_empr_pension', targetId: 'part_gross_hub', amount: partEmprPension, color: '#34d399' });
+      if (partHmrcTopUp > 0.5) links.push({ sourceId: 'part_hmrc_relief', targetId: 'part_gross_hub', amount: partHmrcTopUp, color: '#2dd4bf' });
 
       // Column 2: Tax Deductions & Net Take-Home
       if (priIncomeTax > 0) {
@@ -295,8 +329,31 @@ export function computeCashFlowSankeyData(
         });
         links.push({ sourceId: 'pri_gross_hub', targetId: 'pri_ni_tax', amount: priNI, color: '#f97316' });
       }
+      if (priOtherDed > 0.5) {
+        nodes.push({
+          id: 'pri_other_deductions',
+          label: `${primaryName} Other Deductions`,
+          sublabel: 'Charges & Adjustments',
+          amount: priOtherDed,
+          color: '#94a3b8',
+          category: 'deduction',
+          column: 2,
+        });
+        links.push({ sourceId: 'pri_gross_hub', targetId: 'pri_other_deductions', amount: priOtherDed, color: '#94a3b8' });
+      }
+      if (partOtherDed > 0.5) {
+        nodes.push({
+          id: 'part_other_deductions',
+          label: `${partnerName} Other Deductions`,
+          sublabel: 'Charges & Adjustments',
+          amount: partOtherDed,
+          color: '#94a3b8',
+          category: 'deduction',
+          column: 2,
+        });
+        links.push({ sourceId: 'part_gross_hub', targetId: 'part_other_deductions', amount: partOtherDed, color: '#94a3b8' });
+      }
 
-      const priNetSpendableHubAmount = priNetTakeHome + priIsaContribs + priCashGiaContribs;
       nodes.push({
         id: 'pri_net_hub',
         label: `${primaryName} Take-Home Pay`,
@@ -333,7 +390,6 @@ export function computeCashFlowSankeyData(
         links.push({ sourceId: 'part_gross_hub', targetId: 'part_ni_tax', amount: partNI, color: '#fb923c' });
       }
 
-      const partNetSpendableHubAmount = partNetTakeHome + partIsaContribs + partCashGiaContribs;
       nodes.push({
         id: 'part_net_hub',
         label: `${partnerName} Take-Home Pay`,
@@ -497,7 +553,11 @@ export function computeCashFlowSankeyData(
     const curNI = activeViewMode === 'partner' ? partNI : activeViewMode === 'primary' ? priNI : (priNI + partNI);
     const curNetTakeHome = activeViewMode === 'partner' ? partNetTakeHome : activeViewMode === 'primary' ? priNetTakeHome : (priNetTakeHome + partNetTakeHome);
 
-    const totalGrossIncome = curSalary + curEmprPension;
+    const curNetPayHubAmount = curNetTakeHome + curIsaContribs + curCashGiaContribs;
+    const curOutflows = curIncomeTax + curNI + curPensionContribs + curNetPayHubAmount;
+    const curHmrcTopUp = Math.max(0, curOutflows - (curSalary + curEmprPension));
+    const curOtherDed = Math.max(0, (curSalary + curEmprPension) - curOutflows);
+    const totalGrossIncome = curSalary + curEmprPension + curHmrcTopUp;
     const totalTaxAndNI = curIncomeTax + curNI;
     const totalSavingsInvested = curPensionContribs + curIsaContribs + curCashGiaContribs;
 
@@ -533,6 +593,18 @@ export function computeCashFlowSankeyData(
       });
     }
 
+    if (curHmrcTopUp > 0.5) {
+      nodes.push({
+        id: 'hmrc_tax_relief',
+        label: 'HMRC Pension Tax Relief',
+        sublabel: '20% Relief at Source Top-up',
+        amount: curHmrcTopUp,
+        color: '#14b8a6',
+        category: 'source',
+        column: 0,
+      });
+    }
+
     // Column 1 Hub: Gross Hub
     nodes.push({
       id: 'gross_hub',
@@ -545,6 +617,7 @@ export function computeCashFlowSankeyData(
     });
     if (curSalary > 0) links.push({ sourceId: 'salary_income', targetId: 'gross_hub', amount: curSalary, color: '#0284c7' });
     if (curEmprPension > 0) links.push({ sourceId: 'empr_pension_inflow', targetId: 'gross_hub', amount: curEmprPension, color: '#10b981' });
+    if (curHmrcTopUp > 0.5) links.push({ sourceId: 'hmrc_tax_relief', targetId: 'gross_hub', amount: curHmrcTopUp, color: '#14b8a6' });
 
     // Column 2: Tax Deductions
     if (curIncomeTax > 0) {
@@ -583,6 +656,19 @@ export function computeCashFlowSankeyData(
         column: 3,
       });
       links.push({ sourceId: 'gross_hub', targetId: 'pension_savings', amount: curPensionContribs, color: '#10b981' });
+    }
+
+    if (curOtherDed > 0.5) {
+      nodes.push({
+        id: 'other_deductions',
+        label: 'Other Deductions',
+        sublabel: 'Charges & Adjustments',
+        amount: curOtherDed,
+        color: '#94a3b8',
+        category: 'deduction',
+        column: 2,
+      });
+      links.push({ sourceId: 'gross_hub', targetId: 'other_deductions', amount: curOtherDed, color: '#94a3b8' });
     }
 
     // Column 2 Hub: Net Disposable Pay
@@ -768,6 +854,52 @@ export function computeCashFlowSankeyData(
     const nodes: FlowNode[] = [];
     const links: FlowLink[] = [];
 
+    const getReinvestedPclsFraction = (
+      targetPot?: string,
+      splits?: { pot: string; mode: 'percentage' | 'amount'; value: number }[],
+      totalPclsAmount: number = 0
+    ): number => {
+      if (splits && splits.length > 0) {
+        const totalVal = splits.reduce((sum, s) => sum + (s.value || 0), 0);
+        if (totalVal <= 0) return 0;
+        const isAmtMode = splits.some((s) => s.mode === 'amount');
+        if (isAmtMode && totalPclsAmount > 0) {
+          const savedAmt = splits
+            .filter((s) => s.pot !== 'spend_clear_debt')
+            .reduce((sum, s) => sum + (s.mode === 'amount' ? (s.value || 0) : totalPclsAmount * ((s.value || 0) / 100)), 0);
+          return Math.min(1, Math.max(0, savedAmt / totalPclsAmount));
+        }
+        const savedVal = splits
+          .filter((s) => s.pot !== 'spend_clear_debt')
+          .reduce((sum, s) => sum + (s.value || 0), 0);
+        return Math.min(1, Math.max(0, savedVal / totalVal));
+      }
+      return (targetPot || 'isa') === 'spend_clear_debt' ? 0 : 1;
+    };
+    const totalPclsDrawnScaled = (p.pclsTaxFreeDrawnThisYear || 0) * scale;
+    const priPclsReinvestFrac = getReinvestedPclsFraction(profile.lumpSumTargetPot, profile.lumpSumSplits, totalPclsDrawnScaled);
+    const partPclsReinvestFrac = getReinvestedPclsFraction(
+      profile.partnerLumpSumTargetPot ?? profile.lumpSumTargetPot,
+      profile.partnerLumpSumSplits ?? profile.lumpSumSplits,
+      totalPclsDrawnScaled
+    );
+    let priPclsReinvested = 0;
+    let partPclsReinvested = 0;
+    if (totalPclsDrawnScaled > 0) {
+      if (!isCouple) {
+        priPclsReinvested = totalPclsDrawnScaled * priPclsReinvestFrac;
+      } else {
+        const priCryst = p.primaryCrystallisedThisYear || 0;
+        const partCryst = p.partnerCrystallisedThisYear || 0;
+        const totalCryst = priCryst + partCryst;
+        const priShare = totalCryst > 0
+          ? priCryst / totalCryst
+          : (priTaxFreeDrawdown + partTaxFreeDrawdown > 0 ? priTaxFreeDrawdown / (priTaxFreeDrawdown + partTaxFreeDrawdown) : 0.5);
+        priPclsReinvested = totalPclsDrawnScaled * priShare * priPclsReinvestFrac;
+        partPclsReinvested = totalPclsDrawnScaled * (1 - priShare) * partPclsReinvestFrac;
+      }
+    }
+
     if (activeViewMode === 'split' && isCouple) {
       // SPLIT RETIREMENT DECUMULATION
       const totalGrossRetire = priGrossTotal + partGrossTotal;
@@ -784,19 +916,23 @@ export function computeCashFlowSankeyData(
       const partSpendable = Math.max(0, partNetTotal - partMortgageAlloc);
       const totalSpendable = priSpendable + partSpendable;
 
-      const annualExcess = (p.annualIncomeExcess || 0) + (p.propertyDownsizeEquityReleased || 0);
+      const annualExcess = ((p.annualIncomeExcess || 0) + (p.propertyDownsizeEquityReleased || 0)) * scale + priPclsReinvested + partPclsReinvested;
       const reinvestSurplus = Math.min(totalSpendable, annualExcess);
       const priReinvest = totalSpendable > 0 ? (priSpendable / totalSpendable) * reinvestSurplus : 0;
       const partReinvest = totalSpendable > 0 ? (partSpendable / totalSpendable) * reinvestSurplus : 0;
 
-      const lifeEventsExpense = p.lifeEventsExpense || 0;
+      const rawLifeEventsExpense = (p.lifeEventsExpense || 0) * scale;
+      const lifeEventsExpense = Math.min(Math.max(0, totalSpendable - reinvestSurplus), rawLifeEventsExpense);
       const availableLiving = Math.max(0, totalSpendable - reinvestSurplus - lifeEventsExpense);
-      const priLifeEventsAlloc = (p.primaryLifeEventsExpense !== undefined && p.partnerLifeEventsExpense !== undefined)
+      const rawPriLifeExp = (p.primaryLifeEventsExpense !== undefined && p.partnerLifeEventsExpense !== undefined)
         ? (p.primaryLifeEventsExpense * scale)
         : (totalSpendable > 0 ? (priSpendable / totalSpendable) * lifeEventsExpense : 0);
-      const partLifeEventsAlloc = (p.primaryLifeEventsExpense !== undefined && p.partnerLifeEventsExpense !== undefined)
+      const rawPartLifeExp = (p.primaryLifeEventsExpense !== undefined && p.partnerLifeEventsExpense !== undefined)
         ? (p.partnerLifeEventsExpense * scale)
         : (totalSpendable > 0 ? (partSpendable / totalSpendable) * lifeEventsExpense : 0);
+      const lifeExpScale = (rawPriLifeExp + rawPartLifeExp) > 0 ? Math.min(1, lifeEventsExpense / (rawPriLifeExp + rawPartLifeExp)) : 0;
+      const priLifeEventsAlloc = rawPriLifeExp * lifeExpScale;
+      const partLifeEventsAlloc = rawPartLifeExp * lifeExpScale;
 
       const essentialLiving = Math.min(availableLiving, inflatedEssentialTarget);
       const priEssential = availableLiving > 0 ? (priSpendable / totalSpendable) * essentialLiving : 0;
@@ -1239,22 +1375,22 @@ export function computeCashFlowSankeyData(
       };
     }
 
-    // Default: Combined / Primary / Partner
-    let statePension = p.statePensionReceived || 0;
-    let dbPension = p.dbPensionIncomeReceived || 0;
-    let annuity = p.annuityIncomeReceived || 0;
-    let giltLadder = p.giltLadderIncomeReceived || 0;
-    let taxableFixed = p.taxableFixedIncomeReceived || 0;
-    let taxFreeFixed = p.taxFreeFixedIncomeReceived || 0;
-    let pensionDrawdownTaxable = p.pensionDrawdownTaxable || 0;
-    let pensionDrawdownTaxFree = p.pensionDrawdownTaxFree || 0;
-    let pensionDrawdownTotal = p.pensionDrawdown || (pensionDrawdownTaxable + pensionDrawdownTaxFree);
-    let isaDrawdown = p.isaDrawdown || 0;
-    let cashDrawdown = p.cashDrawdown || 0;
-    let lifeEventsInc = p.lifeEventsIncome || 0;
-    let downsizeInc = p.propertyDownsizeEquityReleased || 0;
-    let totalTaxPaid = p.totalTaxPaid || 0;
-    let netRetirementIncome = p.netRetirementIncome || 0;
+    // Default: Combined / Primary / Partner (scaled consistently by real/nominal preference)
+    let statePension = (p.statePensionReceived || 0) * scale;
+    let dbPension = (p.dbPensionIncomeReceived || 0) * scale;
+    let annuity = (p.annuityIncomeReceived || 0) * scale;
+    let giltLadder = (p.giltLadderIncomeReceived || 0) * scale;
+    let taxableFixed = (p.taxableFixedIncomeReceived || 0) * scale;
+    let taxFreeFixed = (p.taxFreeFixedIncomeReceived || 0) * scale;
+    let pensionDrawdownTaxable = (p.pensionDrawdownTaxable || 0) * scale;
+    let pensionDrawdownTaxFree = (p.pensionDrawdownTaxFree || 0) * scale;
+    let pensionDrawdownTotal = (p.pensionDrawdown || ((p.pensionDrawdownTaxable || 0) + (p.pensionDrawdownTaxFree || 0))) * scale;
+    let isaDrawdown = (p.isaDrawdown || 0) * scale;
+    let cashDrawdown = (p.cashDrawdown || 0) * scale;
+    let lifeEventsInc = (p.lifeEventsIncome || 0) * scale;
+    let downsizeInc = (p.propertyDownsizeEquityReleased || 0) * scale;
+    let totalTaxPaid = (p.totalTaxPaid || 0) * scale;
+    let netRetirementIncome = (p.netRetirementIncome || 0) * scale;
     let shortfall = p.incomeShortfall || 0;
 
     if (isCouple) {
@@ -1306,26 +1442,32 @@ export function computeCashFlowSankeyData(
       downsizeInc +
       lifeEventsInc;
 
+    if (activeViewMode === 'combined' || !isCouple) {
+      netRetirementIncome = Math.max(0, totalGrossRetirementInflows - totalTaxPaid);
+    }
+
     const personMortgageShare = (isCouple && (activeViewMode === 'primary' || activeViewMode === 'partner'))
       ? mortgagePaymentAnnual * 0.5
       : mortgagePaymentAnnual;
     const mortgageAlloc = Math.min(netRetirementIncome, personMortgageShare);
     const spendableAfterMortgage = Math.max(0, netRetirementIncome - mortgageAlloc);
 
-    const annualExcess = activeViewMode === 'combined'
-      ? ((p.annualIncomeExcess || 0) + (p.propertyDownsizeEquityReleased || 0))
-      : (isCouple ? (((p.annualIncomeExcess || 0) + (p.propertyDownsizeEquityReleased || 0)) * 0.5) : ((p.annualIncomeExcess || 0) + (p.propertyDownsizeEquityReleased || 0)));
-    let reinvestSurplus = Math.min(spendableAfterMortgage, annualExcess);
-    let lifeEventsExpense = p.lifeEventsExpense || 0;
-    if (activeViewMode === 'primary') lifeEventsExpense = p.primaryLifeEventsExpense ?? (isCouple ? lifeEventsExpense * 0.5 : lifeEventsExpense);
-    if (activeViewMode === 'partner') lifeEventsExpense = p.partnerLifeEventsExpense ?? (isCouple ? lifeEventsExpense * 0.5 : 0);
-    
-    let availableForLiving = Math.max(0, spendableAfterMortgage - reinvestSurplus - lifeEventsExpense);
+    const pclsReinvestForView = activeViewMode === 'primary'
+      ? priPclsReinvested
+      : activeViewMode === 'partner'
+        ? partPclsReinvested
+        : (priPclsReinvested + partPclsReinvested);
+    const baseExcessOnly = (p.annualIncomeExcess || 0) * scale;
+    const annualExcess = (activeViewMode === 'combined'
+      ? baseExcessOnly
+      : (isCouple ? (baseExcessOnly * 0.5) : baseExcessOnly)) + downsizeInc + pclsReinvestForView;
+    const reinvestSurplus = Math.min(spendableAfterMortgage, annualExcess);
+    let rawLifeEventsExpense = (p.lifeEventsExpense || 0) * scale;
+    if (activeViewMode === 'primary') rawLifeEventsExpense = (p.primaryLifeEventsExpense !== undefined ? p.primaryLifeEventsExpense * scale : (isCouple ? rawLifeEventsExpense * 0.5 : rawLifeEventsExpense));
+    if (activeViewMode === 'partner') rawLifeEventsExpense = (p.partnerLifeEventsExpense !== undefined ? p.partnerLifeEventsExpense * scale : (isCouple ? rawLifeEventsExpense * 0.5 : 0));
 
-    if (availableForLiving <= 0 && spendableAfterMortgage - lifeEventsExpense > 0) {
-      availableForLiving = spendableAfterMortgage - lifeEventsExpense;
-      reinvestSurplus = 0;
-    }
+    const lifeEventsExpense = Math.min(Math.max(0, spendableAfterMortgage - reinvestSurplus), rawLifeEventsExpense);
+    const availableForLiving = Math.max(0, spendableAfterMortgage - reinvestSurplus - lifeEventsExpense);
 
     const essentialLiving = Math.min(availableForLiving, inflatedEssentialTarget);
     const discretionaryLiving = Math.max(0, availableForLiving - essentialLiving);
@@ -1338,8 +1480,8 @@ export function computeCashFlowSankeyData(
         label: isCouple && activeViewMode === 'combined'
           ? 'State Pension (Household)'
           : activeViewMode === 'partner'
-          ? `${partnerName} State Pension`
-          : isCouple ? `${primaryName} State Pension` : 'UK State Pension',
+            ? `${partnerName} State Pension`
+            : isCouple ? `${primaryName} State Pension` : 'UK State Pension',
         sublabel: 'CPI Triple-Lock Guaranteed',
         amount: statePension,
         color: '#8b5cf6',

@@ -12,6 +12,7 @@
     "start": "node dist/server.cjs",
     "clean": "node -e \"const fs=require('fs');['dist','release'].forEach(d=>{try{fs.rmSync(d,{recursive:true,force:true})}catch(e){}})\"",
     "lint": "tsc --noEmit",
+    "lint:strict": "tsc -p tsconfig.strict.json --noEmit",
     "test": "vitest run"
   },
   "build": {

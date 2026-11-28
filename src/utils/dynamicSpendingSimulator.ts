@@ -93,12 +93,18 @@ export function getGuaranteedIncomeForAge(profile: UserProfile, age: number): nu
   const partnerAge = age + partnerOffset;
 
   if (profile.includeStatePension !== false) {
-    const spa = (profile.statePensionAge ?? 67) + (profile.statePensionDeferralYears ?? 0);
-    if (age >= spa) total += Math.max(0, profile.statePensionAmountAnnual ?? 0);
+    const defYears = Math.max(0, profile.statePensionDeferralYears ?? 0);
+    const spa = (profile.statePensionAge ?? 67) + defYears;
+    if (age >= spa) {
+      total += Math.max(0, profile.statePensionAmountAnnual ?? 0) * (1 + 0.058 * defYears);
+    }
   }
   if (profile.isCouplePlanning && profile.partnerIncludeStatePension !== false) {
-    const pspa = (profile.partnerStatePensionAge ?? 67) + (profile.partnerStatePensionDeferralYears ?? 0);
-    if (partnerAge >= pspa) total += Math.max(0, profile.partnerStatePensionAmountAnnual ?? 0);
+    const pDefYears = Math.max(0, profile.partnerStatePensionDeferralYears ?? 0);
+    const pspa = (profile.partnerStatePensionAge ?? 67) + pDefYears;
+    if (partnerAge >= pspa) {
+      total += Math.max(0, profile.partnerStatePensionAmountAnnual ?? 0) * (1 + 0.058 * pDefYears);
+    }
   }
   for (const db of profile.dbPensions || []) {
     if (!db.enabled) continue;
@@ -108,6 +114,15 @@ export function getGuaranteedIncomeForAge(profile: UserProfile, age: number): nu
     if (ownerAge < db.startAge) continue;
     if (db.durationOption === 'until_age' && db.endAge !== undefined && ownerAge > db.endAge) continue;
     total += Math.max(0, db.annualIncome || 0);
+  }
+  for (const fi of profile.fixedIncomeStreams || []) {
+    if (!fi.enabled) continue;
+    const isPartner = fi.owner === 'partner';
+    if (isPartner && !profile.isCouplePlanning) continue;
+    const ownerAge = isPartner ? partnerAge : age;
+    if (ownerAge < (fi.startAge ?? 0)) continue;
+    if (fi.endAge !== undefined && ownerAge > fi.endAge) continue;
+    total += Math.max(0, fi.annualAmount || 0);
   }
   return Math.round(total);
 }

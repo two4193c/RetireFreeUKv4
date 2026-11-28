@@ -193,11 +193,11 @@ export const DynamicSpendingCard: React.FC<DynamicSpendingCardProps> = ({
       const netAccumReturn = isAdjustedReal ? ((1 + returnAccum) / (1 + inflationRate) - 1) : returnAccum;
       const employeeContrib =
         pots.workplacePensionMonthlyEmployeeType === 'percent'
-          ? ((profile.currentSalary || 0) * (pots.workplacePensionMonthlyEmployee / 100)) / 12
+          ? ((profile.grossAnnualSalary || 0) * (pots.workplacePensionMonthlyEmployee / 100)) / 12
           : pots.workplacePensionMonthlyEmployee || 0;
       const employerContrib =
-        (pots.employerMatchPercentage || 0) > 0 && (profile.currentSalary || 0) > 0
-          ? (((profile.currentSalary || 0) * (pots.employerMatchPercentage || 0)) / 100) / 12
+        (pots.employerMatchPercentage || 0) > 0 && (profile.grossAnnualSalary || 0) > 0
+          ? (((profile.grossAnnualSalary || 0) * (pots.employerMatchPercentage || 0)) / 100) / 12
           : 0;
       const annualContrib =
         (employeeContrib +

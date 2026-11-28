@@ -51,11 +51,12 @@ export const DEFAULT_CUSTOM_TAX_BANDS = {
 
   pensionAnnualAllowance: 60000,
   isaAnnualAllowance: 20000,
+  lisaAnnualAllowance: 4000,
 
   scotStarterRatePercent: 19,
-  scotStarterThreshold: 2306,
+  scotStarterThreshold: 3967,
   scotBasicRatePercent: 20,
-  scotBasicThreshold: 13991,
+  scotBasicThreshold: 16956,
   scotIntermediateRatePercent: 21,
   scotIntermediateThreshold: 31092,
   scotHigherRatePercent: 42,
@@ -84,7 +85,7 @@ export const DEFAULT_ASSET_ALLOCATION_SPLIT = {
 };
 
 export const DEFAULT_MORTGAGE: MortgageDebtConfig = {
-  enabled: true,
+  enabled: false,
   propertyName: 'Primary Residence',
   propertyValue: 450000,
   currentBalance: 220000,
@@ -164,6 +165,8 @@ export const DEFAULT_PROFILE: UserProfile = {
   pensionContributionMethod: 'salary_sacrifice',
   employerNiPassThroughPercent: 0,
   employerNiRate: 0.15,
+  annualAllowanceSchemePays: false,
+  partnerAnnualAllowanceSchemePays: false,
   targetRetirementIncomeAnnual: 32000, // in today's money
   essentialRetirementIncomeAnnual: 20800, // Essential spending floor (65% of target)
   spendingPhases: {
@@ -177,6 +180,9 @@ export const DEFAULT_PROFILE: UserProfile = {
   expectedInflationRate: 2.5,
   adjustForInflation: true,
   indexTaxBands: true,
+  enableSalaryContributionEscalation: false,
+  salaryEscalationMode: 'inflation',
+  customSalaryEscalationPercent: 2.5,
   expectedInvestmentReturn: 6.5,
   postRetirementReturn: 4.5,
   pclsLumpSumPercent: 25,
@@ -255,15 +261,14 @@ export const PRESET_SCENARIOS: PlannerScenario[] = [
     id: 'preset_standard',
     name: 'Balanced Mid-Career (£65k Salary)',
     updatedAt: new Date().toISOString(),
-    profile: DEFAULT_PROFILE,
-    pots: DEFAULT_POTS,
+    profile: sanitizeProfile(),
+    pots: { ...DEFAULT_POTS },
   },
   {
     id: 'preset_tax_trap',
     name: 'High Earner (£115k Tax Trap Escape)',
     updatedAt: new Date().toISOString(),
-    profile: {
-      ...DEFAULT_PROFILE,
+    profile: sanitizeProfile({
       dateOfBirth: '1982-03-20',
       currentAge: 42,
       targetRetirementAge: 57,
@@ -271,7 +276,7 @@ export const PRESET_SCENARIOS: PlannerScenario[] = [
       pensionContributionMethod: 'salary_sacrifice',
       targetRetirementIncomeAnnual: 48000,
       lsaProtectionType: 'standard',
-    },
+    }),
     pots: {
       ...DEFAULT_POTS,
       workplacePensionBalance: 120000,
@@ -288,14 +293,13 @@ export const PRESET_SCENARIOS: PlannerScenario[] = [
     id: 'preset_young_starter',
     name: 'Early Career Starter (£38k Salary)',
     updatedAt: new Date().toISOString(),
-    profile: {
-      ...DEFAULT_PROFILE,
+    profile: sanitizeProfile({
       dateOfBirth: '1998-11-10',
       currentAge: 26,
       targetRetirementAge: 62,
       grossAnnualSalary: 38000,
       targetRetirementIncomeAnnual: 26000,
-    },
+    }),
     pots: {
       ...DEFAULT_POTS,
       workplacePensionBalance: 12000,
@@ -314,33 +318,50 @@ export const PRESET_SCENARIOS: PlannerScenario[] = [
   },
 ];
 
+function deepCloneDefaultProfile(overrides?: Partial<UserProfile>): UserProfile {
+  return sanitizeProfile(overrides);
+}
+
 export function sanitizePots(
   pots?: Partial<InvestmentPots> | null,
   defaultFallback: InvestmentPots = DEFAULT_POTS
 ): InvestmentPots {
   if (!pots || typeof pots !== 'object') return { ...defaultFallback };
+  const safeNum = (val: unknown, fb: number): number => {
+    const raw = val ?? fb;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const sippType = pots.sippContributionType ?? defaultFallback.sippContributionType;
   return {
-    workplacePensionBalance: Number(pots.workplacePensionBalance ?? defaultFallback.workplacePensionBalance) || 0,
-    workplacePensionMonthlyEmployee: Number(pots.workplacePensionMonthlyEmployee ?? defaultFallback.workplacePensionMonthlyEmployee) || 0,
+    workplacePensionBalance: safeNum(pots.workplacePensionBalance, defaultFallback.workplacePensionBalance),
+    workplacePensionMonthlyEmployee: safeNum(pots.workplacePensionMonthlyEmployee, defaultFallback.workplacePensionMonthlyEmployee),
     workplacePensionMonthlyEmployeeType: pots.workplacePensionMonthlyEmployeeType || defaultFallback.workplacePensionMonthlyEmployeeType || 'percent',
-    employerMatchPercentage: Number(pots.employerMatchPercentage ?? defaultFallback.employerMatchPercentage) || 0,
-    sippBalance: Number(pots.sippBalance ?? defaultFallback.sippBalance) || 0,
-    sippMonthlyContribution: Number(pots.sippMonthlyContribution ?? defaultFallback.sippMonthlyContribution) || 0,
-    stocksAndSharesIsaBalance: Number(pots.stocksAndSharesIsaBalance ?? defaultFallback.stocksAndSharesIsaBalance) || 0,
-    stocksAndSharesIsaMonthlyContribution: Number(pots.stocksAndSharesIsaMonthlyContribution ?? defaultFallback.stocksAndSharesIsaMonthlyContribution) || 0,
-    cashIsaBalance: Number(pots.cashIsaBalance ?? defaultFallback.cashIsaBalance) || 0,
-    cashIsaMonthlyContribution: Number(pots.cashIsaMonthlyContribution ?? defaultFallback.cashIsaMonthlyContribution) || 0,
-    lisaBalance: Number(pots.lisaBalance ?? defaultFallback.lisaBalance) || 0,
-    lisaMonthlyContribution: Number(pots.lisaMonthlyContribution ?? defaultFallback.lisaMonthlyContribution) || 0,
-    giaBalance: Number(pots.giaBalance ?? defaultFallback.giaBalance) || 0,
-    giaMonthlyContribution: Number(pots.giaMonthlyContribution ?? defaultFallback.giaMonthlyContribution) || 0,
-    cashSavingsBalance: Number(pots.cashSavingsBalance ?? defaultFallback.cashSavingsBalance) || 0,
-    cashSavingsMonthlyContribution: Number(pots.cashSavingsMonthlyContribution ?? defaultFallback.cashSavingsMonthlyContribution) || 0,
+    employerMatchPercentage: safeNum(pots.employerMatchPercentage, defaultFallback.employerMatchPercentage),
+    sippBalance: safeNum(pots.sippBalance, defaultFallback.sippBalance),
+    sippMonthlyContribution: safeNum(pots.sippMonthlyContribution, defaultFallback.sippMonthlyContribution),
+    ...(sippType ? { sippContributionType: sippType } : {}),
+    stocksAndSharesIsaBalance: safeNum(pots.stocksAndSharesIsaBalance, defaultFallback.stocksAndSharesIsaBalance),
+    stocksAndSharesIsaMonthlyContribution: safeNum(pots.stocksAndSharesIsaMonthlyContribution, defaultFallback.stocksAndSharesIsaMonthlyContribution),
+    cashIsaBalance: safeNum(pots.cashIsaBalance, defaultFallback.cashIsaBalance),
+    cashIsaMonthlyContribution: safeNum(pots.cashIsaMonthlyContribution, defaultFallback.cashIsaMonthlyContribution),
+    lisaBalance: safeNum(pots.lisaBalance, defaultFallback.lisaBalance),
+    lisaMonthlyContribution: safeNum(pots.lisaMonthlyContribution, defaultFallback.lisaMonthlyContribution),
+    giaBalance: safeNum(pots.giaBalance, defaultFallback.giaBalance),
+    giaMonthlyContribution: safeNum(pots.giaMonthlyContribution, defaultFallback.giaMonthlyContribution),
+    cashSavingsBalance: safeNum(pots.cashSavingsBalance, defaultFallback.cashSavingsBalance),
+    cashSavingsMonthlyContribution: safeNum(pots.cashSavingsMonthlyContribution, defaultFallback.cashSavingsMonthlyContribution),
   };
 }
 
 export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProfile {
   const base = { ...DEFAULT_PROFILE, ...(profile || {}) };
+
+  // Migrate legacy partnerRetirementAge -> partnerTargetRetirementAge
+  const partnerTargetRetirementAge =
+    profile?.partnerTargetRetirementAge ??
+    profile?.partnerRetirementAge ??
+    DEFAULT_PROFILE.partnerTargetRetirementAge;
 
   // Calculate State Pension dynamically from qualifying years (max 35 years = £12,547.60, min 10 years required)
   const fullSpPrimary = base.fullStatePensionAmount ?? 12547.60;
@@ -354,14 +375,15 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
   const tripleLockVal = base.enableTripleLock ?? true;
   return {
     ...base,
+    partnerTargetRetirementAge,
     enableTripleLock: tripleLockVal,
     partnerEnableTripleLock: base.partnerEnableTripleLock ?? tripleLockVal,
     qualifyingYears: qYears,
     fullStatePensionAmount: fullSpPrimary,
-    statePensionAmountAnnual: qYears < 10 ? 0 : (base.statePensionAmountAnnual ?? computedSp),
+    statePensionAmountAnnual: qYears < 10 ? 0 : (profile?.statePensionAmountAnnual !== undefined ? profile.statePensionAmountAnnual : computedSp),
     partnerQualifyingYears: partnerQYears,
     partnerFullStatePensionAmount: fullSpPartner,
-    partnerStatePensionAmountAnnual: partnerQYears < 10 ? 0 : (base.partnerStatePensionAmountAnnual ?? computedPartnerSp),
+    partnerStatePensionAmountAnnual: partnerQYears < 10 ? 0 : (profile?.partnerStatePensionAmountAnnual !== undefined ? profile.partnerStatePensionAmountAnnual : computedPartnerSp),
     partnerPots: sanitizePots(base.partnerPots, DEFAULT_PARTNER_POTS),
     partnerWorkplacePensionBalance: base.partnerWorkplacePensionBalance ?? (base.partnerPots?.workplacePensionBalance ?? 0),
     partnerSippBalance: base.partnerSippBalance ?? (base.partnerPots?.sippBalance ?? 0),
@@ -369,16 +391,78 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
     essentialRetirementIncomeAnnual: base.essentialRetirementIncomeAnnual !== undefined && base.essentialRetirementIncomeAnnual !== null && !isNaN(base.essentialRetirementIncomeAnnual)
       ? base.essentialRetirementIncomeAnnual
       : Math.round(((base.targetRetirementIncomeAnnual || 0) * 0.65) / 500) * 500,
+    customTaxBands: {
+      ...DEFAULT_CUSTOM_TAX_BANDS,
+      ...(base.customTaxBands || {}),
+    },
+    spendingPhases: base.spendingPhases
+      ? {
+          ...DEFAULT_PROFILE.spendingPhases,
+          ...base.spendingPhases,
+          customRanges: base.spendingPhases.customRanges
+            ? base.spendingPhases.customRanges.map((r) => ({ ...r }))
+            : undefined,
+        }
+      : { ...DEFAULT_PROFILE.spendingPhases! },
+    ihtSettings: {
+      ...DEFAULT_IHT_SETTINGS,
+      ...(base.ihtSettings || {}),
+      petGifts: (base.ihtSettings?.petGifts || []).map((g) => ({ ...g })),
+    },
+    potReturnOverrides: {
+      ...DEFAULT_POT_RETURN_OVERRIDES,
+      ...(base.potReturnOverrides || {}),
+    },
+    assetAllocationSplit: {
+      ...DEFAULT_ASSET_ALLOCATION_SPLIT,
+      ...(base.assetAllocationSplit || {}),
+      accumulation: {
+        ...DEFAULT_ASSET_ALLOCATION_SPLIT.accumulation,
+        ...(base.assetAllocationSplit?.accumulation || {}),
+      },
+      decumulation: {
+        ...DEFAULT_ASSET_ALLOCATION_SPLIT.decumulation,
+        ...(base.assetAllocationSplit?.decumulation || {}),
+      },
+      assetClassReturns: {
+        ...DEFAULT_ASSET_ALLOCATION_SPLIT.assetClassReturns,
+        ...(base.assetAllocationSplit?.assetClassReturns || {}),
+      },
+    },
+    investmentFees: {
+      ...DEFAULT_INVESTMENT_FEES,
+      ...(base.investmentFees || {}),
+      primaryPots: {
+        ...DEFAULT_INVESTMENT_FEES.primaryPots,
+        ...(base.investmentFees?.primaryPots || {}),
+      },
+      partnerPots: {
+        ...DEFAULT_INVESTMENT_FEES.partnerPots,
+        ...(base.investmentFees?.partnerPots || {}),
+      },
+    },
+    dbPensions: (base.dbPensions || []).map((d) => ({ ...d })),
+    fixedIncomeStreams: (base.fixedIncomeStreams || []).map((f) => ({ ...f })),
+    oneOffContributions: (base.oneOffContributions || []).map((c) => ({ ...c })),
+    potTransfers: base.potTransfers ? base.potTransfers.map((t) => ({ ...t })) : undefined,
+    decumulationLifeEvents: (base.decumulationLifeEvents || []).map((e) => ({ ...e })),
+    crystallisationTranches: (base.crystallisationTranches || []).map((t) => ({ ...t })),
+    partnerCrystallisationTranches: (base.partnerCrystallisationTranches || []).map((t) => ({ ...t })),
+    annuityTranches: (base.annuityTranches || []).map((t) => ({ ...t })),
+    partnerAnnuityTranches: (base.partnerAnnuityTranches || []).map((t) => ({ ...t })),
     mortgage: {
       ...DEFAULT_MORTGAGE,
       ...(base.mortgage || {}),
+      lumpSumOverpayments: (base.mortgage?.lumpSumOverpayments || []).map((ls) => ({ ...ls })),
     },
     monteCarloParams: {
       ...DEFAULT_PROFILE.monteCarloParams,
       ...(base.monteCarloParams || {}),
+      crashYearDropsPercent: [...(base.monteCarloParams?.crashYearDropsPercent || DEFAULT_PROFILE.monteCarloParams?.crashYearDropsPercent || [30, 15])],
     },
     dynamicSpendingRules: base.dynamicSpendingRules
       ? {
+          ...base.dynamicSpendingRules,
           enabled: base.dynamicSpendingRules.enabled ?? false,
           capitalPreservationThresholdPercent: base.dynamicSpendingRules.capitalPreservationThresholdPercent ?? 20,
           capitalPreservationCutPercent: base.dynamicSpendingRules.capitalPreservationCutPercent ?? 10,
@@ -415,10 +499,10 @@ export function createBlankScenario(id: string, name: string): PlannerScenario {
     id,
     name,
     updatedAt: new Date().toISOString(),
-    profile: {
-      ...DEFAULT_PROFILE,
+    profile: sanitizeProfile({
       grossAnnualSalary: 0,
       targetRetirementIncomeAnnual: 0,
+      essentialRetirementIncomeAnnual: 0,
       qualifyingYears: 0,
       statePensionAmountAnnual: 0,
       partnerGrossAnnualSalary: 0,
@@ -437,6 +521,7 @@ export function createBlankScenario(id: string, name: string): PlannerScenario {
         enabled: false,
         currentBalance: 0,
         regularMonthlyOverpayment: 0,
+        lumpSumOverpayments: [],
       },
       ihtSettings: {
         ...DEFAULT_IHT_SETTINGS,
@@ -444,8 +529,9 @@ export function createBlankScenario(id: string, name: string): PlannerScenario {
         annualGiftingStrategy: 0,
         businessReliefAssets: 0,
         lifeInsuranceInTrust: 0,
+        petGifts: [],
       },
-    },
+    }),
     pots: { ...ZERO_POTS },
   };
 }

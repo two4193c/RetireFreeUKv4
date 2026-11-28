@@ -330,7 +330,7 @@ export const SpendingPhasesCard: React.FC<SpendingPhasesCardProps> = ({
   };
 
   const handleUpdateRange = (id: string, updates: Partial<SpendingAgeRange>) => {
-    const updated = ranges.map((r) => (r.id === id ? { ...r, ...updates } : r));
+    const updated = ranges.map((r) => (r.id === id ? { ...r, ...updates } : { ...r }));
 
     // Sort by startAge to maintain correct sequence
     updated.sort((a, b) => a.startAge - b.startAge);
@@ -368,7 +368,7 @@ export const SpendingPhasesCard: React.FC<SpendingPhasesCardProps> = ({
   };
 
   const handleAddRange = () => {
-    const sorted = [...ranges].sort((a, b) => a.startAge - b.startAge);
+    const sorted = ranges.map((r) => ({ ...r })).sort((a, b) => a.startAge - b.startAge);
     const lastRange = sorted[sorted.length - 1];
 
     let newStartAge = retAge;
@@ -401,7 +401,7 @@ export const SpendingPhasesCard: React.FC<SpendingPhasesCardProps> = ({
   };
 
   const handleAutoAlign = () => {
-    const sorted = [...ranges].sort((a, b) => a.startAge - b.startAge);
+    const sorted = ranges.map((r) => ({ ...r })).sort((a, b) => a.startAge - b.startAge);
 
     for (let i = 0; i < sorted.length - 1; i++) {
       const current = sorted[i];

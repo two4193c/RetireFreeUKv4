@@ -449,8 +449,20 @@ export const GiltLadderCard: React.FC<GiltLadderCardProps> = ({
               </label>
               <select
                 id={`gilt_ladder_strategy_mode_${activePerson}`}
-                value={currentConfig.strategyMode || 'low_coupon_cgt'}
-                onChange={(e) => updateCurrentConfig({ strategyMode: e.target.value as any })}
+                value={
+                  currentConfig.strategyMode ||
+                  (currentConfig.giltType === 'benchmark'
+                    ? 'benchmark_yield'
+                    : currentConfig.giltType === 'custom'
+                      ? 'custom_yield'
+                      : 'low_coupon_cgt')
+                }
+                onChange={(e) => {
+                  const mode = e.target.value as 'low_coupon_cgt' | 'benchmark_yield' | 'custom_yield';
+                  const mappedGiltType =
+                    mode === 'benchmark_yield' ? 'benchmark' : mode === 'custom_yield' ? 'custom' : 'low_coupon';
+                  updateCurrentConfig({ strategyMode: mode, giltType: mappedGiltType });
+                }}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-primary-500"
               >
                 <option value="low_coupon_cgt">Low-Coupon Focus (0.125% - 1.250% - Maximum 0% CGT Gain)</option>
@@ -460,7 +472,7 @@ export const GiltLadderCard: React.FC<GiltLadderCardProps> = ({
             </div>
 
             {/* Custom Yield Input (if custom_yield) or Tax Bracket Info */}
-            {currentConfig.strategyMode === 'custom_yield' ? (
+            {(currentConfig.strategyMode === 'custom_yield' || (!currentConfig.strategyMode && currentConfig.giltType === 'custom')) ? (
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
                   <span>Custom Yield-to-Maturity (%)</span>

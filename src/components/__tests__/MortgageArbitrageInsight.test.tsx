@@ -30,6 +30,7 @@ describe('MortgageArbitrageInsight', () => {
   it('renders investing verdict when investment return exceeds mortgage rate', () => {
     const profile: UserProfile = {
       ...DEFAULT_PROFILE,
+      expectedInvestmentReturn: 7.0,
       postRetirementReturn: 7.0,
       mortgage: {
         enabled: true,
@@ -59,6 +60,7 @@ describe('MortgageArbitrageInsight', () => {
   it('renders overpaying debt verdict when mortgage rate with ERC penalty exceeds investment return', () => {
     const profile: UserProfile = {
       ...DEFAULT_PROFILE,
+      expectedInvestmentReturn: 4.0,
       postRetirementReturn: 4.0,
       mortgage: {
         enabled: true,

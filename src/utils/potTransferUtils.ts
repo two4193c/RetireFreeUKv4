@@ -1,5 +1,5 @@
 import { UserProfile, InvestmentPots, PotTransfer, NonPensionPotType, DestinationPotType } from '../types';
-import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, sanitizePots } from './defaultData';
+import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 
 export interface ParsedTransferTarget {
   targetYear: number;
@@ -120,7 +120,7 @@ export function getProjectedPotBalance(
     sippBalance: profile.partnerSippBalance ?? DEFAULT_PARTNER_POTS.sippBalance,
   });
 
-  const selectedPots = owner === 'partner' && isCouple ? partPots : pPots;
+  const selectedPots = owner === 'partner' ? (isCouple ? partPots : ZERO_POTS) : pPots;
 
   const primaryAge = profile.currentAge || 35;
   const partnerAge = profile.partnerCurrentAge || primaryAge;
@@ -141,8 +141,9 @@ export function getProjectedPotBalance(
     baselineMonthlyContrib += (salary * ((selectedPots.employerMatchPercentage || 0) / 100)) / 12;
   } else if (potType === 'sipp') {
     balance = selectedPots.sippBalance || 0;
-    // SIPP personal net contribution receives +25% basic rate tax relief
-    baselineMonthlyContrib = (selectedPots.sippMonthlyContribution || 0) * 1.25;
+    const rawSipp = selectedPots.sippMonthlyContribution || 0;
+    // SIPP personal net contribution receives +25% basic rate tax relief unless entered as gross
+    baselineMonthlyContrib = selectedPots.sippContributionType === 'gross' ? rawSipp : rawSipp * 1.25;
   } else if (potType === 'stocks_and_shares_isa') {
     balance = selectedPots.stocksAndSharesIsaBalance || 0;
     baselineMonthlyContrib = selectedPots.stocksAndSharesIsaMonthlyContribution || 0;
@@ -151,8 +152,8 @@ export function getProjectedPotBalance(
     baselineMonthlyContrib = selectedPots.cashIsaMonthlyContribution || 0;
   } else if (potType === 'lisa') {
     balance = selectedPots.lisaBalance || 0;
-    const net = selectedPots.lisaMonthlyContribution || 0;
-    baselineMonthlyContrib = net + Math.min(net, 4000 / 12) * 0.25;
+    const net = Math.min(selectedPots.lisaMonthlyContribution || 0, 4000 / 12);
+    baselineMonthlyContrib = net * 1.25;
   } else if (potType === 'gia') {
     balance = selectedPots.giaBalance || 0;
     baselineMonthlyContrib = selectedPots.giaMonthlyContribution || 0;

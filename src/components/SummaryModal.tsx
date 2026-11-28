@@ -260,6 +260,7 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
               taxResult={taxResult}
               onChange={onChange}
               onOpenMaximizedSpendModal={onOpenMaximizedSpendModal}
+              monteCarloResult={monteCarloResult}
             />
           )}
 

@@ -343,19 +343,19 @@ describe('ukTaxEngine - Scottish tax bands', () => {
     expect(res.marginalRate).toBe(19);
 
     res = computeIncomeTaxOnAmount(20000, true);
-    expect(res.tax).toBeCloseTo(1463.04, 1);
+    expect(res.tax).toBeCloseTo(1446.33, 1);
     expect(res.marginalRate).toBe(20);
 
     res = computeIncomeTaxOnAmount(30000, true);
-    expect(res.tax).toBeCloseTo(3497.44, 1);
+    expect(res.tax).toBeCloseTo(3451.07, 1);
     expect(res.marginalRate).toBe(21);
 
     res = computeIncomeTaxOnAmount(50000, true);
-    expect(res.tax).toBeCloseTo(9028.40, 1);
+    expect(res.tax).toBeCloseTo(8982.05, 1);
     expect(res.marginalRate).toBe(42);
 
     res = computeIncomeTaxOnAmount(100000, true);
-    expect(res.tax).toBeCloseTo(30778.4, 0); // Approx
+    expect(res.tax).toBeCloseTo(30732.05, 0); // 2026/27 Scottish bands
     expect(res.marginalRate).toBe(45);
 
     res = computeIncomeTaxOnAmount(150000, true);
@@ -483,10 +483,10 @@ describe('ukTaxEngine - Capital Gains Tax', () => {
 describe('ukTaxEngine - Dividend Tax', () => {
   it('calculates dividend tax correctly', () => {
     let res = calculateDividendTax(20000, 1000);
-    expect(res.dividendTax).toBe(Math.round(500 * 0.0875));
+    expect(res.dividendTax).toBe(Math.round(500 * 0.1075));
     
     res = calculateDividendTax(60000, 1000);
-    expect(res.dividendTax).toBe(Math.round(500 * 0.3375));
+    expect(res.dividendTax).toBe(Math.round(500 * 0.3575));
     
     res = calculateDividendTax(160000, 1000);
     expect(res.dividendTax).toBe(Math.round(500 * 0.3935));
@@ -495,9 +495,10 @@ describe('ukTaxEngine - Dividend Tax', () => {
 
 describe('ukTaxEngine - SDLT', () => {
   it('calculates stamp duty correctly', () => {
-    expect(calculateUKStampDuty(200000)).toBe(0);
-    expect(calculateUKStampDuty(300000)).toBe(2500);
-    expect(calculateUKStampDuty(200000, true)).toBe(6000);
+    expect(calculateUKStampDuty(125000)).toBe(0);
+    expect(calculateUKStampDuty(200000)).toBe(1500);
+    expect(calculateUKStampDuty(300000)).toBe(5000);
+    expect(calculateUKStampDuty(200000, true)).toBe(11500);
   });
 });
 

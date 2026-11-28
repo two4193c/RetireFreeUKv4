@@ -73,10 +73,11 @@ describe('taxEfficientSavingsEngine (monthlySavingsEngine wrapper)', () => {
 
     const result = calculateTaxEfficientSavingsCrossover(profile, DEFAULT_POTS, projections);
     
+    const expectedRealBridge = Math.round(120000 / Math.pow(1.025, 7));
     expect(result.isaBridgeYears).toBe(5);
-    expect(result.isaBridgeProjectedAtRetirement).toBe(120000); // 50k + 50k + 20k
+    expect(result.isaBridgeProjectedAtRetirement).toBe(expectedRealBridge); // 120k nominal deflated 7 yrs at 2.5%
     expect(result.isaBridgeRequiredTotal).toBe(200000);
-    expect(result.isaBridgeDeficit).toBe(80000);
+    expect(result.isaBridgeDeficit).toBe(200000 - expectedRealBridge);
   });
 
   describe('Partner savings rates and configurations', () => {

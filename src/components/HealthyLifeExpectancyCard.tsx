@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { UserProfile } from '../types';
 import {
   Heart,
@@ -32,6 +32,18 @@ export const HealthyLifeExpectancyCard: React.FC<HealthyLifeExpectancyCardProps>
   const [gender, setGender] = useState<'male' | 'female'>('male');
   const [currentAge, setCurrentAge] = useState<number>(profile?.currentAge || 60);
   const [retirementAge, setRetirementAge] = useState<number>(profile?.targetRetirementAge || 60);
+
+  useEffect(() => {
+    if (profile?.currentAge !== undefined) {
+      setCurrentAge(profile.currentAge);
+    }
+  }, [profile?.currentAge]);
+
+  useEffect(() => {
+    if (profile?.targetRetirementAge !== undefined) {
+      setRetirementAge(profile.targetRetirementAge);
+    }
+  }, [profile?.targetRetirementAge]);
 
   // ONS Average Statistics at Age 65
   // Total Life Expectancy (TLE) from age 65: Males ~85 font, Females ~88
@@ -190,20 +202,30 @@ export const HealthyLifeExpectancyCard: React.FC<HealthyLifeExpectancyCardProps>
             </div>
 
             {/* Dual Colored Bar */}
-            <div className="h-6 w-full rounded-2xl overflow-hidden flex shadow-inner border border-slate-300 dark:border-slate-600">
-              <div
-                style={{ width: `${(healthyRetirementYears / totalRetirementYears) * 100}%` }}
-                className="bg-gradient-to-r from-primary-500 to-teal-500 flex items-center justify-center text-[10px] font-black text-white uppercase tracking-wider"
-              >
-                {healthyRetirementYears} Yrs Healthy Active
-              </div>
-              <div
-                style={{ width: `${(healthGapYears / totalRetirementYears) * 100}%` }}
-                className="bg-gradient-to-r from-amber-500 to-rose-500 flex items-center justify-center text-[10px] font-black text-white uppercase tracking-wider"
-              >
-                {healthGapYears} Yrs Care/Health Gap
-              </div>
-            </div>
+            {(() => {
+              const healthyWidthPct = totalRetirementYears > 0
+                ? Math.max(0, Math.min(100, (healthyRetirementYears / totalRetirementYears) * 100))
+                : 0;
+              const gapWidthPct = totalRetirementYears > 0
+                ? Math.max(0, Math.min(100 - healthyWidthPct, (healthGapYears / totalRetirementYears) * 100))
+                : 0;
+              return (
+                <div className="h-6 w-full rounded-2xl overflow-hidden flex shadow-inner border border-slate-300 dark:border-slate-600">
+                  <div
+                    style={{ width: `${healthyWidthPct}%` }}
+                    className="bg-gradient-to-r from-primary-500 to-teal-500 flex items-center justify-center text-[10px] font-black text-white uppercase tracking-wider"
+                  >
+                    {healthyRetirementYears} Yrs Healthy Active
+                  </div>
+                  <div
+                    style={{ width: `${gapWidthPct}%` }}
+                    className="bg-gradient-to-r from-amber-500 to-rose-500 flex items-center justify-center text-[10px] font-black text-white uppercase tracking-wider"
+                  >
+                    {healthGapYears} Yrs Care/Health Gap
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-2">

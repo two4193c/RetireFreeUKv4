@@ -86,13 +86,29 @@ export function calculateTaxEfficientSavingsCrossover(
     : 1000;
 
   // 2. Estimate Decumulation Drawdown Tax Rate
-  // Look at projections near retirement age to estimate marginal tax rate on pension drawdown
+  // Evaluate at Math.max(targetRetirementAge, pensionAccessAge) so early-retirement pre-NMPA years
+  // do not falsely report 0% retirement tax, and deflate nominal projection figures back to real terms.
+  const evalTaxAge = Math.max(targetRetirementAge, pensionAccessAge);
+  const inflRate = (profile.expectedInflationRate ?? 2.5) / 100;
   let retirementMarginalTaxRate = 0.20; // Default basic rate
   if (projections && projections.length > 0) {
-    const retProj = projections.find((p) => p.age === targetRetirementAge) || projections[0];
-    const totalStateAndFixed = (retProj.statePensionReceived || 0) + (retProj.pensionDrawdown || 0);
-    const taxInfo = computeIncomeTaxOnAmount(totalStateAndFixed, isScottish, profile.customTaxBands);
-    retirementMarginalTaxRate = taxInfo.marginalRate / 100;
+    const retProj = projections.find((p) => p.age >= evalTaxAge) || projections[projections.length - 1];
+    const yearsFromNow = Math.max(0, retProj.age - currentAge);
+    const deflator = Math.pow(1 + inflRate, yearsFromNow);
+    const taxablePensionDraw = retProj.pensionDrawdownTaxable !== undefined
+      ? retProj.pensionDrawdownTaxable
+      : (retProj.pensionDrawdown || 0) * (1 - (profile.pclsLumpSumPercent ?? 25) / 100);
+    const nominalTaxableIncome =
+      (retProj.statePensionReceived || 0) +
+      (retProj.dbPensionIncomeReceived || 0) +
+      (retProj.annuityIncomeReceived || 0) +
+      (retProj.taxableFixedIncomeReceived || 0) +
+      taxablePensionDraw;
+    const realTaxableIncome = nominalTaxableIncome / deflator;
+    if (realTaxableIncome > 0) {
+      const taxInfo = computeIncomeTaxOnAmount(realTaxableIncome, isScottish, profile.customTaxBands);
+      retirementMarginalTaxRate = taxInfo.marginalRate / 100;
+    }
   }
 
   // Pension Decumulation Tax: 25% PCLS tax-free, 75% taxable at retirementMarginalTaxRate
@@ -107,7 +123,7 @@ export function calculateTaxEfficientSavingsCrossover(
 
   const pensionAdvantagePercent = Math.round((pensionNetReturnRatio - 1) * 100 * 10) / 10;
 
-  // 3. Early Retirement ISA Bridge Calculation
+  // 3. Early Retirement ISA Bridge Calculation (real terms vs real terms, excluding pre-60 LISA)
   const isaBridgeYears = Math.max(0, pensionAccessAge - targetRetirementAge);
   let isaBridgeRequiredTotal = 0;
   let isaBridgeProjectedAtRetirement = 0;
@@ -120,10 +136,18 @@ export function calculateTaxEfficientSavingsCrossover(
     if (projections && projections.length > 0) {
       const retProj = projections.find((p) => p.age === targetRetirementAge);
       if (retProj) {
-        isaBridgeProjectedAtRetirement = (retProj.primaryIsaPot || 0) + (retProj.partnerIsaPot || 0) + (retProj.primaryCashGiaPot || 0);
+        const bridgeDeflator = Math.pow(1 + inflRate, Math.max(0, targetRetirementAge - currentAge));
+        const primaryLiquidIsa = (retProj.primaryStocksAndSharesIsaPot !== undefined || retProj.primaryCashIsaPot !== undefined)
+          ? (retProj.primaryStocksAndSharesIsaPot || 0) + (retProj.primaryCashIsaPot || 0)
+          : Math.max(0, (retProj.primaryIsaPot || 0) - (targetRetirementAge < 60 ? (retProj.primaryLisaPot || 0) : 0));
+        const partnerLiquidIsa = (retProj.partnerStocksAndSharesIsaPot !== undefined || retProj.partnerCashIsaPot !== undefined)
+          ? (retProj.partnerStocksAndSharesIsaPot || 0) + (retProj.partnerCashIsaPot || 0)
+          : Math.max(0, (retProj.partnerIsaPot || 0) - (targetRetirementAge < 60 ? (retProj.partnerLisaPot || 0) : 0));
+        const nominalLiquid = primaryLiquidIsa + partnerLiquidIsa + (retProj.primaryCashGiaPot || 0);
+        isaBridgeProjectedAtRetirement = nominalLiquid / bridgeDeflator;
       }
     } else {
-      isaBridgeProjectedAtRetirement = (pots.stocksAndSharesIsaBalance || 0) + (pots.cashIsaBalance || 0) + (pots.cashSavingsBalance || 0);
+      isaBridgeProjectedAtRetirement = (pots.stocksAndSharesIsaBalance || 0) + (pots.cashIsaBalance || 0) + (pots.cashSavingsBalance || 0) + (pots.giaBalance || 0);
     }
 
     isaBridgeDeficit = Math.max(0, isaBridgeRequiredTotal - isaBridgeProjectedAtRetirement);

@@ -40,7 +40,8 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
   if (isPlanFeasible) {
     execNarrative = `Your financial plan demonstrates strong long-term sustainability. Based on retiring at age ${retAge} with a desired net annual expenditure of £${annualSpend.toLocaleString()} (in present-day terms), your portfolio is projected to fund your retirement through age ${maxAge} without income shortfalls.`;
     if (mcResult) {
-      execNarrative += ` Under stochastic stress-testing across ${mcResult.simulationsRun || 500} randomized market paths, your plan achieves a ${mcSuccessRate}% probability of success.`;
+      const simCount = mcResult.params?.numSimulations ?? mcResult.simulationsRun ?? 500;
+      execNarrative += ` Under stochastic stress-testing across ${simCount} randomized market paths, your plan achieves a ${mcSuccessRate}% probability of success.`;
     }
   } else {
     const shortfallAge = firstShortfall ? firstShortfall.age : retAge;
@@ -61,7 +62,7 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
   let decumNarrative = '';
   const strategyName = (drawdownStrategy || 'Tax-Optimised Waterfall').replace(/_/g, ' ');
   const retRow = (projections || []).find((p) => p.age === retAge);
-  const pclsTaken = retRow?.pclsTaxFreeDrawnThisYear || (profile.takeLumpSumAtStart ? (retRow?.pensionPot || 0) * ((profile.pclsLumpSumPercent || 25) / 100) : 0); 
+  const pclsTaken = retRow?.pclsTaxFreeDrawnThisYear || (profile.takeLumpSumAtStart ? (retRow?.pensionPot || 0) * ((profile.pclsLumpSumPercent || 25) / 100) : 0);
 
   decumNarrative = `Your drawdown strategy is configured to '${strategyName}'. `;
 
@@ -80,12 +81,12 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
   let riskNarrative = '';
 
   if (mcResult) {
-    const p50Final = Math.round(mcResult.p50EndBalance || 0);
-    const p10Final = Math.round(mcResult.p10EndBalance || 0);
-    const p90Final = Math.round(mcResult.p90EndBalance || 0);
+    const p50Final = Math.round(mcResult.medianEndPot ?? mcResult.medianFinalWealth ?? mcResult.p50EndBalance ?? 0);
+    const p10Final = Math.round(mcResult.p10EndPot ?? mcResult.p10FinalWealth ?? mcResult.p10EndBalance ?? 0);
+    const p90Final = Math.round(mcResult.p90EndPot ?? mcResult.p90EndBalance ?? 0);
 
     riskNarrative = `Stochastic modeling incorporates market volatility to evaluate sequence-of-returns risk. At age ${maxAge}, your median (p50) projected portfolio balance is £${p50Final.toLocaleString()}. `;
-    
+
     if (p10Final <= 0) {
       riskNarrative += `In an adverse 10th percentile market downturn (p10), assets are depleted before age ${maxAge}. `;
     } else {
@@ -108,7 +109,7 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
     const annualGifting = ihtState.annualGiftingStrategy || 0;
 
     estateNarrative = `Estate planning evaluation incorporates current UK Inheritance Tax rules, including a combined Nil-Rate Band (NRB) of £${baseNrb.toLocaleString()}`;
-    
+
     if (ihtState.passMainResidenceToDescendants && primaryRes > 0) {
       const baseRnrb = isCouple ? 350000 : 175000;
       estateNarrative += ` and a Residence Nil-Rate Band (RNRB) of £${baseRnrb.toLocaleString()} for direct descendants. `;

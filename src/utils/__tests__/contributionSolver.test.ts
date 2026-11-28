@@ -106,7 +106,8 @@ describe('solveContributionIncrease', () => {
 
     const res = solveContributionIncrease(profile, pots, true);
     expect(res.hasSolution).toBe(true);
-    expect(res.sippSolution).not.toBeNull();
+    // SIPP is capped at 100% of eligible earnings (£60k/yr = £5k/mo), which cannot solve a 5-year horizon alone
+    expect(res.sippSolution).toBeNull();
     // ISA limit is £20,000/yr (£1,666/mo); with £500/mo already used, remaining headroom is £1,166/mo.
     // ISA solution is offered up to the remaining ISA limit (£1,166/mo), with zero spillover to cash!
     expect(res.isaSolution).not.toBeNull();
@@ -314,9 +315,10 @@ describe('solveContributionIncrease', () => {
     const res = solveContributionIncrease(noIsaProfile, noIsaPots, noIsaProfile.adjustForInflation);
     expect(res.hasSolution).toBe(true);
     expect(res.sippSolution).not.toBeNull();
-    // With no ISA contributions, ISA option IS displayed and solves up to the ISA limit!
+    // With no ISA contributions, ISA option IS displayed and solves within the £1,666/mo ISA limit
+    // (accounting for accurate PSA savings-interest tax on the £84,979 unsheltered cash balance)
     expect(res.isaSolution).not.toBeNull();
-    expect(res.isaSolution?.monthlyGross).toBe(1191);
+    expect(res.isaSolution?.monthlyGross).toBe(1245);
 
     // Apply SIPP "Bridging the Gap"
     const sippProfile = {

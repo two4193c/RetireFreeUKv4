@@ -108,8 +108,11 @@ export function solveTaxOptimalAnnualDrawdown(
   const priTotalPension = pots.primaryUncrystallisedPot + pots.primaryCrystallisedPot;
   const partTotalPension = isCouple ? (pots.partnerUncrystallisedPot + pots.partnerCrystallisedPot) : 0;
 
-  const priIsaTotal = pots.primarySsIsaPot + pots.primaryCashIsaPot + pots.primaryLisaPot;
-  const partIsaTotal = isCouple ? (pots.partnerSsIsaPot + pots.partnerCashIsaPot + (pots.partnerLisaPot ?? 0)) : 0;
+  // Exclude LISA from penalty-free ISA liquidity before age 60 (25% HMRC early withdrawal charge)
+  const priLisaPenaltyFree = age >= 60 ? pots.primaryLisaPot : 0;
+  const partLisaPenaltyFree = (isCouple && partnerAge >= 60) ? (pots.partnerLisaPot ?? 0) : 0;
+  const priIsaTotal = pots.primarySsIsaPot + pots.primaryCashIsaPot + priLisaPenaltyFree;
+  const partIsaTotal = isCouple ? (pots.partnerSsIsaPot + pots.partnerCashIsaPot + partLisaPenaltyFree) : 0;
   const totalIsaAvail = priIsaTotal + partIsaTotal;
 
   const totalCashGiaAvail = pots.primaryCashGiaPot + (isCouple ? pots.partnerCashGiaPot : 0);
@@ -299,11 +302,11 @@ export function solveTaxOptimalAnnualDrawdown(
   };
 
   const priMaxGrossForPA = canAccessPriPension
-    ? getGrossForTaxableTarget(priPaRoom, pots.primaryCrystallisedPot, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn))
+    ? Math.min(priTotalPension, getGrossForTaxableTarget(priPaRoom, pots.primaryCrystallisedPot, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn)))
     : 0;
 
   const partMaxGrossForPA = canAccessPartPension
-    ? getGrossForTaxableTarget(partPaRoom, pots.partnerCrystallisedPot, Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn))
+    ? Math.min(partTotalPension, getGrossForTaxableTarget(partPaRoom, pots.partnerCrystallisedPot, Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn)))
     : 0;
 
   // 2. Calculate Basic Rate (20% Max Tax) Capacity
@@ -311,11 +314,11 @@ export function solveTaxOptimalAnnualDrawdown(
   const partBrRoom = isCouple ? Math.max(0, partBasicLimit - partnerTaxableGuaranteed) : 0;
 
   const priMaxGrossForBR = canAccessPriPension
-    ? getGrossForTaxableTarget(priBrRoom, pots.primaryCrystallisedPot, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn))
+    ? Math.min(priTotalPension, getGrossForTaxableTarget(priBrRoom, pots.primaryCrystallisedPot, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn)))
     : 0;
 
   const partMaxGrossForBR = canAccessPartPension
-    ? getGrossForTaxableTarget(partBrRoom, pots.partnerCrystallisedPot, Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn))
+    ? Math.min(partTotalPension, getGrossForTaxableTarget(partBrRoom, pots.partnerCrystallisedPot, Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn)))
     : 0;
 
   // Evaluate full Personal Allowance fill
@@ -447,46 +450,72 @@ export function solveTaxOptimalAnnualDrawdown(
 
   // 3. If Cash and ISAs are completely exhausted, only then draw excess from pension into Higher Rate
   if (remShortfall > 0 && (canAccessPriPension || canAccessPartPension)) {
-    const priHigherAvail = Math.max(0, priHigherLimit - (primaryTaxableGuaranteed + brEval.priTaxable));
-    const partHigherAvail = isCouple ? Math.max(0, partHigherLimit - (partnerTaxableGuaranteed + brEval.partTaxable)) : 0;
+    const remPriPot = canAccessPriPension ? Math.max(0, priTotalPension - optimalPriGross) : 0;
+    const remPartPot = canAccessPartPension ? Math.max(0, partTotalPension - optimalPartGross) : 0;
+    const totalRemPot = remPriPot + remPartPot;
 
-    const totalHigherAvail = priHigherAvail + partHigherAvail;
-    const priHRatio = totalHigherAvail > 0 ? priHigherAvail / totalHigherAvail : (canAccessPriPension ? 1 : 0);
-    const partHRatio = 1 - priHRatio;
+    if (totalRemPot > 0) {
+      const priHigherRoom = Math.max(0, priHigherLimit - (primaryTaxableGuaranteed + brEval.priTaxable));
+      const partHigherRoom = isCouple ? Math.max(0, partHigherLimit - (partnerTaxableGuaranteed + brEval.partTaxable)) : 0;
 
-    // Solve for extra gross pension above Basic Rate
-    let low = 0;
-    // Increase binary search upper bound to handle Scottish PA taper zone with Advanced Rate (67.5% effective)
-    let high = Math.min(totalCombinedPension, remShortfall * 4.0);
-    let bestExtraPri = 0;
-    let bestExtraPart = 0;
+      const priHigherAvail = remPriPot > 0 ? Math.min(remPriPot, priHigherRoom) : 0;
+      const partHigherAvail = remPartPot > 0 ? Math.min(remPartPot, partHigherRoom) : 0;
 
-    for (let iter = 0; iter < 28; iter++) {
-      const mid = (low + high) / 2;
-      const testPri = optimalPriGross + (mid * priHRatio);
-      const testPart = optimalPartGross + (mid * partHRatio);
-      const evalRes = evaluatePensionDraws(testPri, testPart);
-
-      if (evalRes.netIncome >= (brEval.netIncome + remShortfall)) {
-        bestExtraPri = mid * priHRatio;
-        bestExtraPart = mid * partHRatio;
-        high = mid;
+      const totalHigherAvail = priHigherAvail + partHigherAvail;
+      let priHRatio: number;
+      let partHRatio: number;
+      if (totalHigherAvail > 0) {
+        priHRatio = priHigherAvail / totalHigherAvail;
+        partHRatio = 1 - priHRatio;
       } else {
-        low = mid;
+        priHRatio = remPriPot / totalRemPot;
+        partHRatio = remPartPot / totalRemPot;
+      }
+
+      const splitExtra = (extra: number): { extraPri: number; extraPart: number } => {
+        let ePri = Math.min(remPriPot, extra * priHRatio);
+        let ePart = Math.min(remPartPot, extra * partHRatio);
+        const unallocated = extra - (ePri + ePart);
+        if (unallocated > 0) {
+          const addPri = Math.min(Math.max(0, remPriPot - ePri), unallocated);
+          ePri += addPri;
+          ePart += Math.min(Math.max(0, remPartPot - ePart), unallocated - addPri);
+        }
+        return { extraPri: ePri, extraPart: ePart };
+      };
+
+      const targetNetTotal = brEval.netIncome + remShortfall;
+      const maxEval = evaluatePensionDraws(optimalPriGross + remPriPot, optimalPartGross + remPartPot);
+
+      if (maxEval.netIncome < targetNetTotal) {
+        // Only exhaust remaining pots if even drawing 100% of remaining pots cannot meet remShortfall
+        optimalPriGross += remPriPot;
+        optimalPartGross += remPartPot;
+      } else {
+        // Binary search over [0, totalRemPot] for exact extra gross pension needed
+        let low = 0;
+        let high = totalRemPot;
+        let bestExtraPri = remPriPot;
+        let bestExtraPart = remPartPot;
+
+        for (let iter = 0; iter < 32; iter++) {
+          const mid = (low + high) / 2;
+          const { extraPri, extraPart } = splitExtra(mid);
+          const evalRes = evaluatePensionDraws(optimalPriGross + extraPri, optimalPartGross + extraPart);
+
+          if (evalRes.netIncome >= targetNetTotal) {
+            bestExtraPri = extraPri;
+            bestExtraPart = extraPart;
+            high = mid;
+          } else {
+            low = mid;
+          }
+        }
+
+        optimalPriGross += bestExtraPri;
+        optimalPartGross += bestExtraPart;
       }
     }
-
-    if (bestExtraPri === 0 && bestExtraPart === 0 && high > 0) {
-      // If the target shortfall could not be fully met even at the upper bound (pots exhausting),
-      // draw whatever remaining pension pot capacity exists.
-      const remPriPot = canAccessPriPension ? Math.max(0, priTotalPension - optimalPriGross) : 0;
-      const remPartPot = canAccessPartPension ? Math.max(0, partTotalPension - optimalPartGross) : 0;
-      bestExtraPri = remPriPot;
-      bestExtraPart = remPartPot;
-    }
-
-    optimalPriGross += bestExtraPri;
-    optimalPartGross += bestExtraPart;
   }
 
   const finalEval = evaluatePensionDraws(optimalPriGross, optimalPartGross);

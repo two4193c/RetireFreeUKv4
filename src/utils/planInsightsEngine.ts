@@ -72,6 +72,7 @@ function calculateActualMortgageClearanceAge(profile: UserProfile): number {
   const lumpSumsByMonth = new Map<number, number>();
   if (mortgage.lumpSumOverpayments) {
     mortgage.lumpSumOverpayments.forEach(ls => {
+      if (ls.enabled === false) return;
       if (ls.age >= profile.currentAge) {
         const monthOffset = Math.round((ls.age - profile.currentAge) * 12);
         lumpSumsByMonth.set(monthOffset, (lumpSumsByMonth.get(monthOffset) || 0) + ls.amount);
@@ -156,7 +157,8 @@ export function computePlanInsights(
     : 0;
 
   let swrStatus: PlanScorecard['swrStatus'] = 'conservative';
-  if (initialSwr > 5.5) swrStatus = 'high';
+  if (potAtRetirement <= 0 && !isFullyFunded) swrStatus = 'high';
+  else if (initialSwr > 5.5) swrStatus = 'high';
   else if (initialSwr > 4.2) swrStatus = 'elevated';
   else if (initialSwr > 3.4) swrStatus = 'moderate';
   else swrStatus = 'conservative';
@@ -164,7 +166,7 @@ export function computePlanInsights(
   // ---------------------------------------------------------------------------
   // 3. Guaranteed Floor & State Pension Coverage
   // ---------------------------------------------------------------------------
-  const priStatePension = profile.includeStatePension
+  const priStatePension = profile.includeStatePension !== false
     ? (profile.statePensionAmountAnnual ?? profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL) * priDefBoost
     : 0;
   const partDefYears = profile.partnerStatePensionDeferralYears || 0;
@@ -175,11 +177,21 @@ export function computePlanInsights(
   const statePensionTotalAnnual = priStatePension + partStatePension;
 
   const dbPensionTotalAnnual = (profile.dbPensions || [])
-    .filter((db) => db.enabled !== false)
+    .filter((db) => {
+      if (db.enabled === false) return false;
+      if (db.owner === 'partner' && !isCouple) return false;
+      if (db.durationOption === 'until_age' && db.endAge !== undefined && db.endAge < targetAge) return false;
+      return true;
+    })
     .reduce((sum, db) => sum + (db.annualIncome || 0), 0);
 
   const fixedIncomeTotalAnnual = (profile.fixedIncomeStreams || [])
-    .filter((fi) => fi.enabled !== false)
+    .filter((fi) => {
+      if (fi.enabled === false) return false;
+      if (fi.owner === 'partner' && !isCouple) return false;
+      if (fi.endAge !== undefined && fi.endAge < targetAge) return false;
+      return true;
+    })
     .reduce((sum, fi) => sum + (fi.annualAmount || 0), 0);
 
   const guaranteedFloorAmount = statePensionTotalAnnual + dbPensionTotalAnnual + fixedIncomeTotalAnnual;
@@ -275,7 +287,7 @@ export function computePlanInsights(
   }
 
   // Milestone B: State Pension Commencement & Drawdown Drop
-  if (profile.includeStatePension && priStatePension > 0) {
+  if (profile.includeStatePension !== false && priStatePension > 0) {
     const spaProj = projections.find((p) => p.age === priSpaAge);
     const preSpaProj = projections.find((p) => p.age === priSpaAge - 1);
     const drawBefore = preSpaProj
@@ -417,7 +429,7 @@ export function computePlanInsights(
         projectedBenefit: `Reclaims £${Math.round(trapAmount * 0.5).toLocaleString()} of tax-free Personal Allowance, saving £${Math.round(trapAmount * 0.6).toLocaleString()}/yr in income tax (60% effective relief).`,
         owner: ownerPrefix === 'primary' ? 'Primary' : 'Partner',
       });
-    } else if (salary > 100000 && !is60TrapActive) {
+    } else if (salary > 100000 && !is60TrapActive && adjustedNetIncome <= 100000) {
       opportunities.push({
         id: `tax_trap_optimised_${ownerPrefix}`,
         category: 'Allowances & Reliefs',

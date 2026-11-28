@@ -70,13 +70,13 @@ export const TrancheCrystallisationVisualiserCard: React.FC<TrancheCrystallisati
   const initialCurrentDcPot = useMemo(() => {
     if (isPartner) {
       return (
-        (pots.partnerWorkplacePensionBalance ?? profile.partnerWorkplacePensionBalance ?? 0) +
-        (pots.partnerSippBalance ?? profile.partnerSippBalance ?? 0)
+        (profile.partnerPots?.workplacePensionBalance ?? (pots as any).partnerWorkplacePensionBalance ?? (profile as any).partnerWorkplacePensionBalance ?? 0) +
+        (profile.partnerPots?.sippBalance ?? (pots as any).partnerSippBalance ?? (profile as any).partnerSippBalance ?? 0)
       );
     }
     return (
-      (pots.workplacePensionBalance ?? profile.workplacePensionBalance ?? 0) +
-      (pots.sippBalance ?? profile.sippBalance ?? 0)
+      (pots.workplacePensionBalance ?? (profile as any).workplacePensionBalance ?? 0) +
+      (pots.sippBalance ?? (profile as any).sippBalance ?? 0)
     );
   }, [isPartner, pots, profile]);
 
@@ -103,8 +103,8 @@ export const TrancheCrystallisationVisualiserCard: React.FC<TrancheCrystallisati
       .reduce((sum, p) => sum + (p.taxFreeLumpSum || 0), 0);
   }, [ownerDbPensions, currentAge]);
 
-  // Phased crystallisation tranches display the full allowance, not minus DB pension lump sum
-  const effectiveLsaLimitForDc = lsaLimit;
+  // Effective LSA limit remaining for DC pension tranches after DB pension lump sums
+  const effectiveLsaLimitForDc = Math.max(0, lsaLimit - dbLumpSum);
   const partnerAgeOffset = (profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge;
 
   // Sorted active tranches by age for chronological tracking

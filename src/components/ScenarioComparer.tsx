@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { PlannerScenario, UserProfile, YearProjection, InvestmentPots } from '../types';
-import { calculateUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getProjectedPensionAtTakeAge } from '../utils/ukTaxEngine';
+import { calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getProjectedPensionAtTakeAge } from '../utils/ukTaxEngine';
 import { generateProjections, getTargetIncomeForAge, getProjectionEndAge } from '../utils/projectionEngine';
+import { calculateIhtAtAge } from '../utils/ihtCalculator';
 import { DEFAULT_IHT_SETTINGS, DEFAULT_POTS, sanitizePots, sanitizeProfile } from '../utils/defaultData';
 import {
   ResponsiveContainer,
@@ -207,7 +208,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
   };
 
   // Itemized Guaranteed Income Streams (Item, Age, Year, Amount for Primary & Partner)
-  const getItemizedGuaranteedStreams = (profile: UserProfile, pots: InvestmentPots): GuaranteedStreamItem[] => {
+  const getItemizedGuaranteedStreams = (profile: UserProfile, pots: InvestmentPots, proj: YearProjection[] = []): GuaranteedStreamItem[] => {
     const items: GuaranteedStreamItem[] = [];
     const currentYear = new Date().getFullYear();
     const primaryCurrentAge = profile.currentAge || 50;
@@ -253,8 +254,12 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
       const startYear = currentYear + (purAge - primaryCurrentAge);
       const rate = (profile.annuityRatePercent || 4.2) / 100;
       const alloc = profile.incomeProductOption === 'annuity' ? 1.0 : (profile.annuityAllocationPercent ?? 50) / 100;
-      const totalPen = pots.workplacePensionBalance + pots.sippBalance;
-      const estAnnuity = totalPen * alloc * rate;
+      const purProj = proj.find((p) => p.age === purAge) || proj.find((p) => (p.primaryAnnuityIncomeReceived || 0) > 0);
+      const projAnnuityInc = purProj
+        ? (purProj.primaryAnnuityIncomeReceived || (!profile.isCouplePlanning ? (purProj.annuityIncomeReceived || 0) : 0))
+        : 0;
+      const projPenAtPur = purProj?.primaryPensionPotBeforeAnnuity ?? getProjectedPensionAtTakeAge(profile, pots, purAge, false);
+      const estAnnuity = projAnnuityInc > 0 ? projAnnuityInc : projPenAtPur * alloc * rate;
 
       if (estAnnuity > 0) {
         items.push({
@@ -275,7 +280,8 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
             const tYear = currentYear + (tAge - primaryCurrentAge);
             const tRate = (t.annuityRatePercent || 4.2) / 100;
             const tAlloc = (t.allocationPercent ?? 25) / 100;
-            const tEstAmount = totalPen * (1 - alloc) * tAlloc * tRate;
+            const tPenAtAge = proj.find((p) => p.age === tAge)?.primaryPensionPotBeforeAnnuity ?? getProjectedPensionAtTakeAge(profile, pots, tAge, false);
+            const tEstAmount = tPenAtAge * (1 - alloc) * tAlloc * tRate;
 
             items.push({
               id: `pri_tranche_${t.id || idx}`,
@@ -297,9 +303,11 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
       const startYear = currentYear + (partPurAge - partnerCurrentAge);
       const rate = (profile.partnerAnnuityRatePercent || profile.annuityRatePercent || 4.2) / 100;
       const alloc = profile.partnerIncomeProductOption === 'annuity' ? 1.0 : (profile.partnerAnnuityAllocationPercent ?? 50) / 100;
-      const partnerPots: Partial<InvestmentPots> = profile.partnerPots || {};
-      const totalPen = (partnerPots.workplacePensionBalance || 0) + (partnerPots.sippBalance || 0);
-      const estAnnuity = totalPen * alloc * rate;
+      const partnerAgeOffset = partnerCurrentAge - primaryCurrentAge;
+      const partPurProj = proj.find((p) => (p.age + partnerAgeOffset) === partPurAge) || proj.find((p) => (p.partnerAnnuityIncomeReceived || 0) > 0);
+      const projPartAnnuityInc = partPurProj?.partnerAnnuityIncomeReceived || 0;
+      const projPartPenAtPur = partPurProj?.partnerPensionPotBeforeAnnuity ?? getProjectedPensionAtTakeAge(profile, pots, partPurAge, true);
+      const estAnnuity = projPartAnnuityInc > 0 ? projPartAnnuityInc : projPartPenAtPur * alloc * rate;
 
       if (estAnnuity > 0) {
         items.push({
@@ -321,7 +329,8 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
             const tYear = currentYear + (tAge - partnerCurrentAge);
             const tRate = (t.annuityRatePercent || 4.2) / 100;
             const tAlloc = (t.allocationPercent ?? 25) / 100;
-            const tEstAmount = totalPen * (1 - alloc) * tAlloc * tRate;
+            const tPenAtAge = proj.find((p) => (p.age + partnerAgeOffset) === tAge)?.partnerPensionPotBeforeAnnuity ?? getProjectedPensionAtTakeAge(profile, pots, tAge, true);
+            const tEstAmount = tPenAtAge * (1 - alloc) * tAlloc * tRate;
 
             items.push({
               id: `part_tranche_${t.id || idx}`,
@@ -390,9 +399,9 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
     return { totalFloor, state, db, annuity, target, coveragePct };
   };
 
-  const streamsA = useMemo(() => getItemizedGuaranteedStreams(scenarioA.profile, scenarioA.pots), [scenarioA]);
-  const streamsB = useMemo(() => getItemizedGuaranteedStreams(scenarioB.profile, scenarioB.pots), [scenarioB]);
-  const streamsC = useMemo(() => showScenarioC ? getItemizedGuaranteedStreams(scenarioC.profile, scenarioC.pots) : [], [showScenarioC, scenarioC]);
+  const streamsA = useMemo(() => getItemizedGuaranteedStreams(scenarioA.profile, scenarioA.pots, projA), [scenarioA, projA]);
+  const streamsB = useMemo(() => getItemizedGuaranteedStreams(scenarioB.profile, scenarioB.pots, projB), [scenarioB, projB]);
+  const streamsC = useMemo(() => showScenarioC ? getItemizedGuaranteedStreams(scenarioC.profile, scenarioC.pots, projC) : [], [showScenarioC, scenarioC, projC]);
 
   const floorStateA = calcGuaranteedFloor(projA, scenarioA.profile, (scenarioA.profile.statePensionAge || 67) + (scenarioA.profile.statePensionDeferralYears || 0));
   const floorStateB = calcGuaranteedFloor(projB, scenarioB.profile, (scenarioB.profile.statePensionAge || 67) + (scenarioB.profile.statePensionDeferralYears || 0));
@@ -402,57 +411,22 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
   const retC = projC.find((p) => p.age === targetAgeC) || projC[0];
   const depC = projC.find((p) => p.potDepleted);
 
-  // Helper to compute Estate IHT for a scenario & target age
+  // Helper to compute Estate IHT for a scenario & target age via shared calculateIhtAtAge
   const calcScenarioIht = (scenario: PlannerScenario, proj: YearProjection[], targetAge: number) => {
     const iht = scenario.profile.ihtSettings || DEFAULT_IHT_SETTINGS;
-    const isCouple = scenario.profile.isCouplePlanning ?? false;
-    const cAge = scenario.profile.currentAge || 35;
-    const yearsFromNow = Math.max(0, targetAge - cAge);
     const p = proj.find((item) => item.age === targetAge) || proj[proj.length - 1];
-
-    const propertyValue = Math.round(
-      (iht.primaryResidenceValue || 0) * Math.pow(1 + (iht.annualPropertyGrowthPercent || 3.0) / 100, yearsFromNow)
-    );
-    const nonPensionWealth = Math.round((p?.isaPot || 0) + (p?.cashGiaPot || 0));
-    const pensionWealth = Math.round(p?.pensionPot || 0);
-    const otherAssets = iht.otherTaxableAssets || 0;
-
-    const grossEstateBeforeGifting =
-      propertyValue + nonPensionWealth + otherAssets + (iht.includePensionsInEstate ? pensionWealth : 0);
-
-    const retirementAge = scenario.profile.targetRetirementAge || 60;
-    const giftingYears = Math.max(0, targetAge - retirementAge);
-    const cumulativeGifting = (iht.annualGiftingStrategy || 0) * giftingYears;
-    const grossEstate = Math.max(0, grossEstateBeforeGifting - cumulativeGifting);
-
-    const baseNrb = isCouple ? 650000 : 325000;
-    let baseRnrb = 0;
-    if (iht.passMainResidenceToDescendants && propertyValue > 0) {
-      baseRnrb = isCouple ? 350000 : 175000;
-      const taperThreshold = 2000000;
-      if (grossEstate > taperThreshold) {
-        const excess = grossEstate - taperThreshold;
-        const reduction = Math.floor(excess / 2);
-        baseRnrb = Math.max(0, baseRnrb - reduction);
-      }
-    }
-
-    const totalAllowances = baseNrb + baseRnrb;
-    const taxableSurplus = Math.max(0, grossEstate - totalAllowances);
-    const ihtLiability = Math.round(taxableSurplus * 0.4);
-    const netPassedToHeirs = grossEstate - ihtLiability;
-    const effectiveIhtRate = grossEstate > 0 ? ((ihtLiability / grossEstate) * 100).toFixed(1) : '0.0';
+    const res = calculateIhtAtAge(scenario.profile, p, targetAge);
 
     return {
-      propertyValue,
-      nonPensionWealth,
-      pensionWealth,
-      grossEstate,
-      totalAllowances,
-      taxableSurplus,
-      ihtLiability,
-      netPassedToHeirs,
-      effectiveIhtRate,
+      propertyValue: res.propertyValue,
+      nonPensionWealth: res.grossNonPensionWealth,
+      pensionWealth: res.pensionWealth,
+      grossEstate: res.netTaxableEstateBeforeAllowances,
+      totalAllowances: res.totalAllowances,
+      taxableSurplus: res.taxableSurplus,
+      ihtLiability: res.netIhtLiability,
+      netPassedToHeirs: res.netPassedToHeirs,
+      effectiveIhtRate: res.effectiveIhtRate,
       includePensionsInEstate: iht.includePensionsInEstate,
       annualGiftingStrategy: iht.annualGiftingStrategy || 0,
       primaryResidenceValue: iht.primaryResidenceValue || 0,
@@ -493,7 +467,8 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
     if (isCouple) {
       partnerTakeAge = getPartnerLumpSumTakeAge(profile);
-      const partnerProj = projections.find((p) => p.age === partnerTakeAge);
+      const partnerAgeOffset = (profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge;
+      const partnerProj = projections.find((p) => (p.age + partnerAgeOffset) === partnerTakeAge);
       partnerPensionPotAtTake = partnerProj?.partnerPensionPotBeforePcls ?? partnerProj?.partnerPensionPot ?? getProjectedPensionAtTakeAge(profile, pots, partnerTakeAge, true);
       partnerPcls = calculatePartnerMaxPcls(partnerPensionPotAtTake, profile);
     }
@@ -522,30 +497,84 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
       combinedUncappedPcls,
       combinedMaxTaxFreeCash,
 
-      primaryTiming: profile.lumpSumTiming || 'at_access_age',
-      primaryDestination: profile.lumpSumTargetPot || 'reinvest_isa',
+      primaryTiming: profile.crystallisationMode === 'phased_tranches'
+        ? 'phased_tranches'
+        : profile.crystallisationMode === 'ufpls'
+        ? 'ufpls'
+        : (profile.lumpSumTiming || 'access_age'),
+      primaryDestination: profile.lumpSumTargetPot || 'stocks_and_shares_isa',
     };
   };
 
   const formatPclsTiming = (timing?: string) => {
     switch (timing) {
+      case 'access_age':
       case 'at_access_age': return 'At Pension Access Age';
       case 'at_retirement_age': return 'At Target Retirement Age';
       case 'custom': return 'At Custom Take Age';
-      case 'phased': return 'Phased Annual UFPLS / Drawdown';
+      case 'phased_tranches':
+      case 'phased': return 'Phased Crystallisation Tranches';
+      case 'ufpls': return 'Drip-Feed UFPLS';
       default: return 'At Pension Access Age';
     }
   };
 
   const formatPclsDestination = (dest?: string) => {
     switch (dest) {
-      case 'reinvest_isa': return 'Reinvest into ISA / Cash Pot';
-      case 'clear_mortgage': return 'Clear Mortgage / Property Debt';
-      case 'spend_lifestyle': return 'Lifestyle / Capital Expenditure';
-      case 'leave_in_pension': return 'Retain in Pension Tax-Free Component';
-      default: return 'Reinvest into ISA / Cash Pot';
+      case 'stocks_and_shares_isa':
+      case 'reinvest_isa': return 'Reinvest into Stocks & Shares ISA';
+      case 'cash_isa': return 'Reinvest into Cash ISA';
+      case 'cash_savings': return 'Cash Savings Reserve';
+      case 'gia': return 'General Investment Account (GIA)';
+      case 'spend_clear_debt':
+      case 'clear_mortgage': return 'Spend / Clear Mortgage & Debt';
+      case 'split': return 'Split Across Multiple Pots';
+      default: return 'Reinvest into Stocks & Shares ISA';
     }
   };
+
+  const getInitialWealthBreakdown = (scenario: PlannerScenario) => {
+    const p = scenario.pots;
+    const pp = scenario.profile.isCouplePlanning ? sanitizePots(scenario.profile.partnerPots) : null;
+    const pensions =
+      (p.workplacePensionBalance || 0) + (p.sippBalance || 0) +
+      (pp ? (pp.workplacePensionBalance || 0) + (pp.sippBalance || 0) : 0);
+    const isas =
+      (p.stocksAndSharesIsaBalance || 0) + (p.cashIsaBalance || 0) + (p.lisaBalance || 0) +
+      (pp ? (pp.stocksAndSharesIsaBalance || 0) + (pp.cashIsaBalance || 0) + (pp.lisaBalance || 0) : 0);
+    const cashGia =
+      (p.giaBalance || 0) + (p.cashSavingsBalance || 0) +
+      (pp ? (pp.giaBalance || 0) + (pp.cashSavingsBalance || 0) : 0);
+    return { total: pensions + isas + cashGia, pensions, isas, cashGia };
+  };
+
+  const getMonthlyContributionBreakdown = (scenario: PlannerScenario) => {
+    const priTax = calculateUKTax(scenario.profile, scenario.pots);
+    const partTax = scenario.profile.isCouplePlanning
+      ? calculatePartnerUKTax(scenario.profile, sanitizePots(scenario.profile.partnerPots))
+      : null;
+    const pensionAnnual =
+      (priTax.regularPensionContributionsAnnual ?? priTax.totalPensionContributionsAnnual ?? 0) +
+      (partTax ? (partTax.regularPensionContributionsAnnual ?? partTax.totalPensionContributionsAnnual ?? 0) : 0);
+    const isaAnnual =
+      (priTax.regularIsaContributionsAnnual ?? priTax.totalIsaContributionsAnnual ?? 0) +
+      (partTax ? (partTax.regularIsaContributionsAnnual ?? partTax.totalIsaContributionsAnnual ?? 0) : 0);
+    const cashGiaAnnual =
+      (priTax.regularCashGiaContributionsAnnual ?? priTax.totalCashGiaContributionsAnnual ?? 0) +
+      (partTax ? (partTax.regularCashGiaContributionsAnnual ?? partTax.totalCashGiaContributionsAnnual ?? 0) : 0);
+    const pension = Math.round(pensionAnnual / 12);
+    const isa = Math.round(isaAnnual / 12);
+    const cashGia = Math.round(cashGiaAnnual / 12);
+    return { total: pension + isa + cashGia, pension, isa, cashGia };
+  };
+
+  const wealthA = useMemo(() => getInitialWealthBreakdown(scenarioA), [scenarioA]);
+  const wealthB = useMemo(() => getInitialWealthBreakdown(scenarioB), [scenarioB]);
+  const wealthC = useMemo(() => showScenarioC ? getInitialWealthBreakdown(scenarioC) : null, [showScenarioC, scenarioC]);
+
+  const contribA = useMemo(() => getMonthlyContributionBreakdown(scenarioA), [scenarioA]);
+  const contribB = useMemo(() => getMonthlyContributionBreakdown(scenarioB), [scenarioB]);
+  const contribC = useMemo(() => showScenarioC ? getMonthlyContributionBreakdown(scenarioC) : null, [showScenarioC, scenarioC]);
 
   const pclsA = getPclsMetrics(scenarioA.profile, scenarioA.pots, projA);
   const pclsB = getPclsMetrics(scenarioB.profile, scenarioB.pots, projB);
@@ -642,6 +671,10 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
   const lifetimeTaxB = useMemo(() => projB.reduce((sum, p) => sum + (p.totalTaxPaid || 0), 0), [projB]);
   const lifetimeTaxC = useMemo(() => showScenarioC ? projC.reduce((sum, p) => sum + (p.totalTaxPaid || 0), 0) : 0, [showScenarioC, projC]);
 
+  const seriesKeyA = `series_${scenarioA.id || 'A'}`;
+  const seriesKeyB = `series_${scenarioB.id || 'B'}`;
+  const seriesKeyC = `series_${scenarioC?.id || 'C'}`;
+
   // Dynamic Chart Data for Overlaid Comparison Chart based on selected metric
   const chartData = useMemo(() => {
     const ages = Array.from(
@@ -683,17 +716,17 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
       const item: Record<string, any> = {
         age,
         year: new Date().getFullYear() + (age - currentAge),
-        [scenarioA.name]: getValue(pA, scenarioA.profile.expectedInflationRate ?? 2.5),
-        [scenarioB.name]: getValue(pB, scenarioB.profile.expectedInflationRate ?? 2.5),
+        [seriesKeyA]: getValue(pA, scenarioA.profile.expectedInflationRate ?? 2.5),
+        [seriesKeyB]: getValue(pB, scenarioB.profile.expectedInflationRate ?? 2.5),
       };
 
       if (showScenarioC) {
-        item[scenarioC.name] = getValue(pC, scenarioC.profile.expectedInflationRate ?? 2.5);
+        item[seriesKeyC] = getValue(pC, scenarioC.profile.expectedInflationRate ?? 2.5);
       }
 
       return item;
     });
-  }, [projA, projB, projC, showScenarioC, currentAge, scenarioA.name, scenarioB.name, scenarioC.name, chartMetric, isRealTodayPounds]);
+  }, [projA, projB, projC, showScenarioC, currentAge, seriesKeyA, seriesKeyB, seriesKeyC, scenarioA.profile.expectedInflationRate, scenarioB.profile.expectedInflationRate, scenarioC.profile.expectedInflationRate, chartMetric, isRealTodayPounds]);
 
   // Executive Summary & Milestone Wealth Calculations
   const pot75A = projA.find((p) => p.age === 75)?.totalPot || 0;
@@ -838,30 +871,30 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
   const radarData = [
     {
       dimension: 'Capital Longevity',
-      [scenarioA.name]: scoreLongevityA,
-      [scenarioB.name]: scoreLongevityB,
-      ...(showScenarioC ? { [scenarioC.name]: scoreLongevityC } : {}),
+      [seriesKeyA]: scoreLongevityA,
+      [seriesKeyB]: scoreLongevityB,
+      ...(showScenarioC ? { [seriesKeyC]: scoreLongevityC } : {}),
       fullMark: 100,
     },
     {
       dimension: 'Tax Efficiency',
-      [scenarioA.name]: scoreTaxA,
-      [scenarioB.name]: scoreTaxB,
-      ...(showScenarioC ? { [scenarioC.name]: scoreTaxC } : {}),
+      [seriesKeyA]: scoreTaxA,
+      [seriesKeyB]: scoreTaxB,
+      ...(showScenarioC ? { [seriesKeyC]: scoreTaxC } : {}),
       fullMark: 100,
     },
     {
       dimension: 'Estate & IHT Shield',
-      [scenarioA.name]: scoreEstateA,
-      [scenarioB.name]: scoreEstateB,
-      ...(showScenarioC ? { [scenarioC.name]: scoreEstateC } : {}),
+      [seriesKeyA]: scoreEstateA,
+      [seriesKeyB]: scoreEstateB,
+      ...(showScenarioC ? { [seriesKeyC]: scoreEstateC } : {}),
       fullMark: 100,
     },
     {
       dimension: 'Floor Safety',
-      [scenarioA.name]: scoreFloorA,
-      [scenarioB.name]: scoreFloorB,
-      ...(showScenarioC ? { [scenarioC.name]: scoreFloorC } : {}),
+      [seriesKeyA]: scoreFloorA,
+      [seriesKeyB]: scoreFloorB,
+      ...(showScenarioC ? { [seriesKeyC]: scoreFloorC } : {}),
       fullMark: 100,
     },
   ];
@@ -1063,6 +1096,11 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
       y += 7;
 
       milestoneComparison.forEach((m, idx) => {
+        if (y > pageHeight - 24) {
+          pdf.addPage();
+          addHeader(`${scenarioA.name} vs ${scenarioB.name}`, 'Milestone Projections (Cont.)');
+          y = 20;
+        }
         pdf.setFillColor(idx % 2 === 0 ? 255 : 248, idx % 2 === 0 ? 255 : 250, idx % 2 === 0 ? 255 : 252);
         pdf.rect(margin, y, contentWidth, 6, 'F');
         pdf.setDrawColor(borderSlate[0], borderSlate[1], borderSlate[2]);
@@ -1555,8 +1593,8 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                 tick={{ fontSize: 11 }}
               />
               <Tooltip
-                formatter={(val: number) => [
-                  `£${Math.round(val || 0).toLocaleString()}`,
+                formatter={(val: any) => [
+                  `£${Math.round(Number(val) || 0).toLocaleString()}`,
                   chartMetric === 'wealth' ? 'Total Wealth' : chartMetric === 'income' ? 'Annual Net Income' : chartMetric === 'tax' ? 'Income Tax Paid' : 'Guaranteed Floor'
                 ]}
                 labelFormatter={(label) => `Age ${label}`}
@@ -1564,7 +1602,8 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               <ReferenceLine y={0} stroke="#f43f5e" strokeDasharray="3 3" />
               <Line
                 type="monotone"
-                dataKey={scenarioA.name}
+                name={scenarioA.name}
+                dataKey={seriesKeyA}
                 stroke="#64748b"
                 strokeWidth={2.5}
                 dot={false}
@@ -1572,7 +1611,8 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               />
               <Line
                 type="monotone"
-                dataKey={scenarioB.name}
+                name={scenarioB.name}
+                dataKey={seriesKeyB}
                 stroke="#6366f1"
                 strokeWidth={3}
                 strokeDasharray="8 4"
@@ -1582,7 +1622,8 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               {showScenarioC && (
                 <Line
                   type="monotone"
-                  dataKey={scenarioC.name}
+                  name={scenarioC.name}
+                  dataKey={seriesKeyC}
                   stroke="#10b981"
                   strokeWidth={2.5}
                   strokeDasharray="3 3"
@@ -1709,10 +1750,10 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                 <PolarGrid stroke="#cbd5e1" opacity={0.6} />
                 <PolarAngleAxis dataKey="dimension" tick={{ fill: '#64748b', fontSize: 11, fontWeight: 'bold' }} />
                 <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fontSize: 9 }} />
-                <Radar name={scenarioA.name} dataKey={scenarioA.name} stroke="#64748b" fill="#64748b" fillOpacity={0.25} />
-                <Radar name={scenarioB.name} dataKey={scenarioB.name} stroke="#6366f1" fill="#6366f1" fillOpacity={0.35} />
+                <Radar name={scenarioA.name} dataKey={seriesKeyA} stroke="#64748b" fill="#64748b" fillOpacity={0.25} />
+                <Radar name={scenarioB.name} dataKey={seriesKeyB} stroke="#6366f1" fill="#6366f1" fillOpacity={0.35} />
                 {showScenarioC && (
-                  <Radar name={scenarioC.name} dataKey={scenarioC.name} stroke="#10b981" fill="#10b981" fillOpacity={0.3} />
+                  <Radar name={scenarioC.name} dataKey={seriesKeyC} stroke="#10b981" fill="#10b981" fillOpacity={0.3} />
                 )}
                 <Legend wrapperStyle={{ fontSize: 11, fontWeight: 'bold' }} />
               </RadarChart>
@@ -1887,36 +1928,34 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Initial Starting Wealth & Pots */}
               {(!showOnlyDifferences || (
-                ((scenarioA.pots.workplacePensionBalance || 0) + (scenarioA.pots.sippBalance || 0) + (scenarioA.pots.stocksAndSharesIsaBalance || 0) + (scenarioA.pots.cashGiaBalance || 0)) !==
-                ((scenarioB.pots.workplacePensionBalance || 0) + (scenarioB.pots.sippBalance || 0) + (scenarioB.pots.stocksAndSharesIsaBalance || 0) + (scenarioB.pots.cashGiaBalance || 0)) ||
-                (showScenarioC && ((scenarioA.pots.workplacePensionBalance || 0) + (scenarioA.pots.sippBalance || 0) + (scenarioA.pots.stocksAndSharesIsaBalance || 0) + (scenarioA.pots.cashGiaBalance || 0)) !==
-                  ((scenarioC.pots.workplacePensionBalance || 0) + (scenarioC.pots.sippBalance || 0) + (scenarioC.pots.stocksAndSharesIsaBalance || 0) + (scenarioC.pots.cashGiaBalance || 0)))
+                wealthA.total !== wealthB.total ||
+                (showScenarioC && wealthC && wealthA.total !== wealthC.total)
               )) && (
                 <tr>
                   <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Initial Wealth Pots</td>
                   <td className="py-3 px-4">
                     <div className="font-extrabold text-slate-900 dark:text-slate-100">
-                      £{(((scenarioA.pots.workplacePensionBalance || 0) + (scenarioA.pots.sippBalance || 0) + (scenarioA.pots.stocksAndSharesIsaBalance || 0) + (scenarioA.pots.cashGiaBalance || 0))).toLocaleString()}
+                      £{wealthA.total.toLocaleString()}
                     </div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Pensions: £{(((scenarioA.pots.workplacePensionBalance || 0) + (scenarioA.pots.sippBalance || 0))).toLocaleString()} | ISA: £{(scenarioA.pots.stocksAndSharesIsaBalance || 0).toLocaleString()} | Cash: £{(scenarioA.pots.cashGiaBalance || 0).toLocaleString()}
+                      Pensions: £{wealthA.pensions.toLocaleString()} | ISA: £{wealthA.isas.toLocaleString()} | Cash/GIA: £{wealthA.cashGia.toLocaleString()}
                     </div>
                   </td>
                   <td className="py-3 px-4">
                     <div className="font-extrabold text-indigo-950 dark:text-indigo-100">
-                      £{(((scenarioB.pots.workplacePensionBalance || 0) + (scenarioB.pots.sippBalance || 0) + (scenarioB.pots.stocksAndSharesIsaBalance || 0) + (scenarioB.pots.cashGiaBalance || 0))).toLocaleString()}
+                      £{wealthB.total.toLocaleString()}
                     </div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Pensions: £{(((scenarioB.pots.workplacePensionBalance || 0) + (scenarioB.pots.sippBalance || 0))).toLocaleString()} | ISA: £{(scenarioB.pots.stocksAndSharesIsaBalance || 0).toLocaleString()} | Cash: £{(scenarioB.pots.cashGiaBalance || 0).toLocaleString()}
+                      Pensions: £{wealthB.pensions.toLocaleString()} | ISA: £{wealthB.isas.toLocaleString()} | Cash/GIA: £{wealthB.cashGia.toLocaleString()}
                     </div>
                   </td>
-                  {showScenarioC && (
+                  {showScenarioC && wealthC && (
                     <td className="py-3 px-4">
                       <div className="font-extrabold text-primary-950 dark:text-primary-100">
-                        £{(((scenarioC.pots.workplacePensionBalance || 0) + (scenarioC.pots.sippBalance || 0) + (scenarioC.pots.stocksAndSharesIsaBalance || 0) + (scenarioC.pots.cashGiaBalance || 0))).toLocaleString()}
+                        £{wealthC.total.toLocaleString()}
                       </div>
                       <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                        Pensions: £{(((scenarioC.pots.workplacePensionBalance || 0) + (scenarioC.pots.sippBalance || 0))).toLocaleString()} | ISA: £{(scenarioC.pots.stocksAndSharesIsaBalance || 0).toLocaleString()} | Cash: £{(scenarioC.pots.cashGiaBalance || 0).toLocaleString()}
+                        Pensions: £{wealthC.pensions.toLocaleString()} | ISA: £{wealthC.isas.toLocaleString()} | Cash/GIA: £{wealthC.cashGia.toLocaleString()}
                       </div>
                     </td>
                   )}
@@ -1928,36 +1967,34 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Monthly Contributions Rate */}
               {(!showOnlyDifferences || (
-                ((scenarioA.profile.monthlyPensionContribution || 0) + (scenarioA.profile.monthlyIsaContribution || 0)) !==
-                ((scenarioB.profile.monthlyPensionContribution || 0) + (scenarioB.profile.monthlyIsaContribution || 0)) ||
-                (showScenarioC && ((scenarioA.profile.monthlyPensionContribution || 0) + (scenarioA.profile.monthlyIsaContribution || 0)) !==
-                  ((scenarioC.profile.monthlyPensionContribution || 0) + (scenarioC.profile.monthlyIsaContribution || 0)))
+                contribA.total !== contribB.total ||
+                (showScenarioC && contribC && contribA.total !== contribC.total)
               )) && (
                 <tr>
                   <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Monthly Contribution Rates</td>
                   <td className="py-3 px-4">
                     <div className="font-extrabold text-slate-900 dark:text-slate-100">
-                      £{(((scenarioA.profile.monthlyPensionContribution || 0) + (scenarioA.profile.monthlyIsaContribution || 0))).toLocaleString()}/pm
+                      £{contribA.total.toLocaleString()}/pm
                     </div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Pension: £{(scenarioA.profile.monthlyPensionContribution || 0).toLocaleString()} | ISA: £{(scenarioA.profile.monthlyIsaContribution || 0).toLocaleString()}
+                      Pension: £{contribA.pension.toLocaleString()} | ISA: £{contribA.isa.toLocaleString()} | Cash/GIA: £{contribA.cashGia.toLocaleString()}
                     </div>
                   </td>
                   <td className="py-3 px-4">
                     <div className="font-extrabold text-indigo-950 dark:text-indigo-100">
-                      £{(((scenarioB.profile.monthlyPensionContribution || 0) + (scenarioB.profile.monthlyIsaContribution || 0))).toLocaleString()}/pm
+                      £{contribB.total.toLocaleString()}/pm
                     </div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Pension: £{(scenarioB.profile.monthlyPensionContribution || 0).toLocaleString()} | ISA: £{(scenarioB.profile.monthlyIsaContribution || 0).toLocaleString()}
+                      Pension: £{contribB.pension.toLocaleString()} | ISA: £{contribB.isa.toLocaleString()} | Cash/GIA: £{contribB.cashGia.toLocaleString()}
                     </div>
                   </td>
-                  {showScenarioC && (
+                  {showScenarioC && contribC && (
                     <td className="py-3 px-4">
                       <div className="font-extrabold text-primary-950 dark:text-primary-100">
-                        £{(((scenarioC.profile.monthlyPensionContribution || 0) + (scenarioC.profile.monthlyIsaContribution || 0))).toLocaleString()}/pm
+                        £{contribC.total.toLocaleString()}/pm
                       </div>
                       <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                        Pension: £{(scenarioC.profile.monthlyPensionContribution || 0).toLocaleString()} | ISA: £{(scenarioC.profile.monthlyIsaContribution || 0).toLocaleString()}
+                        Pension: £{contribC.pension.toLocaleString()} | ISA: £{contribC.isa.toLocaleString()} | Cash/GIA: £{contribC.cashGia.toLocaleString()}
                       </div>
                     </td>
                   )}
@@ -2022,84 +2059,58 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               {/* Target Net Income Requirement & Flexible Spending */}
               {(!showOnlyDifferences || (
                 scenarioA.profile.targetRetirementIncomeAnnual !== scenarioB.profile.targetRetirementIncomeAnnual ||
-                scenarioA.profile.enableFlexibleSpending !== scenarioB.profile.enableFlexibleSpending ||
-                (showScenarioC && (scenarioA.profile.targetRetirementIncomeAnnual !== scenarioC.profile.targetRetirementIncomeAnnual || scenarioA.profile.enableFlexibleSpending !== scenarioC.profile.enableFlexibleSpending))
+                Boolean(scenarioA.profile.spendingPhases?.enabled) !== Boolean(scenarioB.profile.spendingPhases?.enabled) ||
+                (showScenarioC && (scenarioA.profile.targetRetirementIncomeAnnual !== scenarioC.profile.targetRetirementIncomeAnnual || Boolean(scenarioA.profile.spendingPhases?.enabled) !== Boolean(scenarioC.profile.spendingPhases?.enabled)))
               )) && (
                 <tr>
                   <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">
                     <div>Target Net Income Requirement</div>
                     <div className="text-[10px] text-slate-400 font-normal">Reflects Flexible Age-Based Spending</div>
                   </td>
-                  <td className="py-3 px-4">
-                    {scenarioA.profile.enableFlexibleSpending ? (
-                      <div className="space-y-1">
-                        <div className="font-extrabold text-slate-900 dark:text-slate-100">
-                          Go-Go Phase: £{(scenarioA.profile.targetRetirementIncomeAnnual || 32000).toLocaleString()}/yr
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                          Slow-Go (75–84): £{Math.round((scenarioA.profile.targetRetirementIncomeAnnual || 32000) * ((scenarioA.profile.slowGoSpendingPercent ?? 80) / 100)).toLocaleString()}/yr ({scenarioA.profile.slowGoSpendingPercent ?? 80}%)
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                          No-Go (85+): £{Math.round((scenarioA.profile.targetRetirementIncomeAnnual || 32000) * ((scenarioA.profile.noGoSpendingPercent ?? 65) / 100)).toLocaleString()}/yr ({scenarioA.profile.noGoSpendingPercent ?? 65}%)
-                        </div>
-                      </div>
-                    ) : (
-                      <div>
-                        <div className="font-extrabold text-slate-900 dark:text-slate-100">
-                          £{(scenarioA.profile.targetRetirementIncomeAnnual || 32000).toLocaleString()}/yr
-                        </div>
-                        <div className="text-[10px] text-slate-400 italic">Flat Target (Unindexed/Indexed)</div>
-                      </div>
-                    )}
-                  </td>
-                  <td className="py-3 px-4">
-                    {scenarioB.profile.enableFlexibleSpending ? (
-                      <div className="space-y-1">
-                        <div className="font-extrabold text-indigo-950 dark:text-indigo-100">
-                          Go-Go Phase: £{(scenarioB.profile.targetRetirementIncomeAnnual || 32000).toLocaleString()}/yr
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                          Slow-Go (75–84): £{Math.round((scenarioB.profile.targetRetirementIncomeAnnual || 32000) * ((scenarioB.profile.slowGoSpendingPercent ?? 80) / 100)).toLocaleString()}/yr ({scenarioB.profile.slowGoSpendingPercent ?? 80}%)
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                          No-Go (85+): £{Math.round((scenarioB.profile.targetRetirementIncomeAnnual || 32000) * ((scenarioB.profile.noGoSpendingPercent ?? 65) / 100)).toLocaleString()}/yr ({scenarioB.profile.noGoSpendingPercent ?? 65}%)
-                        </div>
-                      </div>
-                    ) : (
-                      <div>
-                        <div className="font-extrabold text-indigo-950 dark:text-indigo-100">
-                          £{(scenarioB.profile.targetRetirementIncomeAnnual || 32000).toLocaleString()}/yr
-                        </div>
-                        <div className="text-[10px] text-slate-400 italic">Flat Target (Unindexed/Indexed)</div>
-                      </div>
-                    )}
-                  </td>
-                  {showScenarioC && (
-                    <td className="py-3 px-4">
-                      {scenarioC.profile.enableFlexibleSpending ? (
-                        <div className="space-y-1">
-                          <div className="font-extrabold text-primary-950 dark:text-primary-100">
-                            Go-Go Phase: £{(scenarioC.profile.targetRetirementIncomeAnnual || 32000).toLocaleString()}/yr
+                  {([
+                    { sc: scenarioA, cls: 'text-slate-900 dark:text-slate-100', show: true },
+                    { sc: scenarioB, cls: 'text-indigo-950 dark:text-indigo-100', show: true },
+                    { sc: scenarioC, cls: 'text-primary-950 dark:text-primary-100', show: showScenarioC },
+                  ] as const).filter((item) => item.show).map(({ sc, cls }, idx) => {
+                    const sp = sc.profile.spendingPhases;
+                    const baseTarget = sc.profile.targetRetirementIncomeAnnual || 32000;
+                    return (
+                      <td key={idx} className="py-3 px-4">
+                        {sp?.enabled ? (
+                          sp.customRanges && sp.customRanges.length > 0 ? (
+                            <div className="space-y-1">
+                              {sp.customRanges.map((r, rIdx) => (
+                                <div key={r.id || rIdx} className={rIdx === 0 ? `font-extrabold ${cls}` : 'text-[10px] text-slate-500 dark:text-slate-400'}>
+                                  {r.name} ({r.startAge}{r.endAge ? `–${r.endAge}` : '+'}): £{(r.annualTargetIncome ?? baseTarget).toLocaleString()}/yr
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <div className={`font-extrabold ${cls}`}>
+                                Go-Go (to {sp.goGoEndAge ?? 74}): £{(sp.goGoIncomeAnnual ?? baseTarget).toLocaleString()}/yr
+                              </div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                Slow-Go ({(sp.goGoEndAge ?? 74) + 1}–{sp.slowGoEndAge ?? 84}): £{(sp.slowGoIncomeAnnual ?? baseTarget).toLocaleString()}/yr
+                              </div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                No-Go ({(sp.slowGoEndAge ?? 84) + 1}+): £{(sp.noGoIncomeAnnual ?? baseTarget).toLocaleString()}/yr
+                              </div>
+                            </div>
+                          )
+                        ) : (
+                          <div>
+                            <div className={`font-extrabold ${cls}`}>
+                              £{baseTarget.toLocaleString()}/yr
+                            </div>
+                            <div className="text-[10px] text-slate-400 italic">Flat Target (Unindexed/Indexed)</div>
                           </div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                            Slow-Go (75–84): £{Math.round((scenarioC.profile.targetRetirementIncomeAnnual || 32000) * ((scenarioC.profile.slowGoSpendingPercent ?? 80) / 100)).toLocaleString()}/yr ({scenarioC.profile.slowGoSpendingPercent ?? 80}%)
-                          </div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                            No-Go (85+): £{Math.round((scenarioC.profile.targetRetirementIncomeAnnual || 32000) * ((scenarioC.profile.noGoSpendingPercent ?? 65) / 100)).toLocaleString()}/yr ({scenarioC.profile.noGoSpendingPercent ?? 65}%)
-                          </div>
-                        </div>
-                      ) : (
-                        <div>
-                          <div className="font-extrabold text-primary-950 dark:text-primary-100">
-                            £{(scenarioC.profile.targetRetirementIncomeAnnual || 32000).toLocaleString()}/yr
-                          </div>
-                          <div className="text-[10px] text-slate-400 italic">Flat Target (Unindexed/Indexed)</div>
-                        </div>
-                      )}
-                    </td>
-                  )}
+                        )}
+                      </td>
+                    );
+                  })}
                   <td className="py-3 px-4 font-medium text-slate-500 dark:text-slate-400">
-                    {scenarioA.profile.enableFlexibleSpending || scenarioB.profile.enableFlexibleSpending || scenarioC.profile.enableFlexibleSpending
+                    {scenarioA.profile.spendingPhases?.enabled || scenarioB.profile.spendingPhases?.enabled || (showScenarioC && scenarioC.profile.spendingPhases?.enabled)
                       ? 'Flexible age-based spending model active'
                       : 'Standard flat income target model'}
                   </td>

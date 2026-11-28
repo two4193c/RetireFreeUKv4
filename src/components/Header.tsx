@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { DashboardTab, PlannerScenario } from '../types';
+import { DashboardTab, InvestmentPots, PlannerScenario } from '../types';
 import { ChevronDown, Check, Plus, FolderKanban, Save } from 'lucide-react';
 
 interface HeaderProps {
@@ -157,7 +157,27 @@ export const Header: React.FC<HeaderProps> = ({
                         <div className="text-[10px] text-slate-400 dark:text-slate-500 flex items-center gap-2 mt-0.5">
                           <span>Retire Age: {s.profile?.targetRetirementAge ?? 65}</span>
                           <span>•</span>
-                          <span>Pots: {s.pots?.length || 0}</span>
+                          <span>
+                            Pots:{' '}
+                            {(() => {
+                              const countInPots = (p?: InvestmentPots) =>
+                                !p
+                                  ? 0
+                                  : [
+                                      p.workplacePensionBalance,
+                                      p.sippBalance,
+                                      p.stocksAndSharesIsaBalance,
+                                      p.cashIsaBalance,
+                                      p.lisaBalance,
+                                      p.giaBalance,
+                                      p.cashSavingsBalance,
+                                    ].filter((v) => typeof v === 'number' && v > 0).length;
+                              return (
+                                countInPots(s.pots) +
+                                (s.profile?.planningMode === 'couple' ? countInPots(s.profile?.partnerPots) : 0)
+                              );
+                            })()}
+                          </span>
                         </div>
                       </div>
 

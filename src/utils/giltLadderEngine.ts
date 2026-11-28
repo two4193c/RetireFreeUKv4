@@ -66,7 +66,7 @@ export const UK_GILT_DATABASE: GiltReferenceData[] = [
   { isin: 'GB00BF537038', name: 'Treasury 1.625% 2038', shortCode: 'T38', maturityYear: 2038, maturityDate: '22/10/2038', couponPercent: 1.625, benchmarkPrice: 64.50, category: 'low_coupon' },
 
   // 2039
-  { isin: 'GB00BL68HJ04', name: 'Treasury 1.125% 2039', shortCode: 'T39', maturityYear: 2039, maturityDate: '22/10/2039', couponPercent: 1.125, benchmarkPrice: 59.80, category: 'low_coupon' },
+  { isin: 'GB00B3KJDS62', name: 'Treasury 1.125% 2039', shortCode: 'T39', maturityYear: 2039, maturityDate: '22/10/2039', couponPercent: 1.125, benchmarkPrice: 59.80, category: 'low_coupon' },
 
   // 2040
   { isin: 'GB00B6460505', name: 'Treasury 1.250% 2040', shortCode: 'T40', maturityYear: 2040, maturityDate: '22/10/2040', couponPercent: 1.250, benchmarkPrice: 57.60, category: 'low_coupon' },
@@ -82,7 +82,8 @@ export function estimateGiltPrice(
   ytmPercent: number = 4.35
 ): number {
   const yearsToMaturity = Math.max(1, maturityYear - currentYear);
-  const r = ytmPercent / 100;
+  const safeYtmPercent = Math.max(-99, Number.isFinite(ytmPercent) ? ytmPercent : 4.35);
+  const r = safeYtmPercent / 100;
   const c = couponPercent;
 
   let presentValue = 0;
@@ -104,7 +105,17 @@ export function getGiltForYear(
   giltType: 'low_coupon' | 'benchmark' | 'custom' = 'low_coupon',
   customYieldPercent: number = 4.35
 ): { isin: string; name: string; couponPercent: number; cleanPrice: number; maturityDate: string } {
-  const matches = UK_GILT_DATABASE.filter((g) => g.maturityYear === targetCalendarYear);
+  const matches = UK_GILT_DATABASE.filter((g) => {
+    if (g.maturityYear !== targetCalendarYear) return false;
+    if (g.maturityYear < currentYear) return false;
+    // Exclude gilts maturing in January if purchasing in the same calendar year
+    if (g.maturityYear === currentYear) {
+      const parts = g.maturityDate.split('/');
+      const month = parts.length === 3 ? parseInt(parts[1], 10) : 12;
+      if (month <= 6) return false;
+    }
+    return true;
+  });
 
   if (matches.length > 0) {
     if (giltType === 'low_coupon') {
@@ -130,13 +141,15 @@ export function getGiltForYear(
         };
       }
     }
-    // Fallback to first available match
+    // Fallback to first available match (or custom yield pricing)
     const first = matches[0];
     return {
       isin: first.isin,
       name: first.name,
       couponPercent: first.couponPercent,
-      cleanPrice: first.benchmarkPrice,
+      cleanPrice: giltType === 'custom'
+        ? estimateGiltPrice(currentYear, targetCalendarYear, first.couponPercent, customYieldPercent)
+        : first.benchmarkPrice,
       maturityDate: first.maturityDate,
     };
   }
@@ -206,8 +219,8 @@ export function calculateGiltLadder(
   const durationYears = config.durationYears !== undefined
     ? config.durationYears
     : config.endAge
-    ? Math.max(1, config.endAge - purchaseAge)
-    : Math.max(1, Math.min(10, personStatePensionAge - purchaseAge));
+      ? Math.max(1, config.endAge - purchaseAge)
+      : Math.max(1, Math.min(10, personStatePensionAge - purchaseAge));
 
   if (durationYears <= 0 || !config.targetAnnualIncome || config.targetAnnualIncome <= 0) {
     return {
@@ -240,8 +253,16 @@ export function calculateGiltLadder(
   );
 
   const inflationRate = (profile.expectedInflationRate ?? 2.5) / 100;
-  const isInflationLinked = Boolean(config.inflationLinked);
-  const defaultYtm = config.customYieldPercent ?? 4.35;
+  const isInflationLinked = Boolean(config.inflationLinked || config.inflationAdjusted);
+  const defaultYtm = Math.max(-99, Number.isFinite(config.customYieldPercent ?? 4.35) ? (config.customYieldPercent ?? 4.35) : 4.35);
+  const resolvedGiltType: 'low_coupon' | 'benchmark' | 'custom' = config.giltType
+    ? config.giltType
+    : config.strategyMode === 'benchmark_yield'
+      ? 'benchmark'
+      : config.strategyMode === 'custom_yield'
+        ? 'custom'
+        : 'low_coupon';
+  const purchaseYear = birthYear + purchaseAge;
 
   // Initialize rungs structure
   interface RawRung {
@@ -275,7 +296,10 @@ export function calculateGiltLadder(
       ? Math.round(config.targetAnnualIncome * Math.pow(1 + inflationRate, i + 1))
       : config.targetAnnualIncome;
 
-    const giltInfo = getGiltForYear(currentYear, year, config.giltType, defaultYtm);
+    const giltInfo = getGiltForYear(purchaseYear, year, resolvedGiltType, defaultYtm);
+    const cleanPrice = (purchaseYear > currentYear || resolvedGiltType === 'custom')
+      ? estimateGiltPrice(purchaseYear, year, giltInfo.couponPercent, defaultYtm)
+      : giltInfo.cleanPrice;
 
     rawRungs.push({
       index: i,
@@ -286,7 +310,7 @@ export function calculateGiltLadder(
       isin: giltInfo.isin,
       maturityDate: giltInfo.maturityDate,
       couponPercent: giltInfo.couponPercent,
-      cleanPrice: giltInfo.cleanPrice,
+      cleanPrice,
       nominal: 0,
       purchaseCost: 0,
       redemptionValue: 0,
@@ -349,7 +373,7 @@ export function calculateGiltLadder(
   // In a taxable bank deposit, 100% of the interest return is taxed at the user's marginal rate.
   // Net cash deposit yield = gross yield * (1 - couponTaxRate).
   const bankGrossYield = defaultYtm / 100;
-  const bankNetYield = bankGrossYield * (1 - couponTaxRate);
+  const bankNetYield = Math.max(-0.99, bankGrossYield * (1 - couponTaxRate));
   let taxableCashUpfrontCost = 0;
   for (let i = 0; i < durationYears; i++) {
     const cashflow = rawRungs[i].targetNetCashflow;
@@ -368,22 +392,23 @@ export function calculateGiltLadder(
     ? Math.round((blendedNetYieldPercent / (1 - couponTaxRate)) * 10) / 10
     : blendedNetYieldPercent;
 
-  // Check funding sufficiency if pots provided
+  // Check funding sufficiency if pots provided (use partnerPots for partner ladders when available)
   let isFundingSufficient = true;
-  if (pots) {
+  const effectivePots = isPartner ? (profile.partnerPots ?? pots) : pots;
+  if (effectivePots) {
     let available = 0;
     const source = config.fundingSource || 'gia';
     if (source === 'gia') {
-      available = (pots.giaBalance || 0) + (pots.cashSavingsBalance || 0);
+      available = (effectivePots.giaBalance || 0) + (effectivePots.cashSavingsBalance || 0);
     } else if (source === 'isa') {
-      available = (pots.stocksAndSharesIsaBalance || 0) + (pots.cashIsaBalance || 0) + (pots.lisaBalance || 0);
+      available = (effectivePots.stocksAndSharesIsaBalance || 0) + (effectivePots.cashIsaBalance || 0) + (effectivePots.lisaBalance || 0);
     } else if (source === 'cash') {
-      available = (pots.cashSavingsBalance || 0) + (pots.cashIsaBalance || 0);
+      available = (effectivePots.cashSavingsBalance || 0) + (effectivePots.cashIsaBalance || 0);
     } else if (source === 'pension') {
-      available = (pots.workplacePensionBalance || 0) + (pots.sippBalance || 0);
+      available = (effectivePots.workplacePensionBalance || 0) + (effectivePots.sippBalance || 0);
     } else {
       // blended
-      available = (pots.giaBalance || 0) + (pots.stocksAndSharesIsaBalance || 0) + (pots.cashIsaBalance || 0) + (pots.cashSavingsBalance || 0) + (pots.lisaBalance || 0);
+      available = (effectivePots.giaBalance || 0) + (effectivePots.stocksAndSharesIsaBalance || 0) + (effectivePots.cashIsaBalance || 0) + (effectivePots.cashSavingsBalance || 0) + (effectivePots.lisaBalance || 0);
     }
     isFundingSufficient = available >= totalUpfrontCost;
   }

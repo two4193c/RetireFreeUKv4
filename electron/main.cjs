@@ -1,5 +1,100 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
+
+function sanitiseForPrompt(value, maxLength = 500) {
+  if (value === null || value === undefined) return 'N/A';
+  return String(value)
+    .replace(/<[^>]*>/g, '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, maxLength);
+}
+
+ipcMain.handle('gemini:analyze', async (_event, payload) => {
+  const { profile, pots, taxResult, projectedAtRetirement, depletionAge, apiKey, customApiKey } = payload || {};
+  const resolvedKey = customApiKey || apiKey || process.env.GEMINI_API_KEY;
+  if (!resolvedKey) {
+    throw new Error('No Gemini API key configured. Provide a custom Gemini API key or set GEMINI_API_KEY.');
+  }
+
+  const { GoogleGenAI } = await import('@google/genai');
+  const ai = new GoogleGenAI({ apiKey: resolvedKey });
+  const s = sanitiseForPrompt;
+
+  const pp = (profile && profile.partnerPots) || {};
+  const isCouple = Boolean(profile && profile.isCouplePlanning);
+  const partnerPension = isCouple
+    ? (pp.workplacePensionBalance ?? profile.partnerWorkplacePensionBalance ?? 0) +
+      (pp.sippBalance ?? profile.partnerSippBalance ?? 0)
+    : 0;
+  const partnerIsa = isCouple
+    ? (pp.stocksAndSharesIsaBalance ?? profile.partnerIsaBalance ?? 0) +
+      (pp.cashIsaBalance ?? 0) +
+      (pp.lisaBalance ?? 0)
+    : 0;
+  const partnerCashGia = isCouple ? (pp.giaBalance ?? 0) + (pp.cashSavingsBalance ?? 0) : 0;
+
+  const prompt = `You are a top UK Chartered Financial Planner and UK Tax Advisor.
+Analyze the following UK retirement plan and provide an actionable, highly practical summary with tax efficiency advice based on UK 2025/26 tax rules.
+
+User Profile:
+- Planning Mode: ${isCouple ? 'COUPLE / JOINT HOUSEHOLD' : 'SINGLE INDIVIDUAL'}
+- Age: ${s(profile?.currentAge)} | Target Retirement Age: ${s(profile?.targetRetirementAge)}
+- Gross Salary: £${s(profile?.grossAnnualSalary)}
+- UK Tax Region: ${s(profile?.taxRegion)}
+- Pension Method: ${s(profile?.pensionContributionMethod)}
+- Target Annual Retirement Income: £${s(profile?.targetRetirementIncomeAnnual)} (today's value)
+- State Pension Included: ${profile?.includeStatePension ? 'Yes (£' + s(profile?.statePensionAmountAnnual ?? 11973) + '/yr at age ' + s(profile?.statePensionAge) + ')' : 'No'}
+${isCouple ? `- Partner: ${s(profile?.partnerName) || 'Partner'} (Age ${s(profile?.partnerCurrentAge)}, Retire Age ${s(profile?.partnerTargetRetirementAge)}, Salary £${s(profile?.partnerGrossAnnualSalary)}, Partner State Pension: £${s(profile?.partnerStatePensionAmountAnnual)}/yr)
+- Dual Household Personal Allowance in Drawdown: £25,140/yr tax-free` : ''}
+
+Current Balances & Contributions:
+- Pension Pot: £${s(pots ? ((pots.workplacePensionBalance || 0) + (pots.sippBalance || 0) + partnerPension) : 'N/A')} (Contrib: £${s(taxResult?.totalPensionContributionsAnnual)}/yr)
+- ISA Pot: £${s(pots ? ((pots.stocksAndSharesIsaBalance || 0) + (pots.cashIsaBalance || 0) + (pots.lisaBalance || 0) + partnerIsa) : 'N/A')} (Contrib: £${s(taxResult?.totalIsaContributionsAnnual)}/yr)
+- Cash/GIA Pot: £${s(pots ? ((pots.giaBalance || 0) + (pots.cashSavingsBalance || 0) + partnerCashGia) : 'N/A')}
+
+Tax Calculations:
+- Marginal Tax Rate: ${s(taxResult?.marginalTaxRate)}%
+- Total Tax Relief Gained: £${s(taxResult?.totalPensionTaxRelief)}/yr
+- 60% Tax Trap Active (£100k-£125k): ${taxResult?.is60PercentTaxTrap ? 'YES (Amount in trap: £' + s(taxResult?.taxTrapAmountInBracket) + ')' : 'NO'}
+- Pension Annual Allowance Used: £${s(taxResult?.pensionAnnualAllowanceUsed)} / £${s(taxResult?.pensionAnnualAllowanceLimit ?? 60000)}
+
+Projections:
+- Estimated Total Pot at Retirement (Age ${s(profile?.targetRetirementAge)}): £${s(projectedAtRetirement?.totalPot)}
+- Pot Depletion Status: ${depletionAge ? 'Pot runs out at age ' + s(depletionAge) : 'Sustained past age 95!'}
+
+Return ONLY a valid JSON object matching this TypeScript format:
+{
+  "summary": "2-3 sentence overview of the plan's current trajectory.",
+  "taxEfficiencyScore": 85,
+  "keyOpportunities": ["point 1", "point 2", "point 3"],
+  "taxTrapAdvice": "Specific advice on 60% tax trap or salary sacrifice optimizations if relevant.",
+  "pensionVsIsaRecommendation": "Clear guidance on whether to lean more towards Pension vs ISA based on tax band.",
+  "drawdownStrategyTips": "Advice on withdrawal sequence and taking the 25% tax-free lump sum.",
+  "nextSteps": ["Actionable step 1", "Actionable step 2"]
+}`;
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-2.5-flash',
+    contents: prompt,
+    config: {
+      responseMimeType: 'application/json',
+      temperature: 0.2,
+    },
+  });
+
+  const rawText = (response.text || '{}')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+
+  try {
+    return JSON.parse(rawText);
+  } catch (parseErr) {
+    console.error('Electron Gemini JSON parse error:', parseErr);
+    throw new Error('Received an invalid response format from the AI service.');
+  }
+});
 
 function createWindow() {
   const mainWindow = new BrowserWindow({
@@ -10,14 +105,14 @@ function createWindow() {
     title: 'RetireFree UK — Retirement & Tax Planner',
     autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: false,
-      webSecurity: false, // Allows smooth local asset loading
+      sandbox: true,
+      webSecurity: true,
     },
   });
 
-  // Hide default menu bar for a clean native app feel
   mainWindow.setMenuBarVisibility(false);
 
   const indexPath = path.join(__dirname, '../dist/index.html');

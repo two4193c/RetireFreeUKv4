@@ -37,9 +37,11 @@ export const JsonImportModal: React.FC<JsonImportModalProps> = ({
 
   const selectedPlan = importedScenarios[selectedSingleIndex] || importedScenarios[0];
 
+  const normalizeName = (name?: string) => (name || '').trim().toLowerCase();
+
   // Check if selected single plan conflicts with current loaded scenarios
   const existingConflict = currentScenarios.find(
-    (s) => s.id === selectedPlan.id || s.name.trim().toLowerCase() === selectedPlan.name.trim().toLowerCase()
+    (s) => s.id === selectedPlan.id || normalizeName(s.name) === normalizeName(selectedPlan.name)
   );
 
   // Update default custom name whenever selected plan changes
@@ -59,7 +61,7 @@ export const JsonImportModal: React.FC<JsonImportModalProps> = ({
       if (conflictAction === 'overwrite') {
         // Overwrite existing plan with matching id or name
         const updated = currentScenarios.map((s) =>
-          s.id === existingConflict.id || s.name.trim().toLowerCase() === existingConflict.name.trim().toLowerCase()
+          s.id === existingConflict.id || normalizeName(s.name) === normalizeName(existingConflict.name)
             ? { ...selectedPlan, id: existingConflict.id, updatedAt: new Date().toISOString() }
             : s
         );
@@ -98,12 +100,13 @@ export const JsonImportModal: React.FC<JsonImportModalProps> = ({
       onImport(result, importedScenarios[0]?.id);
     } else {
       // Merge & keep all (rename duplicates)
-      const existingNames = new Set(currentScenarios.map((s) => s.name.trim().toLowerCase()));
+      const existingNames = new Set(currentScenarios.map((s) => normalizeName(s.name)));
       const newScenarios = importedScenarios.map((s) => {
-        let finalName = s.name;
+        const baseName = s.name || 'Imported Plan';
+        let finalName = baseName;
         let finalId = s.id;
-        if (existingNames.has(s.name.trim().toLowerCase()) || currentScenarios.some((c) => c.id === s.id)) {
-          finalName = `${s.name} (Imported)`;
+        if (existingNames.has(normalizeName(baseName)) || currentScenarios.some((c) => c.id === s.id)) {
+          finalName = `${baseName} (Imported)`;
           finalId = `scenario_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
         }
         return {
@@ -119,7 +122,7 @@ export const JsonImportModal: React.FC<JsonImportModalProps> = ({
   };
 
   const conflictsInImportAll = importedScenarios.filter((imp) =>
-    currentScenarios.some((cur) => cur.id === imp.id || cur.name.trim().toLowerCase() === imp.name.trim().toLowerCase())
+    currentScenarios.some((cur) => cur.id === imp.id || normalizeName(cur.name) === normalizeName(imp.name))
   );
 
   return (
@@ -191,7 +194,7 @@ export const JsonImportModal: React.FC<JsonImportModalProps> = ({
                 <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
                   {importedScenarios.map((plan, idx) => {
                     const isConflict = currentScenarios.some(
-                      (c) => c.id === plan.id || c.name.trim().toLowerCase() === plan.name.trim().toLowerCase()
+                      (c) => c.id === plan.id || normalizeName(c.name) === normalizeName(plan.name)
                     );
                     return (
                       <div

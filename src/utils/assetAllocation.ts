@@ -1,21 +1,32 @@
 import { AssetAllocationConfig, AssetClassReturns, AssetAllocationSplit, InvestmentFeeConfig, SinglePotFeeConfig, PerPersonPotFees, InvestmentPots } from '../types';
 
-export function getTotalFeePercent(fees?: InvestmentFeeConfig): number {
+export function getTotalFeePercent(fees?: InvestmentFeeConfig, balances?: InvestmentPots): number {
   if (!fees || !fees.enabled) return 0;
   if (fees.perPotFeesEnabled && fees.primaryPots) {
-    const pots = [
-      fees.primaryPots.workplacePension,
-      fees.primaryPots.sipp,
-      fees.primaryPots.stocksAndSharesIsa,
-      fees.primaryPots.cashIsa,
-      fees.primaryPots.gia,
-    ].filter(Boolean);
-    if (pots.length > 0) {
-      const sum = pots.reduce(
-        (acc, p) => acc + (p?.platformFeePercent ?? 0) + (p?.fundFeePercent ?? 0) + (p?.advisorFeePercent ?? 0),
+    const potEntries: Array<{ cfg?: SinglePotFeeConfig; bal: number }> = [
+      { cfg: fees.primaryPots.workplacePension, bal: balances?.workplacePensionBalance ?? 0 },
+      { cfg: fees.primaryPots.sipp, bal: balances?.sippBalance ?? 0 },
+      { cfg: fees.primaryPots.stocksAndSharesIsa, bal: (balances?.stocksAndSharesIsaBalance ?? 0) + (balances?.lisaBalance ?? 0) },
+      { cfg: fees.primaryPots.cashIsa, bal: (balances?.cashIsaBalance ?? 0) + (balances?.cashSavingsBalance ?? 0) },
+      { cfg: fees.primaryPots.gia, bal: balances?.giaBalance ?? 0 },
+    ].filter((e) => Boolean(e.cfg));
+
+    if (potEntries.length > 0) {
+      if (balances) {
+        const totalBal = potEntries.reduce((acc, e) => acc + Math.max(0, e.bal), 0);
+        if (totalBal > 0) {
+          const weighted = potEntries.reduce((acc, e) => {
+            const fee = Math.max(0, (e.cfg?.platformFeePercent ?? 0) + (e.cfg?.fundFeePercent ?? 0) + (e.cfg?.advisorFeePercent ?? 0));
+            return acc + Math.max(0, e.bal) * fee;
+          }, 0);
+          return Math.max(0, Math.round((weighted / totalBal) * 100) / 100);
+        }
+      }
+      const sum = potEntries.reduce(
+        (acc, e) => acc + Math.max(0, (e.cfg?.platformFeePercent ?? 0) + (e.cfg?.fundFeePercent ?? 0) + (e.cfg?.advisorFeePercent ?? 0)),
         0
       );
-      return Math.round((sum / pots.length) * 100) / 100;
+      return Math.max(0, Math.round((sum / potEntries.length) * 100) / 100);
     }
   }
   const platform = fees.platformFeePercent ?? 0;

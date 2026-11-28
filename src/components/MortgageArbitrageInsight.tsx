@@ -12,27 +12,39 @@ export const MortgageArbitrageInsight: React.FC<Props> = ({ profile }) => {
   if (!mortgage || !mortgage.enabled || mortgage.currentBalance <= 0) return null;
 
   const interestRate = mortgage.interestRatePercent || 0;
-  
-  const expectedInvestmentReturn = profile.potReturnOverrides?.enabled 
+  const mortgageYears = Math.max(
+    1,
+    Math.round((mortgage.remainingTermYears || 10) + ((mortgage.remainingTermMonths || 0) / 12))
+  );
+  const years = mortgageYears;
+
+  const baseReturn = profile.currentAge < profile.targetRetirementAge
+    ? (profile.expectedInvestmentReturn ?? profile.postRetirementReturn ?? 5.0)
+    : (profile.postRetirementReturn ?? 5.0);
+  const feeDrag = profile.investmentFees?.enabled
+    ? ((profile.investmentFees.platformFeePercent || 0) +
+       (profile.investmentFees.fundFeePercent || 0) +
+       (profile.investmentFees.advisorFeePercent || 0))
+    : 0;
+  const rawInvestmentReturn = profile.potReturnOverrides?.enabled
     ? (profile.potReturnOverrides.stocksAndSharesIsaReturn || 5.0)
-    : (profile.postRetirementReturn || 5.0);
+    : baseReturn;
+  const expectedInvestmentReturn = Number(Math.max(0, rawInvestmentReturn - feeDrag).toFixed(2));
 
   const annualOverpayment = (mortgage.regularMonthlyOverpayment || 0) * 12;
   const penaltyFreeAllowance = mortgage.ercEnabled ? mortgage.currentBalance * ((mortgage.ercThresholdPercent || 10) / 100) : Infinity;
   
-  const incursERC = mortgage.ercEnabled && annualOverpayment > penaltyFreeAllowance;
-  const effectiveMortgageCost = incursERC 
-    ? interestRate + (mortgage.ercPercent || 0) 
-    : interestRate;
+  const incursERC = Boolean(mortgage.ercEnabled && annualOverpayment > penaltyFreeAllowance);
+  const excessAnnualOverpay = incursERC ? Math.max(0, annualOverpayment - penaltyFreeAllowance) : 0;
+  const annualizedErcDrag = incursERC && annualOverpayment > 0
+    ? (((excessAnnualOverpay / annualOverpayment) * (mortgage.ercPercent || 0)) / years)
+    : 0;
+  const effectiveMortgageCost = Number(Math.max(0, interestRate - annualizedErcDrag).toFixed(2));
 
   const isBetterToInvest = expectedInvestmentReturn > effectiveMortgageCost;
   const netSpread = expectedInvestmentReturn - effectiveMortgageCost;
 
-  // Base timeframe on mortgage term (max 25 years to keep chart readable)
-  const mortgageYears = mortgage.remainingTermYears || 10;
-  const years = Math.max(1, mortgageYears);
-
-  const rMort = (effectiveMortgageCost / 100) / 12;
+  const rMort = (interestRate / 100) / 12;
   const rConfig = (expectedInvestmentReturn / 100) / 12;
   const rLow = (Math.max(1, expectedInvestmentReturn - 3) / 100) / 12;
   const rHigh = ((expectedInvestmentReturn + 3) / 100) / 12;
@@ -63,9 +75,13 @@ export const MortgageArbitrageInsight: React.FC<Props> = ({ profile }) => {
     lowBal = lowBal * Math.pow(1 + rLow, 12);
     highBal = highBal * Math.pow(1 + rHigh, 12);
 
-    // 2. Add the future value of the 12 monthly payments made during this year
+    // 2. Add the future value of the 12 monthly payments made during this year (net of any one-off ERC fee on excess overpayments)
     if (monthlySurplus > 0) {
-      overpayBal += rMort === 0 ? monthlySurplus * 12 : monthlySurplus * ((Math.pow(1 + rMort, 12) - 1) / rMort);
+      const annualErcFee = (!isHypothetical && incursERC)
+        ? Math.max(0, monthlySurplus * 12 - penaltyFreeAllowance) * ((mortgage.ercPercent || 0) / 100)
+        : 0;
+      const netMonthlyForMortgage = Math.max(0, monthlySurplus - annualErcFee / 12);
+      overpayBal += rMort === 0 ? netMonthlyForMortgage * 12 : netMonthlyForMortgage * ((Math.pow(1 + rMort, 12) - 1) / rMort);
       configBal += rConfig === 0 ? monthlySurplus * 12 : monthlySurplus * ((Math.pow(1 + rConfig, 12) - 1) / rConfig);
       lowBal += rLow === 0 ? monthlySurplus * 12 : monthlySurplus * ((Math.pow(1 + rLow, 12) - 1) / rLow);
       highBal += rHigh === 0 ? monthlySurplus * 12 : monthlySurplus * ((Math.pow(1 + rHigh, 12) - 1) / rHigh);

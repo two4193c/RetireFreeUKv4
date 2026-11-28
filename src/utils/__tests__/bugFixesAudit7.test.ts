@@ -93,10 +93,11 @@ describe('Round 7 Bug Fixes Audit (BUG-45 through BUG-49)', () => {
     const row50 = mc.agePercentiles.find((r) => r.age === 50);
     expect(row50).toBeDefined();
 
-    // Age 53: ISA should have received +40,000 inheritance -> 90,000
+    // Age 53: £40,000 inheritance -> £20,000 capped into ISA (£50k -> £70k) + £20,000 overflow into GIA/Cash
     const row53 = mc.agePercentiles.find((r) => r.age === 53);
     expect(row53).toBeDefined();
-    expect(row53!.p50IsaPot).toBeGreaterThanOrEqual(85000);
+    expect(row53!.p50IsaPot).toBeGreaterThanOrEqual(68000);
+    expect(row53!.p50IsaPot + row53!.p50CashGiaPot).toBeGreaterThanOrEqual(85000);
 
     // Age 56: ISA should have paid 15,000 renovation expense -> reduced to 75,000
     const row56 = mc.agePercentiles.find((r) => r.age === 56);

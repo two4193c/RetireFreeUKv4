@@ -53,19 +53,18 @@ describe('Logic Bugs Audit Round 3 (BUG-18 to BUG-24)', () => {
       grossAnnualSalary: 48000,
       taxRegion: 'scotland',
       pensionContributionMethod: 'salary_sacrifice',
-      targetRetirementIncomeAnnual: 50000, // force shortfall
+      targetRetirementIncomeAnnual: 30000, // modest shortfall solvable within £43,662–£48,000 band
     };
     const scotPots: InvestmentPots = {
       ...ZERO_POTS,
-      workplacePensionBalance: 10000,
+      workplacePensionBalance: 300000,
     };
 
     const res = solveContributionIncrease(scotProfile, scotPots);
     expect(res.workplaceSolution).not.toBeNull();
     // For Scottish £48k salary, income tax marginal rate is 42% (0.42).
     // NI savings rate should be 8% (0.08) because salary £48k <= £50,270.
-    // Total relief rate = 42% + 8% = 50% (0.50).
-    // Under the old bug, marginalTaxRate >= 0.40 assigned 2% NI savings -> 44% relief rate.
+    // Total relief rate = 42% + 8% = 50% (0.50) within the £43,662–£48,000 band.
     expect(res.workplaceSolution?.taxReliefRate).toBeCloseTo(0.50, 2);
   });
 

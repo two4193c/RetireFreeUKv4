@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strict": true
+  },
+  "include": [
+    "src/config/ukTaxRates.ts",
+    "src/utils/simulationKernel.ts",
+    "src/utils/mortgageEngine.ts",
+    "src/utils/ihtCalculator.ts",
+    "src/workers/simulationWorker.ts",
+    "src/utils/simulationWorkerClient.ts"
+  ]
+}

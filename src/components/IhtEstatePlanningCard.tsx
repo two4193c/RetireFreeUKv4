@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { UserProfile, InvestmentPots, YearProjection, PetGift } from '../types';
 import { DEFAULT_IHT_SETTINGS } from '../utils/defaultData';
+import { getRemainingMortgageAtAge } from '../utils/mortgageEngine';
 import {
   Building2,
   ShieldAlert,
@@ -129,18 +130,37 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
   const calculateMilestoneIht = (targetAge: number) => {
     const yearsFromNow = Math.max(0, targetAge - currentAge);
 
-    // Find projection data for target age
-    const proj = projections.find((p) => p.age === targetAge) || projections[projections.length - 1];
+    // Find projection data for target age (if currentAge > targetAge, fall back to earliest projection)
+    const proj =
+      projections.find((p) => p.age === targetAge) ||
+      (projections.length > 0 && targetAge < projections[0].age
+        ? projections[0]
+        : projections[projections.length - 1]);
 
-    // Property compounding: PrimaryResidence * (1 + rate)^years
-    const propertyValue = Math.round(
-      (iht.primaryResidenceValue || 0) * Math.pow(1 + (iht.annualPropertyGrowthPercent ?? 3.0) / 100, yearsFromNow)
+    // Property compounding: use downsized home value once downsizing has occurred
+    const downsizePlan = profile.propertyDownsizePlan;
+    const hasDownsized = Boolean(downsizePlan?.enabled && targetAge >= (downsizePlan.downsizeAge ?? Infinity));
+    const basePropertyValueToday = hasDownsized
+      ? (downsizePlan?.targetNewPropertyCostToday ?? 0)
+      : (iht.primaryResidenceValue || 0);
+    const propertyGrowthRate = hasDownsized
+      ? (downsizePlan?.expectedAnnualGrowthRate ?? iht.annualPropertyGrowthPercent ?? 3.0)
+      : (iht.annualPropertyGrowthPercent ?? 3.0);
+    const grossPropertyValue = Math.round(
+      basePropertyValueToday * Math.pow(1 + propertyGrowthRate / 100, yearsFromNow)
     );
+    const outstandingMortgage = Math.round(
+      proj?.remainingMortgageBalance !== undefined
+        ? proj.remainingMortgageBalance
+        : getRemainingMortgageAtAge(profile, targetAge)
+    );
+    const propertyValue = Math.max(0, grossPropertyValue - outstandingMortgage);
 
-    // Non-pension financial assets (ISA, Cash Savings, GIA) at target age
+    // Non-pension financial assets (ISA, Cash Savings, GIA, Gilt Ladder) at target age
     const totalIsaPot = Math.round(proj?.isaPot || 0);
     const totalCashGiaPot = Math.round(proj?.cashGiaPot || 0);
-    const grossNonPensionWealth = totalIsaPot + totalCashGiaPot;
+    const totalGiltPot = Math.round(proj?.giltLadderPot || 0);
+    const grossNonPensionWealth = totalIsaPot + totalCashGiaPot + totalGiltPot;
 
     // Business Property Relief (AIM ISAs / BPR shares)
     const bprAmount = Math.min(grossNonPensionWealth, iht.businessReliefAssets || 0);
@@ -157,6 +177,7 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
     // Beneficiary Spousal Exemption check for Non-Pension Assets & Property
     const nonPensionBeneficiary = iht.nonPensionBeneficiary || (isCouple ? 'spouse' : 'descendants');
     const isSpouseTransfer = nonPensionBeneficiary === 'spouse' && isCouple;
+    const isMixedBeneficiary = nonPensionBeneficiary === 'mixed' && isCouple;
 
     // Gross Estate Valuation before deductions & exemptions
     const grossEstateValuation = propertyValue + grossNonPensionWealth + pensionWealth + otherAssets;
@@ -166,10 +187,14 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
     if (isSpouseTransfer) {
       // 100% Spousal Exemption applies to non-pension assets & property transferred to surviving spouse!
       taxablePropertyAndAssets = 0;
+    } else if (isMixedBeneficiary) {
+      taxablePropertyAndAssets = Math.round(taxablePropertyAndAssets * 0.5);
     }
 
     // Pension inclusion (April 2027 Budget Rule) - Spousal exemption applies to pensions too!
-    const taxablePensionPortion = iht.includePensionsInEstate && !isSpouseTransfer ? pensionWealth : 0;
+    const taxablePensionPortion = iht.includePensionsInEstate && !isSpouseTransfer
+      ? (isMixedBeneficiary ? Math.round(pensionWealth * 0.5) : pensionWealth)
+      : 0;
 
     // Gross Taxable Estate before annual gifting & PETs
     const grossTaxableEstateBeforeGifting = taxablePropertyAndAssets + taxablePensionPortion;
@@ -182,14 +207,41 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
     const giftingYears = Math.max(0, targetAge - retirementAge);
     const cumulativeAnnualGifting = (iht.annualGiftingStrategy || 0) * giftingYears;
 
+    // Evaluate Potentially Exempt Transfers (PETs) under HMRC 7-Year Rule & Taper Relief
+    const petGifts = iht.petGifts || [];
+    let failedPetTaxLiability = 0;
+    const fullNrb = isCouple ? 650000 : 325000;
+    let remainingNrbAfterPets = fullNrb;
+
+    for (const gift of petGifts) {
+      const giftAmount = Math.max(0, Number(gift.amount) || 0);
+      if (giftAmount <= 0) continue;
+      const totalYearsSinceGift = Math.max(0, (Number(gift.yearsAgo) || 0) + yearsFromNow);
+      if (totalYearsSinceGift < 7) {
+        const nrbUsed = Math.min(remainingNrbAfterPets, giftAmount);
+        remainingNrbAfterPets -= nrbUsed;
+        const excessAboveNrb = giftAmount - nrbUsed;
+        if (excessAboveNrb > 0) {
+          let petRate = 0.40;
+          if (totalYearsSinceGift >= 6) petRate = 0.08;
+          else if (totalYearsSinceGift >= 5) petRate = 0.16;
+          else if (totalYearsSinceGift >= 4) petRate = 0.24;
+          else if (totalYearsSinceGift >= 3) petRate = 0.32;
+          failedPetTaxLiability += Math.round(excessAboveNrb * petRate);
+        }
+      }
+    }
+
     const netTaxableEstateBeforeAllowances = Math.max(0, grossTaxableEstateBeforeGifting - cumulativeAnnualGifting);
 
     // Calculate Allowances (NRB & RNRB)
-    const baseNrb = isCouple ? 650000 : 325000;
+    const baseNrb = remainingNrbAfterPets;
 
     let baseRnrb = 0;
     if (iht.passMainResidenceToDescendants && propertyValue > 0 && !isSpouseTransfer) {
-      baseRnrb = isCouple ? 350000 : 175000;
+      const statutoryRnrbMax = isCouple ? 350000 : 175000;
+      const eligibleResidence = isMixedBeneficiary ? Math.round(propertyValue * 0.5) : propertyValue;
+      baseRnrb = Math.min(eligibleResidence, statutoryRnrbMax);
 
       // HMRC Tapering Rule: RNRB tapers by £1 for every £2 gross estate exceeds £2,000,000
       const taperThreshold = 2000000;
@@ -204,22 +256,23 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
 
     // Charitable Legacy 10% Rule -> 36% IHT Rate
     const charityPct = iht.charityGiftingPercent || 0;
-    const isCharityRateUnlocked = charityPct >= 10;
     const charityDeduction = Math.round(netTaxableEstateBeforeAllowances * (charityPct / 100));
+    const baselineAmount = Math.max(0, netTaxableEstateBeforeAllowances - totalAllowances);
+    const isCharityRateUnlocked = charityPct >= 10 || (baselineAmount > 0 && charityDeduction >= baselineAmount * 0.10);
 
     // Taxable Surplus above allowances & charity deduction
     const taxableSurplus = Math.max(0, netTaxableEstateBeforeAllowances - totalAllowances - charityDeduction);
 
     // Applicable IHT Tax Rate (36% if 10%+ to charity, else 40%)
     const applicableIhtRate = isCharityRateUnlocked ? 0.36 : 0.40;
-    const grossIhtLiability = Math.round(taxableSurplus * applicableIhtRate);
+    const grossIhtLiability = Math.round(taxableSurplus * applicableIhtRate) + failedPetTaxLiability;
 
     // Life Insurance Policy in Trust Offset
     const insurancePayout = iht.lifeInsuranceInTrust || 0;
     const netIhtLiability = Math.max(0, grossIhtLiability - insurancePayout);
 
     // Net Estate passed to beneficiaries / heirs
-    const netPassedToHeirs = Math.max(0, grossEstateValuation - netIhtLiability - (grossIhtLiability > 0 ? charityDeduction : 0));
+    const netPassedToHeirs = Math.max(0, grossEstateValuation - netIhtLiability - charityDeduction);
 
     // Effective Tax Rate
     const effectiveIhtRate = grossEstateValuation > 0 ? ((netIhtLiability / grossEstateValuation) * 100).toFixed(1) : '0.0';
@@ -254,9 +307,9 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
     };
   };
 
-  const milestone80 = useMemo(() => calculateMilestoneIht(80), [iht, isCouple, currentAge, projections, profile.targetRetirementAge]);
-  const milestone90 = useMemo(() => calculateMilestoneIht(90), [iht, isCouple, currentAge, projections, profile.targetRetirementAge]);
-  const milestone100 = useMemo(() => calculateMilestoneIht(100), [iht, isCouple, currentAge, projections, profile.targetRetirementAge]);
+  const milestone80 = useMemo(() => calculateMilestoneIht(80), [iht, isCouple, currentAge, projections, profile.targetRetirementAge, profile.mortgage]);
+  const milestone90 = useMemo(() => calculateMilestoneIht(90), [iht, isCouple, currentAge, projections, profile.targetRetirementAge, profile.mortgage]);
+  const milestone100 = useMemo(() => calculateMilestoneIht(100), [iht, isCouple, currentAge, projections, profile.targetRetirementAge, profile.mortgage]);
 
   return (
     <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 shadow-sm border border-slate-200/80 dark:border-slate-800 space-y-6 transition-colors">

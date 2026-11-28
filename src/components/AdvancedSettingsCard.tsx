@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   SlidersHorizontal,
   Receipt,
@@ -31,7 +31,10 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
   const isGrowthOverridesEnabled = Boolean(overrides.enabled);
   const inflation = profile.expectedInflationRate ?? 2.5;
 
+  const [overrideDrafts, setOverrideDrafts] = useState<Partial<Record<keyof PotReturnOverrides, string>>>({});
+
   const updateCustomTaxBand = <K extends keyof CustomTaxBandOverrides>(field: K, value: CustomTaxBandOverrides[K]) => {
+    if (typeof value === 'number' && !Number.isFinite(value)) return;
     onChange({
       ...profile,
       customTaxBands: {
@@ -39,6 +42,24 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
         [field]: value,
       },
     });
+  };
+
+  const handleOverrideInputChange = (field: keyof PotReturnOverrides, raw: string) => {
+    setOverrideDrafts((prev) => ({ ...prev, [field]: raw }));
+    const num = Number(raw);
+    if (raw !== '' && Number.isFinite(num)) {
+      updateOverrideField(field, num);
+    }
+  };
+
+  const handleOverrideInputBlur = (field: keyof PotReturnOverrides, raw: string) => {
+    setOverrideDrafts((prev) => {
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+    const num = Number(raw);
+    updateOverrideField(field, Math.max(0, Math.min(25, Number.isFinite(num) ? num : 0)));
   };
 
   const resetCustomTaxBands = () => {
@@ -165,6 +186,71 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
                 >
                   Frozen (Fiscal Drag)
                 </button>
+              </div>
+            </div>
+
+            {/* Annual Allowance Charge Settlement Mode (Self Assessment vs Scheme Pays) */}
+            <div className="pt-3 border-t border-slate-200/70 dark:border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="font-bold text-slate-800 dark:text-slate-200 text-xs sm:text-sm">
+                  Annual Allowance Tax Charge Settlement
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Choose whether pension Annual Allowance / MPAA tax charges are paid out-of-pocket from Cash/GIA (Self Assessment) or deducted from the Pension pot (Scheme Pays).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => onChange({ annualAllowanceSchemePays: false })}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                      !profile.annualAllowanceSchemePays
+                        ? 'bg-primary-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Cash / GIA (Default)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChange({ annualAllowanceSchemePays: true })}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                      Boolean(profile.annualAllowanceSchemePays)
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Scheme Pays (Pension)
+                  </button>
+                </div>
+                {profile.isCouplePlanning && (
+                  <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="px-2 text-[10px] font-bold text-slate-400 uppercase">Partner:</span>
+                    <button
+                      type="button"
+                      onClick={() => onChange({ partnerAnnualAllowanceSchemePays: false })}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                        !profile.partnerAnnualAllowanceSchemePays
+                          ? 'bg-primary-600 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Cash / GIA
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChange({ partnerAnnualAllowanceSchemePays: true })}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                        Boolean(profile.partnerAnnualAllowanceSchemePays)
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Scheme Pays
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </section>
@@ -587,9 +673,9 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
                     step="0.1"
                     min="0"
                     max="20"
-                    value={overrides.workplacePensionReturn ?? 7.0}
-                    onChange={(e) => updateOverrideField('workplacePensionReturn', e.target.value === '' ? '' : Number(e.target.value))}
-                    onBlur={(e) => updateOverrideField('workplacePensionReturn', Math.max(0, Math.min(25, Number(e.target.value) || 0)))}
+                    value={overrideDrafts.workplacePensionReturn ?? overrides.workplacePensionReturn ?? 7.0}
+                    onChange={(e) => handleOverrideInputChange('workplacePensionReturn', e.target.value)}
+                    onBlur={(e) => handleOverrideInputBlur('workplacePensionReturn', e.target.value)}
                     className="w-full px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                   />
                   <span className="text-[10px] text-slate-400 block">Real: +{((overrides.workplacePensionReturn ?? 7.0) - inflation).toFixed(1)}% p.a.</span>
@@ -606,9 +692,9 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
                     step="0.1"
                     min="0"
                     max="20"
-                    value={overrides.sippReturn ?? 7.5}
-                    onChange={(e) => updateOverrideField('sippReturn', e.target.value === '' ? '' : Number(e.target.value))}
-                    onBlur={(e) => updateOverrideField('sippReturn', Math.max(0, Math.min(25, Number(e.target.value) || 0)))}
+                    value={overrideDrafts.sippReturn ?? overrides.sippReturn ?? 7.5}
+                    onChange={(e) => handleOverrideInputChange('sippReturn', e.target.value)}
+                    onBlur={(e) => handleOverrideInputBlur('sippReturn', e.target.value)}
                     className="w-full px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                   />
                   <span className="text-[10px] text-slate-400 block">Real: +{((overrides.sippReturn ?? 7.5) - inflation).toFixed(1)}% p.a.</span>
@@ -625,9 +711,9 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
                     step="0.1"
                     min="0"
                     max="20"
-                    value={overrides.stocksAndSharesIsaReturn ?? 7.5}
-                    onChange={(e) => updateOverrideField('stocksAndSharesIsaReturn', e.target.value === '' ? '' : Number(e.target.value))}
-                    onBlur={(e) => updateOverrideField('stocksAndSharesIsaReturn', Math.max(0, Math.min(25, Number(e.target.value) || 0)))}
+                    value={overrideDrafts.stocksAndSharesIsaReturn ?? overrides.stocksAndSharesIsaReturn ?? 7.5}
+                    onChange={(e) => handleOverrideInputChange('stocksAndSharesIsaReturn', e.target.value)}
+                    onBlur={(e) => handleOverrideInputBlur('stocksAndSharesIsaReturn', e.target.value)}
                     className="w-full px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                   />
                   <span className="text-[10px] text-slate-400 block">Real: +{((overrides.stocksAndSharesIsaReturn ?? 7.5) - inflation).toFixed(1)}% p.a.</span>
@@ -644,9 +730,9 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
                     step="0.1"
                     min="0"
                     max="20"
-                    value={overrides.cashIsaReturn ?? 4.2}
-                    onChange={(e) => updateOverrideField('cashIsaReturn', e.target.value === '' ? '' : Number(e.target.value))}
-                    onBlur={(e) => updateOverrideField('cashIsaReturn', Math.max(0, Math.min(25, Number(e.target.value) || 0)))}
+                    value={overrideDrafts.cashIsaReturn ?? overrides.cashIsaReturn ?? 4.2}
+                    onChange={(e) => handleOverrideInputChange('cashIsaReturn', e.target.value)}
+                    onBlur={(e) => handleOverrideInputBlur('cashIsaReturn', e.target.value)}
                     className="w-full px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                   />
                   <span className="text-[10px] text-slate-400 block">Real: +{((overrides.cashIsaReturn ?? 4.2) - inflation).toFixed(1)}% p.a.</span>
@@ -663,9 +749,9 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
                     step="0.1"
                     min="0"
                     max="20"
-                    value={overrides.lisaReturn ?? 6.5}
-                    onChange={(e) => updateOverrideField('lisaReturn', e.target.value === '' ? '' : Number(e.target.value))}
-                    onBlur={(e) => updateOverrideField('lisaReturn', Math.max(0, Math.min(25, Number(e.target.value) || 0)))}
+                    value={overrideDrafts.lisaReturn ?? overrides.lisaReturn ?? 6.5}
+                    onChange={(e) => handleOverrideInputChange('lisaReturn', e.target.value)}
+                    onBlur={(e) => handleOverrideInputBlur('lisaReturn', e.target.value)}
                     className="w-full px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                   />
                   <span className="text-[10px] text-slate-400 block">Real: +{((overrides.lisaReturn ?? 6.5) - inflation).toFixed(1)}% p.a.</span>
@@ -682,9 +768,9 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
                     step="0.1"
                     min="0"
                     max="20"
-                    value={overrides.giaReturn ?? 6.5}
-                    onChange={(e) => updateOverrideField('giaReturn', e.target.value === '' ? '' : Number(e.target.value))}
-                    onBlur={(e) => updateOverrideField('giaReturn', Math.max(0, Math.min(25, Number(e.target.value) || 0)))}
+                    value={overrideDrafts.giaReturn ?? overrides.giaReturn ?? 6.5}
+                    onChange={(e) => handleOverrideInputChange('giaReturn', e.target.value)}
+                    onBlur={(e) => handleOverrideInputBlur('giaReturn', e.target.value)}
                     className="w-full px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                   />
                   <span className="text-[10px] text-slate-400 block">Real: +{((overrides.giaReturn ?? 6.5) - inflation).toFixed(1)}% p.a.</span>
@@ -701,9 +787,9 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
                     step="0.1"
                     min="0"
                     max="20"
-                    value={overrides.cashSavingsReturn ?? 3.5}
-                    onChange={(e) => updateOverrideField('cashSavingsReturn', e.target.value === '' ? '' : Number(e.target.value))}
-                    onBlur={(e) => updateOverrideField('cashSavingsReturn', Math.max(0, Math.min(25, Number(e.target.value) || 0)))}
+                    value={overrideDrafts.cashSavingsReturn ?? overrides.cashSavingsReturn ?? 3.5}
+                    onChange={(e) => handleOverrideInputChange('cashSavingsReturn', e.target.value)}
+                    onBlur={(e) => handleOverrideInputBlur('cashSavingsReturn', e.target.value)}
                     className="w-full px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                   />
                   <span className="text-[10px] text-slate-400 block">

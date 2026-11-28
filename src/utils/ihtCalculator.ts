@@ -1,0 +1,252 @@
+import { UserProfile, YearProjection } from '../types';
+import { DEFAULT_IHT_SETTINGS } from './defaultData';
+import { getRemainingMortgageAtAge } from './mortgageEngine';
+
+export interface IhtMilestoneResult {
+  age: number;
+  year: number;
+  grossPropertyValue: number;
+  outstandingMortgage: number;
+  propertyValue: number;
+  totalIsaPot: number;
+  totalCashGiaPot: number;
+  totalGiltPot: number;
+  grossNonPensionWealth: number;
+  bprExemptionDeduction: number;
+  taxableNonPensionWealth: number;
+  pensionWealth: number;
+  otherAssets: number;
+  grossEstateValuation: number;
+  netTaxableEstateBeforeAllowances: number;
+  baseNrb: number;
+  baseRnrb: number;
+  totalAllowances: number;
+  charityDeduction: number;
+  isCharityRateUnlocked: boolean;
+  taxableSurplus: number;
+  applicableIhtRate: number;
+  failedPetTaxLiability: number;
+  grossIhtLiability: number;
+  insurancePayout: number;
+  netIhtLiability: number;
+  netPassedToHeirs: number;
+  effectiveIhtRate: string;
+  cumulativeAnnualGifting: number;
+  isSpouseTransfer: boolean;
+}
+
+/**
+ * Pure Inheritance Tax (IHT) calculator matching IhtEstatePlanningCard.tsx rules:
+ * - Spousal exemption (100% when nonPensionBeneficiary === 'spouse' && isCouple; 50% split when 'mixed')
+ * - Mortgage deduction via projectionRow.remainingMortgageBalance or getRemainingMortgageAtAge
+ * - Downsized home value when propertyDownsizePlan.enabled && age >= downsizeAge (avoids double-counting)
+ * - Includes giltLadderPot in non-pension wealth
+ * - RNRB capped at net home equity and tapered by £1 per £2 above £2,000,000 gross estate
+ * - Business Property Relief (BPR), 10% charity bequest -> 36% IHT rate, life insurance in trust
+ * - 7-year PET gift rule with HMRC taper relief
+ */
+export function calculateIhtAtAge(
+  profile: UserProfile,
+  projectionRow: YearProjection | undefined,
+  age: number
+): IhtMilestoneResult {
+  const iht = profile.ihtSettings || DEFAULT_IHT_SETTINGS;
+  const isCouple = profile.isCouplePlanning ?? false;
+  const currentAge = profile.currentAge || 35;
+  const targetAge = age;
+  const yearsFromNow = Math.max(0, targetAge - currentAge);
+
+  // Property compounding, accounting for downsizing if already executed at/before targetAge
+  const propGrowthPct = iht.annualPropertyGrowthPercent ?? 3.0;
+  const dsPlan = profile.propertyDownsizePlan;
+  let grossPropertyValue: number;
+  if (dsPlan?.enabled && targetAge >= (dsPlan.downsizeAge ?? Infinity)) {
+    const yearsToDownsize = Math.max(0, dsPlan.downsizeAge - currentAge);
+    const yearsAfterDownsize = Math.max(0, targetAge - dsPlan.downsizeAge);
+    const inflationPct = profile.expectedInflationRate ?? 2.5;
+    const newHomeCostAtDownsize =
+      (dsPlan.targetNewPropertyCostToday || 0) * Math.pow(1 + inflationPct / 100, yearsToDownsize);
+    grossPropertyValue = Math.round(
+      newHomeCostAtDownsize * Math.pow(1 + propGrowthPct / 100, yearsAfterDownsize)
+    );
+  } else {
+    grossPropertyValue = Math.round(
+      (iht.primaryResidenceValue || 0) * Math.pow(1 + propGrowthPct / 100, yearsFromNow)
+    );
+  }
+
+  const outstandingMortgage = Math.round(
+    projectionRow?.remainingMortgageBalance !== undefined
+      ? projectionRow.remainingMortgageBalance
+      : getRemainingMortgageAtAge(profile, targetAge)
+  );
+  const propertyValue = Math.max(0, grossPropertyValue - outstandingMortgage);
+
+  // Non-pension financial assets (ISA, Cash Savings, GIA, Gilt Ladder) at target age
+  const totalIsaPot = Math.round(projectionRow?.isaPot || 0);
+  const totalCashGiaPot = Math.round(projectionRow?.cashGiaPot || 0);
+  const totalGiltPot = Math.round(projectionRow?.giltLadderPot || 0);
+  const grossNonPensionWealth = totalIsaPot + totalCashGiaPot + totalGiltPot;
+
+  // Business Property Relief (AIM ISAs / BPR shares)
+  const bprAmount = Math.min(grossNonPensionWealth, iht.businessReliefAssets || 0);
+  const bprExemptionPct = (iht.businessReliefExemptionPercent ?? 50) / 100;
+  const bprExemptionDeduction = Math.round(bprAmount * bprExemptionPct);
+  const taxableNonPensionWealth = Math.max(0, grossNonPensionWealth - bprExemptionDeduction);
+
+  // Pension wealth (Workplace + SIPP) at target age
+  const pensionWealth = Math.round(projectionRow?.pensionPot || 0);
+
+  // Other taxable physical assets (BTL, vehicles, art)
+  const otherAssets = iht.otherTaxableAssets || 0;
+
+  // Beneficiary Spousal Exemption check
+  const nonPensionBeneficiary = iht.nonPensionBeneficiary || (isCouple ? 'spouse' : 'descendants');
+  const isSpouseTransfer = nonPensionBeneficiary === 'spouse' && isCouple;
+  const isMixedBeneficiary = nonPensionBeneficiary === 'mixed' && isCouple;
+
+  // Gross Estate Valuation before deductions & exemptions
+  const grossEstateValuation = propertyValue + grossNonPensionWealth + pensionWealth + otherAssets;
+
+  // Non-Pension & Property Taxable Portion
+  let taxablePropertyAndAssets = propertyValue + taxableNonPensionWealth + otherAssets;
+  if (isSpouseTransfer) {
+    taxablePropertyAndAssets = 0;
+  } else if (isMixedBeneficiary) {
+    taxablePropertyAndAssets = Math.round(taxablePropertyAndAssets * 0.5);
+  }
+
+  // Pension inclusion (April 2027 Budget Rule) - Spousal exemption applies to pensions too
+  const taxablePensionPortion =
+    iht.includePensionsInEstate && !isSpouseTransfer
+      ? isMixedBeneficiary
+        ? Math.round(pensionWealth * 0.5)
+        : pensionWealth
+      : 0;
+
+  // Gross Taxable Estate before annual gifting & PETs
+  const grossTaxableEstateBeforeGifting = taxablePropertyAndAssets + taxablePensionPortion;
+
+  // Gross Estate for RNRB Tapering (before BPR and Spousal Exemption)
+  const grossEstateForTaper =
+    propertyValue +
+    grossNonPensionWealth +
+    otherAssets +
+    (iht.includePensionsInEstate ? pensionWealth : 0);
+
+  // Cumulative Annual Gifting Deduction
+  const retirementAge = profile.targetRetirementAge || 60;
+  const giftingYears = Math.max(0, targetAge - retirementAge);
+  const cumulativeAnnualGifting = (iht.annualGiftingStrategy || 0) * giftingYears;
+
+  // Evaluate Potentially Exempt Transfers (PETs) under HMRC 7-Year Rule & Taper Relief
+  const petGifts = iht.petGifts || [];
+  let failedPetTaxLiability = 0;
+  const fullNrb = isCouple ? 650000 : 325000;
+  let remainingNrbAfterPets = fullNrb;
+
+  for (const gift of petGifts) {
+    const giftAmount = Math.max(0, Number(gift.amount) || 0);
+    if (giftAmount <= 0) continue;
+    const totalYearsSinceGift = Math.max(0, (Number(gift.yearsAgo) || 0) + yearsFromNow);
+    if (totalYearsSinceGift < 7) {
+      const nrbUsed = Math.min(remainingNrbAfterPets, giftAmount);
+      remainingNrbAfterPets -= nrbUsed;
+      const excessAboveNrb = giftAmount - nrbUsed;
+      if (excessAboveNrb > 0) {
+        let petRate = 0.40;
+        if (totalYearsSinceGift >= 6) petRate = 0.08;
+        else if (totalYearsSinceGift >= 5) petRate = 0.16;
+        else if (totalYearsSinceGift >= 4) petRate = 0.24;
+        else if (totalYearsSinceGift >= 3) petRate = 0.32;
+        failedPetTaxLiability += Math.round(excessAboveNrb * petRate);
+      }
+    }
+  }
+
+  const netTaxableEstateBeforeAllowances = Math.max(
+    0,
+    grossTaxableEstateBeforeGifting - cumulativeAnnualGifting
+  );
+
+  // Allowances (NRB & RNRB)
+  const baseNrb = remainingNrbAfterPets;
+
+  let baseRnrb = 0;
+  if (iht.passMainResidenceToDescendants && propertyValue > 0 && !isSpouseTransfer) {
+    const statutoryRnrbMax = isCouple ? 350000 : 175000;
+    const eligibleResidence = isMixedBeneficiary ? Math.round(propertyValue * 0.5) : propertyValue;
+    baseRnrb = Math.min(eligibleResidence, statutoryRnrbMax);
+
+    // HMRC Tapering Rule: RNRB tapers by £1 for every £2 gross estate exceeds £2,000,000
+    const taperThreshold = 2000000;
+    if (grossEstateForTaper > taperThreshold) {
+      const excess = grossEstateForTaper - taperThreshold;
+      const reduction = Math.floor(excess / 2);
+      baseRnrb = Math.max(0, baseRnrb - reduction);
+    }
+  }
+
+  const totalAllowances = baseNrb + baseRnrb;
+
+  // Charitable Legacy 10% Rule -> 36% IHT Rate
+  const charityPct = iht.charityGiftingPercent || 0;
+  const charityDeduction = Math.round(netTaxableEstateBeforeAllowances * (charityPct / 100));
+  const baselineAmount = Math.max(0, netTaxableEstateBeforeAllowances - totalAllowances);
+  const isCharityRateUnlocked =
+    charityPct >= 10 || (baselineAmount > 0 && charityDeduction >= baselineAmount * 0.10);
+
+  // Taxable Surplus above allowances & charity deduction
+  const taxableSurplus = Math.max(
+    0,
+    netTaxableEstateBeforeAllowances - totalAllowances - charityDeduction
+  );
+
+  // Applicable IHT Tax Rate (36% if 10%+ to charity, else 40%)
+  const applicableIhtRate = isCharityRateUnlocked ? 0.36 : 0.40;
+  const grossIhtLiability = Math.round(taxableSurplus * applicableIhtRate) + failedPetTaxLiability;
+
+  // Life Insurance Policy in Trust Offset
+  const insurancePayout = iht.lifeInsuranceInTrust || 0;
+  const netIhtLiability = Math.max(0, grossIhtLiability - insurancePayout);
+
+  // Net Estate passed to beneficiaries / heirs
+  const netPassedToHeirs = Math.max(0, grossEstateValuation - netIhtLiability - charityDeduction);
+
+  // Effective Tax Rate
+  const effectiveIhtRate =
+    grossEstateValuation > 0 ? ((netIhtLiability / grossEstateValuation) * 100).toFixed(1) : '0.0';
+
+  return {
+    age: targetAge,
+    year: projectionRow?.year ?? new Date().getFullYear() + yearsFromNow,
+    grossPropertyValue,
+    outstandingMortgage,
+    propertyValue,
+    totalIsaPot,
+    totalCashGiaPot,
+    totalGiltPot,
+    grossNonPensionWealth,
+    bprExemptionDeduction,
+    taxableNonPensionWealth,
+    pensionWealth,
+    otherAssets,
+    grossEstateValuation,
+    netTaxableEstateBeforeAllowances,
+    baseNrb,
+    baseRnrb,
+    totalAllowances,
+    charityDeduction,
+    isCharityRateUnlocked,
+    taxableSurplus,
+    applicableIhtRate,
+    failedPetTaxLiability,
+    grossIhtLiability,
+    insurancePayout,
+    netIhtLiability,
+    netPassedToHeirs,
+    effectiveIhtRate,
+    cumulativeAnnualGifting,
+    isSpouseTransfer,
+  };
+}

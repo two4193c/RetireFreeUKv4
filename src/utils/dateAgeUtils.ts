@@ -101,18 +101,22 @@ export function calculateAgeFromRetirementDate(
 
   if (dobStr && /^\d{4}-\d{2}-\d{2}$/.test(dobStr)) {
     const [birthYear, birthMonth, birthDay] = dobStr.split('-').map(Number);
+
+    // Handle Feb 29 leap-year birthdays in non-leap years (clamped to Feb 28)
+    const maxDaysInBirthMonthForRetYear = new Date(retYear, birthMonth, 0).getDate();
+    const effectiveBirthDay = Math.min(birthDay, maxDaysInBirthMonthForRetYear);
     
     let completedYears = retYear - birthYear;
-    if (retMonth < birthMonth || (retMonth === birthMonth && retDay < birthDay)) {
+    if (retMonth < birthMonth || (retMonth === birthMonth && retDay < effectiveBirthDay)) {
       completedYears--;
     }
 
     let totalMonths = (retYear - birthYear) * 12 + (retMonth - birthMonth);
-    if (retDay < birthDay) {
+    if (retDay < effectiveBirthDay) {
       totalMonths--;
     }
 
-    const exactMonths = Math.max(0, totalMonths % 12);
+    const exactMonths = Math.max(0, totalMonths) % 12;
     // Years away from current age
     const yearsAway = Math.max(0, completedYears - (currentAge || 0));
 

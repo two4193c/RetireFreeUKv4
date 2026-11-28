@@ -1,0 +1,333 @@
+/**
+ * Unified Simulation Kernel — Shared pure financial primitives used across
+ * projectionEngine.ts, monteCarloEngine.ts, and historicModelingEngine.ts.
+ *
+ * Centralizing these invariants prevents cross-engine drift in:
+ * - Finite numeric sanitization & inflation compounding
+ * - ISA (£20k) and LISA (£4k / age < 50) annual subscription capping
+ * - Crystallised vs uncrystallised pension withdrawal & LSA (£268,275) splitting
+ * - Guyton-Klinger net-withdrawal-rate dynamic spending guardrails
+ */
+
+import { ISA_ANNUAL_LIMIT, LISA_ANNUAL_LIMIT } from '../config/ukTaxRates';
+import type { UserProfile, InvestmentPots } from '../types';
+
+export function clampFiniteNumber(
+  value: unknown,
+  fallback: number,
+  min?: number,
+  max?: number
+): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  let out = Number.isFinite(n) ? n : fallback;
+  if (min !== undefined && out < min) out = min;
+  if (max !== undefined && out > max) out = max;
+  return out;
+}
+
+export function computeInflationFactor(inflationRatePercent: number, yearOffset: number): number {
+  const rate = clampFiniteNumber(inflationRatePercent, 2.5, -50, 100) / 100;
+  const yrs = Math.max(0, clampFiniteNumber(yearOffset, 0));
+  return Math.pow(1 + rate, yrs);
+}
+
+export interface IsaSubscriptionResult {
+  toIsa: number;
+  overflow: number;
+  newSubscribed: number;
+}
+
+/**
+ * Enforces the annual UK ISA subscription limit (£20,000 standard or custom override).
+ */
+export function applyIsaSubscriptionWithCap(
+  requestedAmount: number,
+  subscribedSoFar: number,
+  isaLimit: number = ISA_ANNUAL_LIMIT
+): IsaSubscriptionResult {
+  const amt = Math.max(0, clampFiniteNumber(requestedAmount, 0));
+  const used = Math.max(0, clampFiniteNumber(subscribedSoFar, 0));
+  const limit = Math.max(0, clampFiniteNumber(isaLimit, ISA_ANNUAL_LIMIT));
+  const headroom = Math.max(0, limit - used);
+  const toIsa = Math.min(amt, headroom);
+  const overflow = Math.max(0, amt - toIsa);
+  return {
+    toIsa,
+    overflow,
+    newSubscribed: used + toIsa,
+  };
+}
+
+export interface LisaSubscriptionResult {
+  toLisaPrincipal: number;
+  bonus: number;
+  overflow: number;
+  newIsaSubscribed: number;
+  newLisaSubscribed: number;
+}
+
+/**
+ * Enforces HMRC LISA rules: age < 50, £4,000/yr LISA cap, shared £20,000/yr ISA cap, and 25% bonus.
+ */
+export function applyLisaSubscriptionWithCap(
+  requestedAmount: number,
+  ownerAge: number,
+  isaSubscribedSoFar: number,
+  lisaSubscribedSoFar: number,
+  isaLimit: number = ISA_ANNUAL_LIMIT,
+  lisaLimit: number = LISA_ANNUAL_LIMIT
+): LisaSubscriptionResult {
+  const amt = Math.max(0, clampFiniteNumber(requestedAmount, 0));
+  if (amt <= 0 || ownerAge >= 50) {
+    return {
+      toLisaPrincipal: 0,
+      bonus: 0,
+      overflow: amt,
+      newIsaSubscribed: isaSubscribedSoFar,
+      newLisaSubscribed: lisaSubscribedSoFar,
+    };
+  }
+  const isaHeadroom = Math.max(0, isaLimit - Math.max(0, isaSubscribedSoFar));
+  const lisaHeadroom = Math.max(0, lisaLimit - Math.max(0, lisaSubscribedSoFar));
+  const toLisaPrincipal = Math.min(amt, isaHeadroom, lisaHeadroom);
+  const bonus = toLisaPrincipal * 0.25;
+  const overflow = Math.max(0, amt - toLisaPrincipal);
+  return {
+    toLisaPrincipal,
+    bonus,
+    overflow,
+    newIsaSubscribed: isaSubscribedSoFar + toLisaPrincipal,
+    newLisaSubscribed: lisaSubscribedSoFar + toLisaPrincipal,
+  };
+}
+
+export interface PensionDrawSplit {
+  actualGrossDrawn: number;
+  crystDrawn: number;
+  uncrystDrawn: number;
+  taxFreeCash: number;
+  taxableAmount: number;
+  remainingCrystPot: number;
+  remainingUncrystPot: number;
+  remainingLsaAfter: number;
+}
+
+/**
+ * Splits a gross DC pension withdrawal across Crystallised (100% taxable) first,
+ * then Uncrystallised (25% UFPLS tax-free capped by remaining HMRC LSA).
+ */
+export function computePensionDrawTaxSplit(
+  grossRequested: number,
+  crystallisedPot: number,
+  uncrystallisedPot: number,
+  remainingLsa: number
+): PensionDrawSplit {
+  const cryst = Math.max(0, clampFiniteNumber(crystallisedPot, 0));
+  const uncryst = Math.max(0, clampFiniteNumber(uncrystallisedPot, 0));
+  const lsa = Math.max(0, clampFiniteNumber(remainingLsa, 0));
+  const totalAvail = cryst + uncryst;
+  const actualGrossDrawn = Math.min(totalAvail, Math.max(0, clampFiniteNumber(grossRequested, 0)));
+
+  const crystDrawn = Math.min(cryst, actualGrossDrawn);
+  const uncrystDrawn = Math.min(uncryst, Math.max(0, actualGrossDrawn - crystDrawn));
+  const taxFreeCash = Math.min(uncrystDrawn * 0.25, lsa);
+  const taxableAmount = Math.max(0, actualGrossDrawn - taxFreeCash);
+
+  return {
+    actualGrossDrawn,
+    crystDrawn,
+    uncrystDrawn,
+    taxFreeCash,
+    taxableAmount,
+    remainingCrystPot: Math.max(0, cryst - crystDrawn),
+    remainingUncrystPot: Math.max(0, uncryst - uncrystDrawn),
+    remainingLsaAfter: Math.max(0, lsa - taxFreeCash),
+  };
+}
+
+export interface GuytonKlingerStepInput {
+  currentMultiplier: number;
+  initialNetWithdrawalRate: number;
+  plannedNetWithdrawalNow: number;
+  plannedNetWithdrawalAtRet: number;
+  currentPortfolioWealth: number;
+  priorYearReturn: number;
+  inflationRate: number;
+  age: number;
+  horizonEndAge: number;
+  capitalPreservationThresholdPercent?: number;
+  capitalPreservationCutPercent?: number;
+  prosperityThresholdPercent?: number;
+  prosperityIncreasePercent?: number;
+  skipInflationOnNegativeReturn?: boolean;
+  phaseAwareGuardrails?: boolean;
+  suspendCutsInLateRetirement?: boolean;
+}
+
+export interface GuytonKlingerStepResult {
+  nextMultiplier: number;
+  event?: 'cut' | 'raise' | 'freeze';
+  currentNetRate: number;
+}
+
+/**
+ * Unified Guyton-Klinger dynamic spending guardrail evaluator using net portfolio withdrawal rate.
+ */
+export function evaluateGuytonKlingerStep(input: GuytonKlingerStepInput): GuytonKlingerStepResult {
+  const {
+    currentMultiplier,
+    initialNetWithdrawalRate,
+    plannedNetWithdrawalNow,
+    plannedNetWithdrawalAtRet,
+    currentPortfolioWealth,
+    priorYearReturn,
+    inflationRate,
+    age,
+    horizonEndAge,
+    capitalPreservationThresholdPercent = 20,
+    capitalPreservationCutPercent = 10,
+    prosperityThresholdPercent = 20,
+    prosperityIncreasePercent = 10,
+    skipInflationOnNegativeReturn = true,
+    phaseAwareGuardrails = true,
+    suspendCutsInLateRetirement = true,
+  } = input;
+
+  if (currentPortfolioWealth <= 0 || initialNetWithdrawalRate <= 0) {
+    return { nextMultiplier: currentMultiplier, currentNetRate: 0 };
+  }
+
+  const rawNet = Math.max(0, plannedNetWithdrawalNow * currentMultiplier);
+  let effectiveNet = rawNet;
+  let skipGuardrails = false;
+
+  if (phaseAwareGuardrails) {
+    if (plannedNetWithdrawalNow > 0 && plannedNetWithdrawalAtRet > 0) {
+      effectiveNet = rawNet * (plannedNetWithdrawalAtRet / plannedNetWithdrawalNow);
+    } else {
+      skipGuardrails = true;
+    }
+  }
+
+  const currentNetRate = effectiveNet / currentPortfolioWealth;
+  const presThresh = 1 + capitalPreservationThresholdPercent / 100;
+  const presCut = capitalPreservationCutPercent / 100;
+  const prospThresh = 1 - prosperityThresholdPercent / 100;
+  const prospInc = prosperityIncreasePercent / 100;
+
+  const yearsRemaining = horizonEndAge - age;
+  const cutsSuspended = suspendCutsInLateRetirement && (yearsRemaining <= 15 || age >= 80);
+
+  let nextMultiplier = currentMultiplier;
+  let event: 'cut' | 'raise' | 'freeze' | undefined;
+
+  if (skipInflationOnNegativeReturn && priorYearReturn < 0 && currentNetRate > initialNetWithdrawalRate) {
+    nextMultiplier /= (1 + Math.max(-0.5, inflationRate));
+    event = 'freeze';
+  }
+
+  if (!skipGuardrails && currentNetRate > initialNetWithdrawalRate * presThresh && !cutsSuspended) {
+    nextMultiplier *= (1 - presCut);
+    event = 'cut';
+  } else if (!skipGuardrails && currentNetRate < initialNetWithdrawalRate * prospThresh) {
+    nextMultiplier *= (1 + prospInc);
+    event = 'raise';
+  }
+
+  return { nextMultiplier, event, currentNetRate };
+}
+
+/**
+ * Returns the annual escalation multiplier for working salaries & fixed regular contributions.
+ * Defaults to 1.0 (flat nominal) unless profile.enableSalaryContributionEscalation is enabled.
+ */
+export function getSalaryEscalationFactor(profile: UserProfile, yearOffset: number): number {
+  if (!profile.enableSalaryContributionEscalation || yearOffset <= 0) {
+    return 1;
+  }
+  const ratePct =
+    profile.salaryEscalationMode === 'custom'
+      ? clampFiniteNumber(profile.customSalaryEscalationPercent, profile.expectedInflationRate ?? 2.5, -10, 20)
+      : clampFiniteNumber(profile.expectedInflationRate, 2.5, -10, 20);
+  return Math.pow(1 + ratePct / 100, Math.max(0, yearOffset));
+}
+
+/**
+ * Builds escalated copies of UserProfile and InvestmentPots for a given accumulation yearOffset
+ * when enableSalaryContributionEscalation is enabled. Returns the originals untouched when disabled.
+ * Statutory ISA (£20k), LISA (£4k), and Annual Allowance (£60k) limits continue to be enforced by calculateUKTax.
+ */
+export function buildEscalatedTaxInputs(
+  profile: UserProfile,
+  primaryPots: InvestmentPots,
+  partnerPots: InvestmentPots,
+  yearOffset: number
+): {
+  evalProfile: UserProfile;
+  evalPrimaryPots: InvestmentPots;
+  evalPartnerPots: InvestmentPots;
+  escalationFactor: number;
+} {
+  const factor = getSalaryEscalationFactor(profile, yearOffset);
+  if (factor === 1) {
+    return {
+      evalProfile: profile,
+      evalPrimaryPots: primaryPots,
+      evalPartnerPots: partnerPots,
+      escalationFactor: 1,
+    };
+  }
+
+  const scalePots = (p: InvestmentPots): InvestmentPots => ({
+    ...p,
+    workplacePensionMonthlyEmployee:
+      p.workplacePensionMonthlyEmployeeType === 'fixed'
+        ? (p.workplacePensionMonthlyEmployee || 0) * factor
+        : p.workplacePensionMonthlyEmployee,
+    sippMonthlyContribution: (p.sippMonthlyContribution || 0) * factor,
+    stocksAndSharesIsaMonthlyContribution: (p.stocksAndSharesIsaMonthlyContribution || 0) * factor,
+    cashIsaMonthlyContribution: (p.cashIsaMonthlyContribution || 0) * factor,
+    lisaMonthlyContribution: (p.lisaMonthlyContribution || 0) * factor,
+    giaMonthlyContribution: (p.giaMonthlyContribution || 0) * factor,
+    cashSavingsMonthlyContribution: (p.cashSavingsMonthlyContribution || 0) * factor,
+  });
+
+  const evalPrimaryPots = scalePots(primaryPots);
+  const evalPartnerPots = scalePots(partnerPots);
+
+  const scaledOneOffs = profile.oneOffContributions
+    ? profile.oneOffContributions.map((c) => {
+        if (c.frequency !== 'regular_monthly') return c;
+        if (c.targetPot === 'workplace_pension' && c.workplaceContributionType !== 'fixed') {
+          return c; // percentage-based workplace contributions scale automatically with escalated salary
+        }
+        return {
+          ...c,
+          grossAmount: (c.grossAmount || 0) * factor,
+          employeeMonthlyAmount:
+            c.employeeMonthlyAmount !== undefined ? c.employeeMonthlyAmount * factor : undefined,
+          employerMonthlyAmount:
+            c.employerMonthlyAmount !== undefined ? c.employerMonthlyAmount * factor : undefined,
+        };
+      })
+    : undefined;
+
+  const evalProfile: UserProfile = {
+    ...profile,
+    grossAnnualSalary: (profile.grossAnnualSalary || 0) * factor,
+    partnerGrossAnnualSalary:
+      profile.partnerGrossAnnualSalary !== undefined
+        ? profile.partnerGrossAnnualSalary * factor
+        : undefined,
+    partnerPots: evalPartnerPots,
+    oneOffContributions: scaledOneOffs,
+  };
+
+  return {
+    evalProfile,
+    evalPrimaryPots,
+    evalPartnerPots,
+    escalationFactor: factor,
+  };
+}
+

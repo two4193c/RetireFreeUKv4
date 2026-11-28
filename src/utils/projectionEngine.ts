@@ -31,6 +31,8 @@ import {
   STATE_PENSION_FULL_ANNUAL,
 } from '../config/ukTaxRates';
 import { solveTaxOptimalAnnualDrawdown } from './taxOptimizerSolver';
+import { computeMortgageSchedule } from './mortgageEngine';
+import { buildEscalatedTaxInputs } from './simulationKernel';
 
 export { getPensionAccessAge, getLsaLimit };
 
@@ -54,6 +56,7 @@ export function getTargetIncomeForAge(profile: UserProfile, age: number): number
         if (sorted[0] && age < sorted[0].startAge) {
           return sorted[0].annualTargetIncome;
         }
+        return maxConfig.targetAnnualIncome || profile.targetRetirementIncomeAnnual;
       }
       if (phases.goGoEndAge !== undefined && phases.goGoIncomeAnnual !== undefined) {
         if (age <= phases.goGoEndAge) {
@@ -92,6 +95,8 @@ export function getTargetIncomeForAge(profile: UserProfile, age: number): number
       if (sorted[0] && age < sorted[0].startAge) {
         return sorted[0].annualTargetIncome;
       }
+      // If age falls in an explicit gap between custom ranges, fall back to base target income (not legacy 3-phase)
+      return profile.targetRetirementIncomeAnnual;
     }
 
     // Legacy 3-phase fallback
@@ -116,20 +121,20 @@ export function getEssentialFloorForAge(profile: UserProfile, age: number): numb
       const match = sorted.find(
         (r) => age >= r.startAge && (r.endAge === undefined || r.endAge === null || r.endAge <= 0 || age <= r.endAge)
       );
-      if (match && match.essentialIncomeFloor !== undefined && match.essentialIncomeFloor !== null && match.essentialIncomeFloor > 0) {
+      if (match && match.essentialIncomeFloor !== undefined && match.essentialIncomeFloor !== null && match.essentialIncomeFloor >= 0) {
         return match.essentialIncomeFloor;
       }
       const lastRange = sorted[sorted.length - 1];
-      if (lastRange && lastRange.endAge && age > lastRange.endAge && lastRange.essentialIncomeFloor) {
+      if (lastRange && lastRange.endAge && age > lastRange.endAge && lastRange.essentialIncomeFloor !== undefined && lastRange.essentialIncomeFloor !== null && lastRange.essentialIncomeFloor >= 0) {
         return lastRange.essentialIncomeFloor;
       }
-      if (sorted[0] && age < sorted[0].startAge && sorted[0].essentialIncomeFloor) {
+      if (sorted[0] && age < sorted[0].startAge && sorted[0].essentialIncomeFloor !== undefined && sorted[0].essentialIncomeFloor !== null && sorted[0].essentialIncomeFloor >= 0) {
         return sorted[0].essentialIncomeFloor;
       }
     }
   }
 
-  if (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual > 0) {
+  if (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0) {
     return profile.essentialRetirementIncomeAnnual;
   }
 
@@ -193,14 +198,53 @@ export function getActualSpendingTargetForAge(profile: UserProfile, age: number)
 }
 
 export function generateProjections(
-  profile: UserProfile,
+  rawProfile: UserProfile,
   pots: InvestmentPots,
   taxResult?: TaxCalculationResult,
   maxAge = 100
 ): YearProjection[] {
   const projections: YearProjection[] = [];
-  const safeCurrentAge = Math.max(18, Math.min(100, profile.currentAge || 30));
-  const effectiveMaxAge = Math.max(safeCurrentAge + 1, maxAge || 100);
+  const toNum = (v: unknown, fallback: number): number => {
+    if (v === '' || v === null || v === undefined) return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
+
+  const safeCurrentAge = Math.max(18, Math.min(100, Math.floor(toNum(rawProfile.currentAge, 30))));
+  const safeTargetRetirementAge = Math.max(18, Math.min(100, Math.floor(toNum(rawProfile.targetRetirementAge, 60))));
+  const safePartnerCurrentAge = Math.max(18, Math.min(100, Math.floor(toNum(rawProfile.partnerCurrentAge, safeCurrentAge))));
+  const safePartnerTargetRetirementAge = Math.max(
+    18,
+    Math.min(100, Math.floor(toNum(rawProfile.partnerTargetRetirementAge ?? rawProfile.partnerRetirementAge, safeTargetRetirementAge)))
+  );
+  const safeInflationRate = toNum(rawProfile.expectedInflationRate, 2.5);
+  const safeExpectedInvestmentReturn = toNum(rawProfile.expectedInvestmentReturn, 6.5);
+  const safePostRetirementReturn = toNum(rawProfile.postRetirementReturn, 4.5);
+  const safeTargetRetirementIncomeAnnual = Math.max(0, toNum(rawProfile.targetRetirementIncomeAnnual, 30000));
+  const effectiveMaxAge = Math.max(safeCurrentAge + 1, Math.floor(toNum(maxAge, 100)));
+
+  const profile: UserProfile = {
+    ...rawProfile,
+    currentAge: safeCurrentAge,
+    targetRetirementAge: safeTargetRetirementAge,
+    partnerCurrentAge: rawProfile.isCouplePlanning ? safePartnerCurrentAge : rawProfile.partnerCurrentAge,
+    partnerTargetRetirementAge: rawProfile.isCouplePlanning ? safePartnerTargetRetirementAge : rawProfile.partnerTargetRetirementAge,
+    expectedInflationRate: safeInflationRate,
+    expectedInvestmentReturn: safeExpectedInvestmentReturn,
+    postRetirementReturn: safePostRetirementReturn,
+    targetRetirementIncomeAnnual: safeTargetRetirementIncomeAnnual,
+    grossAnnualSalary: Math.max(0, toNum(rawProfile.grossAnnualSalary, 0)),
+    partnerGrossAnnualSalary: Math.max(0, toNum(rawProfile.partnerGrossAnnualSalary, 0)),
+  };
+
+  const isaLimit =
+    profile.customTaxBands?.enabled && profile.customTaxBands.isaAnnualAllowance !== undefined
+      ? Math.max(0, toNum(profile.customTaxBands.isaAnnualAllowance, ISA_ANNUAL_LIMIT))
+      : ISA_ANNUAL_LIMIT;
+  const lisaLimit =
+    profile.customTaxBands?.enabled && profile.customTaxBands.lisaAnnualAllowance !== undefined
+      ? Math.max(0, toNum(profile.customTaxBands.lisaAnnualAllowance, LISA_ANNUAL_LIMIT))
+      : LISA_ANNUAL_LIMIT;
 
   const cleanPots = sanitizePots(pots, pots ? ZERO_POTS : DEFAULT_POTS);
   const effectiveTaxResult = taxResult || calculateUKTax(profile, cleanPots);
@@ -318,6 +362,7 @@ export function generateProjections(
     ? calculateGiltLadder({ ...giltLadderConfig!, owner: 'primary' }, profile, cleanPots)
     : null;
   let giltLadderPurchased = false;
+  let primaryGiltFundedFraction = 0;
 
   const partnerGiltLadderConfig = profile.isCouplePlanning ? profile.partnerGiltLadderConfig : undefined;
   const isPartnerGiltLadderEnabled = Boolean(profile.isCouplePlanning && partnerGiltLadderConfig && partnerGiltLadderConfig.enabled);
@@ -325,6 +370,12 @@ export function generateProjections(
     ? calculateGiltLadder({ ...partnerGiltLadderConfig!, owner: 'partner' }, profile, partnerPots)
     : null;
   let partnerGiltLadderPurchased = false;
+  let partnerGiltFundedFraction = 0;
+
+  // Dynamic Spending (Guyton-Klinger Guardrails) state across decumulation
+  let gkInitialWithdrawalRate: number | null = null;
+  let gkSpendingMultiplier = 1.0;
+  let gkPreviousNominalSpending: number | null = null;
 
   const isScottishTax = profile.taxRegion === 'scotland';
   const isPartnerScottishTax = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
@@ -348,13 +399,14 @@ export function generateProjections(
 function parseAnnuityTypeConfig(type?: string) {
   const str = type || '';
   const isInflationLinked = str.includes('inflation_linked');
+  const isJointLife = str.includes('joint');
   let fixedEscalationRate: number | undefined = undefined;
   if (str.includes('_3')) {
     fixedEscalationRate = 0.03;
   } else if (str.includes('_5')) {
     fixedEscalationRate = 0.05;
   }
-  return { isInflationLinked, fixedEscalationRate };
+  return { isInflationLinked, fixedEscalationRate, isJointLife };
 }
 
   interface ActiveAnnuityStream {
@@ -362,6 +414,7 @@ function parseAnnuityTypeConfig(type?: string) {
     baseNominal: number;
     isInflationLinked: boolean;
     fixedEscalationRate?: number;
+    isJointLife: boolean;
     durationOption: string;
     durationUntilAge?: number;
     owner: 'primary' | 'partner';
@@ -370,22 +423,305 @@ function parseAnnuityTypeConfig(type?: string) {
   }
 
   const activeAnnuityStreams: ActiveAnnuityStream[] = [];
+  const mortgageSchedule = computeMortgageSchedule(profile, effectiveMaxAge);
+
+  const deductHouseholdPotForLiability = (
+    amountToDeduct: number,
+    preferredSource: 'pension_lump_sum' | 'cash_savings' | 'stocks_and_shares_isa' | 'cash_isa' | 'isa' | 'custom',
+    allowPriPensionFallback: boolean,
+    allowPartPensionFallback: boolean = false
+  ) => {
+    let rem = amountToDeduct;
+    if (rem <= 0) return;
+
+    const takeCashSavings = () => {
+      if (rem <= 0) return;
+      const dPri = Math.min(primaryCashSavingsPot, rem);
+      primaryCashSavingsPot -= dPri;
+      rem -= dPri;
+      if (rem > 0 && profile.isCouplePlanning && !partnerDead) {
+        const dPart = Math.min(partnerCashSavingsPot, rem);
+        partnerCashSavingsPot -= dPart;
+        rem -= dPart;
+      }
+      if (rem > 0) {
+        const dPriGia = Math.min(primaryGiaPot, rem);
+        primaryGiaPot -= dPriGia;
+        rem -= dPriGia;
+      }
+      if (rem > 0 && profile.isCouplePlanning && !partnerDead) {
+        const dPartGia = Math.min(partnerGiaPot, rem);
+        partnerGiaPot -= dPartGia;
+        rem -= dPartGia;
+      }
+    };
+
+    const takeSsIsa = () => {
+      if (rem <= 0) return;
+      const dPri = Math.min(primarySsIsaPot, rem);
+      primarySsIsaPot -= dPri;
+      rem -= dPri;
+      if (rem > 0 && profile.isCouplePlanning && !partnerDead) {
+        const dPart = Math.min(partnerSsIsaPot, rem);
+        partnerSsIsaPot -= dPart;
+        rem -= dPart;
+      }
+    };
+
+    const takeCashIsa = () => {
+      if (rem <= 0) return;
+      const dPri = Math.min(primaryCashIsaPot, rem);
+      primaryCashIsaPot -= dPri;
+      rem -= dPri;
+      if (rem > 0 && profile.isCouplePlanning && !partnerDead) {
+        const dPart = Math.min(partnerCashIsaPot, rem);
+        partnerCashIsaPot -= dPart;
+        rem -= dPart;
+      }
+    };
+
+    const takePension = (canUsePri: boolean, canUsePart: boolean) => {
+      if (rem <= 0) return;
+      if (canUsePri && primaryPensionPot > 0) {
+        if (primaryCrystallisedPot > 0) {
+          const dC = Math.min(primaryCrystallisedPot, rem);
+          primaryCrystallisedPot -= dC;
+          rem -= dC;
+        }
+        if (rem > 0 && primaryUncrystallisedPot > 0) {
+          // Extract tax-free PCLS first if available, else gross uncrystallised
+          const remLsa = Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn);
+          if (remLsa > 0) {
+            const pclsAvail = Math.min(primaryUncrystallisedPot * 0.25, remLsa);
+            const pclsUsed = Math.min(pclsAvail, rem);
+            if (pclsUsed > 0) {
+              const crystCreated = Math.min(primaryUncrystallisedPot - pclsUsed, pclsUsed * 3);
+              primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - (pclsUsed + crystCreated));
+              primaryCrystallisedPot += crystCreated;
+              primaryCumulativeTaxFreeDrawn += pclsUsed;
+              rem -= pclsUsed;
+            }
+          }
+          if (rem > 0 && primaryCrystallisedPot > 0) {
+            const dC2 = Math.min(primaryCrystallisedPot, rem);
+            primaryCrystallisedPot -= dC2;
+            rem -= dC2;
+          }
+          if (rem > 0 && primaryUncrystallisedPot > 0) {
+            const dU = Math.min(primaryUncrystallisedPot, rem);
+            primaryUncrystallisedPot -= dU;
+            rem -= dU;
+          }
+        }
+        primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+      }
+      if (rem > 0 && canUsePart && profile.isCouplePlanning && !partnerDead && partnerPensionPot > 0) {
+        if (partnerCrystallisedPot > 0) {
+          const dC = Math.min(partnerCrystallisedPot, rem);
+          partnerCrystallisedPot -= dC;
+          rem -= dC;
+        }
+        if (rem > 0 && partnerUncrystallisedPot > 0) {
+          const dU = Math.min(partnerUncrystallisedPot, rem);
+          partnerUncrystallisedPot -= dU;
+          rem -= dU;
+        }
+        partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
+      }
+    };
+
+    if (preferredSource === 'stocks_and_shares_isa' || preferredSource === 'isa') {
+      takeSsIsa();
+      takeCashIsa();
+      takeCashSavings();
+    } else if (preferredSource === 'cash_isa') {
+      takeCashIsa();
+      takeSsIsa();
+      takeCashSavings();
+    } else if (preferredSource === 'pension_lump_sum') {
+      takePension(allowPriPensionFallback, allowPartPensionFallback);
+      takeCashSavings();
+      takeSsIsa();
+      takeCashIsa();
+    } else if (preferredSource !== 'custom') {
+      takeCashSavings();
+      takeCashIsa();
+      takeSsIsa();
+    }
+    if (rem > 0 && (allowPriPensionFallback || allowPartPensionFallback)) {
+      takePension(allowPriPensionFallback, allowPartPensionFallback);
+    }
+
+    primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
+    partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
+    primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+    partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+    pensionPot = primaryPensionPot + partnerPensionPot;
+    isaPot = primaryIsaPot + partnerIsaPot;
+    giaPot = primaryGiaPot + partnerGiaPot;
+    cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+    cashGiaPot = giaPot + cashSavingsPot;
+  };
 
   for (let age = safeCurrentAge; age <= effectiveMaxAge; age++) {
     let propertyDownsizeEquityReleasedThisYear = 0;
-    const yearOffset = age - profile.currentAge;
+    const mortgageStep = mortgageSchedule.get(age);
+    const remainingMortgageBalanceThisYear = mortgageStep ? mortgageStep.closingBalance : 0;
+    let mortgagePaymentOutflowThisYear = mortgageStep
+      ? mortgageStep.annualPaymentOutflow + mortgageStep.scheduledLumpSumPaid + mortgageStep.retirementPayoffAmount + mortgageStep.ercPenaltyPaid
+      : 0;
+    const yearOffset = age - safeCurrentAge;
     const inflationFactor = Math.pow(1 + inflation, yearOffset);
     const calendarYear = new Date().getFullYear() + yearOffset;
-    const isRetired = age >= profile.targetRetirementAge;
+    const isRetired = age >= safeTargetRetirementAge;
     const isPhasedPrimary = profile.crystallisationMode === 'phased_tranches';
     const isPhasedPartner = profile.partnerCrystallisationMode === 'phased_tranches';
 
-    const canAccessPension = age >= pensionAccessAge || primaryCrystallisedPot > 0 || (isPhasedPrimary && (profile.crystallisationTranches || []).some((t) => t.enabled && (t.frequency === 'recurring' ? (age >= t.age && (!t.endAge || age <= t.endAge)) : t.age <= age) && (t.owner || 'primary') !== 'partner'));
+    const canAccessPension = age >= pensionAccessAge;
 
     const partnerAge = profile.isCouplePlanning
-      ? age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge)
+      ? age + (safePartnerCurrentAge - safeCurrentAge)
       : age;
-    const partnerCanAccessPension = partnerAge >= partnerPensionAccessAge || partnerCrystallisedPot > 0 || (isPhasedPartner && (profile.partnerCrystallisationTranches || profile.crystallisationTranches || []).some((t) => t.enabled && (t.frequency === 'recurring' ? (partnerAge >= t.age && (!t.endAge || partnerAge <= t.endAge)) : t.age <= partnerAge) && t.owner === 'partner'));
+    const partnerRetireAge = safePartnerTargetRetirementAge;
+
+    // Pre-compute current year tax results (with optional salary & contribution escalation) so regular ISA/LISA subscriptions reserve annual allowance first
+    const {
+      evalProfile: taxEvalProfile,
+      evalPrimaryPots: taxEvalPrimaryPots,
+      evalPartnerPots: taxEvalPartnerPots,
+    } = buildEscalatedTaxInputs(profile, cleanPots, partnerPots, yearOffset);
+    const primaryTaxThisYr = calculateUKTax(taxEvalProfile, taxEvalPrimaryPots, false, age);
+    const partnerAgeForYr = profile.isCouplePlanning ? partnerAge : undefined;
+    const partnerTaxThisYr =
+      profile.isCouplePlanning && !partnerDead && partnerAgeForYr !== undefined
+        ? calculatePartnerUKTax(taxEvalProfile, taxEvalPartnerPots, partnerAgeForYr)
+        : null;
+
+    let priIsaSubscribedThisYear = !isRetired
+      ? Math.min(isaLimit, primaryTaxThisYr.regularIsaContributionsAnnual ?? primaryTaxThisYr.totalIsaContributionsAnnual ?? 0)
+      : 0;
+    let partIsaSubscribedThisYear =
+      profile.isCouplePlanning && !partnerDead && partnerAge < partnerRetireAge && partnerTaxThisYr
+        ? Math.min(isaLimit, partnerTaxThisYr.regularIsaContributionsAnnual ?? partnerTaxThisYr.totalIsaContributionsAnnual ?? 0)
+        : 0;
+    let primaryLisaContribsThisYear = !isRetired
+      ? (primaryTaxThisYr.regularLisaContributionsAnnual ?? (primaryTaxThisYr.lisaGovernmentBonusAnnual * 4))
+      : 0;
+    let partnerLisaContribsThisYear =
+      profile.isCouplePlanning && !partnerDead && partnerAge < partnerRetireAge && partnerTaxThisYr
+        ? (partnerTaxThisYr.regularLisaContributionsAnnual ?? (partnerTaxThisYr.lisaGovernmentBonusAnnual * 4))
+        : 0;
+    let priRetiredSippNetUsedThisYear = 0;
+    let partRetiredSippNetUsedThisYear = 0;
+
+    const depositToIsaWithCap = (
+      amount: number,
+      target: 'stocks_and_shares_isa' | 'cash_isa' | 'lisa',
+      isPartner: boolean,
+      overflowTarget: 'gia' | 'cash_savings' = target === 'cash_isa' ? 'cash_savings' : 'gia'
+    ): { toIsa: number; toOverflow: number; lisaBonus: number } => {
+      if (amount <= 0) return { toIsa: 0, toOverflow: 0, lisaBonus: 0 };
+      const ownerAge = isPartner ? partnerAge : age;
+      const usedIsa = isPartner ? partIsaSubscribedThisYear : priIsaSubscribedThisYear;
+      const remIsa = Math.max(0, isaLimit - usedIsa);
+
+      let toIsa = 0;
+      let lisaBonus = 0;
+      if (target === 'lisa') {
+        if (ownerAge >= 18 && ownerAge < 50) {
+          const usedLisa = isPartner ? partnerLisaContribsThisYear : primaryLisaContribsThisYear;
+          const remLisa = Math.max(0, lisaLimit - usedLisa);
+          toIsa = Math.min(amount, remIsa, remLisa);
+          lisaBonus = toIsa * 0.25;
+          if (isPartner) {
+            partIsaSubscribedThisYear += toIsa;
+            partnerLisaContribsThisYear += toIsa;
+            partnerLisaPot += toIsa + lisaBonus;
+            partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
+          } else {
+            priIsaSubscribedThisYear += toIsa;
+            primaryLisaContribsThisYear += toIsa;
+            primaryLisaPot += toIsa + lisaBonus;
+            primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
+          }
+        }
+      } else {
+        toIsa = Math.min(amount, remIsa);
+        if (isPartner) {
+          partIsaSubscribedThisYear += toIsa;
+          if (target === 'cash_isa') partnerCashIsaPot += toIsa;
+          else partnerSsIsaPot += toIsa;
+          partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
+        } else {
+          priIsaSubscribedThisYear += toIsa;
+          if (target === 'cash_isa') primaryCashIsaPot += toIsa;
+          else primarySsIsaPot += toIsa;
+          primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
+        }
+      }
+
+      const toOverflow = Math.max(0, amount - toIsa);
+      if (toOverflow > 0) {
+        if (isPartner) {
+          if (overflowTarget === 'cash_savings') partnerCashSavingsPot += toOverflow;
+          else partnerGiaPot += toOverflow;
+          partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+        } else {
+          if (overflowTarget === 'cash_savings') primaryCashSavingsPot += toOverflow;
+          else primaryGiaPot += toOverflow;
+          primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+        }
+      }
+      return { toIsa, toOverflow, lisaBonus };
+    };
+
+    const depositAllocatedPclsToPots = (
+      alloc: { toIsa: number; toSsIsa: number; toCashIsa: number; toGia: number; toCashSavings: number; spentOrDebt: number },
+      isPartner: boolean
+    ) => {
+      if (alloc.toSsIsa > 0) {
+        depositToIsaWithCap(alloc.toSsIsa, 'stocks_and_shares_isa', isPartner, 'gia');
+      }
+      if (alloc.toCashIsa > 0) {
+        depositToIsaWithCap(alloc.toCashIsa, 'cash_isa', isPartner, 'cash_savings');
+      }
+      if (isPartner) {
+        partnerGiaPot += alloc.toGia;
+        partnerCashSavingsPot += alloc.toCashSavings;
+        partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+      } else {
+        primaryGiaPot += alloc.toGia;
+        primaryCashSavingsPot += alloc.toCashSavings;
+        primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+      }
+    };
+
+    const computeSippAdditionWithRelief = (
+      rawAmount: number,
+      isGrossInput: boolean,
+      isPartner: boolean
+    ): number => {
+      if (rawAmount <= 0) return 0;
+      const ownerAge = isPartner ? partnerAge : age;
+      const ownerIsRetired = isPartner ? partnerAge >= partnerRetireAge : isRetired;
+      const ownerSalary = isPartner ? (profile.partnerGrossAnnualSalary || 0) : (profile.grossAnnualSalary || 0);
+      const hasRelevantEarnings = !ownerIsRetired && ownerSalary > 0;
+      if (isGrossInput) {
+        return rawAmount;
+      }
+      if (ownerAge >= 75) {
+        return rawAmount;
+      }
+      if (hasRelevantEarnings) {
+        return rawAmount * 1.25;
+      }
+      // Retired / no relevant earnings (under age 75): HMRC £2,880 net/yr (£3,600 gross) relief cap
+      const usedNet = isPartner ? partRetiredSippNetUsedThisYear : priRetiredSippNetUsedThisYear;
+      const eligibleNet = Math.min(rawAmount, Math.max(0, 2880 - usedNet));
+      if (isPartner) partRetiredSippNetUsedThisYear += eligibleNet;
+      else priRetiredSippNetUsedThisYear += eligibleNet;
+      return rawAmount + eligibleNet * 0.25;
+    };
 
     // Property Downsizing Event
     if (profile.propertyDownsizePlan?.enabled && !hasDownsized && age >= profile.propertyDownsizePlan.downsizeAge) {
@@ -398,20 +734,10 @@ function parseAnnuityTypeConfig(type?: string) {
       // Calculate selling costs on the current property
       const sellingCosts = currentPropertyValue * (plan.sellingCostsPercent / 100);
       
-      // Deduct any outstanding mortgage balance if the user opted to NOT pay it off at retirement, OR if downsize age is BEFORE retirement
+      // Deduct any outstanding mortgage balance from exact amortized schedule
       let outstandingMortgageToClear = 0;
       if (profile.mortgage?.enabled) {
-        // Find remaining balance. The mortgage module is normally handled in insights or manually via spending,
-        // but here we must capture the snapshot of remaining principal.
-        // Assuming the user's spending target already accounts for mortgage payments, we just need to settle the principal.
-        // Since we don't have a live mortgage tracker in the loop yet, we'll estimate the remaining balance linearly.
-        const monthsPassed = (age - profile.currentAge) * 12;
-        const totalTermMonths = (profile.mortgage.remainingTermYears * 12) + (profile.mortgage.remainingTermMonths || 0);
-        if (monthsPassed < totalTermMonths && !(profile.mortgage.payoffAtRetirement && age >= profile.targetRetirementAge)) {
-           // Basic linear approximation of remaining principal for the downsize snapshot
-           const ratioRemaining = 1 - (monthsPassed / totalTermMonths);
-           outstandingMortgageToClear = profile.mortgage.currentBalance * ratioRemaining;
-        }
+        outstandingMortgageToClear = mortgageStep ? mortgageStep.openingBalance : 0;
       }
 
       // Calculate Net Equity
@@ -425,27 +751,34 @@ function parseAnnuityTypeConfig(type?: string) {
         const partnerShare = netEquityReleased - primaryShare;
 
         if (plan.destinationPot === 'isa') {
-          // Add to S&S ISA specifically, as well as the aggregate ISA pot tracking variable
-          primarySsIsaPot += primaryShare;
-          primaryIsaPot += primaryShare;
+          depositToIsaWithCap(primaryShare, 'stocks_and_shares_isa', false, 'gia');
           if (partnerShare > 0) {
-            partnerSsIsaPot += partnerShare;
-            partnerIsaPot += partnerShare;
+            depositToIsaWithCap(partnerShare, 'stocks_and_shares_isa', true, 'gia');
           }
         } else if (plan.destinationPot === 'cash') {
           primaryCashSavingsPot += primaryShare;
-          if (partnerShare > 0) partnerCashSavingsPot += partnerShare;
-        } else if (plan.destinationPot === 'cash_isa') {
-          primaryCashIsaPot += primaryShare;
-          primaryIsaPot += primaryShare;
+          primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
           if (partnerShare > 0) {
-            partnerCashIsaPot += partnerShare;
-            partnerIsaPot += partnerShare;
+            partnerCashSavingsPot += partnerShare;
+            partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+          }
+        } else if (plan.destinationPot === 'cash_isa') {
+          depositToIsaWithCap(primaryShare, 'cash_isa', false, 'cash_savings');
+          if (partnerShare > 0) {
+            depositToIsaWithCap(partnerShare, 'cash_isa', true, 'cash_savings');
           }
         } else {
           primaryGiaPot += primaryShare;
-          if (partnerShare > 0) partnerGiaPot += partnerShare;
+          primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+          if (partnerShare > 0) {
+            partnerGiaPot += partnerShare;
+            partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+          }
         }
+        isaPot = primaryIsaPot + partnerIsaPot;
+        giaPot = primaryGiaPot + partnerGiaPot;
+        cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+        cashGiaPot = giaPot + cashSavingsPot;
       }
       
       hasDownsized = true;
@@ -454,6 +787,8 @@ function parseAnnuityTypeConfig(type?: string) {
     // Partner Mortality Inheritance
     if (profile.isCouplePlanning && !partnerDead && partnerAge >= (profile.partnerLifeExpectancyAge ?? 95)) {
       partnerDead = true;
+      partIsaSubscribedThisYear = 0;
+      partnerLisaContribsThisYear = 0;
       
       // Issue 4 Fix: Inherited pension must not generate further PCLS for the beneficiary.
       // By forcing all inherited pension into primaryCrystallisedPot, we prevent the primary from
@@ -483,6 +818,8 @@ function parseAnnuityTypeConfig(type?: string) {
       partnerCashSavingsPot = 0;
     }
 
+    const partnerCanAccessPension = profile.isCouplePlanning && !partnerDead && partnerAge >= partnerPensionAccessAge;
+
     const primaryPensionPotBeforePcls = Math.round(primaryPensionPot);
     const partnerPensionPotBeforePcls = Math.round(partnerPensionPot);
 
@@ -501,14 +838,14 @@ function parseAnnuityTypeConfig(type?: string) {
     let primaryDbPensionReceived = 0;
     let partnerDbPensionReceived = 0;
     let dbTaxFreeLumpSumReceived = 0;
+    let primaryDbLumpSumSpentOrDebt = 0;
+    let partnerDbLumpSumSpentOrDebt = 0;
 
     activeDbPensions.forEach((db) => {
       const isPartner = db.owner === 'partner';
       if (isPartner && (!profile.isCouplePlanning || partnerDead)) return;
 
-      const evalAge = isPartner
-        ? age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge)
-        : age;
+      const evalAge = isPartner ? partnerAge : age;
 
       const dbStartAge = db.startAge || 65;
       const isStartAgeReached = evalAge >= dbStartAge;
@@ -516,9 +853,7 @@ function parseAnnuityTypeConfig(type?: string) {
       const isBeforeEndAge = !isUntilAge || (db.endAge !== undefined && evalAge <= db.endAge);
 
       if (isStartAgeReached && isBeforeEndAge) {
-        const ownerCurrentAge = isPartner
-          ? (profile.partnerCurrentAge ?? profile.currentAge)
-          : profile.currentAge;
+        const ownerCurrentAge = isPartner ? safePartnerCurrentAge : safeCurrentAge;
         const effectiveStartAge = Math.max(dbStartAge, ownerCurrentAge);
         const yearsInPayment = Math.max(0, evalAge - effectiveStartAge);
         const dbEscalation = db.inflationLinked
@@ -540,31 +875,31 @@ function parseAnnuityTypeConfig(type?: string) {
           primaryCumulativeTaxFreeDrawn += lumpSumReceived;
         }
         const target = db.targetPot || 'cash_savings';
-        if (target !== 'spend_clear_debt') {
-          const isIsaTarget = target === 'stocks_and_shares_isa' || target === 'cash_isa' || target === 'lisa';
-          const isGiaTarget = target === 'gia';
-          if (profile.isCouplePlanning && isPartner) {
-            if (isIsaTarget) {
-              partnerIsaPot += lumpSumReceived;
-              partnerSsIsaPot += lumpSumReceived;
-            } else if (isGiaTarget) {
-              partnerGiaPot += lumpSumReceived;
-              partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
-            } else {
-              partnerCashSavingsPot += lumpSumReceived;
-              partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
-            }
+        const isPartnerTarget = Boolean(profile.isCouplePlanning && isPartner);
+        if (target === 'spend_clear_debt') {
+          if (isPartnerTarget) partnerDbLumpSumSpentOrDebt += lumpSumReceived;
+          else primaryDbLumpSumSpentOrDebt += lumpSumReceived;
+        } else if (target === 'stocks_and_shares_isa') {
+          depositToIsaWithCap(lumpSumReceived, 'stocks_and_shares_isa', isPartnerTarget, 'gia');
+        } else if (target === 'cash_isa') {
+          depositToIsaWithCap(lumpSumReceived, 'cash_isa', isPartnerTarget, 'cash_savings');
+        } else if (target === 'lisa') {
+          depositToIsaWithCap(lumpSumReceived, 'lisa', isPartnerTarget, 'gia');
+        } else if (target === 'gia') {
+          if (isPartnerTarget) {
+            partnerGiaPot += lumpSumReceived;
+            partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
           } else {
-            if (isIsaTarget) {
-              primaryIsaPot += lumpSumReceived;
-              primarySsIsaPot += lumpSumReceived;
-            } else if (isGiaTarget) {
-              primaryGiaPot += lumpSumReceived;
-              primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
-            } else {
-              primaryCashSavingsPot += lumpSumReceived;
-              primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
-            }
+            primaryGiaPot += lumpSumReceived;
+            primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+          }
+        } else {
+          if (isPartnerTarget) {
+            partnerCashSavingsPot += lumpSumReceived;
+            partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+          } else {
+            primaryCashSavingsPot += lumpSumReceived;
+            primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
           }
         }
         isaPot = primaryIsaPot + partnerIsaPot;
@@ -576,8 +911,8 @@ function parseAnnuityTypeConfig(type?: string) {
 
     const dbPensionIncomeReceived = primaryDbPensionReceived + partnerDbPensionReceived;
 
-    // 1. Phased Crystallisation Tranches - Primary
-    const primaryActiveTranches = isPhasedPrimary
+    // 1. Phased Crystallisation Tranches - Primary (requires age >= pensionAccessAge NMPA)
+    const primaryActiveTranches = isPhasedPrimary && age >= pensionAccessAge
       ? (profile.crystallisationTranches || []).filter(
           (t) => t.enabled && (t.owner || 'primary') !== 'partner' && (
             t.frequency === 'recurring'
@@ -586,12 +921,11 @@ function parseAnnuityTypeConfig(type?: string) {
           )
         )
       : [];
-    if (primaryUncrystallisedPot > 0 && primaryActiveTranches.length > 0) {
+    if (age >= pensionAccessAge && primaryUncrystallisedPot > 0 && primaryActiveTranches.length > 0) {
       for (const tranche of primaryActiveTranches) {
         if (primaryUncrystallisedPot <= 0) break;
         const requestedGross = tranche.amount;
         const pclsPct = Math.min(25, Math.max(0, tranche.pclsPercent ?? 25)) / 100;
-        // Phased crystallisation tranches have access to full LSA allowance without deduction of pending DB scheme lump sums
         const remainingLsa = Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn);
         const grossCrystallised = Math.min(primaryUncrystallisedPot, requestedGross);
         if (grossCrystallised <= 0) continue;
@@ -607,15 +941,10 @@ function parseAnnuityTypeConfig(type?: string) {
 
         primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
 
-        // Route PCLS cash into chosen target pot / splits
+        // Route PCLS cash into chosen target pot / splits (enforcing annual ISA allowance)
         if (pclsAmount > 0) {
           const alloc = allocateLumpSumToPots(pclsAmount, tranche.targetPot || profile.lumpSumTargetPot, tranche.splits || profile.lumpSumSplits);
-          primaryIsaPot += alloc.toIsa;
-          primarySsIsaPot += alloc.toSsIsa;
-          primaryCashIsaPot += alloc.toCashIsa;
-          primaryGiaPot += alloc.toGia;
-          primaryCashSavingsPot += alloc.toCashSavings;
-          primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+          depositAllocatedPclsToPots(alloc, false);
           primaryPclsSpentOrDebt += alloc.spentOrDebt;
         }
       }
@@ -626,8 +955,8 @@ function parseAnnuityTypeConfig(type?: string) {
       cashGiaPot = giaPot + cashSavingsPot;
     }
 
-    // 2. Phased Crystallisation Tranches - Partner
-    const partnerActiveTranches = isPhasedPartner
+    // 2. Phased Crystallisation Tranches - Partner (requires partnerAge >= partnerPensionAccessAge NMPA)
+    const partnerActiveTranches = isPhasedPartner && partnerCanAccessPension
       ? (profile.partnerCrystallisationTranches || profile.crystallisationTranches || []).filter(
           (t) => t.enabled && t.owner === 'partner' && (
             t.frequency === 'recurring'
@@ -636,13 +965,11 @@ function parseAnnuityTypeConfig(type?: string) {
           )
         )
       : [];
-    if (profile.isCouplePlanning && !partnerDead && partnerUncrystallisedPot > 0 && partnerActiveTranches.length > 0) {
+    if (profile.isCouplePlanning && !partnerDead && partnerCanAccessPension && partnerUncrystallisedPot > 0 && partnerActiveTranches.length > 0) {
       for (const tranche of partnerActiveTranches) {
         if (partnerUncrystallisedPot <= 0) break;
         const requestedGross = tranche.amount;
         const pclsPct = Math.min(25, Math.max(0, tranche.pclsPercent ?? 25)) / 100;
-        const partnerEvalAge = age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge);
-        // Partner phased crystallisation tranches have access to full LSA allowance without deduction of pending DB scheme lump sums
         const remainingLsa = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn);
         const grossCrystallised = Math.min(partnerUncrystallisedPot, requestedGross);
         if (grossCrystallised <= 0) continue;
@@ -660,12 +987,7 @@ function parseAnnuityTypeConfig(type?: string) {
 
         if (pclsAmount > 0) {
           const alloc = allocateLumpSumToPots(pclsAmount, tranche.targetPot || profile.partnerLumpSumTargetPot, tranche.splits || profile.partnerLumpSumSplits);
-          partnerIsaPot += alloc.toIsa;
-          partnerSsIsaPot += alloc.toSsIsa;
-          partnerCashIsaPot += alloc.toCashIsa;
-          partnerGiaPot += alloc.toGia;
-          partnerCashSavingsPot += alloc.toCashSavings;
-          partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+          depositAllocatedPclsToPots(alloc, true);
           partnerPclsSpentOrDebt += alloc.spentOrDebt;
         }
       }
@@ -704,14 +1026,9 @@ function parseAnnuityTypeConfig(type?: string) {
 
       primaryPensionPot -= pclsAmount;
 
-      // Add PCLS into Primary's chosen target pots / splits
+      // Add PCLS into Primary's chosen target pots / splits (enforcing annual ISA allowance)
       const primaryAlloc = allocateLumpSumToPots(pclsAmount, profile.lumpSumTargetPot, profile.lumpSumSplits);
-      primaryIsaPot += primaryAlloc.toIsa;
-      primarySsIsaPot += primaryAlloc.toSsIsa;
-      primaryCashIsaPot += primaryAlloc.toCashIsa;
-      primaryGiaPot += primaryAlloc.toGia;
-      primaryCashSavingsPot += primaryAlloc.toCashSavings;
-      primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+      depositAllocatedPclsToPots(primaryAlloc, false);
       primaryPclsSpentOrDebt += primaryAlloc.spentOrDebt;
 
       pensionPot = primaryPensionPot + partnerPensionPot;
@@ -725,6 +1042,7 @@ function parseAnnuityTypeConfig(type?: string) {
     // 4. Upfront Tax-Free Lump Sum (PCLS) extraction for Partner
     if (
       profile.isCouplePlanning &&
+      !partnerDead &&
       isUpfrontPartner &&
       !partnerPclsTaken &&
       partnerAge >= partnerLumpSumTakeAge &&
@@ -734,9 +1052,8 @@ function parseAnnuityTypeConfig(type?: string) {
       (profile.partnerPclsLumpSumPercent ?? 25) > 0
     ) {
       const partnerLumpSumPercent = Math.min(25, profile.partnerPclsLumpSumPercent ?? 25) / 100;
-      const partnerEvalAge = age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge);
       const pendingPartnerDbLumpSum = activeDbPensions
-        .filter((db) => db.owner === 'partner' && (db.startAge || 65) > partnerEvalAge && db.taxFreeLumpSum > 0)
+        .filter((db) => db.owner === 'partner' && (db.startAge || 65) > partnerAge && db.taxFreeLumpSum > 0)
         .reduce((sum, db) => sum + db.taxFreeLumpSum, 0);
       const remainingLsa = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn - pendingPartnerDbLumpSum);
       const partnerPclsAmount = Math.min(partnerPensionPot * partnerLumpSumPercent, remainingLsa);
@@ -752,14 +1069,9 @@ function parseAnnuityTypeConfig(type?: string) {
 
       partnerPensionPot -= partnerPclsAmount;
 
-      // Add Partner PCLS into Partner's chosen target pots / splits
+      // Add Partner PCLS into Partner's chosen target pots / splits (enforcing annual ISA allowance)
       const partnerAlloc = allocateLumpSumToPots(partnerPclsAmount, profile.partnerLumpSumTargetPot, profile.partnerLumpSumSplits);
-      partnerIsaPot += partnerAlloc.toIsa;
-      partnerSsIsaPot += partnerAlloc.toSsIsa;
-      partnerCashIsaPot += partnerAlloc.toCashIsa;
-      partnerGiaPot += partnerAlloc.toGia;
-      partnerCashSavingsPot += partnerAlloc.toCashSavings;
-      partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+      depositAllocatedPclsToPots(partnerAlloc, true);
       partnerPclsSpentOrDebt += partnerAlloc.spentOrDebt;
 
       pensionPot = primaryPensionPot + partnerPensionPot;
@@ -771,14 +1083,6 @@ function parseAnnuityTypeConfig(type?: string) {
     }
 
     // Add annual regular monthly contributions for current year into pots prior to custom lump sums and transfers
-    const primaryTaxThisYr = calculateUKTax(profile, cleanPots, false, age);
-    const partnerAgeForYr = profile.isCouplePlanning
-      ? age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge)
-      : undefined;
-    const partnerTaxThisYr = (profile.isCouplePlanning && partnerAgeForYr !== undefined)
-      ? calculatePartnerUKTax(profile, partnerPots, partnerAgeForYr)
-      : null;
-
     const primaryPensionContribThisYr = !isRetired
       ? (primaryTaxThisYr.regularPensionContributionsAnnual ?? primaryTaxThisYr.totalPensionContributionsAnnual)
       : 0;
@@ -808,9 +1112,7 @@ function parseAnnuityTypeConfig(type?: string) {
     let partnerGiaContribThisYr = 0;
     let partnerCashSavingsContribThisYr = 0;
 
-    const partnerRetireAge = profile.partnerTargetRetirementAge ?? 60;
-    if (profile.isCouplePlanning && partnerTaxThisYr && partnerAgeForYr !== undefined) {
-      // partnerRetireAge is already defined in the outer scope — no re-declaration needed
+    if (profile.isCouplePlanning && !partnerDead && partnerTaxThisYr && partnerAgeForYr !== undefined) {
       if (partnerAgeForYr < partnerRetireAge) {
         partnerPContribThisYr = partnerTaxThisYr.regularPensionContributionsAnnual ?? partnerTaxThisYr.totalPensionContributionsAnnual;
         const partnerTotalIsaContribs = partnerTaxThisYr.totalIsaContributionsAnnual || 0;
@@ -823,7 +1125,7 @@ function parseAnnuityTypeConfig(type?: string) {
         partnerCashIContribThisYr = partnerRegCashIsaContrib;
         partnerLisaContribThisYr = partnerRegLisaContrib + partnerTaxThisYr.lisaGovernmentBonusAnnual;
         partnerIContribThisYr = partnerSsIContribThisYr + partnerCashIContribThisYr + partnerLisaContribThisYr;
-        partnerCContribThisYr = partnerTaxThisYr.regularCashGiaContributionsAnnual ?? partnerTaxThisYr.totalCashGiaContributionsAnnual;
+        partnerCContribThisYr = partnerTaxThisYr.regularCashGiaContributionsAnnual ?? partnerTaxThisYr.totalCashGiaContributionsAnnual ?? 0;
         partnerGiaContribThisYr = partnerTaxThisYr.regularGiaContributionsAnnual ?? 0;
         partnerCashSavingsContribThisYr = partnerTaxThisYr.regularCashSavingsContributionsAnnual ?? 0;
       }
@@ -839,7 +1141,7 @@ function parseAnnuityTypeConfig(type?: string) {
     primaryCashSavingsPot += primaryCashSavingsContribThisYr;
     primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
 
-    if (profile.isCouplePlanning) {
+    if (profile.isCouplePlanning && !partnerDead) {
       partnerUncrystallisedPot += partnerPContribThisYr;
       partnerPensionPot += partnerPContribThisYr;
       partnerSsIsaPot += partnerSsIContribThisYr;
@@ -860,14 +1162,10 @@ function parseAnnuityTypeConfig(type?: string) {
     // Process One-Off Gross Lump Sum Contributions for this calendar year
     const activeOneOffs = (profile.oneOffContributions || []).filter((c) => c.enabled && c.frequency !== 'regular_monthly');
     let oneOffInflowsThisYear = 0;
-    // In the UK, the LISA government bonus is 25% on net contributions (bonus = contribution * 0.25).
-    // Therefore, gross contribution = bonus / 0.25 = bonus * 4.
-    let primaryLisaContribsThisYear = !isRetired && primaryTaxThisYr ? (primaryTaxThisYr.lisaGovernmentBonusAnnual * 4) : 0;
-    let partnerLisaContribsThisYear = profile.isCouplePlanning && partnerAgeForYr < partnerRetireAge && partnerTaxThisYr ? (partnerTaxThisYr.lisaGovernmentBonusAnnual * 4) : 0;
 
     activeOneOffs.forEach((contrib) => {
       const isPartner = contrib.owner === 'partner';
-      if (isPartner && !profile.isCouplePlanning) return;
+      if (isPartner && (!profile.isCouplePlanning || partnerDead)) return;
 
       let contribYear: number | undefined;
       if (contrib.date) {
@@ -875,7 +1173,8 @@ function parseAnnuityTypeConfig(type?: string) {
       }
 
       if (contribYear !== undefined && !isNaN(contribYear) && contribYear === calendarYear) {
-        const gross = contrib.grossAmount || 0;
+        const rawGross = Number(contrib.grossAmount) || 0;
+        const gross = contrib.inflationLinked === true ? rawGross * inflationFactor : rawGross;
         if (gross > 0) {
           oneOffInflowsThisYear += gross;
           if (contrib.targetPot === 'workplace_pension') {
@@ -887,7 +1186,7 @@ function parseAnnuityTypeConfig(type?: string) {
               primaryUncrystallisedPot += gross;
             }
           } else if (contrib.targetPot === 'sipp') {
-            const sippGross = contrib.sippContributionType === 'gross' ? gross : gross * 1.25;
+            const sippGross = computeSippAdditionWithRelief(gross, contrib.sippContributionType === 'gross', isPartner);
             if (isPartner) {
               partnerPensionPot += sippGross;
               partnerUncrystallisedPot += sippGross;
@@ -896,38 +1195,11 @@ function parseAnnuityTypeConfig(type?: string) {
               primaryUncrystallisedPot += sippGross;
             }
           } else if (contrib.targetPot === 'stocks_and_shares_isa') {
-            if (isPartner) {
-              partnerSsIsaPot += gross;
-              partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
-            } else {
-              primarySsIsaPot += gross;
-              primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
-            }
+            depositToIsaWithCap(gross, 'stocks_and_shares_isa', isPartner, 'gia');
           } else if (contrib.targetPot === 'cash_isa') {
-            if (isPartner) {
-              partnerCashIsaPot += gross;
-              partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
-            } else {
-              primaryCashIsaPot += gross;
-              primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
-            }
+            depositToIsaWithCap(gross, 'cash_isa', isPartner, 'cash_savings');
           } else if (contrib.targetPot === 'lisa') {
-            let bonus = 0;
-            if (isPartner) {
-              const eligible = Math.max(0, 4000 - partnerLisaContribsThisYear);
-              const eligibleContrib = Math.min(gross, eligible);
-              bonus = eligibleContrib * 0.25;
-              partnerLisaContribsThisYear += eligibleContrib;
-              partnerLisaPot += gross + bonus;
-              partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
-            } else {
-              const eligible = Math.max(0, 4000 - primaryLisaContribsThisYear);
-              const eligibleContrib = Math.min(gross, eligible);
-              bonus = eligibleContrib * 0.25;
-              primaryLisaContribsThisYear += eligibleContrib;
-              primaryLisaPot += gross + bonus;
-              primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
-            }
+            depositToIsaWithCap(gross, 'lisa', isPartner, 'gia');
           } else if (contrib.targetPot === 'gia') {
             if (isPartner) {
               partnerGiaPot += gross;
@@ -951,14 +1223,16 @@ function parseAnnuityTypeConfig(type?: string) {
 
     pensionPot = primaryPensionPot + partnerPensionPot;
     isaPot = primaryIsaPot + partnerIsaPot;
-    cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
+    giaPot = primaryGiaPot + partnerGiaPot;
+    cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+    cashGiaPot = giaPot + cashSavingsPot;
 
     // Process Investment Pot Transfers for this calendar year or age
     const activeTransfers = (profile.potTransfers || []).filter((t) => t.enabled);
     activeTransfers.forEach((transfer) => {
       const isSrcPartner = (transfer.owner || 'primary') === 'partner';
       const isDstPartner = (transfer.destinationOwner || transfer.owner || 'primary') === 'partner';
-      if ((isSrcPartner || isDstPartner) && !profile.isCouplePlanning) return;
+      if ((isSrcPartner || isDstPartner) && (!profile.isCouplePlanning || partnerDead)) return;
 
       let match = false;
       if (transfer.transferDate) {
@@ -974,7 +1248,6 @@ function parseAnnuityTypeConfig(type?: string) {
       }
 
       if (match) {
-        // Deduct from Source Pot
         const srcIsPension = transfer.sourcePot === 'workplace_pension' || transfer.sourcePot === 'sipp';
         const srcIsSsIsa = transfer.sourcePot === 'stocks_and_shares_isa';
         const srcIsCashIsa = transfer.sourcePot === 'cash_isa';
@@ -982,6 +1255,23 @@ function parseAnnuityTypeConfig(type?: string) {
         const srcIsIsa = srcIsSsIsa || srcIsCashIsa || srcIsLisa;
         const srcIsGia = transfer.sourcePot === 'gia';
         const srcIsCashSavings = transfer.sourcePot === 'cash_savings';
+
+        const dstIsSipp = transfer.destinationPot === 'sipp';
+        const dstIsWorkplace = transfer.destinationPot === 'workplace_pension';
+        const dstIsPension = dstIsSipp || dstIsWorkplace;
+        const dstIsSsIsa = transfer.destinationPot === 'stocks_and_shares_isa';
+        const dstIsCashIsa = transfer.destinationPot === 'cash_isa';
+        const dstIsLisa = transfer.destinationPot === 'lisa';
+        const dstIsIsa = dstIsSsIsa || dstIsCashIsa || dstIsLisa;
+        const dstIsGia = transfer.destinationPot === 'gia';
+        const dstIsCashSavings = transfer.destinationPot === 'cash_savings';
+
+        // Block pension -> non-pension transfers before owner pension access age (NMPA)
+        const srcOwnerAge = isSrcPartner ? partnerAge : age;
+        const srcAccessAge = isSrcPartner ? partnerPensionAccessAge : pensionAccessAge;
+        if (srcIsPension && !dstIsPension && srcOwnerAge < srcAccessAge) {
+          return;
+        }
 
         let availableSrc = 0;
         if (isSrcPartner) {
@@ -991,14 +1281,39 @@ function parseAnnuityTypeConfig(type?: string) {
         }
 
         const requestedTransfer = (transfer.amount != null && transfer.amount > 0) ? transfer.amount : availableSrc;
-        const actualTransfer = Math.min(requestedTransfer, Math.max(0, availableSrc));
+        let actualTransfer = Math.min(requestedTransfer, Math.max(0, availableSrc));
+
+        // Enforce ISA / LISA annual allowance on non-ISA -> ISA transfers (excess stays in source pot)
+        const dstOwnerAge = isDstPartner ? partnerAge : age;
+        if (dstIsIsa && !srcIsIsa) {
+          const dstUsedIsa = isDstPartner ? partIsaSubscribedThisYear : priIsaSubscribedThisYear;
+          const remIsa = Math.max(0, isaLimit - dstUsedIsa);
+          if (dstIsLisa) {
+            if (dstOwnerAge < 18 || dstOwnerAge >= 50) {
+              actualTransfer = 0;
+            } else {
+              const dstUsedLisa = isDstPartner ? partnerLisaContribsThisYear : primaryLisaContribsThisYear;
+              const remLisa = Math.max(0, lisaLimit - dstUsedLisa);
+              actualTransfer = Math.min(actualTransfer, remIsa, remLisa);
+            }
+          } else {
+            actualTransfer = Math.min(actualTransfer, remIsa);
+          }
+        }
 
         if (actualTransfer > 0) {
+          // Track crystallised vs uncrystallised portions deducted for pension sources
+          let crystDeducted = 0;
+          let uncrystDeducted = 0;
+
           // Subtract from source
           if (isSrcPartner) {
             if (srcIsPension) {
-              partnerPensionPot = Math.max(0, partnerPensionPot - actualTransfer);
-              partnerUncrystallisedPot = Math.max(0, partnerUncrystallisedPot - actualTransfer);
+              crystDeducted = Math.min(partnerCrystallisedPot, actualTransfer);
+              partnerCrystallisedPot = Math.max(0, partnerCrystallisedPot - crystDeducted);
+              uncrystDeducted = Math.min(partnerUncrystallisedPot, Math.max(0, actualTransfer - crystDeducted));
+              partnerUncrystallisedPot = Math.max(0, partnerUncrystallisedPot - uncrystDeducted);
+              partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
             } else if (srcIsSsIsa) {
               partnerSsIsaPot = Math.max(0, partnerSsIsaPot - actualTransfer);
               partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
@@ -1015,8 +1330,11 @@ function parseAnnuityTypeConfig(type?: string) {
             }
           } else {
             if (srcIsPension) {
-              primaryPensionPot = Math.max(0, primaryPensionPot - actualTransfer);
-              primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - actualTransfer);
+              crystDeducted = Math.min(primaryCrystallisedPot, actualTransfer);
+              primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot - crystDeducted);
+              uncrystDeducted = Math.min(primaryUncrystallisedPot, Math.max(0, actualTransfer - crystDeducted));
+              primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - uncrystDeducted);
+              primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
             } else if (srcIsSsIsa) {
               primarySsIsaPot = Math.max(0, primarySsIsaPot - actualTransfer);
               primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
@@ -1033,43 +1351,47 @@ function parseAnnuityTypeConfig(type?: string) {
             }
           }
 
-          // Add to destination
-          const dstIsSipp = transfer.destinationPot === 'sipp';
-          const dstIsWorkplace = transfer.destinationPot === 'workplace_pension';
-          const dstIsPension = dstIsSipp || dstIsWorkplace;
-          const dstIsSsIsa = transfer.destinationPot === 'stocks_and_shares_isa';
-          const dstIsCashIsa = transfer.destinationPot === 'cash_isa';
-          const dstIsLisa = transfer.destinationPot === 'lisa';
-          const dstIsGia = transfer.destinationPot === 'gia';
-          const dstIsCashSavings = transfer.destinationPot === 'cash_savings';
+          // Update ISA/LISA allowance usage for non-ISA -> ISA transfers
+          if (dstIsIsa && !srcIsIsa) {
+            if (isDstPartner) {
+              partIsaSubscribedThisYear += actualTransfer;
+              if (dstIsLisa) partnerLisaContribsThisYear += actualTransfer;
+            } else {
+              priIsaSubscribedThisYear += actualTransfer;
+              if (dstIsLisa) primaryLisaContribsThisYear += actualTransfer;
+            }
+          }
 
+          // Add to destination
           let addedAmount = actualTransfer;
           if (dstIsSipp && !srcIsPension) {
-            addedAmount = actualTransfer * 1.25; // 20% UK tax relief bonus
-          } else if (dstIsLisa) {
-            let bonus = 0;
-            const dstOwnerAge = isDstPartner ? partnerAge : age;
-            const srcIsLisa = transfer.sourcePot === 'lisa';
-            if (dstOwnerAge < 50 && !srcIsLisa) {
-              if (isDstPartner) {
-                const eligible = Math.max(0, 4000 - partnerLisaContribsThisYear);
-                const eligibleContrib = Math.min(actualTransfer, eligible);
-                bonus = eligibleContrib * 0.25;
-                partnerLisaContribsThisYear += eligibleContrib;
+            addedAmount = computeSippAdditionWithRelief(actualTransfer, false, isDstPartner);
+          } else if (dstIsLisa && !srcIsLisa) {
+            if (dstOwnerAge >= 18 && dstOwnerAge < 50) {
+              if (srcIsIsa) {
+                // ISA -> LISA transfer bonus still respects £4,000 LISA bonus cap
+                const dstUsedLisa = isDstPartner ? partnerLisaContribsThisYear : primaryLisaContribsThisYear;
+                const eligibleContrib = Math.min(actualTransfer, Math.max(0, lisaLimit - dstUsedLisa));
+                if (isDstPartner) partnerLisaContribsThisYear += eligibleContrib;
+                else primaryLisaContribsThisYear += eligibleContrib;
+                addedAmount = actualTransfer + eligibleContrib * 0.25;
               } else {
-                const eligible = Math.max(0, 4000 - primaryLisaContribsThisYear);
-                const eligibleContrib = Math.min(actualTransfer, eligible);
-                bonus = eligibleContrib * 0.25;
-                primaryLisaContribsThisYear += eligibleContrib;
+                // Already capped at remLisa above
+                addedAmount = actualTransfer * 1.25;
               }
             }
-            addedAmount = actualTransfer + bonus;
           }
 
           if (isDstPartner) {
             if (dstIsPension) {
-              partnerPensionPot += addedAmount;
-              partnerUncrystallisedPot += addedAmount;
+              if (srcIsPension) {
+                partnerCrystallisedPot += crystDeducted;
+                partnerUncrystallisedPot += uncrystDeducted;
+                partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
+              } else {
+                partnerUncrystallisedPot += addedAmount;
+                partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
+              }
             } else if (dstIsSsIsa) {
               partnerSsIsaPot += addedAmount;
               partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
@@ -1086,8 +1408,14 @@ function parseAnnuityTypeConfig(type?: string) {
             }
           } else {
             if (dstIsPension) {
-              primaryPensionPot += addedAmount;
-              primaryUncrystallisedPot += addedAmount;
+              if (srcIsPension) {
+                primaryCrystallisedPot += crystDeducted;
+                primaryUncrystallisedPot += uncrystDeducted;
+                primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+              } else {
+                primaryUncrystallisedPot += addedAmount;
+                primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+              }
             } else if (dstIsSsIsa) {
               primarySsIsaPot += addedAmount;
               primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
@@ -1213,12 +1541,7 @@ function parseAnnuityTypeConfig(type?: string) {
           
           if (pclsGenerated > 0) {
             const alloc = allocateLumpSumToPots(pclsGenerated, profile.lumpSumTargetPot, profile.lumpSumSplits);
-            primaryIsaPot += alloc.toIsa;
-            primarySsIsaPot += alloc.toSsIsa;
-            primaryCashIsaPot += alloc.toCashIsa;
-            primaryGiaPot += alloc.toGia;
-            primaryCashSavingsPot += alloc.toCashSavings;
-            primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+            depositAllocatedPclsToPots(alloc, false);
           }
 
           const rate = (profile.annuityRatePercent || 4.2) / 100;
@@ -1231,6 +1554,7 @@ function parseAnnuityTypeConfig(type?: string) {
             baseNominal,
             isInflationLinked: cfgPrimary.isInflationLinked,
             fixedEscalationRate: cfgPrimary.fixedEscalationRate,
+            isJointLife: cfgPrimary.isJointLife,
             durationOption: profile.annuityDurationOption || 'lifetime',
             durationUntilAge: profile.annuityDurationUntilAge || 75,
             owner: 'primary',
@@ -1270,12 +1594,7 @@ function parseAnnuityTypeConfig(type?: string) {
               
               if (pclsGenerated > 0) {
                 const alloc = allocateLumpSumToPots(pclsGenerated, profile.lumpSumTargetPot, profile.lumpSumSplits);
-                primaryIsaPot += alloc.toIsa;
-                primarySsIsaPot += alloc.toSsIsa;
-                primaryCashIsaPot += alloc.toCashIsa;
-                primaryGiaPot += alloc.toGia;
-                primaryCashSavingsPot += alloc.toCashSavings;
-                primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+                depositAllocatedPclsToPots(alloc, false);
               }
 
               const rate = (t.annuityRatePercent || 4.2) / 100;
@@ -1287,6 +1606,7 @@ function parseAnnuityTypeConfig(type?: string) {
                 baseNominal,
                 isInflationLinked: cfgTranchePrimary.isInflationLinked,
                 fixedEscalationRate: cfgTranchePrimary.fixedEscalationRate,
+                isJointLife: cfgTranchePrimary.isJointLife,
                 durationOption: t.durationOption || 'lifetime',
                 durationUntilAge: t.durationUntilAge || 75,
                 owner: 'primary',
@@ -1299,8 +1619,7 @@ function parseAnnuityTypeConfig(type?: string) {
       }
 
       // 2. Partner Annuity Purchase Logic
-      if (profile.isCouplePlanning && partnerPensionPot > 0) {
-        const partnerAge = age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge);
+      if (profile.isCouplePlanning && !partnerDead && partnerPensionPot > 0) {
         const partnerCanAccess = partnerAge >= partnerPensionAccessAge;
 
         if (partnerCanAccess) {
@@ -1340,12 +1659,7 @@ function parseAnnuityTypeConfig(type?: string) {
 
             if (pclsGenerated > 0) {
               const alloc = allocateLumpSumToPots(pclsGenerated, profile.partnerLumpSumTargetPot, profile.partnerLumpSumSplits);
-              partnerIsaPot += alloc.toIsa;
-              partnerSsIsaPot += alloc.toSsIsa;
-              partnerCashIsaPot += alloc.toCashIsa;
-              partnerGiaPot += alloc.toGia;
-              partnerCashSavingsPot += alloc.toCashSavings;
-              partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+              depositAllocatedPclsToPots(alloc, true);
             }
 
             const rate = (profile.partnerAnnuityRatePercent || profile.annuityRatePercent || 4.2) / 100;
@@ -1358,6 +1672,7 @@ function parseAnnuityTypeConfig(type?: string) {
               baseNominal,
               isInflationLinked: cfgPartner.isInflationLinked,
               fixedEscalationRate: cfgPartner.fixedEscalationRate,
+              isJointLife: cfgPartner.isJointLife,
               durationOption: profile.partnerAnnuityDurationOption || 'lifetime',
               durationUntilAge: profile.partnerAnnuityDurationUntilAge || 75,
               owner: 'partner',
@@ -1397,12 +1712,7 @@ function parseAnnuityTypeConfig(type?: string) {
 
                 if (pclsGenerated > 0) {
                   const alloc = allocateLumpSumToPots(pclsGenerated, profile.partnerLumpSumTargetPot, profile.partnerLumpSumSplits);
-                  partnerIsaPot += alloc.toIsa;
-                  partnerSsIsaPot += alloc.toSsIsa;
-                  partnerCashIsaPot += alloc.toCashIsa;
-                  partnerGiaPot += alloc.toGia;
-                  partnerCashSavingsPot += alloc.toCashSavings;
-                  partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+                  depositAllocatedPclsToPots(alloc, true);
                 }
 
                 const rate = (t.annuityRatePercent || 4.2) / 100;
@@ -1414,6 +1724,7 @@ function parseAnnuityTypeConfig(type?: string) {
                   baseNominal,
                   isInflationLinked: cfgTranchePartner.isInflationLinked,
                   fixedEscalationRate: cfgTranchePartner.fixedEscalationRate,
+                  isJointLife: cfgTranchePartner.isJointLife,
                   durationOption: t.durationOption || 'lifetime',
                   durationUntilAge: t.durationUntilAge || 75,
                   owner: 'partner',
@@ -1433,7 +1744,7 @@ function parseAnnuityTypeConfig(type?: string) {
 
       let primaryAnnuityIncomeThisYear = 0;
       let partnerAnnuityIncomeThisYear = 0;
-      const currentPartnerAge = age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge);
+      const currentPartnerAge = partnerAge;
 
       activeAnnuityStreams.forEach((stream) => {
         const ownerAge = stream.owner === 'partner' ? currentPartnerAge : age;
@@ -1451,6 +1762,9 @@ function parseAnnuityTypeConfig(type?: string) {
         if (stream.owner === 'partner') {
           if (!partnerDead) {
             partnerAnnuityIncomeThisYear += amt;
+          } else if (stream.isJointLife) {
+            // Joint-life annuity continues paying the surviving primary partner
+            primaryAnnuityIncomeThisYear += amt;
           }
         } else {
           primaryAnnuityIncomeThisYear += amt;
@@ -1470,287 +1784,303 @@ function parseAnnuityTypeConfig(type?: string) {
 
       // Primary Gilt Ladder Execution
       if (isGiltLadderEnabled && giltLadderSummary && !giltLadderPurchased) {
-        const giltPurchaseAge = Math.max(profile.currentAge, giltLadderConfig!.purchaseAge || giltLadderConfig!.startAge || profile.targetRetirementAge);
+        const giltPurchaseAge = Math.max(safeCurrentAge, giltLadderConfig!.purchaseAge || giltLadderConfig!.startAge || safeTargetRetirementAge);
         if (age >= giltPurchaseAge) {
-          let upfrontCost = giltLadderSummary.totalUpfrontCost;
-          primaryGiltLadderCapitalAllocatedThisYear = upfrontCost;
-          giltLadderPurchased = true;
-          primaryGiltLadderPurchasedThisYear = true;
-
           const source = giltLadderConfig!.fundingSource || 'gia';
-          if (source === 'gia') {
-            const drawPriGia = Math.min(primaryGiaPot, upfrontCost);
-            primaryGiaPot -= drawPriGia;
-            upfrontCost -= drawPriGia;
-            if (upfrontCost > 0) {
+          if (source === 'pension' && !canAccessPension) {
+            // Cannot purchase pension-funded gilt ladder before pension access age (NMPA)
+            giltLadderPurchased = true;
+            primaryGiltFundedFraction = 0;
+          } else {
+            const totalCost = giltLadderSummary.totalUpfrontCost;
+            let upfrontCost = totalCost;
+
+            if (source === 'gia') {
+              const drawPriGia = Math.min(primaryGiaPot, upfrontCost);
+              primaryGiaPot -= drawPriGia;
+              upfrontCost -= drawPriGia;
+              if (upfrontCost > 0) {
+                const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
+                primaryCashSavingsPot -= drawPriCash;
+                upfrontCost -= drawPriCash;
+              }
+              if (upfrontCost > 0 && profile.isCouplePlanning && !partnerDead) {
+                const drawPartGia = Math.min(partnerGiaPot, upfrontCost);
+                partnerGiaPot -= drawPartGia;
+                upfrontCost -= drawPartGia;
+              }
+              if (upfrontCost > 0 && profile.isCouplePlanning && !partnerDead) {
+                const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
+                partnerCashSavingsPot -= drawPartCash;
+                upfrontCost -= drawPartCash;
+              }
+            } else if (source === 'isa') {
+              const drawPriSs = Math.min(primarySsIsaPot, upfrontCost);
+              primarySsIsaPot -= drawPriSs;
+              upfrontCost -= drawPriSs;
+              if (upfrontCost > 0) {
+                const drawPriCashIsa = Math.min(primaryCashIsaPot, upfrontCost);
+                primaryCashIsaPot -= drawPriCashIsa;
+                upfrontCost -= drawPriCashIsa;
+              }
+              if (upfrontCost > 0 && profile.isCouplePlanning && !partnerDead) {
+                const drawPartSs = Math.min(partnerSsIsaPot, upfrontCost);
+                partnerSsIsaPot -= drawPartSs;
+                upfrontCost -= drawPartSs;
+              }
+              if (upfrontCost > 0 && profile.isCouplePlanning && !partnerDead) {
+                const drawPartCashIsa = Math.min(partnerCashIsaPot, upfrontCost);
+                partnerCashIsaPot -= drawPartCashIsa;
+                upfrontCost -= drawPartCashIsa;
+              }
+            } else if (source === 'cash') {
               const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
               primaryCashSavingsPot -= drawPriCash;
               upfrontCost -= drawPriCash;
-            }
-            if (upfrontCost > 0 && profile.isCouplePlanning) {
-              const drawPartGia = Math.min(partnerGiaPot, upfrontCost);
-              partnerGiaPot -= drawPartGia;
-              upfrontCost -= drawPartGia;
-            }
-            if (upfrontCost > 0 && profile.isCouplePlanning) {
-              const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
-              partnerCashSavingsPot -= drawPartCash;
-              upfrontCost -= drawPartCash;
-            }
-          } else if (source === 'isa') {
-            const drawPriSs = Math.min(primarySsIsaPot, upfrontCost);
-            primarySsIsaPot -= drawPriSs;
-            upfrontCost -= drawPriSs;
-            if (upfrontCost > 0) {
-              const drawPriCashIsa = Math.min(primaryCashIsaPot, upfrontCost);
-              primaryCashIsaPot -= drawPriCashIsa;
-              upfrontCost -= drawPriCashIsa;
-            }
-            if (upfrontCost > 0 && profile.isCouplePlanning) {
-              const drawPartSs = Math.min(partnerSsIsaPot, upfrontCost);
-              partnerSsIsaPot -= drawPartSs;
-              upfrontCost -= drawPartSs;
-            }
-            if (upfrontCost > 0 && profile.isCouplePlanning) {
-              const drawPartCashIsa = Math.min(partnerCashIsaPot, upfrontCost);
-              partnerCashIsaPot -= drawPartCashIsa;
-              upfrontCost -= drawPartCashIsa;
-            }
-          } else if (source === 'cash') {
-            const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
-            primaryCashSavingsPot -= drawPriCash;
-            upfrontCost -= drawPriCash;
-            if (upfrontCost > 0) {
-              const drawPriCashIsa = Math.min(primaryCashIsaPot, upfrontCost);
-              primaryCashIsaPot -= drawPriCashIsa;
-              upfrontCost -= drawPriCashIsa;
-            }
-            if (upfrontCost > 0 && profile.isCouplePlanning) {
-              const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
-              partnerCashSavingsPot -= drawPartCash;
-              upfrontCost -= drawPartCash;
-            }
-          } else if (source === 'pension' && canAccessPension) {
-            if (primaryCrystallisedPot > 0) {
-              const drawCryst = Math.min(primaryCrystallisedPot, upfrontCost);
-              primaryCrystallisedPot -= drawCryst;
-              upfrontCost -= drawCryst;
-            }
-            if (upfrontCost > 0 && primaryUncrystallisedPot > 0) {
-              const drawUncryst = Math.min(primaryUncrystallisedPot, upfrontCost);
-              primaryUncrystallisedPot -= drawUncryst;
-              upfrontCost -= drawUncryst;
-            }
-          } else if (source === 'blended') {
-            const drawPriGia = Math.min(primaryGiaPot, upfrontCost);
-            primaryGiaPot -= drawPriGia;
-            upfrontCost -= drawPriGia;
-
-            if (upfrontCost > 0) {
-              const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
-              primaryCashSavingsPot -= drawPriCash;
-              upfrontCost -= drawPriCash;
-            }
-
-            if (upfrontCost > 0) {
-              // Deduct proportionally from all ISA sub-pots, not just S&S ISA
-              primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
-              const drawPriIsa = Math.min(primaryIsaPot, upfrontCost);
-              if (drawPriIsa > 0 && primaryIsaPot > 0) {
-                const ratio = drawPriIsa / primaryIsaPot;
-                primarySsIsaPot = Math.max(0, primarySsIsaPot - primarySsIsaPot * ratio);
-                primaryCashIsaPot = Math.max(0, primaryCashIsaPot - primaryCashIsaPot * ratio);
-                primaryLisaPot = Math.max(0, primaryLisaPot - primaryLisaPot * ratio);
+              if (upfrontCost > 0) {
+                const drawPriCashIsa = Math.min(primaryCashIsaPot, upfrontCost);
+                primaryCashIsaPot -= drawPriCashIsa;
+                upfrontCost -= drawPriCashIsa;
               }
-              upfrontCost -= drawPriIsa;
+              if (upfrontCost > 0 && profile.isCouplePlanning && !partnerDead) {
+                const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
+                partnerCashSavingsPot -= drawPartCash;
+                upfrontCost -= drawPartCash;
+              }
+            } else if (source === 'pension' && canAccessPension) {
+              if (primaryCrystallisedPot > 0) {
+                const drawCryst = Math.min(primaryCrystallisedPot, upfrontCost);
+                primaryCrystallisedPot -= drawCryst;
+                upfrontCost -= drawCryst;
+              }
+              if (upfrontCost > 0 && primaryUncrystallisedPot > 0) {
+                const drawUncryst = Math.min(primaryUncrystallisedPot, upfrontCost);
+                primaryUncrystallisedPot -= drawUncryst;
+                upfrontCost -= drawUncryst;
+              }
+            } else if (source === 'blended') {
+              const drawPriGia = Math.min(primaryGiaPot, upfrontCost);
+              primaryGiaPot -= drawPriGia;
+              upfrontCost -= drawPriGia;
+
+              if (upfrontCost > 0) {
+                const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
+                primaryCashSavingsPot -= drawPriCash;
+                upfrontCost -= drawPriCash;
+              }
+
+              if (upfrontCost > 0) {
+                primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
+                const drawPriIsa = Math.min(primaryIsaPot, upfrontCost);
+                if (drawPriIsa > 0 && primaryIsaPot > 0) {
+                  const ratio = drawPriIsa / primaryIsaPot;
+                  primarySsIsaPot = Math.max(0, primarySsIsaPot - primarySsIsaPot * ratio);
+                  primaryCashIsaPot = Math.max(0, primaryCashIsaPot - primaryCashIsaPot * ratio);
+                  primaryLisaPot = Math.max(0, primaryLisaPot - primaryLisaPot * ratio);
+                }
+                upfrontCost -= drawPriIsa;
+              }
+
+              if (upfrontCost > 0 && profile.isCouplePlanning && !partnerDead) {
+                const drawPartGia = Math.min(partnerGiaPot, upfrontCost);
+                partnerGiaPot -= drawPartGia;
+                upfrontCost -= drawPartGia;
+              }
+              if (upfrontCost > 0 && profile.isCouplePlanning && !partnerDead) {
+                const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
+                partnerCashSavingsPot -= drawPartCash;
+                upfrontCost -= drawPartCash;
+              }
+              if (upfrontCost > 0 && profile.isCouplePlanning && !partnerDead) {
+                partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
+                const drawPartIsa = Math.min(partnerIsaPot, upfrontCost);
+                if (drawPartIsa > 0 && partnerIsaPot > 0) {
+                  const ratio = drawPartIsa / partnerIsaPot;
+                  partnerSsIsaPot = Math.max(0, partnerSsIsaPot - partnerSsIsaPot * ratio);
+                  partnerCashIsaPot = Math.max(0, partnerCashIsaPot - partnerCashIsaPot * ratio);
+                  partnerLisaPot = Math.max(0, partnerLisaPot - partnerLisaPot * ratio);
+                }
+                upfrontCost -= drawPartIsa;
+              }
             }
 
-            if (upfrontCost > 0 && profile.isCouplePlanning) {
-              const drawPartGia = Math.min(partnerGiaPot, upfrontCost);
-              partnerGiaPot -= drawPartGia;
-              upfrontCost -= drawPartGia;
-            }
-            if (upfrontCost > 0 && profile.isCouplePlanning) {
-              const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
-              partnerCashSavingsPot -= drawPartCash;
-              upfrontCost -= drawPartCash;
-            }
-            if (upfrontCost > 0 && profile.isCouplePlanning) {
-              partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
-              const drawPartIsa = Math.min(partnerIsaPot, upfrontCost);
-              if (drawPartIsa > 0 && partnerIsaPot > 0) {
-                const ratio = drawPartIsa / partnerIsaPot;
-                partnerSsIsaPot = Math.max(0, partnerSsIsaPot - partnerSsIsaPot * ratio);
-                partnerCashIsaPot = Math.max(0, partnerCashIsaPot - partnerCashIsaPot * ratio);
-                partnerLisaPot = Math.max(0, partnerLisaPot - partnerLisaPot * ratio);
-              }
-              upfrontCost -= drawPartIsa;
-            }
+            const actualDeducted = Math.max(0, totalCost - upfrontCost);
+            primaryGiltFundedFraction = totalCost > 0 ? Math.min(1, actualDeducted / totalCost) : 0;
+            primaryGiltLadderCapitalAllocatedThisYear = actualDeducted;
+            giltLadderPurchased = true;
+            primaryGiltLadderPurchasedThisYear = actualDeducted > 0;
+
+            primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
+            partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
+            primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+            partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
+            primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+            partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+            pensionPot = primaryPensionPot + partnerPensionPot;
+            isaPot = primaryIsaPot + partnerIsaPot;
+            giaPot = primaryGiaPot + partnerGiaPot;
+            cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+            cashGiaPot = giaPot + cashSavingsPot;
           }
-
-          primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
-          partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
-          primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
-          partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
-          primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
-          partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
-          pensionPot = primaryPensionPot + partnerPensionPot;
-          isaPot = primaryIsaPot + partnerIsaPot;
-          giaPot = primaryGiaPot + partnerGiaPot;
-          cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
-          cashGiaPot = giaPot + cashSavingsPot;
         }
       }
 
       // Partner Gilt Ladder Execution
-      if (isPartnerGiltLadderEnabled && partnerGiltLadderSummary && !partnerGiltLadderPurchased) {
+      if (isPartnerGiltLadderEnabled && !partnerDead && partnerGiltLadderSummary && !partnerGiltLadderPurchased) {
         const partnerGiltPurchaseAge = Math.max(
-          profile.partnerCurrentAge ?? profile.currentAge,
-          partnerGiltLadderConfig!.purchaseAge || partnerGiltLadderConfig!.startAge || (profile.partnerTargetRetirementAge ?? 60)
+          safePartnerCurrentAge,
+          partnerGiltLadderConfig!.purchaseAge || partnerGiltLadderConfig!.startAge || safePartnerTargetRetirementAge
         );
         if (partnerAge >= partnerGiltPurchaseAge) {
-          let upfrontCost = partnerGiltLadderSummary.totalUpfrontCost;
-          partnerGiltLadderCapitalAllocatedThisYear = upfrontCost;
-          partnerGiltLadderPurchased = true;
-          partnerGiltLadderPurchasedThisYear = true;
-
           const source = partnerGiltLadderConfig!.fundingSource || 'gia';
-          if (source === 'gia') {
-            const drawPartGia = Math.min(partnerGiaPot, upfrontCost);
-            partnerGiaPot -= drawPartGia;
-            upfrontCost -= drawPartGia;
-            if (upfrontCost > 0) {
+          if (source === 'pension' && !partnerCanAccessPension) {
+            partnerGiltLadderPurchased = true;
+            partnerGiltFundedFraction = 0;
+          } else {
+            const totalCost = partnerGiltLadderSummary.totalUpfrontCost;
+            let upfrontCost = totalCost;
+
+            if (source === 'gia') {
+              const drawPartGia = Math.min(partnerGiaPot, upfrontCost);
+              partnerGiaPot -= drawPartGia;
+              upfrontCost -= drawPartGia;
+              if (upfrontCost > 0) {
+                const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
+                partnerCashSavingsPot -= drawPartCash;
+                upfrontCost -= drawPartCash;
+              }
+              if (upfrontCost > 0) {
+                const drawPriGia = Math.min(primaryGiaPot, upfrontCost);
+                primaryGiaPot -= drawPriGia;
+                upfrontCost -= drawPriGia;
+              }
+              if (upfrontCost > 0) {
+                const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
+                primaryCashSavingsPot -= drawPriCash;
+                upfrontCost -= drawPriCash;
+              }
+            } else if (source === 'isa') {
+              const drawPartSs = Math.min(partnerSsIsaPot, upfrontCost);
+              partnerSsIsaPot -= drawPartSs;
+              upfrontCost -= drawPartSs;
+              if (upfrontCost > 0) {
+                const drawPartCashIsa = Math.min(partnerCashIsaPot, upfrontCost);
+                partnerCashIsaPot -= drawPartCashIsa;
+                upfrontCost -= drawPartCashIsa;
+              }
+              if (upfrontCost > 0) {
+                const drawPriSs = Math.min(primarySsIsaPot, upfrontCost);
+                primarySsIsaPot -= drawPriSs;
+                upfrontCost -= drawPriSs;
+              }
+              if (upfrontCost > 0) {
+                const drawPriCashIsa = Math.min(primaryCashIsaPot, upfrontCost);
+                primaryCashIsaPot -= drawPriCashIsa;
+                upfrontCost -= drawPriCashIsa;
+              }
+            } else if (source === 'cash') {
               const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
               partnerCashSavingsPot -= drawPartCash;
               upfrontCost -= drawPartCash;
-            }
-            if (upfrontCost > 0) {
-              const drawPriGia = Math.min(primaryGiaPot, upfrontCost);
-              primaryGiaPot -= drawPriGia;
-              upfrontCost -= drawPriGia;
-            }
-            if (upfrontCost > 0) {
-              const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
-              primaryCashSavingsPot -= drawPriCash;
-              upfrontCost -= drawPriCash;
-            }
-          } else if (source === 'isa') {
-            const drawPartSs = Math.min(partnerSsIsaPot, upfrontCost);
-            partnerSsIsaPot -= drawPartSs;
-            upfrontCost -= drawPartSs;
-            if (upfrontCost > 0) {
-              const drawPartCashIsa = Math.min(partnerCashIsaPot, upfrontCost);
-              partnerCashIsaPot -= drawPartCashIsa;
-              upfrontCost -= drawPartCashIsa;
-            }
-            if (upfrontCost > 0) {
-              const drawPriSs = Math.min(primarySsIsaPot, upfrontCost);
-              primarySsIsaPot -= drawPriSs;
-              upfrontCost -= drawPriSs;
-            }
-            if (upfrontCost > 0) {
-              const drawPriCashIsa = Math.min(primaryCashIsaPot, upfrontCost);
-              primaryCashIsaPot -= drawPriCashIsa;
-              upfrontCost -= drawPriCashIsa;
-            }
-          } else if (source === 'cash') {
-            const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
-            partnerCashSavingsPot -= drawPartCash;
-            upfrontCost -= drawPartCash;
-            if (upfrontCost > 0) {
-              const drawPartCashIsa = Math.min(partnerCashIsaPot, upfrontCost);
-              partnerCashIsaPot -= drawPartCashIsa;
-              upfrontCost -= drawPartCashIsa;
-            }
-            if (upfrontCost > 0) {
-              const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
-              primaryCashSavingsPot -= drawPriCash;
-              upfrontCost -= drawPriCash;
-            }
-          } else if (source === 'pension' && partnerCanAccessPension) {
-            if (partnerCrystallisedPot > 0) {
-              const drawCryst = Math.min(partnerCrystallisedPot, upfrontCost);
-              partnerCrystallisedPot -= drawCryst;
-              upfrontCost -= drawCryst;
-            }
-            if (upfrontCost > 0 && partnerUncrystallisedPot > 0) {
-              const drawUncryst = Math.min(partnerUncrystallisedPot, upfrontCost);
-              partnerUncrystallisedPot -= drawUncryst;
-              upfrontCost -= drawUncryst;
-            }
-          } else if (source === 'blended') {
-            const drawPartGia = Math.min(partnerGiaPot, upfrontCost);
-            partnerGiaPot -= drawPartGia;
-            upfrontCost -= drawPartGia;
-
-            if (upfrontCost > 0) {
-              const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
-              partnerCashSavingsPot -= drawPartCash;
-              upfrontCost -= drawPartCash;
-            }
-
-            if (upfrontCost > 0) {
-              // Deduct proportionally from all partner ISA sub-pots
-              partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
-              const drawPartIsa = Math.min(partnerIsaPot, upfrontCost);
-              if (drawPartIsa > 0 && partnerIsaPot > 0) {
-                const ratio = drawPartIsa / partnerIsaPot;
-                partnerSsIsaPot = Math.max(0, partnerSsIsaPot - partnerSsIsaPot * ratio);
-                partnerCashIsaPot = Math.max(0, partnerCashIsaPot - partnerCashIsaPot * ratio);
-                partnerLisaPot = Math.max(0, partnerLisaPot - partnerLisaPot * ratio);
+              if (upfrontCost > 0) {
+                const drawPartCashIsa = Math.min(partnerCashIsaPot, upfrontCost);
+                partnerCashIsaPot -= drawPartCashIsa;
+                upfrontCost -= drawPartCashIsa;
               }
-              upfrontCost -= drawPartIsa;
+              if (upfrontCost > 0) {
+                const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
+                primaryCashSavingsPot -= drawPriCash;
+                upfrontCost -= drawPriCash;
+              }
+            } else if (source === 'pension' && partnerCanAccessPension) {
+              if (partnerCrystallisedPot > 0) {
+                const drawCryst = Math.min(partnerCrystallisedPot, upfrontCost);
+                partnerCrystallisedPot -= drawCryst;
+                upfrontCost -= drawCryst;
+              }
+              if (upfrontCost > 0 && partnerUncrystallisedPot > 0) {
+                const drawUncryst = Math.min(partnerUncrystallisedPot, upfrontCost);
+                partnerUncrystallisedPot -= drawUncryst;
+                upfrontCost -= drawUncryst;
+              }
+            } else if (source === 'blended') {
+              const drawPartGia = Math.min(partnerGiaPot, upfrontCost);
+              partnerGiaPot -= drawPartGia;
+              upfrontCost -= drawPartGia;
+
+              if (upfrontCost > 0) {
+                const drawPartCash = Math.min(partnerCashSavingsPot, upfrontCost);
+                partnerCashSavingsPot -= drawPartCash;
+                upfrontCost -= drawPartCash;
+              }
+
+              if (upfrontCost > 0) {
+                partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
+                const drawPartIsa = Math.min(partnerIsaPot, upfrontCost);
+                if (drawPartIsa > 0 && partnerIsaPot > 0) {
+                  const ratio = drawPartIsa / partnerIsaPot;
+                  partnerSsIsaPot = Math.max(0, partnerSsIsaPot - partnerSsIsaPot * ratio);
+                  partnerCashIsaPot = Math.max(0, partnerCashIsaPot - partnerCashIsaPot * ratio);
+                  partnerLisaPot = Math.max(0, partnerLisaPot - partnerLisaPot * ratio);
+                }
+                upfrontCost -= drawPartIsa;
+              }
+
+              if (upfrontCost > 0) {
+                const drawPriGia = Math.min(primaryGiaPot, upfrontCost);
+                primaryGiaPot -= drawPriGia;
+                upfrontCost -= drawPriGia;
+              }
+              if (upfrontCost > 0) {
+                const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
+                primaryCashSavingsPot -= drawPriCash;
+                upfrontCost -= drawPriCash;
+              }
+              if (upfrontCost > 0) {
+                primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
+                const drawPriIsa = Math.min(primaryIsaPot, upfrontCost);
+                if (drawPriIsa > 0 && primaryIsaPot > 0) {
+                  const ratio = drawPriIsa / primaryIsaPot;
+                  primarySsIsaPot = Math.max(0, primarySsIsaPot - primarySsIsaPot * ratio);
+                  primaryCashIsaPot = Math.max(0, primaryCashIsaPot - primaryCashIsaPot * ratio);
+                  primaryLisaPot = Math.max(0, primaryLisaPot - primaryLisaPot * ratio);
+                }
+                upfrontCost -= drawPriIsa;
+              }
             }
 
-            if (upfrontCost > 0) {
-              const drawPriGia = Math.min(primaryGiaPot, upfrontCost);
-              primaryGiaPot -= drawPriGia;
-              upfrontCost -= drawPriGia;
-            }
-            if (upfrontCost > 0) {
-              const drawPriCash = Math.min(primaryCashSavingsPot, upfrontCost);
-              primaryCashSavingsPot -= drawPriCash;
-              upfrontCost -= drawPriCash;
-            }
-            if (upfrontCost > 0) {
-              // Deduct proportionally from all primary ISA sub-pots
-              primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
-              const drawPriIsa = Math.min(primaryIsaPot, upfrontCost);
-              if (drawPriIsa > 0 && primaryIsaPot > 0) {
-                const ratio = drawPriIsa / primaryIsaPot;
-                primarySsIsaPot = Math.max(0, primarySsIsaPot - primarySsIsaPot * ratio);
-                primaryCashIsaPot = Math.max(0, primaryCashIsaPot - primaryCashIsaPot * ratio);
-                primaryLisaPot = Math.max(0, primaryLisaPot - primaryLisaPot * ratio);
-              }
-              upfrontCost -= drawPriIsa;
-            }
+            const actualDeducted = Math.max(0, totalCost - upfrontCost);
+            partnerGiltFundedFraction = totalCost > 0 ? Math.min(1, actualDeducted / totalCost) : 0;
+            partnerGiltLadderCapitalAllocatedThisYear = actualDeducted;
+            partnerGiltLadderPurchased = true;
+            partnerGiltLadderPurchasedThisYear = actualDeducted > 0;
+
+            primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
+            partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
+            primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+            partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
+            primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+            partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+            pensionPot = primaryPensionPot + partnerPensionPot;
+            isaPot = primaryIsaPot + partnerIsaPot;
+            giaPot = primaryGiaPot + partnerGiaPot;
+            cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+            cashGiaPot = giaPot + cashSavingsPot;
           }
-
-          primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
-          partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
-          primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
-          partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
-          primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
-          partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
-          pensionPot = primaryPensionPot + partnerPensionPot;
-          isaPot = primaryIsaPot + partnerIsaPot;
-          giaPot = primaryGiaPot + partnerGiaPot;
-          cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
-          cashGiaPot = giaPot + cashSavingsPot;
         }
       }
 
-      if (isGiltLadderEnabled && giltLadderSummary) {
+      if (isGiltLadderEnabled && giltLadderSummary && giltLadderPurchased && primaryGiltFundedFraction > 0) {
         const activeRung = giltLadderSummary.rungs.find((r) => r.age === age);
         if (activeRung) {
-          primaryGiltLadderIncomeThisYear = activeRung.totalNetPayout;
+          primaryGiltLadderIncomeThisYear = activeRung.totalNetPayout * primaryGiltFundedFraction;
         }
       }
 
-      if (isPartnerGiltLadderEnabled && partnerGiltLadderSummary) {
+      if (isPartnerGiltLadderEnabled && !partnerDead && partnerGiltLadderSummary && partnerGiltLadderPurchased && partnerGiltFundedFraction > 0) {
         const activeRung = partnerGiltLadderSummary.rungs.find((r) => r.age === partnerAge);
         if (activeRung) {
-          partnerGiltLadderIncomeThisYear = activeRung.totalNetPayout;
+          partnerGiltLadderIncomeThisYear = activeRung.totalNetPayout * partnerGiltFundedFraction;
         }
       }
 
@@ -1807,6 +2137,7 @@ function parseAnnuityTypeConfig(type?: string) {
         const activeLifeEvents = (profile.decumulationLifeEvents || []).filter((e) => e.enabled);
         for (const event of activeLifeEvents) {
           const isPartnerEvent = event.owner === 'partner';
+          if (isPartnerEvent && (!profile.isCouplePlanning || partnerDead)) continue;
           const targetAgeMatches = isPartnerEvent ? partnerAge === event.age : age === event.age;
 
           if (targetAgeMatches) {
@@ -1827,14 +2158,12 @@ function parseAnnuityTypeConfig(type?: string) {
                 lifeEventsIncomeThisYear += eventAmount;
                 decumulationEventSummaries.push(`+£${Math.round(eventAmount / (adjustInflationPref ? inflationFactor : 1)).toLocaleString()} ${event.name}`);
 
-                if (potTarget === 'stocks_and_shares_isa') {
-                  if (isPartnerEvent) { partnerSsIsaPot += eventAmount; partnerIsaPot += eventAmount; } else { primarySsIsaPot += eventAmount; primaryIsaPot += eventAmount; }
+                if (potTarget === 'stocks_and_shares_isa' || potTarget === 'isa') {
+                  depositToIsaWithCap(eventAmount, 'stocks_and_shares_isa', isPartnerEvent, 'gia');
                 } else if (potTarget === 'cash_isa') {
-                  if (isPartnerEvent) { partnerCashIsaPot += eventAmount; partnerIsaPot += eventAmount; } else { primaryCashIsaPot += eventAmount; primaryIsaPot += eventAmount; }
+                  depositToIsaWithCap(eventAmount, 'cash_isa', isPartnerEvent, 'cash_savings');
                 } else if (potTarget === 'lisa') {
-                  if (isPartnerEvent) { partnerLisaPot += eventAmount; partnerIsaPot += eventAmount; } else { primaryLisaPot += eventAmount; primaryIsaPot += eventAmount; }
-                } else if (potTarget === 'isa') {
-                  if (isPartnerEvent) { partnerSsIsaPot += eventAmount; partnerIsaPot += eventAmount; } else { primarySsIsaPot += eventAmount; primaryIsaPot += eventAmount; }
+                  depositToIsaWithCap(eventAmount, 'lisa', isPartnerEvent, 'gia');
                 } else if (potTarget === 'gia') {
                   if (isPartnerEvent) partnerGiaPot += eventAmount; else primaryGiaPot += eventAmount;
                 } else if (potTarget === 'sipp') {
@@ -1906,23 +2235,25 @@ function parseAnnuityTypeConfig(type?: string) {
                 };
 
                 const deductFromPrimaryPension = (amt: number) => {
+                  if (!canAccessPension) return amt;
                   const drawn = Math.min(primaryPensionPot, amt);
                   if (drawn > 0) {
-                    const uncrystDrawn = Math.min(primaryUncrystallisedPot, drawn);
-                    primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - uncrystDrawn);
-                    const crystDrawn = drawn - uncrystDrawn;
+                    const crystDrawn = Math.min(primaryCrystallisedPot, drawn);
                     primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot - crystDrawn);
+                    const uncrystDrawn = Math.min(primaryUncrystallisedPot, drawn - crystDrawn);
+                    primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - uncrystDrawn);
                     primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
                   }
                   return amt - drawn;
                 };
                 const deductFromPartnerPension = (amt: number) => {
+                  if (!partnerCanAccessPension) return amt;
                   const drawn = Math.min(partnerPensionPot, amt);
                   if (drawn > 0) {
-                    const uncrystDrawn = Math.min(partnerUncrystallisedPot, drawn);
-                    partnerUncrystallisedPot = Math.max(0, partnerUncrystallisedPot - uncrystDrawn);
-                    const crystDrawn = drawn - uncrystDrawn;
+                    const crystDrawn = Math.min(partnerCrystallisedPot, drawn);
                     partnerCrystallisedPot = Math.max(0, partnerCrystallisedPot - crystDrawn);
+                    const uncrystDrawn = Math.min(partnerUncrystallisedPot, drawn - crystDrawn);
+                    partnerUncrystallisedPot = Math.max(0, partnerUncrystallisedPot - uncrystDrawn);
                     partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
                   }
                   return amt - drawn;
@@ -1941,11 +2272,11 @@ function parseAnnuityTypeConfig(type?: string) {
                 const shouldWaterfall = event.allowWaterfall ?? false;
                 if (shouldWaterfall && remainingToDeduct > 0) {
                   if (remainingToDeduct > 0) remainingToDeduct = deductFromPrimaryCash(remainingToDeduct);
-                  if (remainingToDeduct > 0 && profile.isCouplePlanning) remainingToDeduct = deductFromPartnerCash(remainingToDeduct);
+                  if (remainingToDeduct > 0 && profile.isCouplePlanning && !partnerDead) remainingToDeduct = deductFromPartnerCash(remainingToDeduct);
                   if (remainingToDeduct > 0) remainingToDeduct = deductFromPrimaryGia(remainingToDeduct);
-                  if (remainingToDeduct > 0 && profile.isCouplePlanning) remainingToDeduct = deductFromPartnerGia(remainingToDeduct);
+                  if (remainingToDeduct > 0 && profile.isCouplePlanning && !partnerDead) remainingToDeduct = deductFromPartnerGia(remainingToDeduct);
                   if (remainingToDeduct > 0) remainingToDeduct = deductFromPrimaryIsa(remainingToDeduct);
-                  if (remainingToDeduct > 0 && profile.isCouplePlanning) remainingToDeduct = deductFromPartnerIsa(remainingToDeduct);
+                  if (remainingToDeduct > 0 && profile.isCouplePlanning && !partnerDead) remainingToDeduct = deductFromPartnerIsa(remainingToDeduct);
                 }
               }
 
@@ -1962,55 +2293,83 @@ function parseAnnuityTypeConfig(type?: string) {
       };
 
 
+    // Execute scheduled mortgage lump-sum overpayments & retirement mortgage payoff (after PCLS extraction so PCLS cash can fund payoff)
+    if (mortgageStep) {
+      for (const ls of mortgageStep.scheduledLumpSumSources) {
+        if (ls.amount > 0 && ls.source !== 'custom') {
+          deductHouseholdPotForLiability(ls.amount, ls.source, canAccessPension, partnerCanAccessPension);
+        }
+      }
+      if (mortgageStep.retirementPayoffAmount > 0) {
+        // Subtract any PCLS or DB lump sum explicitly routed to 'spend_clear_debt' this year so it isn't double-deducted
+        const totalPayoffDue = mortgageStep.retirementPayoffAmount + mortgageStep.ercPenaltyPaid;
+        let remPayoff = totalPayoffDue;
+        const debtClearedByPcls = Math.min(remPayoff, primaryPclsSpentOrDebt + partnerPclsSpentOrDebt);
+        if (debtClearedByPcls > 0) {
+          const priShare = Math.min(primaryPclsSpentOrDebt, debtClearedByPcls);
+          primaryPclsSpentOrDebt -= priShare;
+          partnerPclsSpentOrDebt = Math.max(0, partnerPclsSpentOrDebt - (debtClearedByPcls - priShare));
+          remPayoff -= debtClearedByPcls;
+        }
+        const debtClearedByDb = Math.min(remPayoff, primaryDbLumpSumSpentOrDebt + partnerDbLumpSumSpentOrDebt);
+        if (debtClearedByDb > 0) {
+          const priDbShare = Math.min(primaryDbLumpSumSpentOrDebt, debtClearedByDb);
+          primaryDbLumpSumSpentOrDebt -= priDbShare;
+          partnerDbLumpSumSpentOrDebt = Math.max(0, partnerDbLumpSumSpentOrDebt - (debtClearedByDb - priDbShare));
+          remPayoff -= debtClearedByDb;
+        }
+        if (remPayoff > 0) {
+          deductHouseholdPotForLiability(remPayoff, mortgageStep.payoffSourcePot, canAccessPension, partnerCanAccessPension);
+        }
+      } else if (mortgageStep.ercPenaltyPaid > 0) {
+        deductHouseholdPotForLiability(mortgageStep.ercPenaltyPaid, 'cash_savings', false, false);
+      }
+    }
+
     if (!isRetired) {
-      // ACCUMULATION PHASE
-      if (primaryStatePensionReceived > 0) {
-        primaryCashSavingsPot += primaryStatePensionReceived;
-        primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
-      }
-      if (partnerStatePensionReceived > 0 && profile.isCouplePlanning) {
-        partnerCashSavingsPot += partnerStatePensionReceived;
-        partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
-      }
-
-      const primaryPensionContrib = annualPensionContribution;
-      const primaryIsaContrib = annualIsaContribution;
-      let primaryCashGiaPotContrib = annualCashGiaContribution;
-
-      // Add extra guaranteed income net of actual effective tax rate
-      const primaryExtraTaxableGross = primaryStatePensionReceived + primaryDbPensionReceived + primaryTaxableFixedIncomeReceived + primaryAnnuityIncomeThisYear;
+      // ACCUMULATION PHASE — Credit pre-retirement pension, annuity, gilt, & fixed income streams net of marginal tax
+      const primaryExtraTaxableGross =
+        primaryStatePensionReceived +
+        primaryDbPensionReceived +
+        primaryTaxableFixedIncomeReceived +
+        primaryAnnuityIncomeThisYear;
       if (primaryExtraTaxableGross > 0) {
-         const priEffectiveRate = (primaryTaxThisYr?.grossIncome || 0) > 0
-           ? Math.min(1, Math.max(0, (primaryTaxThisYr.totalIncomeTax || 0) / primaryTaxThisYr.grossIncome))
-           : 0;
-         primaryCashGiaPotContrib += primaryExtraTaxableGross * (1 - priEffectiveRate);
+        const salaryAfterSacrifice = Math.max(
+          0,
+          primaryTaxThisYr.effectiveGrossIncomeAfterSacrifice -
+            (primaryStatePensionReceived + primaryDbPensionReceived + primaryTaxableFixedIncomeReceived)
+        );
+        const baseSalaryTax = computeIncomeTax(salaryAfterSacrifice, inflationFactor, isScottishTax);
+        const stackedTax = computeIncomeTax(salaryAfterSacrifice + primaryExtraTaxableGross, inflationFactor, isScottishTax);
+        const incrementalExtraTax = Math.max(0, stackedTax - baseSalaryTax);
+        primaryCashSavingsPot += Math.max(0, primaryExtraTaxableGross - incrementalExtraTax);
       }
-      primaryCashGiaPotContrib += primaryTaxFreeFixedIncomeReceived;
+      if (primaryTaxFreeFixedIncomeReceived + primaryGiltLadderIncomeThisYear > 0) {
+        primaryCashSavingsPot += primaryTaxFreeFixedIncomeReceived + primaryGiltLadderIncomeThisYear;
+      }
+      primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
 
-      let partnerPContrib = 0;
-      let partnerIContrib = 0;
-      let partnerCContrib = 0;
-
-      if (profile.isCouplePlanning) {
-        const partnerAge = age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge);
-        const partnerRetireAge = profile.partnerTargetRetirementAge ?? 60;
-        
-        if (partnerAge < partnerRetireAge && !partnerDead) {
-          partnerPContrib = partnerAnnualPensionContrib;
-          partnerIContrib = partnerAnnualIsaContrib;
-          partnerCContrib = partnerAnnualCashGiaContrib;
+      if (profile.isCouplePlanning && !partnerDead) {
+        const partnerExtraTaxableGross =
+          partnerStatePensionReceived +
+          partnerDbPensionReceived +
+          partnerTaxableFixedIncomeReceived +
+          partnerAnnuityIncomeThisYear;
+        if (partnerExtraTaxableGross > 0) {
+          const partSalaryAfterSacrifice = Math.max(
+            0,
+            (partnerTaxThisYr?.effectiveGrossIncomeAfterSacrifice || 0) -
+              (partnerStatePensionReceived + partnerDbPensionReceived + partnerTaxableFixedIncomeReceived)
+          );
+          const partBaseTax = computeIncomeTax(partSalaryAfterSacrifice, inflationFactor, isPartnerScottishTax);
+          const partStackedTax = computeIncomeTax(partSalaryAfterSacrifice + partnerExtraTaxableGross, inflationFactor, isPartnerScottishTax);
+          const partIncrementalTax = Math.max(0, partStackedTax - partBaseTax);
+          partnerCashSavingsPot += Math.max(0, partnerExtraTaxableGross - partIncrementalTax);
         }
-
-        if (!partnerDead) {
-          const partnerExtraTaxableGross = partnerStatePensionReceived + partnerDbPensionReceived + partnerTaxableFixedIncomeReceived + partnerAnnuityIncomeThisYear;
-          if (partnerExtraTaxableGross > 0) {
-             const partEffectiveRate = (partnerTaxThisYr?.grossIncome || 0) > 0
-               ? Math.min(1, Math.max(0, (partnerTaxThisYr.totalIncomeTax || 0) / partnerTaxThisYr.grossIncome))
-               : 0;
-             partnerCContrib += partnerExtraTaxableGross * (1 - partEffectiveRate);
-          }
-          partnerCContrib += partnerTaxFreeFixedIncomeReceived;
+        if (partnerTaxFreeFixedIncomeReceived + partnerGiltLadderIncomeThisYear > 0) {
+          partnerCashSavingsPot += partnerTaxFreeFixedIncomeReceived + partnerGiltLadderIncomeThisYear;
         }
+        partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
       }
 
       // Apply pot-specific growth rate overrides during accumulation if enabled
@@ -2029,24 +2388,24 @@ function parseAnnuityTypeConfig(type?: string) {
       const partnerGiaFee = getPotFeePercent(profile.investmentFees, 'partner', 'gia') / 100;
 
       const primaryAccumPensionGross = useOverrides
-        ? (overrides!.workplacePensionReturn ?? 7.0) / 100
+        ? toNum(overrides!.workplacePensionReturn, 7.0) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'primary', 'pension', 'accumulation', returnAccumulationGross * 100) / 100;
       const partnerAccumPensionGross = useOverrides
-        ? (overrides!.workplacePensionReturn ?? 7.0) / 100
+        ? toNum(overrides!.workplacePensionReturn, 7.0) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'partner', 'pension', 'accumulation', returnAccumulationGross * 100) / 100;
 
       const primaryAccumIsaGross = useOverrides
-        ? (overrides!.stocksAndSharesIsaReturn ?? 7.5) / 100
+        ? toNum(overrides!.stocksAndSharesIsaReturn, 7.5) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'primary', 'stocksAndSharesIsa', 'accumulation', returnAccumulationGross * 100) / 100;
       const partnerAccumIsaGross = useOverrides
-        ? (overrides!.stocksAndSharesIsaReturn ?? 7.5) / 100
+        ? toNum(overrides!.stocksAndSharesIsaReturn, 7.5) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'partner', 'stocksAndSharesIsa', 'accumulation', returnAccumulationGross * 100) / 100;
 
       const primaryAccumGiaGross = useOverrides
-        ? (overrides!.giaReturn ?? 6.5) / 100
+        ? toNum(overrides!.giaReturn, 6.5) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'primary', 'gia', 'accumulation', returnAccumulationGross * 90) / 100;
       const partnerAccumGiaGross = useOverrides
-        ? (overrides!.giaReturn ?? 6.5) / 100
+        ? toNum(overrides!.giaReturn, 6.5) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'partner', 'gia', 'accumulation', returnAccumulationGross * 90) / 100;
 
       const primaryAccumPensionRate = Math.max(-0.05, primaryAccumPensionGross - primaryPensionFee);
@@ -2056,7 +2415,7 @@ function parseAnnuityTypeConfig(type?: string) {
       const primaryAccumGiaRate = Math.max(-0.05, primaryAccumGiaGross - primaryGiaFee);
       const partnerAccumGiaRate = Math.max(-0.05, partnerAccumGiaGross - partnerGiaFee);
 
-      const accumCashRate = useOverrides ? (overrides!.cashSavingsReturn ?? 3.5) / 100 : returnAccumulationGross * 0.85;
+      const accumCashRate = useOverrides ? toNum(overrides!.cashSavingsReturn, 3.5) / 100 : returnAccumulationGross * 0.85;
 
       const accumFeesPaid = Math.round(
         (primaryPensionPot * primaryPensionFee) +
@@ -2067,9 +2426,11 @@ function parseAnnuityTypeConfig(type?: string) {
         (partnerGiaPot * partnerGiaFee)
       );
 
-      // Calculate growth on pot balances (Contributions receive half-year growth)
+      // Calculate growth on pot balances (Contributions receive half-year growth; negative net returns preserved)
       const getGrowth = (pot: number, contrib: number, rate: number) => {
-        return Math.max(0, (pot - contrib) * rate + contrib * (rate / 2));
+        if (pot <= 0) return 0;
+        const effectiveContrib = Math.min(pot, Math.max(0, contrib));
+        return (pot - effectiveContrib) * rate + effectiveContrib * (rate / 2);
       };
       
       const pensionGrowth = getGrowth(primaryPensionPot, primaryPensionContribThisYr, primaryAccumPensionRate) + 
@@ -2087,21 +2448,29 @@ function parseAnnuityTypeConfig(type?: string) {
       
       // Interest on cash savings
       const primaryCashInterest = getGrowth(primaryCashSavingsPot, primaryCashSavingsContribThisYr, accumCashRate);
-      const partnerCashInterest = profile.isCouplePlanning ? getGrowth(partnerCashSavingsPot, partnerCashSavingsContribThisYr, accumCashRate) : 0;
+      const partnerCashInterest = (profile.isCouplePlanning && !partnerDead) ? getGrowth(partnerCashSavingsPot, partnerCashSavingsContribThisYr, accumCashRate) : 0;
 
+      const priPostPaAccum = Math.max(0, primaryTaxThisYr.adjustedNetIncome - primaryTaxThisYr.personalAllowance);
+      const priUnusedPaAccum = Math.max(0, primaryTaxThisYr.personalAllowance - primaryTaxThisYr.adjustedNetIncome);
       const primaryPsa = calculatePSAAndSavingsTax(
-        primaryTaxThisYr.adjustedNetIncome,
-        primaryCashInterest,
+        priPostPaAccum,
+        Math.max(0, primaryCashInterest),
         profile.taxRegion === 'scotland',
-        primaryTaxThisYr.effectiveGrossIncomeAfterSacrifice,
-        primaryTaxThisYr.personalAllowance
+        priPostPaAccum,
+        priUnusedPaAccum
       );
-      const partnerPsa = (profile.isCouplePlanning && partnerTaxResult) ? calculatePSAAndSavingsTax(
-        partnerTaxResult.adjustedNetIncome,
-        partnerCashInterest,
-        profile.taxRegion === 'scotland',
-        partnerTaxResult.effectiveGrossIncomeAfterSacrifice,
-        partnerTaxResult.personalAllowance
+      const partPostPaAccum = partnerTaxThisYr
+        ? Math.max(0, partnerTaxThisYr.adjustedNetIncome - partnerTaxThisYr.personalAllowance)
+        : 0;
+      const partUnusedPaAccum = partnerTaxThisYr
+        ? Math.max(0, partnerTaxThisYr.personalAllowance - partnerTaxThisYr.adjustedNetIncome)
+        : 0;
+      const partnerPsa = (profile.isCouplePlanning && !partnerDead && partnerTaxThisYr) ? calculatePSAAndSavingsTax(
+        partPostPaAccum,
+        Math.max(0, partnerCashInterest),
+        isPartnerScottishTax,
+        partPostPaAccum,
+        partUnusedPaAccum
       ) : { savingsInterestTax: 0, personalSavingsAllowance: 1000 };
 
       const accumSavingsTax = primaryPsa.savingsInterestTax + partnerPsa.savingsInterestTax;
@@ -2154,22 +2523,222 @@ function parseAnnuityTypeConfig(type?: string) {
       const aaChargePrimary = primaryTaxThisYr.annualAllowanceCharge || 0;
       const aaChargePartner = (partnerTaxThisYr?.annualAllowanceCharge) || 0;
       if (aaChargePrimary > 0) {
-        primaryCashSavingsPot = Math.max(0, primaryCashSavingsPot - aaChargePrimary);
-        primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+        if (profile.annualAllowanceSchemePays) {
+          const dUncryst = Math.min(primaryUncrystallisedPot, aaChargePrimary);
+          primaryUncrystallisedPot -= dUncryst;
+          const remCharge = aaChargePrimary - dUncryst;
+          if (remCharge > 0) {
+            primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot - remCharge);
+          }
+          primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+        } else {
+          const dCash = Math.min(primaryCashSavingsPot, aaChargePrimary);
+          primaryCashSavingsPot -= dCash;
+          const remCharge = aaChargePrimary - dCash;
+          if (remCharge > 0) {
+            primaryGiaPot = Math.max(0, primaryGiaPot - remCharge);
+          }
+          primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+        }
       }
       if (aaChargePartner > 0 && profile.isCouplePlanning) {
-        partnerCashSavingsPot = Math.max(0, partnerCashSavingsPot - aaChargePartner);
-        partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+        if (profile.partnerAnnualAllowanceSchemePays) {
+          const dUncryst = Math.min(partnerUncrystallisedPot, aaChargePartner);
+          partnerUncrystallisedPot -= dUncryst;
+          const remCharge = aaChargePartner - dUncryst;
+          if (remCharge > 0) {
+            partnerCrystallisedPot = Math.max(0, partnerCrystallisedPot - remCharge);
+          }
+          partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
+        } else {
+          const dCash = Math.min(partnerCashSavingsPot, aaChargePartner);
+          partnerCashSavingsPot -= dCash;
+          const remCharge = aaChargePartner - dCash;
+          if (remCharge > 0) {
+            partnerGiaPot = Math.max(0, partnerGiaPot - remCharge);
+          }
+          partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+        }
       }
+      pensionPot = primaryPensionPot + partnerPensionPot;
+      giaPot = primaryGiaPot + partnerGiaPot;
       cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
       cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
-      const currentGiltPotBalance = isGiltLadderEnabled && giltLadderSummary && giltLadderPurchased
-        ? giltLadderSummary.rungs.filter((r) => r.age > age).reduce((sum, r) => sum + r.purchaseCost, 0)
+      const priAccumGiltPotBalance = isGiltLadderEnabled && giltLadderSummary && giltLadderPurchased && primaryGiltFundedFraction > 0
+        ? giltLadderSummary.rungs.filter((r) => r.age > age).reduce((sum, r) => sum + r.purchaseCost, 0) * primaryGiltFundedFraction
         : 0;
+      const partAccumGiltPotBalance = isPartnerGiltLadderEnabled && !partnerDead && partnerGiltLadderSummary && partnerGiltLadderPurchased && partnerGiltFundedFraction > 0
+        ? partnerGiltLadderSummary.rungs.filter((r) => r.age > partnerAge).reduce((sum, r) => sum + r.purchaseCost, 0) * partnerGiltFundedFraction
+        : 0;
+      const currentGiltPotBalance = priAccumGiltPotBalance + partAccumGiltPotBalance;
       const totalPot = Math.max(0, pensionPot + isaPot + cashGiaPot + currentGiltPotBalance);
-      const totalTaxPaid = Math.round((primaryTaxThisYr.totalIncomeTax || 0) + (primaryTaxThisYr.totalNationalInsurance || 0) + accumSavingsTax + aaChargePrimary + aaChargePartner);
+      const partnerIncomeAndNiTax = profile.isCouplePlanning && partnerTaxThisYr
+        ? (partnerTaxThisYr.totalIncomeTax || 0) + (partnerTaxThisYr.totalNationalInsurance || 0)
+        : 0;
+      const totalTaxPaid = Math.round(
+        (primaryTaxThisYr.totalIncomeTax || 0) +
+        (primaryTaxThisYr.totalNationalInsurance || 0) +
+        partnerIncomeAndNiTax +
+        accumSavingsTax +
+        aaChargePrimary +
+        aaChargePartner
+      );
 
       processLifeEventsThisYear();
+
+      // Partner-First Asynchronous Retirement: Partner is already retired while Primary is still working.
+      // Primary continues accumulating; if Primary's working net take-home + Partner's guaranteed income
+      // does not cover household target spending, Partner draws from Partner's accessible pots.
+      let partFirstPensionDraw = 0;
+      let partFirstPensionTaxFree = 0;
+      let partFirstPensionTaxable = 0;
+      let partFirstIsaDraw = 0;
+      let partFirstCashDraw = 0;
+      let partFirstWithdrawalTax = 0;
+      let partFirstNetIncome = 0;
+      let partFirstTargetNominal = 0;
+      let partFirstShortfall = 0;
+
+      const isPartnerRetiredBeforePrimary = Boolean(
+        profile.isCouplePlanning && !partnerDead && partnerAge >= partnerRetireAge
+      );
+      if (isPartnerRetiredBeforePrimary) {
+        const baseTarget = getTargetIncomeForAge(profile, age);
+        partFirstTargetNominal = baseTarget * inflationFactor;
+        const primaryWorkingNet = Math.max(0, primaryTaxThisYr.netTakeHomePay || 0);
+        const partnerGuaranteedTaxable =
+          partnerStatePensionReceived +
+          partnerDbPensionReceived +
+          partnerAnnuityIncomeThisYear +
+          partnerTaxableFixedIncomeReceived;
+        const partnerGuaranteedTax = computeIncomeTax(
+          partnerGuaranteedTaxable,
+          inflationFactor,
+          profile.partnerTaxRegion === 'scotland'
+        );
+        const partnerGuaranteedNet =
+          Math.max(0, partnerGuaranteedTaxable - partnerGuaranteedTax) +
+          partnerTaxFreeFixedIncomeReceived +
+          partnerGiltLadderIncomeThisYear +
+          partnerPclsSpentOrDebt +
+          partnerDbLumpSumSpentOrDebt;
+
+        let partnerRemNeed = Math.max(0, partFirstTargetNominal - primaryWorkingNet - partnerGuaranteedNet);
+        let partnerTaxableAccum = partnerGuaranteedTaxable;
+
+        const drawPartnerCash = (amt: number) => {
+          const avail = partnerCashSavingsPot + partnerGiaPot;
+          const drawn = Math.min(avail, Math.max(0, amt));
+          if (drawn <= 0) return 0;
+          const fromCash = Math.min(partnerCashSavingsPot, drawn);
+          partnerCashSavingsPot -= fromCash;
+          const fromGia = Math.min(partnerGiaPot, drawn - fromCash);
+          partnerGiaPot -= fromGia;
+          partnerCashGiaPot = partnerCashSavingsPot + partnerGiaPot;
+          partFirstCashDraw += drawn;
+          return drawn;
+        };
+
+        const drawPartnerIsa = (amt: number) => {
+          const penaltyFreeAvail = partnerSsIsaPot + partnerCashIsaPot;
+          let drawn = Math.min(penaltyFreeAvail, Math.max(0, amt));
+          if (drawn > 0) {
+            const fromCashIsa = Math.min(partnerCashIsaPot, drawn);
+            partnerCashIsaPot -= fromCashIsa;
+            const fromSsIsa = Math.min(partnerSsIsaPot, drawn - fromCashIsa);
+            partnerSsIsaPot -= fromSsIsa;
+            partFirstIsaDraw += drawn;
+          }
+          const remAfterFree = Math.max(0, amt - drawn);
+          if (remAfterFree > 0 && partnerLisaPot > 0) {
+            if (partnerAge >= 60) {
+              const fromLisa = Math.min(partnerLisaPot, remAfterFree);
+              partnerLisaPot -= fromLisa;
+              partFirstIsaDraw += fromLisa;
+              drawn += fromLisa;
+            } else {
+              const grossLisaNeeded = remAfterFree / 0.75;
+              const grossFromLisa = Math.min(partnerLisaPot, grossLisaNeeded);
+              partnerLisaPot -= grossFromLisa;
+              const netFromLisa = grossFromLisa * 0.75;
+              partFirstIsaDraw += netFromLisa;
+              drawn += netFromLisa;
+            }
+          }
+          partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
+          return drawn;
+        };
+
+        const drawPartnerPension = (netNeed: number) => {
+          if (!partnerCanAccessPension || partnerPensionPot <= 0 || netNeed <= 0) return 0;
+          const isPartScot = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
+          const baseTax = computeIncomeTax(partnerTaxableAccum, inflationFactor, isPartScot);
+          const remLsa = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn);
+
+          const evalGross = (g: number) => {
+            const cryst = Math.min(partnerCrystallisedPot, g);
+            const uncryst = Math.min(partnerUncrystallisedPot, Math.max(0, g - cryst));
+            const tf = Math.min(uncryst * 0.25, remLsa);
+            const taxable = Math.max(0, g - tf);
+            const newTax = computeIncomeTax(partnerTaxableAccum + taxable, inflationFactor, isPartScot);
+            const taxDelta = Math.max(0, newTax - baseTax);
+            return { cryst, uncryst, tf, taxable, taxDelta, net: g - taxDelta };
+          };
+
+          let lo = 0;
+          let hi = partnerPensionPot;
+          let bestGross = hi;
+          if (evalGross(hi).net >= netNeed) {
+            for (let i = 0; i < 24; i++) {
+              const mid = (lo + hi) / 2;
+              if (evalGross(mid).net >= netNeed) {
+                bestGross = mid;
+                hi = mid;
+              } else {
+                lo = mid;
+              }
+            }
+          }
+          const res = evalGross(bestGross);
+          partnerCrystallisedPot = Math.max(0, partnerCrystallisedPot - res.cryst);
+          partnerUncrystallisedPot = Math.max(0, partnerUncrystallisedPot - res.uncryst);
+          partnerPensionPot = partnerCrystallisedPot + partnerUncrystallisedPot;
+          partnerCumulativeTaxFreeDrawn += res.tf;
+          partnerTaxableAccum += res.taxable;
+          partFirstPensionDraw += bestGross;
+          partFirstPensionTaxFree += res.tf;
+          partFirstPensionTaxable += res.taxable;
+          partFirstWithdrawalTax += res.taxDelta;
+          return res.net;
+        };
+
+        if (partnerRemNeed > 0) {
+          const partStrat = profile.partnerDrawdownStrategy || profile.drawdownStrategy || 'isa_first';
+          if (partStrat === 'pension_first') {
+            partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerPension(partnerRemNeed));
+            partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerIsa(partnerRemNeed));
+            partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerCash(partnerRemNeed));
+          } else if (partStrat === 'cash_first') {
+            partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerCash(partnerRemNeed));
+            partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerIsa(partnerRemNeed));
+            partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerPension(partnerRemNeed));
+          } else {
+            partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerIsa(partnerRemNeed));
+            partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerCash(partnerRemNeed));
+            partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerPension(partnerRemNeed));
+          }
+        }
+
+        pensionPot = primaryPensionPot + partnerPensionPot;
+        isaPot = primaryIsaPot + partnerIsaPot;
+        giaPot = primaryGiaPot + partnerGiaPot;
+        cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+        cashGiaPot = giaPot + cashSavingsPot;
+
+        partFirstNetIncome = partnerGuaranteedNet + partFirstIsaDraw + partFirstCashDraw + (partFirstPensionDraw - partFirstWithdrawalTax);
+        partFirstShortfall = Math.max(0, partnerRemNeed);
+      }
+
       const finalTotalPot = Math.max(0, pensionPot + isaPot + cashGiaPot + currentGiltPotBalance);
 
       projections.push({
@@ -2210,8 +2779,8 @@ function parseAnnuityTypeConfig(type?: string) {
         primaryCashGiaPot: Math.round(primaryCashGiaPot),
         primaryGiaPot: Math.round(primaryGiaPot),
         primaryCashSavingsPot: Math.round(primaryCashSavingsPot),
-        primaryGiltLadderPot: Math.round(currentGiltPotBalance),
-        primaryTotalPot: Math.round(primaryPensionPot + primaryIsaPot + primaryCashGiaPot + currentGiltPotBalance),
+        primaryGiltLadderPot: Math.round(priAccumGiltPotBalance),
+        primaryTotalPot: Math.round(primaryPensionPot + primaryIsaPot + primaryCashGiaPot + priAccumGiltPotBalance),
 
         partnerPensionPot: Math.round(partnerPensionPot),
         partnerPensionPotBeforeAnnuity: Math.round(partnerPensionPot),
@@ -2223,14 +2792,17 @@ function parseAnnuityTypeConfig(type?: string) {
         partnerCashGiaPot: Math.round(partnerCashGiaPot),
         partnerGiaPot: Math.round(partnerGiaPot),
         partnerCashSavingsPot: Math.round(partnerCashSavingsPot),
-        partnerTotalPot: Math.round(partnerPensionPot + partnerIsaPot + partnerCashGiaPot),
+        partnerGiltLadderPot: Math.round(partAccumGiltPotBalance),
+        partnerTotalPot: Math.round(partnerPensionPot + partnerIsaPot + partnerCashGiaPot + partAccumGiltPotBalance),
 
         estimatedPotGrowth,
         estimatedInvestmentFees: accumFeesPaid,
-        annualContributionTotal: Math.round(primaryPensionContribThisYr + primaryIsaContribThisYr + primaryCashGiaPotContribThisYr + partnerPContribThisYr + partnerIContribThisYr + partnerCContribThisYr),
+        annualContributionTotal: Math.round(primaryPensionContribThisYr + primaryIsaContribThisYr + (primaryCashGiaPotContribThisYr ?? 0) + partnerPContribThisYr + partnerIContribThisYr + partnerCContribThisYr),
         oneOffContributionsReceived: Math.round(oneOffInflowsThisYear),
         lifeEventsIncome: Math.round(lifeEventsIncomeThisYear),
         propertyDownsizeEquityReleased: Math.round(propertyDownsizeEquityReleasedThisYear),
+        mortgagePaymentThisYear: Math.round(mortgagePaymentOutflowThisYear),
+        remainingMortgageBalance: Math.round(remainingMortgageBalanceThisYear),
         lifeEventsExpense: Math.round(lifeEventsExpenseThisYear),
         decumulationLifeEventsSummary: decumulationEventSummaries.join(', '),
         annualTaxReliefTotal: Math.round(primaryTaxThisYr.totalPensionTaxRelief + primaryTaxThisYr.lisaGovernmentBonusAnnual + (partnerTaxThisYr ? partnerTaxThisYr.totalPensionTaxRelief + partnerTaxThisYr.lisaGovernmentBonusAnnual : 0)),
@@ -2241,31 +2813,37 @@ function parseAnnuityTypeConfig(type?: string) {
         dbTaxFreeLumpSumReceived: Math.round(dbTaxFreeLumpSumReceived),
         taxableFixedIncomeReceived: Math.round(taxableFixedIncomeReceived),
         taxFreeFixedIncomeReceived: Math.round(taxFreeFixedIncomeReceived),
-        pensionDrawdown: 0,
-        pensionDrawdownTaxFree: 0,
-        pensionDrawdownTaxable: 0,
+        pensionDrawdown: Math.round(partFirstPensionDraw),
+        pensionDrawdownTaxFree: Math.round(partFirstPensionTaxFree),
+        pensionDrawdownTaxable: Math.round(partFirstPensionTaxable),
+        partnerPensionDrawdown: Math.round(partFirstPensionDraw),
+        partnerPensionDrawdownTaxFree: Math.round(partFirstPensionTaxFree),
+        partnerPensionDrawdownTaxable: Math.round(partFirstPensionTaxable),
         annuityIncomeReceived: Math.round(annuityIncomeThisYear),
         giltLadderIncomeReceived: Math.round(giltLadderIncomeThisYear),
         giltLadderCapitalAllocated: Math.round(giltLadderCapitalAllocatedThisYear),
         giltLadderPurchasedThisYear: giltLadderCapitalAllocatedThisYear > 0,
-        isaDrawdown: 0,
-        cashDrawdown: 0,
-        totalWithdrawalAmount: 0,
-        taxOnWithdrawal: 0,
-        totalTaxPaid,
+        isaDrawdown: Math.round(partFirstIsaDraw),
+        partnerIsaDrawdown: Math.round(partFirstIsaDraw),
+        cashDrawdown: Math.round(partFirstCashDraw),
+        partnerCashDrawdown: Math.round(partFirstCashDraw),
+        totalWithdrawalAmount: Math.round(partFirstPensionDraw + partFirstIsaDraw + partFirstCashDraw),
+        taxOnWithdrawal: Math.round(partFirstWithdrawalTax),
+        totalTaxPaid: Math.round(totalTaxPaid + partFirstWithdrawalTax),
         primaryTaxPaid: Math.round(primaryTaxThisYr.totalIncomeTax + primaryPsa.savingsInterestTax),
-        partnerTaxPaid: partnerTaxThisYr ? Math.round(partnerTaxThisYr.totalIncomeTax + partnerPsa.savingsInterestTax) : 0,
+        partnerTaxPaid: Math.round((partnerTaxThisYr ? partnerTaxThisYr.totalIncomeTax + partnerPsa.savingsInterestTax : 0) + partFirstWithdrawalTax),
         primaryNetIncome: 0,
-        partnerNetIncome: 0,
+        partnerNetIncome: Math.round(partFirstNetIncome),
+        partnerNetRetirementIncome: Math.round(partFirstNetIncome),
         savingsInterestTax: Math.round(accumSavingsTax),
         primarySavingsInterestTax: Math.round(primaryPsa.savingsInterestTax),
         partnerSavingsInterestTax: Math.round(partnerPsa.savingsInterestTax),
         personalSavingsAllowanceUsed: Math.round(totalPsaUsed),
-        netRetirementIncome: 0,
-        purchasingPowerAdjustedIncome: 0,
-        targetRetirementIncome: 0,
-        incomeShortfall: 0,
-        incomeRequirementMet: true,
+        netRetirementIncome: Math.round(partFirstNetIncome),
+        purchasingPowerAdjustedIncome: isPartnerRetiredBeforePrimary ? Math.round(partFirstNetIncome / inflationFactor) : 0,
+        targetRetirementIncome: isPartnerRetiredBeforePrimary ? Math.round(partFirstTargetNominal) : 0,
+        incomeShortfall: Math.round(partFirstShortfall),
+        incomeRequirementMet: partFirstShortfall <= 1,
         potDepleted: false,
         canAccessPension,
       });
@@ -2295,24 +2873,24 @@ function parseAnnuityTypeConfig(type?: string) {
       const currentPhase = isRetired ? 'decumulation' : 'accumulation';
 
       const primaryPensionGrossDecum = useOverrides
-        ? (overrides!.workplacePensionReturn ?? 7.0) / 100
+        ? toNum(overrides!.workplacePensionReturn, 7.0) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'primary', 'pension', currentPhase, returnBaseGross * 100) / 100;
       const partnerPensionGrossDecum = useOverrides
-        ? (overrides!.workplacePensionReturn ?? 7.0) / 100
+        ? toNum(overrides!.workplacePensionReturn, 7.0) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'partner', 'pension', currentPhase, returnBaseGross * 100) / 100;
 
       const primaryIsaGrossDecum = useOverrides
-        ? (overrides!.stocksAndSharesIsaReturn ?? 7.5) / 100
+        ? toNum(overrides!.stocksAndSharesIsaReturn, 7.5) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'primary', 'stocksAndSharesIsa', currentPhase, returnBaseGross * 100) / 100;
       const partnerIsaGrossDecum = useOverrides
-        ? (overrides!.stocksAndSharesIsaReturn ?? 7.5) / 100
+        ? toNum(overrides!.stocksAndSharesIsaReturn, 7.5) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'partner', 'stocksAndSharesIsa', currentPhase, returnBaseGross * 100) / 100;
 
       const primaryGiaGrossDecum = useOverrides
-        ? (overrides!.giaReturn ?? 6.5) / 100
+        ? toNum(overrides!.giaReturn, 6.5) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'primary', 'gia', currentPhase, (isRetired ? returnDecumulationGross * 95 : returnAccumulationGross * 90)) / 100;
       const partnerGiaGrossDecum = useOverrides
-        ? (overrides!.giaReturn ?? 6.5) / 100
+        ? toNum(overrides!.giaReturn, 6.5) / 100
         : getPotGrossReturn(profile.assetAllocationSplit, 'partner', 'gia', currentPhase, (isRetired ? returnDecumulationGross * 95 : returnAccumulationGross * 90)) / 100;
 
       const primaryPensionRateDecum = Math.max(-0.05, primaryPensionGrossDecum - primaryPensionFeeDecum);
@@ -2323,11 +2901,11 @@ function parseAnnuityTypeConfig(type?: string) {
       const partnerGiaRateDecum = Math.max(-0.05, partnerGiaGrossDecum - partnerGiaFeeDecum);
 
       const effectiveCashIsaRate = useOverrides
-        ? (overrides!.cashIsaReturn ?? 4.2) / 100
+        ? toNum(overrides!.cashIsaReturn, 4.2) / 100
         : (isRetired ? returnDecumulation * 0.85 : returnAccumulation * 0.85);
 
       const effectiveCashSavingsRate = useOverrides
-        ? (overrides!.cashSavingsReturn ?? 3.5) / 100
+        ? toNum(overrides!.cashSavingsReturn, 3.5) / 100
         : (isRetired ? returnDecumulation * 0.85 : returnAccumulation * 0.80);
 
       // Apply annual investment growth for remaining active pots (Primary & Partner)
@@ -2410,49 +2988,144 @@ function parseAnnuityTypeConfig(type?: string) {
       }
 
       const activeStrategy = profile.drawdownStrategy || 'isa_first';
-      const isBracketStrategy = ['tax_optimizer', 'tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(activeStrategy);
+      const isBracketStrategy = ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(activeStrategy);
       const effectiveReinvestExcess = isReinvestExcess || isBracketStrategy;
 
-      const requiredNetIncomeTarget = actualSpendingBase * incomeIncreaseFactor;
-      const drawdownNetTarget = effectiveReinvestExcess ? (maxDrawdownIncomeTarget * incomeIncreaseFactor) : requiredNetIncomeTarget;
+      const decumMortgageService =
+        profile.mortgage?.enabled && (profile.mortgage.deductFromRetirementIncome ?? true) && mortgageStep
+          ? mortgageStep.annualPaymentOutflow
+          : 0;
 
-      // Individual Personal Allowance — indexed with CPI inflation or frozen at base level based on user preference
-      const paBase = profile.customTaxBands?.enabled ? (profile.customTaxBands.personalAllowance ?? PERSONAL_ALLOWANCE) : PERSONAL_ALLOWANCE;
-      const singlePersonalAllowance = paBase * (indexTaxBands ? inflationFactor : 1);
-      const personalAllowanceInflated = profile.isCouplePlanning ? singlePersonalAllowance * 2 : singlePersonalAllowance;
+      let requiredNetIncomeTarget = actualSpendingBase * incomeIncreaseFactor + decumMortgageService;
+      let drawdownNetTarget = effectiveReinvestExcess
+        ? (maxDrawdownIncomeTarget * incomeIncreaseFactor + decumMortgageService)
+        : requiredNetIncomeTarget;
+
+      // Asynchronous couple: Partner still working while Primary is retired
+      const partnerStillWorking = Boolean(
+        profile.isCouplePlanning &&
+        !partnerDead &&
+        partnerAge < partnerRetireAge &&
+        (profile.partnerGrossAnnualSalary || 0) > 0 &&
+        partnerTaxThisYr
+      );
+      const partnerWorkingSalaryTaxable = partnerStillWorking
+        ? Math.max(
+            0,
+            (partnerTaxThisYr!.effectiveGrossIncomeAfterSacrifice || 0) -
+              (partnerStatePensionReceived + partnerDbPensionReceived + partnerTaxableFixedIncomeReceived)
+          )
+        : 0;
+      const partnerWorkingNetTakeHome = partnerStillWorking ? Math.max(0, partnerTaxThisYr!.netTakeHomePay || 0) : 0;
+      const partnerWorkingNi = partnerStillWorking ? (partnerTaxThisYr!.totalNationalInsurance || 0) : 0;
+      const partnerWorkingSalaryBaseTax = partnerStillWorking
+        ? computeIncomeTax(partnerWorkingSalaryTaxable, inflationFactor, isPartnerScottishTax)
+        : 0;
 
       // Individual Guaranteed Income Streams
       const primaryTaxableGuaranteed = primaryStatePensionReceived + primaryAnnuityIncomeThisYear + primaryDbPensionReceived + primaryTaxableFixedIncomeReceived;
       const primaryGuaranteedTotal = primaryTaxableGuaranteed + primaryTaxFreeFixedIncomeReceived;
 
-      const partnerTaxableGuaranteed = profile.isCouplePlanning
+      const partnerNonSalaryTaxableGuaranteed = profile.isCouplePlanning && !partnerDead
         ? partnerStatePensionReceived + partnerAnnuityIncomeThisYear + partnerDbPensionReceived + partnerTaxableFixedIncomeReceived
         : 0;
-      const partnerGuaranteedTotal = partnerTaxableGuaranteed + (profile.isCouplePlanning ? partnerTaxFreeFixedIncomeReceived : 0);
+      const partnerTaxableGuaranteed = partnerNonSalaryTaxableGuaranteed + partnerWorkingSalaryTaxable;
+      const partnerNonSalaryGuaranteedGross =
+        partnerNonSalaryTaxableGuaranteed + (profile.isCouplePlanning && !partnerDead ? partnerTaxFreeFixedIncomeReceived : 0);
+      const partnerGuaranteedTotal = partnerTaxableGuaranteed + (profile.isCouplePlanning && !partnerDead ? partnerTaxFreeFixedIncomeReceived : 0);
 
       const taxableGuaranteedIncome = primaryTaxableGuaranteed + partnerTaxableGuaranteed;
       const guaranteedIncomeTotal = primaryGuaranteedTotal + partnerGuaranteedTotal;
 
       // Compute guaranteed income tax liability using strict individual assessment
       const primaryGuaranteedTax = computeIncomeTax(primaryTaxableGuaranteed, inflationFactor, isScottishTax);
-      const partnerGuaranteedTax = profile.isCouplePlanning
+      const partnerGuaranteedTax = profile.isCouplePlanning && !partnerDead
         ? computeIncomeTax(partnerTaxableGuaranteed, inflationFactor, isPartnerScottishTax)
         : 0;
-      const guaranteedTaxLiability = primaryGuaranteedTax + partnerGuaranteedTax;
+      const partnerNonSalaryGuaranteedTax = partnerStillWorking
+        ? Math.max(0, partnerGuaranteedTax - partnerWorkingSalaryBaseTax)
+        : partnerGuaranteedTax;
 
-      // True Net Guaranteed Income secured
-      const netGuaranteedIncomeSecured = Math.max(0, guaranteedIncomeTotal - guaranteedTaxLiability);
+      // True Net Guaranteed Income secured (including working Partner's net take-home salary)
+      const primaryNetGuaranteedSecured = Math.max(0, primaryGuaranteedTotal - primaryGuaranteedTax);
+      const partnerNetGuaranteedSecured =
+        partnerWorkingNetTakeHome + Math.max(0, partnerNonSalaryGuaranteedGross - partnerNonSalaryGuaranteedTax);
+      const netGuaranteedIncomeSecured = primaryNetGuaranteedSecured + partnerNetGuaranteedSecured;
 
-      // Phased Crystallisation / PCLS Tax-Free Income secured this year
-      // Only the portion routed to 'spend_clear_debt' is treated as income secured for living expenses this year;
-      // portions routed into investment pots (ISA, GIA, Cash Savings) are already deposited directly into those pots.
-      const phasedTaxFreeIncomeThisYear = primaryPclsSpentOrDebt + partnerPclsSpentOrDebt;
+      // Phased Crystallisation / PCLS & DB 'spend_clear_debt' Tax-Free Income secured this year
+      const phasedTaxFreeIncomeThisYear =
+        primaryPclsSpentOrDebt + partnerPclsSpentOrDebt + primaryDbLumpSumSpentOrDebt + partnerDbLumpSumSpentOrDebt;
       const netInitialIncomeSecured = netGuaranteedIncomeSecured + phasedTaxFreeIncomeThisYear + giltLadderIncomeThisYear;
+
+      // Unmatured gilt ladder value for dynamic spending wealth check
+      const preDrawPriGiltBal = isGiltLadderEnabled && giltLadderSummary && giltLadderPurchased && primaryGiltFundedFraction > 0
+        ? giltLadderSummary.rungs.filter((r) => r.age > age).reduce((sum, r) => sum + r.purchaseCost, 0) * primaryGiltFundedFraction
+        : 0;
+      const preDrawPartGiltBal = isPartnerGiltLadderEnabled && !partnerDead && partnerGiltLadderSummary && partnerGiltLadderPurchased && partnerGiltFundedFraction > 0
+        ? partnerGiltLadderSummary.rungs.filter((r) => r.age > partnerAge).reduce((sum, r) => sum + r.purchaseCost, 0) * partnerGiltFundedFraction
+        : 0;
+
+      // Dynamic Spending Rules (Guyton-Klinger Guardrails) in decumulation
+      if (profile.dynamicSpendingRules?.enabled) {
+        const rules = profile.dynamicSpendingRules;
+        const totalWealthForGk = Math.max(0, pensionPot + isaPot + cashGiaPot + preDrawPriGiltBal + preDrawPartGiltBal);
+        const plannedBaseNominal = requiredNetIncomeTarget;
+        const essentialFloorNominal = getEssentialFloorForAge(profile, age) * incomeIncreaseFactor + decumMortgageService;
+
+        if (gkInitialWithdrawalRate === null) {
+          const initialNetPortfolioDraw = Math.max(0, plannedBaseNominal - netInitialIncomeSecured);
+          if (rules.targetStartingWithdrawalRate && rules.targetStartingWithdrawalRate > 0) {
+            gkInitialWithdrawalRate = rules.targetStartingWithdrawalRate / 100;
+          } else {
+            gkInitialWithdrawalRate = totalWealthForGk > 0 ? initialNetPortfolioDraw / totalWealthForGk : 0.04;
+          }
+          gkSpendingMultiplier = 1.0;
+          gkPreviousNominalSpending = Math.max(essentialFloorNominal, plannedBaseNominal);
+          requiredNetIncomeTarget = gkPreviousNominalSpending;
+        } else {
+          let candidateSpend: number;
+          if (rules.phaseAwareGuardrails) {
+            candidateSpend = plannedBaseNominal * gkSpendingMultiplier;
+          } else {
+            const stepRate = profile.incomeIncreaseMode === 'custom'
+              ? (profile.customIncomeIncreasePercent ?? 0) / 100
+              : inflation;
+            const skipInfl = Boolean(rules.skipInflationOnNegativeReturn) && estimatedPotGrowth < 0;
+            const stepMult = skipInfl ? 1 : 1 + stepRate;
+            candidateSpend = (gkPreviousNominalSpending ?? plannedBaseNominal) * stepMult;
+          }
+
+          const netPortfolioDraw = Math.max(0, candidateSpend - netInitialIncomeSecured);
+          const currentWr = totalWealthForGk > 0 ? netPortfolioDraw / totalWealthForGk : (netPortfolioDraw > 0 ? 1 : 0);
+          const upperTrigger = gkInitialWithdrawalRate * (1 + (rules.capitalPreservationThresholdPercent ?? 20) / 100);
+          const lowerTrigger = gkInitialWithdrawalRate * (1 - (rules.prosperityThresholdPercent ?? 20) / 100);
+          const remainingYears = Math.max(0, effectiveMaxAge - age);
+          const cutsSuspended = Boolean(rules.suspendCutsInLateRetirement) && (age >= 80 || remainingYears <= 12);
+
+          if (gkInitialWithdrawalRate > 0 && currentWr > upperTrigger && !cutsSuspended) {
+            const cutFactor = 1 - Math.max(0, Math.min(50, rules.capitalPreservationCutPercent ?? 10)) / 100;
+            candidateSpend *= cutFactor;
+            gkSpendingMultiplier *= cutFactor;
+          } else if (gkInitialWithdrawalRate > 0 && currentWr < lowerTrigger && totalWealthForGk > 0) {
+            const incFactor = 1 + Math.max(0, Math.min(50, rules.prosperityIncreasePercent ?? 10)) / 100;
+            candidateSpend *= incFactor;
+            gkSpendingMultiplier *= incFactor;
+          }
+
+          candidateSpend = Math.max(essentialFloorNominal, candidateSpend);
+          requiredNetIncomeTarget = candidateSpend;
+          gkPreviousNominalSpending = candidateSpend;
+        }
+
+        drawdownNetTarget = effectiveReinvestExcess
+          ? Math.max(requiredNetIncomeTarget, maxDrawdownIncomeTarget * incomeIncreaseFactor + decumMortgageService)
+          : requiredNetIncomeTarget;
+      }
 
       // Remaining net income needed from investment pots to reach drawdownNetTarget
       let remainingIncomeNeeded = Math.max(0, drawdownNetTarget - netInitialIncomeSecured);
 
-            let priActualUncrystDrawn = 0;
+      let priActualUncrystDrawn = 0;
       let partActualUncrystDrawn = 0;
       let priActualDraw = 0;
       let partActualDraw = 0;
@@ -2465,398 +3138,600 @@ function parseAnnuityTypeConfig(type?: string) {
       let cashDrawdown = 0;
       let taxOnWithdrawal = 0;
 
-        let primaryGuaranteedIncome = 0;
-        let partnerGuaranteedIncome = 0;
-        if (profile.isCouplePlanning && !partnerDead) {
-          primaryGuaranteedIncome = primaryStatePensionReceived + primaryDbPensionReceived + primaryTaxableFixedIncomeReceived + primaryAnnuityIncomeThisYear;
-          partnerGuaranteedIncome = partnerStatePensionReceived + partnerDbPensionReceived + partnerTaxableFixedIncomeReceived + partnerAnnuityIncomeThisYear;
-        } else {
-          primaryGuaranteedIncome = taxableGuaranteedIncome;
-        }
+      const hasPriAcc = age >= pensionAccessAge;
+      const hasPartAcc = profile.isCouplePlanning && !partnerDead && partnerAge >= partnerPensionAccessAge;
 
-        const executeDeduct = (potType: 'pension' | 'isa' | 'cashGia', amount: number, owner: 'primary' | 'partner') => {
-          if (amount <= 0) return;
-          if (potType === 'pension') {
-            if (owner === 'primary') {
-              let remaining = amount;
-              if (primaryCrystallisedPot > 0) {
-                 const d = Math.min(primaryCrystallisedPot, remaining);
-                 primaryCrystallisedPot -= d;
-                 remaining -= d;
-                 priActualDraw += d;
-              }
-              if (remaining > 0 && primaryUncrystallisedPot > 0) {
-                 const d = Math.min(primaryUncrystallisedPot, remaining);
-                 primaryUncrystallisedPot -= d;
-                 remaining -= d;
-                 priActualUncrystDrawn += d;
-                 priActualDraw += d;
-              }
-              primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot;
-              const drawn = amount - remaining;
-              pensionDrawdown += drawn;
-            } else {
-              let remaining = amount;
-              if (partnerCrystallisedPot > 0) {
-                 const d = Math.min(partnerCrystallisedPot, remaining);
-                 partnerCrystallisedPot -= d;
-                 remaining -= d;
-                 partActualDraw += d;
-              }
-              if (remaining > 0 && partnerUncrystallisedPot > 0) {
-                 const d = Math.min(partnerUncrystallisedPot, remaining);
-                 partnerUncrystallisedPot -= d;
-                 remaining -= d;
-                 partActualUncrystDrawn += d;
-                 partActualDraw += d;
-              }
-              partnerPensionPot = partnerCrystallisedPot + partnerUncrystallisedPot;
-              const drawn = amount - remaining;
-              pensionDrawdown += drawn;
+      const getAccessiblePensionPot = (owner: 'primary' | 'partner'): number => {
+        if (owner === 'primary') {
+          return hasPriAcc ? primaryPensionPot : primaryCrystallisedPot;
+        }
+        if (!profile.isCouplePlanning || partnerDead) return 0;
+        return hasPartAcc ? partnerPensionPot : partnerCrystallisedPot;
+      };
+
+      const getAccessibleIsaNet = (owner: 'primary' | 'partner'): number => {
+        if (owner === 'primary') {
+          return age >= 60 ? primaryIsaPot : primarySsIsaPot + primaryCashIsaPot + primaryLisaPot * 0.75;
+        }
+        if (!profile.isCouplePlanning || partnerDead) return 0;
+        return partnerAge >= 60 ? partnerIsaPot : partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot * 0.75;
+      };
+
+      let primaryGuaranteedIncome = 0;
+      let partnerGuaranteedIncome = 0;
+      if (profile.isCouplePlanning && !partnerDead) {
+        primaryGuaranteedIncome = primaryTaxableGuaranteed;
+        partnerGuaranteedIncome = partnerTaxableGuaranteed;
+      } else {
+        primaryGuaranteedIncome = primaryTaxableGuaranteed;
+      }
+
+      const executeDeduct = (potType: 'pension' | 'isa' | 'cashGia', amount: number, owner: 'primary' | 'partner'): number => {
+        if (amount <= 0) return 0;
+        if (potType === 'pension') {
+          if (owner === 'primary') {
+            let remaining = amount;
+            if (primaryCrystallisedPot > 0) {
+              const d = Math.min(primaryCrystallisedPot, remaining);
+              primaryCrystallisedPot -= d;
+              remaining -= d;
+              priActualDraw += d;
             }
+            if (remaining > 0 && hasPriAcc && primaryUncrystallisedPot > 0) {
+              const d = Math.min(primaryUncrystallisedPot, remaining);
+              primaryUncrystallisedPot -= d;
+              remaining -= d;
+              priActualUncrystDrawn += d;
+              priActualDraw += d;
+            }
+            primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot;
+            const drawn = amount - remaining;
+            pensionDrawdown += drawn;
             pensionPot = primaryPensionPot + partnerPensionPot;
-          } else if (potType === 'isa') {
-            if (owner === 'primary') {
-               const actualDraw = Math.min(primaryIsaPot, amount);
-               if (actualDraw > 0) {
-                 const r = primaryIsaPot > 0 ? (actualDraw / primaryIsaPot) : 1;
-                 primarySsIsaPot = Math.max(0, primarySsIsaPot * (1 - r));
-                 primaryCashIsaPot = Math.max(0, primaryCashIsaPot * (1 - r));
-                 primaryLisaPot = Math.max(0, primaryLisaPot * (1 - r));
-                 primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
-                 primaryIsaDrawdown += actualDraw;
-                 isaDrawdown += actualDraw;
-               }
-            } else {
-               const actualDraw = Math.min(partnerIsaPot, amount);
-               if (actualDraw > 0) {
-                 const r = partnerIsaPot > 0 ? (actualDraw / partnerIsaPot) : 1;
-                 partnerSsIsaPot = Math.max(0, partnerSsIsaPot * (1 - r));
-                 partnerCashIsaPot = Math.max(0, partnerCashIsaPot * (1 - r));
-                 partnerLisaPot = Math.max(0, partnerLisaPot * (1 - r));
-                 partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
-                 partnerIsaDrawdown += actualDraw;
-                 isaDrawdown += actualDraw;
-               }
+            return drawn;
+          } else {
+            let remaining = amount;
+            if (partnerCrystallisedPot > 0) {
+              const d = Math.min(partnerCrystallisedPot, remaining);
+              partnerCrystallisedPot -= d;
+              remaining -= d;
+              partActualDraw += d;
             }
-            isaPot = primaryIsaPot + partnerIsaPot;
-          } else if (potType === 'cashGia') {
-            if (owner === 'primary') {
-               let remaining = amount;
-               if (primaryCashSavingsPot > 0) {
-                 const d = Math.min(primaryCashSavingsPot, remaining);
-                 primaryCashSavingsPot -= d;
-                 remaining -= d;
-               }
-               if (remaining > 0 && primaryGiaPot > 0) {
-                 const d = Math.min(primaryGiaPot, remaining);
-                 primaryGiaPot -= d;
-                 remaining -= d;
-               }
-               const drawn = amount - remaining;
-               primaryCashGiaPot = primaryCashSavingsPot + primaryGiaPot;
-               primaryCashDrawdown += drawn;
-               cashDrawdown += drawn;
-            } else {
-               let remaining = amount;
-               if (partnerCashSavingsPot > 0) {
-                 const d = Math.min(partnerCashSavingsPot, remaining);
-                 partnerCashSavingsPot -= d;
-                 remaining -= d;
-               }
-               if (remaining > 0 && partnerGiaPot > 0) {
-                 const d = Math.min(partnerGiaPot, remaining);
-                 partnerGiaPot -= d;
-                 remaining -= d;
-               }
-               const drawn = amount - remaining;
-               partnerCashGiaPot = partnerCashSavingsPot + partnerGiaPot;
-               partnerCashDrawdown += drawn;
-               cashDrawdown += drawn;
+            if (remaining > 0 && hasPartAcc && partnerUncrystallisedPot > 0) {
+              const d = Math.min(partnerUncrystallisedPot, remaining);
+              partnerUncrystallisedPot -= d;
+              remaining -= d;
+              partActualUncrystDrawn += d;
+              partActualDraw += d;
             }
+            partnerPensionPot = partnerCrystallisedPot + partnerUncrystallisedPot;
+            const drawn = amount - remaining;
+            pensionDrawdown += drawn;
+            pensionPot = primaryPensionPot + partnerPensionPot;
+            return drawn;
+          }
+        } else if (potType === 'isa') {
+          const ownerAge = owner === 'primary' ? age : partnerAge;
+          let actualNetDrawn = 0;
+          if (owner === 'primary') {
+            if (ownerAge >= 60) {
+              const actualDraw = Math.min(primaryIsaPot, amount);
+              if (actualDraw > 0) {
+                const r = primaryIsaPot > 0 ? (actualDraw / primaryIsaPot) : 1;
+                primarySsIsaPot = Math.max(0, primarySsIsaPot * (1 - r));
+                primaryCashIsaPot = Math.max(0, primaryCashIsaPot * (1 - r));
+                primaryLisaPot = Math.max(0, primaryLisaPot * (1 - r));
+                primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
+                actualNetDrawn = actualDraw;
+              }
+            } else {
+              // Before age 60: drain penalty-free S&S and Cash ISAs first, then LISA with 25% withdrawal penalty
+              let remNet = amount;
+              const penaltyFreeIsa = primarySsIsaPot + primaryCashIsaPot;
+              if (penaltyFreeIsa > 0 && remNet > 0) {
+                const drawPf = Math.min(penaltyFreeIsa, remNet);
+                const r = drawPf / penaltyFreeIsa;
+                primarySsIsaPot = Math.max(0, primarySsIsaPot * (1 - r));
+                primaryCashIsaPot = Math.max(0, primaryCashIsaPot * (1 - r));
+                remNet -= drawPf;
+                actualNetDrawn += drawPf;
+              }
+              if (remNet > 0 && primaryLisaPot > 0) {
+                const grossLisaDraw = Math.min(primaryLisaPot, remNet / 0.75);
+                const netFromLisa = grossLisaDraw * 0.75;
+                primaryLisaPot = Math.max(0, primaryLisaPot - grossLisaDraw);
+                actualNetDrawn += netFromLisa;
+              }
+              primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
+            }
+            primaryIsaDrawdown += actualNetDrawn;
+            isaDrawdown += actualNetDrawn;
+          } else {
+            if (ownerAge >= 60) {
+              const actualDraw = Math.min(partnerIsaPot, amount);
+              if (actualDraw > 0) {
+                const r = partnerIsaPot > 0 ? (actualDraw / partnerIsaPot) : 1;
+                partnerSsIsaPot = Math.max(0, partnerSsIsaPot * (1 - r));
+                partnerCashIsaPot = Math.max(0, partnerCashIsaPot * (1 - r));
+                partnerLisaPot = Math.max(0, partnerLisaPot * (1 - r));
+                partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
+                actualNetDrawn = actualDraw;
+              }
+            } else {
+              let remNet = amount;
+              const penaltyFreeIsa = partnerSsIsaPot + partnerCashIsaPot;
+              if (penaltyFreeIsa > 0 && remNet > 0) {
+                const drawPf = Math.min(penaltyFreeIsa, remNet);
+                const r = drawPf / penaltyFreeIsa;
+                partnerSsIsaPot = Math.max(0, partnerSsIsaPot * (1 - r));
+                partnerCashIsaPot = Math.max(0, partnerCashIsaPot * (1 - r));
+                remNet -= drawPf;
+                actualNetDrawn += drawPf;
+              }
+              if (remNet > 0 && partnerLisaPot > 0) {
+                const grossLisaDraw = Math.min(partnerLisaPot, remNet / 0.75);
+                const netFromLisa = grossLisaDraw * 0.75;
+                partnerLisaPot = Math.max(0, partnerLisaPot - grossLisaDraw);
+                actualNetDrawn += netFromLisa;
+              }
+              partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
+            }
+            partnerIsaDrawdown += actualNetDrawn;
+            isaDrawdown += actualNetDrawn;
+          }
+          isaPot = primaryIsaPot + partnerIsaPot;
+          return actualNetDrawn;
+        } else {
+          if (owner === 'primary') {
+            let remaining = amount;
+            if (primaryCashSavingsPot > 0) {
+              const d = Math.min(primaryCashSavingsPot, remaining);
+              primaryCashSavingsPot -= d;
+              remaining -= d;
+            }
+            if (remaining > 0 && primaryGiaPot > 0) {
+              const d = Math.min(primaryGiaPot, remaining);
+              primaryGiaPot -= d;
+              remaining -= d;
+            }
+            const drawn = amount - remaining;
+            primaryCashGiaPot = primaryCashSavingsPot + primaryGiaPot;
+            primaryCashDrawdown += drawn;
+            cashDrawdown += drawn;
             cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
             cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
             giaPot = primaryGiaPot + partnerGiaPot;
-          }
-        };
-
-        let primaryTaxableDrawnThisYear = 0;
-        let partnerTaxableDrawnThisYear = 0;
-        let primaryDrawTaxFreeThisYear = 0;
-        let partnerDrawTaxFreeThisYear = 0;
-
-        const approximateNetFromGrossForOwner = (grossDraw: number, owner: 'primary' | 'partner'): number => {
-          let taxFree = 0;
-          if (owner === 'primary') {
-            const crystDrawn = Math.min(primaryCrystallisedPot, grossDraw);
-            const uncrystDrawn = Math.min(primaryUncrystallisedPot, Math.max(0, grossDraw - crystDrawn));
-            taxFree = Math.min(uncrystDrawn * 0.25, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn));
+            return drawn;
           } else {
-            const crystDrawn = Math.min(partnerCrystallisedPot, grossDraw);
-            const uncrystDrawn = Math.min(partnerUncrystallisedPot, Math.max(0, grossDraw - crystDrawn));
-            taxFree = Math.min(uncrystDrawn * 0.25, Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn));
+            let remaining = amount;
+            if (partnerCashSavingsPot > 0) {
+              const d = Math.min(partnerCashSavingsPot, remaining);
+              partnerCashSavingsPot -= d;
+              remaining -= d;
+            }
+            if (remaining > 0 && partnerGiaPot > 0) {
+              const d = Math.min(partnerGiaPot, remaining);
+              partnerGiaPot -= d;
+              remaining -= d;
+            }
+            const drawn = amount - remaining;
+            partnerCashGiaPot = partnerCashSavingsPot + partnerGiaPot;
+            partnerCashDrawdown += drawn;
+            cashDrawdown += drawn;
+            cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
+            cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+            giaPot = primaryGiaPot + partnerGiaPot;
+            return drawn;
           }
-          
-          const taxableDrawdown = grossDraw - taxFree;
-          const guaranteedTaxable = owner === 'primary' ? primaryGuaranteedIncome : partnerGuaranteedIncome;
-          const previousDraws = owner === 'primary' ? primaryTaxableDrawnThisYear : partnerTaxableDrawnThisYear;
-          const totalTaxable = guaranteedTaxable + previousDraws + taxableDrawdown;
-          const isScot = owner === 'primary' ? isScottishTax : isPartnerScottishTax;
-          
-          const totalTax = computeIncomeTax(totalTaxable, inflationFactor, isScot);
-          const baseTax = computeIncomeTax(guaranteedTaxable + previousDraws, inflationFactor, isScot);
-          const marginalTax = Math.max(0, totalTax - baseTax);
-          
-          return grossDraw - marginalTax;
+        }
+      };
+
+      let primaryTaxableDrawnThisYear = 0;
+      let partnerTaxableDrawnThisYear = 0;
+      let primaryDrawTaxFreeThisYear = 0;
+      let partnerDrawTaxFreeThisYear = 0;
+
+      const approximateNetFromGrossForOwner = (grossDraw: number, owner: 'primary' | 'partner'): number => {
+        let taxFree = 0;
+        if (owner === 'primary') {
+          const crystDrawn = Math.min(primaryCrystallisedPot, grossDraw);
+          const uncrystDrawn = hasPriAcc ? Math.min(primaryUncrystallisedPot, Math.max(0, grossDraw - crystDrawn)) : 0;
+          taxFree = Math.min(uncrystDrawn * 0.25, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn));
+        } else {
+          const crystDrawn = Math.min(partnerCrystallisedPot, grossDraw);
+          const uncrystDrawn = hasPartAcc ? Math.min(partnerUncrystallisedPot, Math.max(0, grossDraw - crystDrawn)) : 0;
+          taxFree = Math.min(uncrystDrawn * 0.25, Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn));
+        }
+
+        const taxableDrawdown = grossDraw - taxFree;
+        const guaranteedTaxable = owner === 'primary' ? primaryGuaranteedIncome : partnerGuaranteedIncome;
+        const previousDraws = owner === 'primary' ? primaryTaxableDrawnThisYear : partnerTaxableDrawnThisYear;
+        const totalTaxable = guaranteedTaxable + previousDraws + taxableDrawdown;
+        const isScot = owner === 'primary' ? isScottishTax : isPartnerScottishTax;
+
+        const totalTax = computeIncomeTax(totalTaxable, inflationFactor, isScot);
+        const baseTax = computeIncomeTax(guaranteedTaxable + previousDraws, inflationFactor, isScot);
+        const marginalTax = Math.max(0, totalTax - baseTax);
+
+        return grossDraw - marginalTax;
+      };
+
+      const getGrossPensionNeededForNetForOwner = (netNeeded: number, potAvailable: number, owner: 'primary' | 'partner'): number => {
+        if (netNeeded <= 0 || potAvailable <= 0) return 0;
+        let low = 0;
+        let high = Math.min(potAvailable, netNeeded * 5.0);
+        let bestGross = high;
+        for (let i = 0; i < 25; i++) {
+          const mid = (low + high) / 2;
+          const net = approximateNetFromGrossForOwner(mid, owner);
+          if (net >= netNeeded) { high = mid; bestGross = mid; } else { low = mid; }
+        }
+        return Math.min(potAvailable, Math.ceil(bestGross));
+      };
+
+      const executePensionDeduct = (grossDrawNeeded: number, owner: 'primary' | 'partner'): number => {
+        const isPrimary = owner === 'primary';
+        const pPot = getAccessiblePensionPot(owner);
+        const draw = Math.min(pPot, grossDrawNeeded);
+        if (draw <= 0) return 0;
+        const netDraw = approximateNetFromGrossForOwner(draw, owner);
+
+        const uncrystDrawn = isPrimary
+          ? (hasPriAcc ? Math.min(primaryUncrystallisedPot, Math.max(0, draw - primaryCrystallisedPot)) : 0)
+          : (hasPartAcc ? Math.min(partnerUncrystallisedPot, Math.max(0, draw - partnerCrystallisedPot)) : 0);
+        const taxFreeThisDraw = isPrimary
+          ? Math.min(uncrystDrawn * 0.25, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn))
+          : Math.min(uncrystDrawn * 0.25, Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn));
+
+        if (isPrimary) {
+          primaryTaxableDrawnThisYear += (draw - taxFreeThisDraw);
+          primaryCumulativeTaxFreeDrawn += taxFreeThisDraw;
+          primaryDrawTaxFreeThisYear += taxFreeThisDraw;
+        } else {
+          partnerTaxableDrawnThisYear += (draw - taxFreeThisDraw);
+          partnerCumulativeTaxFreeDrawn += taxFreeThisDraw;
+          partnerDrawTaxFreeThisYear += taxFreeThisDraw;
+        }
+
+        executeDeduct('pension', draw, owner);
+        return netDraw;
+      };
+
+      const executeStrategyForOwner = (strategy: string, owner: 'primary' | 'partner', targetNetNeeded: number): number => {
+        const isFixedBracketFill = strategy === 'basic_rate_bracket' || strategy === 'tax_free_bracket' || strategy === 'higher_rate_bracket';
+        if (targetNetNeeded <= 0 && !isFixedBracketFill) return 0;
+
+        const isPrimary = owner === 'primary';
+        const pPot = getAccessiblePensionPot(owner);
+        const iPot = getAccessibleIsaNet(owner);
+        const cPot = isPrimary ? primaryCashGiaPot : partnerCashGiaPot;
+        const ownerEvalAge = isPrimary ? age : partnerAge;
+        const ownerHasNmpa = isPrimary ? hasPriAcc : hasPartAcc;
+        const canDrawPension = pPot > 0;
+
+        let remaining = targetNetNeeded;
+        let netAchieved = 0;
+
+        const executePensionDeductInStrategy = (grossDrawNeeded: number) => {
+          const netDraw = executePensionDeduct(grossDrawNeeded, owner);
+          remaining = Math.max(0, remaining - netDraw);
+          netAchieved += netDraw;
         };
 
-        const getGrossPensionNeededForNetForOwner = (netNeeded: number, potAvailable: number, owner: 'primary' | 'partner'): number => {
-          if (netNeeded <= 0 || potAvailable <= 0) return 0;
-          let low = 0;
-          let high = Math.min(potAvailable, netNeeded * 5.0);
-          let bestGross = high;
-          for (let i = 0; i < 25; i++) {
-            const mid = (low + high) / 2;
-            const net = approximateNetFromGrossForOwner(mid, owner);
-            if (net >= netNeeded) { high = mid; bestGross = mid; } else { low = mid; }
+        if (strategy === 'tax_optimizer') {
+          const optRes = solveTaxOptimalAnnualDrawdown({
+            age: ownerEvalAge,
+            pensionAccessAge: canDrawPension ? Math.min(ownerEvalAge, isPrimary ? pensionAccessAge : partnerPensionAccessAge) : (isPrimary ? pensionAccessAge : partnerPensionAccessAge),
+            netIncomeNeeded: remaining,
+            primaryTaxableGuaranteed: (isPrimary ? primaryGuaranteedIncome : partnerGuaranteedIncome) + (isPrimary ? primaryTaxableDrawnThisYear : partnerTaxableDrawnThisYear),
+            partnerTaxableGuaranteed: 0,
+            primaryTaxFreeGuaranteed: isPrimary ? primaryTaxFreeFixedIncomeReceived : partnerTaxFreeFixedIncomeReceived,
+            partnerTaxFreeGuaranteed: 0,
+            primaryMaxLsa: isPrimary ? primaryMaxLsa : partnerMaxLsa,
+            partnerMaxLsa: 0,
+            primaryCumulativeTaxFreeDrawn: isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn,
+            partnerCumulativeTaxFreeDrawn: 0,
+            pots: {
+              primaryUncrystallisedPot: ownerHasNmpa ? (isPrimary ? primaryUncrystallisedPot : partnerUncrystallisedPot) : 0,
+              primaryCrystallisedPot: isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot,
+              partnerUncrystallisedPot: 0,
+              partnerCrystallisedPot: 0,
+              primarySsIsaPot: isPrimary ? primarySsIsaPot : partnerSsIsaPot,
+              primaryCashIsaPot: isPrimary ? primaryCashIsaPot : partnerCashIsaPot,
+              primaryLisaPot: isPrimary ? primaryLisaPot : partnerLisaPot,
+              partnerSsIsaPot: 0,
+              partnerCashIsaPot: 0,
+              primaryCashGiaPot: cPot,
+              partnerCashGiaPot: 0,
+            },
+            inflationFactor,
+            isScottishTax: isPrimary ? isScottishTax : isPartnerScottishTax,
+            isPartnerScottishTax: false,
+            indexTaxBands,
+            isCouple: false,
+            remainingRetirementYears: Math.max(1, effectiveMaxAge - age),
+            customTaxBands: profile.customTaxBands,
+          });
+          if (optRes.primaryGrossPensionDraw > 0 && canDrawPension) {
+            executePensionDeductInStrategy(optRes.primaryGrossPensionDraw);
           }
-          return Math.min(potAvailable, Math.ceil(bestGross));
-        };
+          if (optRes.cashGiaDrawdown > 0 && remaining > 0) {
+            const draw = Math.min(isPrimary ? primaryCashGiaPot : partnerCashGiaPot, Math.min(optRes.cashGiaDrawdown, remaining));
+            const netDrawn = executeDeduct('cashGia', draw, owner);
+            remaining = Math.max(0, remaining - netDrawn);
+            netAchieved += netDrawn;
+          }
+          if (optRes.isaDrawdown > 0 && remaining > 0) {
+            const netDrawn = executeDeduct('isa', Math.min(optRes.isaDrawdown, remaining), owner);
+            remaining = Math.max(0, remaining - netDrawn);
+            netAchieved += netDrawn;
+          }
+          if (remaining > 0) {
+            if ((isPrimary ? primaryCashGiaPot : partnerCashGiaPot) > 0) {
+              const netDrawn = executeDeduct('cashGia', remaining, owner);
+              remaining = Math.max(0, remaining - netDrawn);
+              netAchieved += netDrawn;
+            }
+            if (remaining > 0 && getAccessibleIsaNet(owner) > 0) {
+              const netDrawn = executeDeduct('isa', remaining, owner);
+              remaining = Math.max(0, remaining - netDrawn);
+              netAchieved += netDrawn;
+            }
+            if (remaining > 0 && getAccessiblePensionPot(owner) > 0) {
+              const grossNeeded = getGrossPensionNeededForNetForOwner(remaining, getAccessiblePensionPot(owner), owner);
+              executePensionDeductInStrategy(grossNeeded);
+            }
+          }
+        } else if (strategy === 'isa_first' || strategy === 'cash_first' || strategy === 'pension_first') {
+          const order = strategy === 'cash_first'
+              ? ['cashGia', 'isa', 'pension']
+              : strategy === 'pension_first'
+              ? ['pension', 'isa', 'cashGia']
+              : ['isa', 'cashGia', 'pension'];
 
-        const executePensionDeduct = (grossDrawNeeded: number, owner: 'primary' | 'partner'): number => {
-          const isPrimary = owner === 'primary';
-          const pPot = isPrimary ? primaryPensionPot : partnerPensionPot;
-          const draw = Math.min(pPot, grossDrawNeeded);
-          if (draw <= 0) return 0;
-          const netDraw = approximateNetFromGrossForOwner(draw, owner);
+          for (const potType of order) {
+            if (remaining <= 0) break;
+            if (potType === 'isa' && getAccessibleIsaNet(owner) > 0) {
+              const netDrawn = executeDeduct('isa', remaining, owner);
+              remaining = Math.max(0, remaining - netDrawn);
+              netAchieved += netDrawn;
+            } else if (potType === 'cashGia' && (isPrimary ? primaryCashGiaPot : partnerCashGiaPot) > 0) {
+              const netDrawn = executeDeduct('cashGia', remaining, owner);
+              remaining = Math.max(0, remaining - netDrawn);
+              netAchieved += netDrawn;
+            } else if (potType === 'pension' && getAccessiblePensionPot(owner) > 0) {
+              const grossDrawNeeded = getGrossPensionNeededForNetForOwner(remaining, getAccessiblePensionPot(owner), owner);
+              executePensionDeductInStrategy(grossDrawNeeded);
+            }
+          }
+        } else if (strategy === 'tax_free_bracket' || strategy === 'basic_rate_bracket' || strategy === 'higher_rate_bracket') {
+          const isScot = isPrimary ? profile.taxRegion === 'scotland' : (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
+          const inflMult = indexTaxBands ? inflationFactor : 1;
 
-          const uncrystDrawn = isPrimary 
-            ? Math.min(primaryUncrystallisedPot, Math.max(0, draw - primaryCrystallisedPot)) 
-            : Math.min(partnerUncrystallisedPot, Math.max(0, draw - partnerCrystallisedPot));
-          const taxFreeThisDraw = isPrimary
-            ? Math.min(uncrystDrawn * 0.25, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn))
-            : Math.min(uncrystDrawn * 0.25, Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn));
+          const cb = profile.customTaxBands;
+          const cEnabled = cb?.enabled;
+          const paBase = cEnabled ? (cb.personalAllowance ?? PERSONAL_ALLOWANCE) : PERSONAL_ALLOWANCE;
+          const singlePersonalAllowance = paBase * inflMult;
 
-          if (isPrimary) {
-            primaryTaxableDrawnThisYear += (draw - taxFreeThisDraw);
-            primaryCumulativeTaxFreeDrawn += taxFreeThisDraw;
-            primaryDrawTaxFreeThisYear += taxFreeThisDraw;
-          } else {
-            partnerTaxableDrawnThisYear += (draw - taxFreeThisDraw);
-            partnerCumulativeTaxFreeDrawn += taxFreeThisDraw;
-            partnerDrawTaxFreeThisYear += taxFreeThisDraw;
+          const rukBasicThresh = cEnabled && cb.basicRateThreshold != null ? cb.basicRateThreshold : RUK_BASIC_THRESHOLD;
+          const rukAddThresh = cEnabled && cb.higherRateThreshold != null ? cb.higherRateThreshold : RUK_ADDITIONAL_THRESHOLD;
+          const scotIntThresh = cEnabled && cb.scotIntermediateThreshold != null ? cb.scotIntermediateThreshold : SCOT_INTERMEDIATE_THRESHOLD;
+          const scotHigherThresh = cEnabled && cb.scotHigherThreshold != null ? cb.scotHigherThreshold : SCOT_HIGHER_THRESHOLD;
+
+          let thresholdGross = singlePersonalAllowance;
+          if (strategy === 'basic_rate_bracket') {
+            thresholdGross = singlePersonalAllowance + ((isScot ? scotIntThresh : rukBasicThresh) * inflMult);
+          } else if (strategy === 'higher_rate_bracket') {
+            thresholdGross = (isScot ? (singlePersonalAllowance + (scotHigherThresh * inflMult)) : (rukAddThresh * inflMult));
           }
 
-          executeDeduct('pension', draw, owner);
-          return netDraw;
-        };
+          const incomeAlready = isPrimary ? primaryGuaranteedIncome : partnerGuaranteedIncome;
+          const room = Math.max(0, thresholdGross - incomeAlready);
 
-        const executeStrategyForOwner = (strategy: string, owner: 'primary' | 'partner', targetNetNeeded: number): number => {
-          const isFixedBracketFill = strategy === 'basic_rate_bracket' || strategy === 'tax_free_bracket' || strategy === 'higher_rate_bracket' || strategy === 'tax_optimizer';
-          if (targetNetNeeded <= 0 && !isFixedBracketFill) return 0;
+          const remLsa = Math.max(0, (isPrimary ? primaryMaxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
+          const crystPot = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
 
-          const isPrimary = owner === 'primary';
-          const pPot = isPrimary ? primaryPensionPot : partnerPensionPot;
-          const iPot = isPrimary ? primaryIsaPot : partnerIsaPot;
-          const cPot = isPrimary ? primaryCashGiaPot : partnerCashGiaPot;
-          const hasAccess = isPrimary ? (age >= pensionAccessAge || primaryCrystallisedPot > 0) : (profile.isCouplePlanning && !partnerDead && (age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge) >= partnerPensionAccessAge || partnerCrystallisedPot > 0));
-          
-          let remaining = targetNetNeeded;
-          let netAchieved = 0;
-
-          const executePensionDeductInStrategy = (grossDrawNeeded: number) => {
-             const netDraw = executePensionDeduct(grossDrawNeeded, owner);
-             remaining = Math.max(0, remaining - netDraw);
-             netAchieved += netDraw;
+          const getGrossForTaxableTarget = (taxableTarget: number, cryst: number, remainingLsa: number): number => {
+            if (taxableTarget <= cryst) return taxableTarget;
+            let targetUncrystTaxable = taxableTarget - cryst;
+            const maxUncrystTaxableWithPcls = remainingLsa * 3;
+            if (targetUncrystTaxable <= maxUncrystTaxableWithPcls) {
+              return cryst + (targetUncrystTaxable / 0.75);
+            }
+            targetUncrystTaxable -= maxUncrystTaxableWithPcls;
+            return cryst + (maxUncrystTaxableWithPcls / 0.75) + targetUncrystTaxable;
           };
 
-          if (strategy === 'isa_first' || strategy === 'cash_first' || strategy === 'pension_first') {
-            const order = strategy === 'cash_first'
-                ? ['cashGia', 'isa', 'pension']
-                : strategy === 'pension_first'
-                ? ['pension', 'isa', 'cashGia']
-                : ['isa', 'cashGia', 'pension'];
-
-            for (const potType of order) {
-              if (remaining <= 0) break;
-              if (potType === 'isa' && iPot > 0) {
-                const draw = Math.min(iPot, remaining);
-                executeDeduct('isa', draw, owner);
-                remaining -= draw;
-                netAchieved += draw;
-              } else if (potType === 'cashGia' && cPot > 0) {
-                const draw = Math.min(cPot, remaining);
-                executeDeduct('cashGia', draw, owner);
-                remaining -= draw;
-                netAchieved += draw;
-              } else if (potType === 'pension' && hasAccess && pPot > 0) {
-                const grossDrawNeeded = getGrossPensionNeededForNetForOwner(remaining, pPot, owner);
-                executePensionDeductInStrategy(grossDrawNeeded);
+          const maxGrossForBracket = canDrawPension ? getGrossForTaxableTarget(room, crystPot, ownerHasNmpa ? remLsa : 0) : 0;
+          let targetGross = Math.min(pPot, maxGrossForBracket);
+          if (targetGross > 0) {
+            const maxNet = approximateNetFromGrossForOwner(targetGross, owner);
+            if (!isFixedBracketFill && maxNet > remaining) targetGross = getGrossPensionNeededForNetForOwner(remaining, pPot, owner);
+            executePensionDeductInStrategy(targetGross);
+          }
+          if (getAccessibleIsaNet(owner) > 0 && remaining > 0) {
+            const netDrawn = executeDeduct('isa', remaining, owner);
+            remaining = Math.max(0, remaining - netDrawn);
+            netAchieved += netDrawn;
+          }
+          if ((isPrimary ? primaryCashGiaPot : partnerCashGiaPot) > 0 && remaining > 0) {
+            const netDrawn = executeDeduct('cashGia', remaining, owner);
+            remaining = Math.max(0, remaining - netDrawn);
+            netAchieved += netDrawn;
+          }
+        } else if (strategy === 'pro_rata') {
+          const totalAccessible = cPot + iPot + pPot;
+          if (totalAccessible > 0 && remaining > 0) {
+            if (pPot > 0) {
+              const portion = pPot / totalAccessible;
+              const netToDraw = remaining * portion;
+              const grossDrawNeeded = getGrossPensionNeededForNetForOwner(netToDraw, pPot, owner);
+              executePensionDeductInStrategy(grossDrawNeeded);
+            }
+            const curIsaNet = getAccessibleIsaNet(owner);
+            const curCash = isPrimary ? primaryCashGiaPot : partnerCashGiaPot;
+            const nonPensionAccessible = curIsaNet + curCash;
+            if (nonPensionAccessible > 0 && remaining > 0) {
+              if (curIsaNet > 0) {
+                const portion = curIsaNet / nonPensionAccessible;
+                const netDrawn = executeDeduct('isa', remaining * portion, owner);
+                remaining = Math.max(0, remaining - netDrawn);
+                netAchieved += netDrawn;
               }
-            }
-          } else if (strategy === 'tax_optimizer' || strategy === 'tax_free_bracket' || strategy === 'basic_rate_bracket' || strategy === 'higher_rate_bracket') {
-            const isScot = isPrimary ? profile.taxRegion === 'scotland' : (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
-            const indexTaxBands = profile.indexTaxBands ?? true;
-            const inflMult = indexTaxBands ? inflationFactor : 1;
-
-            const cb = profile.customTaxBands;
-            const cEnabled = cb?.enabled;
-            const paBase = cEnabled ? (cb.personalAllowance ?? PERSONAL_ALLOWANCE) : PERSONAL_ALLOWANCE;
-            const singlePersonalAllowance = paBase * inflMult;
-
-            const rukBasicThresh = cEnabled && cb.basicRateThreshold != null ? cb.basicRateThreshold : RUK_BASIC_THRESHOLD;
-            const rukAddThresh = cEnabled && cb.higherRateThreshold != null ? cb.higherRateThreshold : RUK_ADDITIONAL_THRESHOLD;
-            const scotIntThresh = cEnabled && cb.scotIntermediateThreshold != null ? cb.scotIntermediateThreshold : SCOT_INTERMEDIATE_THRESHOLD;
-            const scotHigherThresh = cEnabled && cb.scotHigherThreshold != null ? cb.scotHigherThreshold : SCOT_HIGHER_THRESHOLD;
-
-            let thresholdGross = singlePersonalAllowance;
-            if (strategy === 'tax_optimizer' || strategy === 'basic_rate_bracket') {
-              thresholdGross = singlePersonalAllowance + ((isScot ? scotIntThresh : rukBasicThresh) * inflMult);
-            } else if (strategy === 'higher_rate_bracket') {
-              thresholdGross = (isScot ? (singlePersonalAllowance + (scotHigherThresh * inflMult)) : (rukAddThresh * inflMult));
-            }
-
-            const incomeAlready = isPrimary ? primaryGuaranteedIncome : partnerGuaranteedIncome;
-            const room = Math.max(0, thresholdGross - incomeAlready);
-
-            const remLsa = Math.max(0, (isPrimary ? primaryMaxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
-            const crystPot = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
-
-            const getGrossForTaxableTarget = (taxableTarget: number, cryst: number, remainingLsa: number): number => {
-              if (taxableTarget <= cryst) return taxableTarget;
-              let targetUncrystTaxable = taxableTarget - cryst;
-              const maxUncrystTaxableWithPcls = remainingLsa * 3;
-              if (targetUncrystTaxable <= maxUncrystTaxableWithPcls) {
-                return cryst + (targetUncrystTaxable / 0.75);
-              }
-              targetUncrystTaxable -= maxUncrystTaxableWithPcls;
-              return cryst + (maxUncrystTaxableWithPcls / 0.75) + targetUncrystTaxable;
-            };
-
-            const maxGrossForBracket = hasAccess ? getGrossForTaxableTarget(room, crystPot, remLsa) : 0;
-            let targetGross = Math.min(hasAccess ? pPot : 0, maxGrossForBracket);
-            if (targetGross > 0) {
-               const maxNet = approximateNetFromGrossForOwner(targetGross, owner);
-               if (!isFixedBracketFill && maxNet > remaining) targetGross = getGrossPensionNeededForNetForOwner(remaining, pPot, owner);
-               executePensionDeductInStrategy(targetGross);
-            }
-            if (iPot > 0 && remaining > 0) {
-              const draw = Math.min(iPot, remaining);
-              executeDeduct('isa', draw, owner);
-              remaining -= draw;
-              netAchieved += draw;
-            }
-            if (cPot > 0 && remaining > 0) {
-              const draw = Math.min(cPot, remaining);
-              executeDeduct('cashGia', draw, owner);
-              remaining -= draw;
-              netAchieved += draw;
-            }
-          } else if (strategy === 'pro_rata') {
-            const totalAccessible = cPot + iPot + (hasAccess ? pPot : 0);
-            if (totalAccessible > 0 && remaining > 0) {
-              if (hasAccess && pPot > 0) {
-                const portion = pPot / totalAccessible;
-                const netToDraw = remaining * portion;
-                const grossDrawNeeded = getGrossPensionNeededForNetForOwner(netToDraw, pPot, owner);
-                executePensionDeductInStrategy(grossDrawNeeded);
-              }
-              const nonPensionAccessible = iPot + cPot;
-              if (nonPensionAccessible > 0 && remaining > 0) {
-                if (iPot > 0) {
-                  const portion = iPot / nonPensionAccessible;
-                  const draw = Math.min(iPot, remaining * portion);
-                  executeDeduct('isa', draw, owner);
-                  remaining -= draw;
-                  netAchieved += draw;
-                }
-                if (cPot > 0 && remaining > 0) {
-                  const draw = Math.min(cPot, remaining);
-                  executeDeduct('cashGia', draw, owner);
-                  remaining -= draw;
-                  netAchieved += draw;
-                }
+              if (curCash > 0 && remaining > 0) {
+                const netDrawn = executeDeduct('cashGia', remaining, owner);
+                remaining = Math.max(0, remaining - netDrawn);
+                netAchieved += netDrawn;
               }
             }
           }
-          return netAchieved;
-        };
-
-        const primaryStrategy = profile.drawdownStrategy || 'isa_first';
-        const partnerStrategy = profile.isCouplePlanning ? (profile.partnerDrawdownStrategy || primaryStrategy) : primaryStrategy;
-
-        const hasPriAcc = (age >= pensionAccessAge || primaryCrystallisedPot > 0);
-        const hasPartAcc = (profile.isCouplePlanning && !partnerDead && (age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge) >= partnerPensionAccessAge || partnerCrystallisedPot > 0));
-
-        let priAvailTotal = primaryIsaPot + primaryCashGiaPot + (hasPriAcc ? primaryPensionPot : 0);
-        let partAvailTotal = 0;
-        if (profile.isCouplePlanning && !partnerDead) {
-          partAvailTotal = partnerIsaPot + partnerCashGiaPot + (hasPartAcc ? partnerPensionPot : 0);
         }
+        return netAchieved;
+      };
 
-        const totalAvail = priAvailTotal + partAvailTotal;
-        let priRatio = 1;
-        let partRatio = 0;
-        if (totalAvail > 0) {
-          priRatio = priAvailTotal / totalAvail;
-          partRatio = partAvailTotal / totalAvail;
+      const primaryStrategy = profile.drawdownStrategy || 'isa_first';
+      const partnerStrategy = profile.isCouplePlanning ? (profile.partnerDrawdownStrategy || primaryStrategy) : primaryStrategy;
+
+      const priAvailTotal = getAccessibleIsaNet('primary') + primaryCashGiaPot + getAccessiblePensionPot('primary');
+      const partAvailTotal = profile.isCouplePlanning && !partnerDead
+        ? getAccessibleIsaNet('partner') + partnerCashGiaPot + getAccessiblePensionPot('partner')
+        : 0;
+
+      const totalAvail = priAvailTotal + partAvailTotal;
+      let priRatio = 1;
+      let partRatio = 0;
+      if (totalAvail > 0) {
+        priRatio = priAvailTotal / totalAvail;
+        partRatio = partAvailTotal / totalAvail;
+      }
+
+      let priAchieved = 0;
+      let partAchieved = 0;
+
+      if (
+        profile.isCouplePlanning &&
+        !partnerDead &&
+        primaryStrategy === 'tax_optimizer' &&
+        partnerStrategy === 'tax_optimizer' &&
+        remainingIncomeNeeded > 0
+      ) {
+        // Joint household tax optimizer equalizes both partners' 0% Personal Allowances & Basic Rate bands
+        const priCanDrawOpt = getAccessiblePensionPot('primary') > 0;
+        const partCanDrawOpt = getAccessiblePensionPot('partner') > 0;
+        const jointOpt = solveTaxOptimalAnnualDrawdown({
+          age,
+          partnerAge,
+          pensionAccessAge: priCanDrawOpt ? Math.min(age, pensionAccessAge) : pensionAccessAge,
+          partnerPensionAccessAge: partCanDrawOpt ? Math.min(partnerAge, partnerPensionAccessAge) : partnerPensionAccessAge,
+          netIncomeNeeded: remainingIncomeNeeded,
+          primaryTaxableGuaranteed: primaryGuaranteedIncome,
+          partnerTaxableGuaranteed: partnerGuaranteedIncome,
+          primaryTaxFreeGuaranteed: primaryTaxFreeFixedIncomeReceived,
+          partnerTaxFreeGuaranteed: partnerTaxFreeFixedIncomeReceived,
+          primaryMaxLsa,
+          partnerMaxLsa,
+          primaryCumulativeTaxFreeDrawn,
+          partnerCumulativeTaxFreeDrawn,
+          pots: {
+            primaryUncrystallisedPot: hasPriAcc ? primaryUncrystallisedPot : 0,
+            primaryCrystallisedPot,
+            partnerUncrystallisedPot: hasPartAcc ? partnerUncrystallisedPot : 0,
+            partnerCrystallisedPot,
+            primarySsIsaPot,
+            primaryCashIsaPot,
+            primaryLisaPot,
+            partnerSsIsaPot,
+            partnerCashIsaPot,
+            partnerLisaPot,
+            primaryCashGiaPot,
+            partnerCashGiaPot,
+          },
+          inflationFactor,
+          isScottishTax,
+          isPartnerScottishTax,
+          indexTaxBands,
+          isCouple: true,
+          remainingRetirementYears: Math.max(1, effectiveMaxAge - age),
+          customTaxBands: profile.customTaxBands,
+        });
+
+        if (jointOpt.primaryGrossPensionDraw > 0 && priCanDrawOpt) {
+          priAchieved += executePensionDeduct(jointOpt.primaryGrossPensionDraw, 'primary');
         }
-
+        if (jointOpt.partnerGrossPensionDraw > 0 && partCanDrawOpt) {
+          partAchieved += executePensionDeduct(jointOpt.partnerGrossPensionDraw, 'partner');
+        }
+        let remCashGia = jointOpt.cashGiaDrawdown;
+        if (remCashGia > 0 && primaryCashGiaPot > 0) {
+          const d = executeDeduct('cashGia', remCashGia, 'primary');
+          remCashGia -= d;
+          priAchieved += d;
+        }
+        if (remCashGia > 0 && partnerCashGiaPot > 0) {
+          const d = executeDeduct('cashGia', remCashGia, 'partner');
+          remCashGia -= d;
+          partAchieved += d;
+        }
+        let remIsa = jointOpt.isaDrawdown;
+        if (remIsa > 0 && getAccessibleIsaNet('primary') > 0) {
+          const d = executeDeduct('isa', remIsa, 'primary');
+          remIsa -= d;
+          priAchieved += d;
+        }
+        if (remIsa > 0 && getAccessibleIsaNet('partner') > 0) {
+          const d = executeDeduct('isa', remIsa, 'partner');
+          remIsa -= d;
+          partAchieved += d;
+        }
+      } else {
         let primaryNetNeeded = remainingIncomeNeeded * priRatio;
         let partnerNetNeeded = remainingIncomeNeeded * partRatio;
 
-        let priAchieved = executeStrategyForOwner(primaryStrategy, 'primary', primaryNetNeeded);
-        let partAchieved = 0;
-        
-        let primaryShortfall = primaryNetNeeded - priAchieved;
+        priAchieved = executeStrategyForOwner(primaryStrategy, 'primary', primaryNetNeeded);
+        const primaryShortfall = primaryNetNeeded - priAchieved;
         if (profile.isCouplePlanning && !partnerDead) {
           partnerNetNeeded += Math.max(0, primaryShortfall);
           partAchieved = executeStrategyForOwner(partnerStrategy, 'partner', partnerNetNeeded);
-          
-          let partnerShortfall = partnerNetNeeded - partAchieved;
+
+          const partnerShortfall = partnerNetNeeded - partAchieved;
           if (partnerShortfall > 0) {
             priAchieved += executeStrategyForOwner(primaryStrategy, 'primary', partnerShortfall);
           }
         }
-        
-        remainingIncomeNeeded = Math.max(0, drawdownNetTarget - netInitialIncomeSecured - priAchieved - partAchieved);
+      }
 
-        // Fallback: if the strategy loop didn't fully meet the income need, try remaining pots in order.
-        // IMPORTANT: track `fallbackRemaining` as we go to avoid deducting the same amount from every pot.
-        if (remainingIncomeNeeded > 0) {
-          let fallbackRemaining = remainingIncomeNeeded;
-          if (primaryIsaPot > 0 && fallbackRemaining > 0) {
-            const draw = Math.min(primaryIsaPot, fallbackRemaining);
-            executeDeduct('isa', draw, 'primary');
-            fallbackRemaining -= draw;
-          }
-          if (partnerIsaPot > 0 && fallbackRemaining > 0) {
-            const draw = Math.min(partnerIsaPot, fallbackRemaining);
-            executeDeduct('isa', draw, 'partner');
-            fallbackRemaining -= draw;
-          }
-          if (primaryCashGiaPot > 0 && fallbackRemaining > 0) {
-            const draw = Math.min(primaryCashGiaPot, fallbackRemaining);
-            executeDeduct('cashGia', draw, 'primary');
-            fallbackRemaining -= draw;
-          }
-          if (partnerCashGiaPot > 0 && fallbackRemaining > 0) {
-            const draw = Math.min(partnerCashGiaPot, fallbackRemaining);
-            executeDeduct('cashGia', draw, 'partner');
-            fallbackRemaining -= draw;
-          }
-          if (hasPriAcc && primaryPensionPot > 0 && fallbackRemaining > 0) {
-            const grossNeeded = getGrossPensionNeededForNetForOwner(fallbackRemaining, primaryPensionPot, 'primary');
-            const netDrawn = executePensionDeduct(grossNeeded, 'primary');
-            fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
-          }
-          if (hasPartAcc && partnerPensionPot > 0 && fallbackRemaining > 0) {
-            const grossNeeded = getGrossPensionNeededForNetForOwner(fallbackRemaining, partnerPensionPot, 'partner');
-            const netDrawn = executePensionDeduct(grossNeeded, 'partner');
-            fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
-          }
+      remainingIncomeNeeded = Math.max(0, drawdownNetTarget - netInitialIncomeSecured - priAchieved - partAchieved);
+
+      // Fallback: if the strategy loop didn't fully meet the income need, try remaining pots in order.
+      if (remainingIncomeNeeded > 0) {
+        let fallbackRemaining = remainingIncomeNeeded;
+        if (getAccessibleIsaNet('primary') > 0 && fallbackRemaining > 0) {
+          const netDrawn = executeDeduct('isa', fallbackRemaining, 'primary');
+          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
         }
-
+        if (profile.isCouplePlanning && !partnerDead && getAccessibleIsaNet('partner') > 0 && fallbackRemaining > 0) {
+          const netDrawn = executeDeduct('isa', fallbackRemaining, 'partner');
+          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+        }
+        if (primaryCashGiaPot > 0 && fallbackRemaining > 0) {
+          const netDrawn = executeDeduct('cashGia', fallbackRemaining, 'primary');
+          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+        }
+        if (profile.isCouplePlanning && !partnerDead && partnerCashGiaPot > 0 && fallbackRemaining > 0) {
+          const netDrawn = executeDeduct('cashGia', fallbackRemaining, 'partner');
+          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+        }
+        if (getAccessiblePensionPot('primary') > 0 && fallbackRemaining > 0) {
+          const grossNeeded = getGrossPensionNeededForNetForOwner(fallbackRemaining, getAccessiblePensionPot('primary'), 'primary');
+          const netDrawn = executePensionDeduct(grossNeeded, 'primary');
+          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+        }
+        if (profile.isCouplePlanning && !partnerDead && getAccessiblePensionPot('partner') > 0 && fallbackRemaining > 0) {
+          const grossNeeded = getGrossPensionNeededForNetForOwner(fallbackRemaining, getAccessiblePensionPot('partner'), 'partner');
+          const netDrawn = executePensionDeduct(grossNeeded, 'partner');
+          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+        }
+      }
 
       // Calculate Total Taxable Income & Comprehensive Income Tax Liability in Retirement (Annuity, State, DB, & Pension Drawdown)
       const priDrawGross = priActualDraw;
@@ -2890,24 +3765,29 @@ function parseAnnuityTypeConfig(type?: string) {
       let partSavingsTaxNominal = 0;
 
       if (profile.isCouplePlanning) {
-        const priTaxableIncReal = (primaryStatePensionReceived + primaryDbPensionReceived + primaryTaxableFixedIncomeReceived + primaryAnnuityIncomeThisYear + priDrawTaxable) / inflationFactor;
-        const priCashIntReal = primaryCashGrowth / inflationFactor;
-        const partTaxableIncReal = (partnerStatePensionReceived + partnerDbPensionReceived + partnerTaxableFixedIncomeReceived + partnerAnnuityIncomeThisYear + partDrawTaxable) / inflationFactor;
-        const partCashIntReal = partnerCashGrowth / inflationFactor;
+        const priTaxableIncReal = (primaryTaxableGuaranteed + priDrawTaxable) / inflationFactor;
+        const priCashIntReal = Math.max(0, primaryCashGrowth) / inflationFactor;
+        const partTaxableIncReal = (partnerTaxableGuaranteed + partDrawTaxable) / inflationFactor;
+        const partCashIntReal = Math.max(0, partnerCashGrowth) / inflationFactor;
 
         const getPA = (income: number) => Math.max(0, PERSONAL_ALLOWANCE - (income > PA_TAPER_THRESHOLD ? Math.floor((income - PA_TAPER_THRESHOLD) / 2) : 0));
         const priPA = getPA(priTaxableIncReal);
         const partPA = getPA(partTaxableIncReal);
+        const priPostPaDecum = Math.max(0, priTaxableIncReal - priPA);
+        const priUnusedPaDecum = Math.max(0, priPA - priTaxableIncReal);
+        const partPostPaDecum = Math.max(0, partTaxableIncReal - partPA);
+        const partUnusedPaDecum = Math.max(0, partPA - partTaxableIncReal);
 
-        const psaP1 = calculatePSAAndSavingsTax(priTaxableIncReal, priCashIntReal, profile.taxRegion === 'scotland', priTaxableIncReal, priPA);
-        // Use partner's own tax region for PSA calculation, not primary's
-        const psaP2 = calculatePSAAndSavingsTax(partTaxableIncReal, partCashIntReal, isPartnerScottishTax, partTaxableIncReal, partPA);
+        const psaP1 = calculatePSAAndSavingsTax(priPostPaDecum, priCashIntReal, profile.taxRegion === 'scotland', priPostPaDecum, priUnusedPaDecum);
+        const psaP2 = !partnerDead
+          ? calculatePSAAndSavingsTax(partPostPaDecum, partCashIntReal, isPartnerScottishTax, partPostPaDecum, partUnusedPaDecum)
+          : { savingsInterestTax: 0, personalSavingsAllowance: 1000 };
 
         priSavingsTaxNominal = psaP1.savingsInterestTax * inflationFactor;
         partSavingsTaxNominal = psaP2.savingsInterestTax * inflationFactor;
 
         decumSavingsTaxNominal = priSavingsTaxNominal + partSavingsTaxNominal;
-        decumPsaUsedNominal = (Math.min(psaP1.personalSavingsAllowance, priCashIntReal) + Math.min(psaP2.personalSavingsAllowance, partCashIntReal)) * inflationFactor;
+        decumPsaUsedNominal = (Math.min(psaP1.personalSavingsAllowance, priCashIntReal) + (!partnerDead ? Math.min(psaP2.personalSavingsAllowance, partCashIntReal) : 0)) * inflationFactor;
 
         if (decumSavingsTaxNominal > 0) {
           if (priSavingsTaxNominal > 0) {
@@ -2940,9 +3820,12 @@ function parseAnnuityTypeConfig(type?: string) {
         }
       } else {
         const realTaxableRetirementIncome = totalTaxableIncomeRetirement / inflationFactor;
-        const realCashInterest = primaryCashGrowth / inflationFactor;
+        const realCashInterest = Math.max(0, primaryCashGrowth) / inflationFactor;
         const getPA = (income: number) => Math.max(0, PERSONAL_ALLOWANCE - (income > PA_TAPER_THRESHOLD ? Math.floor((income - PA_TAPER_THRESHOLD) / 2) : 0));
-        const psaSingle = calculatePSAAndSavingsTax(realTaxableRetirementIncome, realCashInterest, profile.taxRegion === 'scotland', realTaxableRetirementIncome, getPA(realTaxableRetirementIncome));
+        const singlePaDecum = getPA(realTaxableRetirementIncome);
+        const singlePostPaDecum = Math.max(0, realTaxableRetirementIncome - singlePaDecum);
+        const singleUnusedPaDecum = Math.max(0, singlePaDecum - realTaxableRetirementIncome);
+        const psaSingle = calculatePSAAndSavingsTax(singlePostPaDecum, realCashInterest, profile.taxRegion === 'scotland', singlePostPaDecum, singleUnusedPaDecum);
         decumSavingsTaxNominal = psaSingle.savingsInterestTax * inflationFactor;
         decumPsaUsedNominal = Math.min(psaSingle.personalSavingsAllowance, realCashInterest) * inflationFactor;
 
@@ -2963,28 +3846,60 @@ function parseAnnuityTypeConfig(type?: string) {
         }
       }
 
-
       // Compute total retirement tax using strict individual assessment
-      let totalRetirementTax = 0;
-
       const priTotalTaxableRetirement = primaryTaxableGuaranteed + priDrawTaxable;
       const partTotalTaxableRetirement = partnerTaxableGuaranteed + partDrawTaxable;
 
       const priTaxRetirement = computeIncomeTax(priTotalTaxableRetirement, inflationFactor, isScottishTax);
-      const partTaxRetirement = profile.isCouplePlanning
+      const partTaxRetirement = profile.isCouplePlanning && !partnerDead
         ? computeIncomeTax(partTotalTaxableRetirement, inflationFactor, isPartnerScottishTax)
         : 0;
+      const partNonSalaryAndDrawTax = partnerStillWorking
+        ? Math.max(0, partTaxRetirement - partnerWorkingSalaryBaseTax)
+        : partTaxRetirement;
+      const partEffectiveIncomeTax = partnerStillWorking
+        ? (partnerTaxThisYr!.totalIncomeTax || 0) + partNonSalaryAndDrawTax
+        : partTaxRetirement;
 
-      totalRetirementTax = priTaxRetirement + partTaxRetirement;
-
+      const totalRetirementTax = priTaxRetirement + partEffectiveIncomeTax;
       taxOnWithdrawal = totalRetirementTax;
 
       const totalWithdrawal = pensionDrawdown + isaDrawdown + cashDrawdown;
-      const grossRetirementIncome = guaranteedIncomeTotal + giltLadderIncomeThisYear + totalWithdrawal;
-      const netRetirementIncome = Math.max(0, grossRetirementIncome - totalRetirementTax);
+      const primaryNetRetirementIncomeVal = Math.max(
+        0,
+        primaryGuaranteedTotal +
+          primaryDbLumpSumSpentOrDebt +
+          primaryGiltLadderIncomeThisYear +
+          primaryPensionDrawdown +
+          primaryIsaDrawdown +
+          primaryCashDrawdown -
+          priTaxRetirement
+      );
+      const partnerNetRetirementIncomeVal = profile.isCouplePlanning && !partnerDead
+        ? Math.max(
+            0,
+            partnerWorkingNetTakeHome +
+              partnerNonSalaryGuaranteedGross +
+              partnerDbLumpSumSpentOrDebt +
+              partnerGiltLadderIncomeThisYear +
+              partnerPensionDrawdown +
+              partnerIsaDrawdown +
+              partnerCashDrawdown -
+              partNonSalaryAndDrawTax
+          )
+        : 0;
+      const netRetirementIncome = primaryNetRetirementIncomeVal + partnerNetRetirementIncomeVal;
       const purchasingPowerAdjustedIncome = netRetirementIncome / inflationFactor;
 
-      let totalPot = Math.max(0, pensionPot + isaPot + cashGiaPot);
+      const priGiltPotBalance = isGiltLadderEnabled && giltLadderSummary && giltLadderPurchased && primaryGiltFundedFraction > 0
+        ? giltLadderSummary.rungs.filter((r) => r.age > age).reduce((sum, r) => sum + r.purchaseCost, 0) * primaryGiltFundedFraction
+        : 0;
+      const partGiltPotBalance = isPartnerGiltLadderEnabled && !partnerDead && partnerGiltLadderSummary && partnerGiltLadderPurchased && partnerGiltFundedFraction > 0
+        ? partnerGiltLadderSummary.rungs.filter((r) => r.age > partnerAge).reduce((sum, r) => sum + r.purchaseCost, 0) * partnerGiltFundedFraction
+        : 0;
+      const decumGiltPotBalance = priGiltPotBalance + partGiltPotBalance;
+
+      let totalPot = Math.max(0, pensionPot + isaPot + cashGiaPot + decumGiltPotBalance);
       const isDepleted = totalPot <= 0 && netRetirementIncome < requiredNetIncomeTarget;
 
       if (isDepleted && !depletionAge) {
@@ -2992,8 +3907,6 @@ function parseAnnuityTypeConfig(type?: string) {
       }
 
       // Net liquid income available for living expenses this year
-      // Note: PCLS portions already deposited directly into investment pots (ISA, GIA, Cash Savings)
-      // are asset transfers and must not be treated as liquid living income or double-counted into excess.
       const pclsDepositedToPots = Math.max(0, (primaryPclsDrawnThisYear - primaryPclsSpentOrDebt) + (partnerPclsDrawnThisYear - partnerPclsSpentOrDebt));
       const netLivingIncome = Math.max(0, netRetirementIncome - pclsDepositedToPots);
 
@@ -3007,7 +3920,7 @@ function parseAnnuityTypeConfig(type?: string) {
       const annualIncomeExcess = rawExcess > 1 ? rawExcess : 0;
       cumulativeExcessIncome += annualIncomeExcess;
 
-      // Reinvest excess income into designated non-pension pot if option is set
+      // Reinvest excess income into designated non-pension pot if option is set (enforcing annual ISA limit)
       if (annualIncomeExcess > 0) {
         let primaryOption = profile.reinvestDestinationPot || profile.annuityExcessReinvestOption || profile.maximizedSpendConfig?.reinvestDestinationPot || 'stocks_and_shares_isa';
         let partnerOption = profile.isCouplePlanning ? (profile.partnerReinvestDestinationPot || profile.partnerAnnuityExcessReinvestOption || primaryOption) : primaryOption;
@@ -3024,8 +3937,7 @@ function parseAnnuityTypeConfig(type?: string) {
         const isNoneTarget = (opt: string) => opt === 'none';
 
         const applyReinvest = (opt: string, amt: number, isPartner: boolean) => {
-          if (isNoneTarget(opt)) {
-            // Spend surplus on lifestyle (do not deposit into any pot)
+          if (isNoneTarget(opt) || amt <= 0) {
             return;
           }
           if (isGiaTarget(opt)) {
@@ -3034,18 +3946,42 @@ function parseAnnuityTypeConfig(type?: string) {
             if (isPartner) partnerGiaPot += (amt + inYearGrowth); else primaryGiaPot += (amt + inYearGrowth);
             estimatedPotGrowth += Math.round(inYearGrowth);
           } else if (isIsaTarget(opt)) {
+            const usedIsa = isPartner ? partIsaSubscribedThisYear : priIsaSubscribedThisYear;
+            const remIsa = Math.max(0, isaLimit - usedIsa);
+            const toIsa = Math.min(amt, remIsa);
+            const toOverflow = Math.max(0, amt - toIsa);
+            if (isPartner) partIsaSubscribedThisYear += toIsa;
+            else priIsaSubscribedThisYear += toIsa;
+
             if (opt === 'cash_isa') {
-              const inYearGrowth = amt * (effectiveCashIsaRate * 0.5);
-              if (isPartner) { partnerIsaPot += (amt + inYearGrowth); partnerCashIsaPot += (amt + inYearGrowth); }
-              else { primaryIsaPot += (amt + inYearGrowth); primaryCashIsaPot += (amt + inYearGrowth); }
-              estimatedPotGrowth += Math.round(inYearGrowth);
+              if (toIsa > 0) {
+                const inYearGrowth = toIsa * (effectiveCashIsaRate * 0.5);
+                if (isPartner) { partnerIsaPot += (toIsa + inYearGrowth); partnerCashIsaPot += (toIsa + inYearGrowth); }
+                else { primaryIsaPot += (toIsa + inYearGrowth); primaryCashIsaPot += (toIsa + inYearGrowth); }
+                estimatedPotGrowth += Math.round(inYearGrowth);
+              }
+              if (toOverflow > 0) {
+                const overflowGrowth = toOverflow * (effectiveCashSavingsRate * 0.5);
+                if (isPartner) partnerCashSavingsPot += (toOverflow + overflowGrowth);
+                else primaryCashSavingsPot += (toOverflow + overflowGrowth);
+                estimatedPotGrowth += Math.round(overflowGrowth);
+              }
             } else {
-              // 'stocks_and_shares_isa' or 'isa' (Higher equity ISA compounding rate)
-              const growthRate = isPartner ? partnerIsaRateDecum : primaryIsaRateDecum;
-              const inYearGrowth = amt * (growthRate * 0.5);
-              if (isPartner) { partnerIsaPot += (amt + inYearGrowth); partnerSsIsaPot += (amt + inYearGrowth); }
-              else { primaryIsaPot += (amt + inYearGrowth); primarySsIsaPot += (amt + inYearGrowth); }
-              estimatedPotGrowth += Math.round(inYearGrowth);
+              // 'stocks_and_shares_isa' or 'isa' -> overflow to GIA
+              if (toIsa > 0) {
+                const growthRate = isPartner ? partnerIsaRateDecum : primaryIsaRateDecum;
+                const inYearGrowth = toIsa * (growthRate * 0.5);
+                if (isPartner) { partnerIsaPot += (toIsa + inYearGrowth); partnerSsIsaPot += (toIsa + inYearGrowth); }
+                else { primaryIsaPot += (toIsa + inYearGrowth); primarySsIsaPot += (toIsa + inYearGrowth); }
+                estimatedPotGrowth += Math.round(inYearGrowth);
+              }
+              if (toOverflow > 0) {
+                const giaRate = isPartner ? partnerGiaRateDecum : primaryGiaRateDecum;
+                const overflowGrowth = toOverflow * (giaRate * 0.5);
+                if (isPartner) partnerGiaPot += (toOverflow + overflowGrowth);
+                else primaryGiaPot += (toOverflow + overflowGrowth);
+                estimatedPotGrowth += Math.round(overflowGrowth);
+              }
             }
           } else {
             // 'cash', 'cash_savings'
@@ -3055,7 +3991,7 @@ function parseAnnuityTypeConfig(type?: string) {
           }
         };
 
-        if (profile.isCouplePlanning) {
+        if (profile.isCouplePlanning && !partnerDead) {
           const halfExcess = annualIncomeExcess * 0.5;
           applyReinvest(primaryOption, halfExcess, false);
           applyReinvest(partnerOption, halfExcess, true);
@@ -3071,23 +4007,8 @@ function parseAnnuityTypeConfig(type?: string) {
         giaPot = primaryGiaPot + partnerGiaPot;
         cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
         cashGiaPot = giaPot + cashSavingsPot;
-        const priGiltPotBalance = isGiltLadderEnabled && giltLadderSummary && giltLadderPurchased
-          ? giltLadderSummary.rungs.filter((r) => r.age > age).reduce((sum, r) => sum + r.purchaseCost, 0)
-          : 0;
-        const partGiltPotBalance = isPartnerGiltLadderEnabled && partnerGiltLadderSummary && partnerGiltLadderPurchased
-          ? partnerGiltLadderSummary.rungs.filter((r) => r.age > partnerAge).reduce((sum, r) => sum + r.purchaseCost, 0)
-          : 0;
-        const currentGiltPotBalance = priGiltPotBalance + partGiltPotBalance;
-        totalPot = pensionPot + isaPot + cashGiaPot + currentGiltPotBalance;
+        totalPot = Math.max(0, pensionPot + isaPot + cashGiaPot + decumGiltPotBalance);
       }
-
-      const priGiltPotBalance = isGiltLadderEnabled && giltLadderSummary && giltLadderPurchased
-        ? giltLadderSummary.rungs.filter((r) => r.age > age).reduce((sum, r) => sum + r.purchaseCost, 0)
-        : 0;
-      const partGiltPotBalance = isPartnerGiltLadderEnabled && partnerGiltLadderSummary && partnerGiltLadderPurchased
-        ? partnerGiltLadderSummary.rungs.filter((r) => r.age > partnerAge).reduce((sum, r) => sum + r.purchaseCost, 0)
-        : 0;
-      const decumGiltPotBalance = priGiltPotBalance + partGiltPotBalance;
 
       projections.push({
         year: calendarYear,
@@ -3156,7 +4077,7 @@ function parseAnnuityTypeConfig(type?: string) {
         primaryPensionDrawdownTaxable: Math.round(priPensionDrawdownTaxable),
         primaryIsaDrawdown: Math.round(primaryIsaDrawdown),
         primaryCashDrawdown: Math.round(primaryCashDrawdown),
-        primaryNetRetirementIncome: Math.round(Math.max(0, primaryGuaranteedTotal + primaryGiltLadderIncomeThisYear + primaryPensionDrawdown + primaryIsaDrawdown + primaryCashDrawdown - priTaxRetirement - (profile.isCouplePlanning ? priSavingsTaxNominal : decumSavingsTaxNominal))),
+        primaryNetRetirementIncome: Math.round(primaryNetRetirementIncomeVal),
 
         partnerStatePensionReceived: Math.round(partnerStatePensionReceived),
         partnerDbPensionIncomeReceived: Math.round(partnerDbPensionReceived),
@@ -3171,11 +4092,11 @@ function parseAnnuityTypeConfig(type?: string) {
         partnerPensionDrawdownTaxable: Math.round(partPensionDrawdownTaxable),
         partnerIsaDrawdown: Math.round(partnerIsaDrawdown),
         partnerCashDrawdown: Math.round(partnerCashDrawdown),
-        partnerNetRetirementIncome: Math.round(profile.isCouplePlanning ? Math.max(0, partnerGuaranteedTotal + partnerGiltLadderIncomeThisYear + partnerPensionDrawdown + partnerIsaDrawdown + partnerCashDrawdown - partTaxRetirement - partSavingsTaxNominal) : 0),
+        partnerNetRetirementIncome: Math.round(partnerNetRetirementIncomeVal),
 
         estimatedPotGrowth,
         estimatedInvestmentFees: decumFeesPaid,
-        annualContributionTotal: 0,
+        annualContributionTotal: Math.round(partnerPContribThisYr + partnerIContribThisYr + partnerCContribThisYr),
         lifeEventsIncome: Math.round(lifeEventsIncomeThisYear),
         lifeEventsExpense: Math.round(lifeEventsExpenseThisYear),
         primaryLifeEventsIncome: Math.round(primaryLifeEventsIncomeThisYear),
@@ -3183,8 +4104,14 @@ function parseAnnuityTypeConfig(type?: string) {
         partnerLifeEventsIncome: Math.round(partnerLifeEventsIncomeThisYear),
         partnerLifeEventsExpense: Math.round(partnerLifeEventsExpenseThisYear),
         propertyDownsizeEquityReleased: Math.round(propertyDownsizeEquityReleasedThisYear),
+        mortgagePaymentThisYear: Math.round(mortgagePaymentOutflowThisYear),
+        remainingMortgageBalance: Math.round(remainingMortgageBalanceThisYear),
         decumulationLifeEventsSummary: decumulationEventSummaries.join(', '),
-        annualTaxReliefTotal: 0,
+        annualTaxReliefTotal: Math.round(
+          partnerStillWorking && partnerTaxThisYr
+            ? (partnerTaxThisYr.totalPensionTaxRelief + partnerTaxThisYr.lisaGovernmentBonusAnnual)
+            : 0
+        ),
         statePensionReceived: Math.round(statePensionReceived),
         dbPensionIncomeReceived: Math.round(dbPensionIncomeReceived),
         dbTaxFreeLumpSumReceived: Math.round(dbTaxFreeLumpSumReceived),
@@ -3203,11 +4130,11 @@ function parseAnnuityTypeConfig(type?: string) {
         cashDrawdown: Math.round(cashDrawdown),
         totalWithdrawalAmount: Math.round(totalWithdrawal),
         taxOnWithdrawal: Math.round(taxOnWithdrawal),
-        totalTaxPaid: Math.round(taxOnWithdrawal + decumSavingsTaxNominal),
+        totalTaxPaid: Math.round(taxOnWithdrawal + partnerWorkingNi + decumSavingsTaxNominal),
         primaryTaxPaid: Math.round(priTaxRetirement + (profile.isCouplePlanning ? priSavingsTaxNominal : decumSavingsTaxNominal)),
-        partnerTaxPaid: Math.round(profile.isCouplePlanning ? (partTaxRetirement + partSavingsTaxNominal) : 0),
-        primaryNetIncome: Math.round(Math.max(0, primaryGuaranteedTotal + primaryGiltLadderIncomeThisYear + primaryPensionDrawdown + primaryIsaDrawdown + primaryCashDrawdown - priTaxRetirement - (profile.isCouplePlanning ? priSavingsTaxNominal : decumSavingsTaxNominal))),
-        partnerNetIncome: Math.round(profile.isCouplePlanning ? Math.max(0, partnerGuaranteedTotal + partnerGiltLadderIncomeThisYear + partnerPensionDrawdown + partnerIsaDrawdown + partnerCashDrawdown - partTaxRetirement - partSavingsTaxNominal) : 0),
+        partnerTaxPaid: Math.round(profile.isCouplePlanning && !partnerDead ? (partEffectiveIncomeTax + partnerWorkingNi + partSavingsTaxNominal) : 0),
+        primaryNetIncome: Math.round(primaryNetRetirementIncomeVal),
+        partnerNetIncome: Math.round(partnerNetRetirementIncomeVal),
         savingsInterestTax: Math.round(decumSavingsTaxNominal),
         personalSavingsAllowanceUsed: Math.round(decumPsaUsedNominal),
         netRetirementIncome: netRetirementIncomeNominal,

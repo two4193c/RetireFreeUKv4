@@ -115,7 +115,7 @@ export const PlanManagementCard: React.FC<PlanManagementCardProps> = ({
 
         if (imported.length > 0) {
           onImportScenarios(imported);
-          setImportSuccessMsg(`Successfully imported ${imported.length} retirement plan scenario(s).`);
+          setImportSuccessMsg(`Loaded ${imported.length} retirement plan scenario(s) for review.`);
           setTimeout(() => setImportSuccessMsg(null), 4000);
         } else {
           setImportErrorMsg('Invalid JSON format: No valid scenario objects found.');

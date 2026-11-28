@@ -149,8 +149,8 @@ export function computeIncomeTaxOnAmount(
   }
 
   const taperCeiling = paTaperThresh + (paValue * 2);
-  if (grossIncome > paTaperThresh && grossIncome <= taperCeiling) {
-    marginalRate += 20;
+  if (grossIncome > paTaperThresh && grossIncome < taperCeiling) {
+    marginalRate *= 1.5;
   }
 
   return { tax, marginalRate };
@@ -274,8 +274,18 @@ export function calculateStandardNI(income: number): number {
 export function getLsaLimit(profile: UserProfile): number {
   if (profile.lsaProtectionType === 'fixed_2014') return 375000;
   if (profile.lsaProtectionType === 'fixed_2016') return 312500;
-  if (profile.lsaProtectionType === 'individual_2014') return 300000;
-  if (profile.lsaProtectionType === 'individual_2016') return 280000;
+  if (profile.lsaProtectionType === 'individual_2014') {
+    if (profile.customLsaAllowance !== undefined && profile.customLsaAllowance !== null && !isNaN(profile.customLsaAllowance) && profile.customLsaAllowance >= 312500 && profile.customLsaAllowance <= 375000) {
+      return profile.customLsaAllowance;
+    }
+    return 312500;
+  }
+  if (profile.lsaProtectionType === 'individual_2016') {
+    if (profile.customLsaAllowance !== undefined && profile.customLsaAllowance !== null && !isNaN(profile.customLsaAllowance) && profile.customLsaAllowance >= 268275 && profile.customLsaAllowance <= 312500) {
+      return profile.customLsaAllowance;
+    }
+    return 280000;
+  }
   if (profile.lsaProtectionType === 'standard') return 268275;
   if (profile.lsaProtectionType === 'custom') {
     if (profile.customLsaAllowance !== undefined && profile.customLsaAllowance !== null && !isNaN(profile.customLsaAllowance) && profile.customLsaAllowance >= 0) {
@@ -348,8 +358,18 @@ export function getPartnerLumpSumTakeAge(profile: UserProfile): number {
 export function getPartnerLsaLimit(profile: UserProfile): number {
   if (profile.partnerLsaProtectionType === 'fixed_2014') return 375000;
   if (profile.partnerLsaProtectionType === 'fixed_2016') return 312500;
-  if (profile.partnerLsaProtectionType === 'individual_2014') return 300000;
-  if (profile.partnerLsaProtectionType === 'individual_2016') return 280000;
+  if (profile.partnerLsaProtectionType === 'individual_2014') {
+    if (profile.partnerCustomLsaAllowance !== undefined && profile.partnerCustomLsaAllowance !== null && !isNaN(profile.partnerCustomLsaAllowance) && profile.partnerCustomLsaAllowance >= 312500 && profile.partnerCustomLsaAllowance <= 375000) {
+      return profile.partnerCustomLsaAllowance;
+    }
+    return 312500;
+  }
+  if (profile.partnerLsaProtectionType === 'individual_2016') {
+    if (profile.partnerCustomLsaAllowance !== undefined && profile.partnerCustomLsaAllowance !== null && !isNaN(profile.partnerCustomLsaAllowance) && profile.partnerCustomLsaAllowance >= 268275 && profile.partnerCustomLsaAllowance <= 312500) {
+      return profile.partnerCustomLsaAllowance;
+    }
+    return 280000;
+  }
   if (profile.partnerLsaProtectionType === 'standard') return 268275;
   if (profile.partnerLsaProtectionType === 'custom') {
     if (profile.partnerCustomLsaAllowance !== undefined && profile.partnerCustomLsaAllowance !== null && !isNaN(profile.partnerCustomLsaAllowance) && profile.partnerCustomLsaAllowance >= 0) {
@@ -408,8 +428,7 @@ export function getProjectedPensionAtTakeAge(
   }
 
   const overrides = profile.potReturnOverrides;
-  const useOverrides = Boolean(overrides?.enabled);
-  const returnAccumulation = useOverrides && overrides.workplacePensionReturn !== undefined && overrides.workplacePensionReturn !== null
+  const returnAccumulation = overrides?.enabled && overrides.workplacePensionReturn !== undefined && overrides.workplacePensionReturn !== null
     ? overrides.workplacePensionReturn / 100
     : (profile.expectedInvestmentReturn ?? 6.0) / 100;
 
@@ -417,7 +436,14 @@ export function getProjectedPensionAtTakeAge(
     ? (profile.partnerTargetRetirementAge || profile.targetRetirementAge)
     : profile.targetRetirementAge;
 
-  const activePots = isPartner ? (profile.partnerPots || pots) : pots;
+  const activePots = isPartner
+    ? (profile.partnerPots || {
+        ...ZERO_POTS,
+        workplacePensionBalance: profile.partnerWorkplacePensionBalance ?? 0,
+        sippBalance: profile.partnerSippBalance ?? 0,
+        stocksAndSharesIsaBalance: profile.partnerIsaBalance ?? 0,
+      })
+    : pots;
   const taxRes = isPartner 
     ? calculatePartnerUKTax(profile, activePots) 
     : calculateUKTax(profile, pots);
@@ -499,9 +525,11 @@ export function getProjectedPensionAtAccessAge(
 
   const returnAccumulation = (profile.expectedInvestmentReturn ?? 6.0) / 100;
 
+  const retireAge = profile.targetRetirementAge || pensionAccessAge;
   for (let age = profile.currentAge; age < pensionAccessAge; age++) {
-    // Existing pot earns full year return; ongoing monthly contributions earn half-year average return
-    pensionPot = pensionPot * (1 + returnAccumulation) + annualPensionContributionTotal * (1 + returnAccumulation / 2);
+    // Existing pot earns full year return; ongoing monthly contributions only occur pre-retirement
+    const contribThisYr = age < retireAge ? annualPensionContributionTotal : 0;
+    pensionPot = pensionPot * (1 + returnAccumulation) + contribThisYr * (1 + returnAccumulation / 2);
   }
 
   return Math.round(pensionPot);
@@ -820,6 +848,19 @@ export function calculateUKTax(
   });
 
   // Incorporate pot transfers for evaluated tax year
+  // CRIT-04: Pension-source transfers (workplace_pension/sipp) are NEVER new contributions
+  // (no tax relief, no AA, no ANI). ISA-to-ISA transfers never consume ISA allowance.
+  // Only transfers from gia/cash_savings into pension/ISA count as new subscriptions,
+  // and ALL pot transfers are funded from existing pots so they are excluded from netOutgoings.
+  const isPensionPot = (p: string) => p === 'workplace_pension' || p === 'sipp';
+  const isIsaPot = (p: string) => p === 'stocks_and_shares_isa' || p === 'cash_isa' || p === 'lisa';
+
+  let transferWorkplacePensionGross = 0;
+  let transferSippNet = 0;
+  let transferSsIsa = 0;
+  let transferCashIsa = 0;
+  let transferLisa = 0;
+
   const activeTransfers = (profile.potTransfers || []).filter((t) => {
     if (!t.enabled) return false;
     const dstOwner = t.destinationOwner || t.owner || 'primary';
@@ -839,29 +880,37 @@ export function calculateUKTax(
       const rawAmt = t.amount || 0;
       if (rawAmt <= 0) return;
 
+      // Ignore pension-source transfers completely (no tax relief, no AA, no ANI)
+      if (isPensionPot(t.sourcePot)) return;
+      // Ignore ISA-to-ISA transfers completely (do not consume ISA allowance)
+      if (isIsaPot(t.sourcePot) && isIsaPot(t.destinationPot)) return;
+
+      // Only gia / cash_savings -> pension / ISA count as new subscriptions
+      const isTaxableCashSource = t.sourcePot === 'gia' || t.sourcePot === 'cash_savings';
+      if (!isTaxableCashSource) return;
+
       switch (t.destinationPot) {
         case 'workplace_pension':
           oneOffWorkplacePensionGross += rawAmt;
+          transferWorkplacePensionGross += rawAmt;
           break;
         case 'sipp':
           // Net transfer into SIPP grossed up by +25% (£19,000 net -> £23,750 gross in SIPP)
           oneOffSippNet += rawAmt;
           oneOffSippGross += rawAmt * 1.25;
+          transferSippNet += rawAmt;
           break;
         case 'stocks_and_shares_isa':
           oneOffSsIsa += rawAmt;
+          transferSsIsa += rawAmt;
           break;
         case 'cash_isa':
           oneOffCashIsa += rawAmt;
+          transferCashIsa += rawAmt;
           break;
         case 'lisa':
           oneOffLisa += rawAmt;
-          break;
-        case 'gia':
-          oneOffGia += rawAmt;
-          break;
-        case 'cash_savings':
-          oneOffCashSavings += rawAmt;
+          transferLisa += rawAmt;
           break;
       }
     }
@@ -889,12 +938,6 @@ export function calculateUKTax(
   };
 
   const hasWorkplaceInActive = isPotActiveInContributions('workplace_pension');
-  const hasSippInActive = isPotActiveInContributions('sipp');
-  const hasSsIsaInActive = isPotActiveInContributions('stocks_and_shares_isa');
-  const hasCashIsaInActive = isPotActiveInContributions('cash_isa');
-  const hasLisaInActive = isPotActiveInContributions('lisa');
-  const hasGiaInActive = isPotActiveInContributions('gia');
-  const hasCashSavingsInActive = isPotActiveInContributions('cash_savings');
 
   let workplaceEmployeeAnnual = regularWorkplaceEmployeeAnnual;
   let employerMatchAnnual = regularEmployerMatchAnnual;
@@ -913,8 +956,14 @@ export function calculateUKTax(
 
   // Include baseline pot monthly contributions if pre-retirement (and add to any active regular contributions)
   if (currentEvalAge < ownerRetireAge) {
-    regularSippNetAnnual += (pots.sippMonthlyContribution || 0) * 12;
-    regularSippGrossAnnual += (pots.sippMonthlyContribution || 0) * 12 * 1.25;
+    const rawBaselineSippAnnual = (pots.sippMonthlyContribution || 0) * 12;
+    if (pots.sippContributionType === 'gross') {
+      regularSippGrossAnnual += rawBaselineSippAnnual;
+      regularSippNetAnnual += rawBaselineSippAnnual * 0.8;
+    } else {
+      regularSippNetAnnual += rawBaselineSippAnnual;
+      regularSippGrossAnnual += rawBaselineSippAnnual * 1.25;
+    }
     regularSsIsaAnnual += (pots.stocksAndSharesIsaMonthlyContribution || 0) * 12;
     regularCashIsaAnnual += (pots.cashIsaMonthlyContribution || 0) * 12;
     if (currentEvalAge < 50) {
@@ -927,44 +976,84 @@ export function calculateUKTax(
   const sippNetAnnual = regularSippNetAnnual + oneOffSippNet;
   const grossSippAnnual = regularSippGrossAnnual + oneOffSippGross;
 
-  // Calculate ISA & LISA annual contributions
-  let ssIsaAnnual = regularSsIsaAnnual + oneOffSsIsa;
-  let cashIsaAnnual = regularCashIsaAnnual + oneOffCashIsa;
-  let lisaAnnual = regularLisaAnnual + oneOffLisa;
-  let giaAnnual = regularGiaAnnual + oneOffGia;
-  let cashSavingsAnnual = regularCashSavingsAnnual + oneOffCashSavings;
-
-  const isaLimit = profile.customTaxBands?.enabled 
+  // Calculate ISA & LISA annual contributions with priority apportionment:
+  // 1. Cap LISA at lisaLimit (£4,000) and ignore LISA contributions at age >= 50 (overflow to GIA).
+  // 2. Regular ISA contributions take priority up to isaLimit (regular overflow -> regularGiaAnnual).
+  // 3. One-off/transfer ISA subscriptions use remaining allowance (overflow -> oneOffIsaOverflowToGiaAnnual).
+  const isaLimit = profile.customTaxBands?.enabled
     ? (profile.customTaxBands.isaAnnualAllowance ?? ISA_ANNUAL_LIMIT)
     : ISA_ANNUAL_LIMIT;
-
-  let totalIsaAnnual = ssIsaAnnual + cashIsaAnnual + lisaAnnual;
-  const excessIsa = Math.max(0, totalIsaAnnual - isaLimit);
-  if (excessIsa > 0 && totalIsaAnnual > 0) {
-    // Re-allocate excess to GIA
-    regularGiaAnnual += excessIsa;
-    giaAnnual += excessIsa;
-    
-    // Scale down all ISA contributions proportionally
-    const scale = isaLimit / totalIsaAnnual;
-    regularSsIsaAnnual *= scale;
-    oneOffSsIsa *= scale;
-    regularCashIsaAnnual *= scale;
-    oneOffCashIsa *= scale;
-    regularLisaAnnual *= scale;
-    oneOffLisa *= scale;
-    
-    ssIsaAnnual = regularSsIsaAnnual + oneOffSsIsa;
-    cashIsaAnnual = regularCashIsaAnnual + oneOffCashIsa;
-    lisaAnnual = regularLisaAnnual + oneOffLisa;
-    totalIsaAnnual = ssIsaAnnual + cashIsaAnnual + lisaAnnual;
-  }
-
-  const lisaLimit = profile.customTaxBands?.enabled 
+  const lisaLimit = profile.customTaxBands?.enabled
     ? (profile.customTaxBands.lisaAnnualAllowance ?? LISA_ANNUAL_LIMIT)
     : LISA_ANNUAL_LIMIT;
-
   const lisaEligibleAge = currentEvalAge < 50;
+
+  let oneOffIsaOverflowToGiaAnnual = 0;
+
+  if (!lisaEligibleAge) {
+    // At age >= 50, no new LISA contributions are permitted; route to GIA overflow
+    if (regularLisaAnnual > 0) {
+      regularGiaAnnual += regularLisaAnnual;
+      regularLisaAnnual = 0;
+    }
+    if (oneOffLisa > 0) {
+      oneOffIsaOverflowToGiaAnnual += oneOffLisa;
+      oneOffLisa = 0;
+    }
+  } else {
+    // Cap regular LISA at lisaLimit first
+    const regularLisaExcess = Math.max(0, regularLisaAnnual - lisaLimit);
+    if (regularLisaExcess > 0) {
+      regularLisaAnnual = lisaLimit;
+      regularGiaAnnual += regularLisaExcess;
+    }
+    // Cap one-off/transfer LISA at remaining LISA allowance
+    const remainingLisaForOneOffs = Math.max(0, lisaLimit - regularLisaAnnual);
+    const oneOffLisaExcess = Math.max(0, oneOffLisa - remainingLisaForOneOffs);
+    if (oneOffLisaExcess > 0) {
+      oneOffLisa = remainingLisaForOneOffs;
+      oneOffIsaOverflowToGiaAnnual += oneOffLisaExcess;
+    }
+  }
+
+  // Regular ISA contributions take priority up to isaLimit
+  let regularIsaTotal = regularSsIsaAnnual + regularCashIsaAnnual + regularLisaAnnual;
+  if (regularIsaTotal > isaLimit) {
+    const regularIsaExcess = regularIsaTotal - isaLimit;
+    regularGiaAnnual += regularIsaExcess;
+    const regScale = isaLimit / regularIsaTotal;
+    regularSsIsaAnnual *= regScale;
+    regularCashIsaAnnual *= regScale;
+    regularLisaAnnual *= regScale;
+    regularIsaTotal = regularSsIsaAnnual + regularCashIsaAnnual + regularLisaAnnual;
+  }
+
+  const isaAllowanceRemainingForOneOffs = Math.max(0, isaLimit - regularIsaTotal);
+
+  // One-off & transfer ISA subscriptions use remaining ISA allowance; overflow goes to oneOffIsaOverflowToGiaAnnual
+  const oneOffIsaRawTotal = oneOffSsIsa + oneOffCashIsa + oneOffLisa;
+  if (oneOffIsaRawTotal > isaAllowanceRemainingForOneOffs) {
+    const oneOffIsaExcess = oneOffIsaRawTotal - isaAllowanceRemainingForOneOffs;
+    oneOffIsaOverflowToGiaAnnual += oneOffIsaExcess;
+    if (isaAllowanceRemainingForOneOffs > 0 && oneOffIsaRawTotal > 0) {
+      const oneOffScale = isaAllowanceRemainingForOneOffs / oneOffIsaRawTotal;
+      oneOffSsIsa *= oneOffScale;
+      oneOffCashIsa *= oneOffScale;
+      oneOffLisa *= oneOffScale;
+    } else {
+      oneOffSsIsa = 0;
+      oneOffCashIsa = 0;
+      oneOffLisa = 0;
+    }
+  }
+
+  const ssIsaAnnual = regularSsIsaAnnual + oneOffSsIsa;
+  const cashIsaAnnual = regularCashIsaAnnual + oneOffCashIsa;
+  const lisaAnnual = regularLisaAnnual + oneOffLisa;
+  const totalIsaAnnual = ssIsaAnnual + cashIsaAnnual + lisaAnnual;
+  const giaAnnual = regularGiaAnnual + oneOffGia + oneOffIsaOverflowToGiaAnnual;
+  const cashSavingsAnnual = regularCashSavingsAnnual + oneOffCashSavings;
+
   const lisaBonusAnnual = lisaEligibleAge ? Math.min(lisaAnnual, lisaLimit) * 0.25 : 0;
 
   let effectiveGross = gross;
@@ -979,16 +1068,41 @@ export function calculateUKTax(
     ? totalWorkplacePensionGross
     : 0;
 
+  // Statutory Class 1 Employee NI ceases at State Pension Age (SSCBA 1992 s.6(3))
+  const ownerStatePensionAge = isPartner
+    ? (profile.partnerStatePensionAge ?? 67)
+    : (profile.statePensionAge ?? 67);
+  const isAtOrOverSpaForNi = currentEvalAge >= ownerStatePensionAge;
+
   // Handle Salary Sacrifice
+  let employerNiRebateRegularAnnual = 0;
   if (profile.pensionContributionMethod === 'salary_sacrifice') {
     effectiveGross = Math.max(0, gross - totalWorkplacePensionGross);
     
-    // Calculate NI savings on salary sacrificed
-    const niOnGross = calculateStandardNI(grossSalary);
-    const niOnGrossAfterSacrifice = calculateStandardNI(Math.max(0, grossSalary - niReliefEligibleSacrifice));
-    salarySacrificeNicSavedEmployee = Math.max(0, niOnGross - niOnGrossAfterSacrifice);
+    // Calculate NI savings on salary sacrificed (0 if at or over State Pension Age)
+    if (!isAtOrOverSpaForNi) {
+      const niOnGross = calculateStandardNI(grossSalary);
+      const niOnGrossAfterSacrifice = calculateStandardNI(Math.max(0, grossSalary - niReliefEligibleSacrifice));
+      salarySacrificeNicSavedEmployee = Math.max(0, niOnGross - niOnGrossAfterSacrifice);
+    }
 
-    salarySacrificeNicSavedEmployer = niReliefEligibleSacrifice * (profile.employerNiRate ?? EMPLOYER_NI_RATE);
+    const empNiRate = profile.employerNiRate ?? EMPLOYER_NI_RATE;
+    salarySacrificeNicSavedEmployer = niReliefEligibleSacrifice * empNiRate;
+
+    const passThroughPct = Math.max(
+      0,
+      Math.min(
+        100,
+        (isPartner
+          ? (profile.partnerEmployerNiPassThroughPercent ?? profile.employerNiPassThroughPercent)
+          : profile.employerNiPassThroughPercent) || 0
+      )
+    );
+    if (passThroughPct > 0) {
+      const totalRebate = salarySacrificeNicSavedEmployer * (passThroughPct / 100);
+      employerNiRebateRegularAnnual = workplaceEmployeeAnnual * empNiRate * (passThroughPct / 100);
+      employerMatchAnnual += totalRebate;
+    }
   }
 
   const totalEmployeePensionGross = totalWorkplacePensionGross + grossSippAnnual;
@@ -1005,30 +1119,43 @@ export function calculateUKTax(
   
   const adjustedNetIncome = Math.max(0, taxableIncomeBase - grossPensionReliefAtSourceToDeduct);
 
-  // Personal Allowance Taper (£12,570 reduced by £1 for every £2 over £100,000)
-  let personalAllowance = 12570;
-  if (adjustedNetIncome > 100000) {
-    const reduction = Math.min(12570, (adjustedNetIncome - 100000) / 2);
-    personalAllowance = 12570 - reduction;
+  // Extract Custom Tax Bands with fallbacks to global constants
+  const cb = profile.customTaxBands;
+  const cEnabled = Boolean(cb?.enabled);
+  const paBase = cEnabled && cb?.personalAllowance != null ? cb.personalAllowance : PERSONAL_ALLOWANCE;
+  const paTaperThresh = cEnabled && cb?.paTaperThreshold != null ? cb.paTaperThreshold : PA_TAPER_THRESHOLD;
+  const paTaperCeiling = paTaperThresh + (paBase * 2);
+
+  // Personal Allowance Taper (reduced by £1 for every £2 over paTaperThresh)
+  let personalAllowance = paBase;
+  if (adjustedNetIncome > paTaperThresh) {
+    const reduction = Math.min(paBase, (adjustedNetIncome - paTaperThresh) / 2);
+    personalAllowance = paBase - reduction;
   }
 
   // Marriage Allowance Logic (M9)
   let marriageAllowanceTaxCredit = 0;
   if (profile.isCouplePlanning && profile.enableMarriageAllowance) {
     // For the person currently being evaluated, use their simulated adjustedNetIncome.
-    // For the other person, we only have their static profile gross income.
-    const priIncome = !isPartner ? adjustedNetIncome : (profile.grossAnnualSalary || 0);
-    const partIncome = isPartner ? adjustedNetIncome : (profile.partnerGrossAnnualSalary || 0);
+    // For the other spouse, compute aggregated taxable income at matching age (not salary-only).
+    const partnerAgeDiff = (profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge;
+    const priIncome = !isPartner
+      ? adjustedNetIncome
+      : (profile._primaryGrossAnnualSalaryForMA ?? aggregateIncome(profile, false, currentEvalAge).nonInvestmentTaxableIncome);
+    const partIncome = isPartner
+      ? adjustedNetIncome
+      : aggregateIncome(profile, true, currentEvalAge + partnerAgeDiff).nonInvestmentTaxableIncome;
     
-    const priIsScot = profile.taxRegion === 'scotland';
-    const partIsScot = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
+    const priTaxRegion = isPartner ? (profile._primaryTaxRegionForMA || profile.taxRegion) : profile.taxRegion;
+    const priIsScot = priTaxRegion === 'scotland';
+    const partIsScot = (profile.partnerTaxRegion || priTaxRegion) === 'scotland';
     
     // Limits
-    const priReceiverLimit = 12570 + (priIsScot ? SCOT_INTERMEDIATE_THRESHOLD : RUK_BASIC_THRESHOLD);
-    const partReceiverLimit = 12570 + (partIsScot ? SCOT_INTERMEDIATE_THRESHOLD : RUK_BASIC_THRESHOLD);
+    const priReceiverLimit = paBase + (priIsScot ? SCOT_INTERMEDIATE_THRESHOLD : RUK_BASIC_THRESHOLD);
+    const partReceiverLimit = paBase + (partIsScot ? SCOT_INTERMEDIATE_THRESHOLD : RUK_BASIC_THRESHOLD);
 
-    const isPriGiver = priIncome <= 12570 && partIncome > 12570 && partIncome <= partReceiverLimit;
-    const isPartGiver = partIncome <= 12570 && priIncome > 12570 && priIncome <= priReceiverLimit;
+    const isPriGiver = priIncome <= paBase && partIncome > paBase && partIncome <= partReceiverLimit;
+    const isPartGiver = partIncome <= paBase && priIncome > paBase && priIncome <= priReceiverLimit;
 
     if (isPartner && isPartGiver) {
       personalAllowance = Math.max(0, personalAllowance - 1260);
@@ -1041,44 +1168,40 @@ export function calculateUKTax(
     }
   }
 
-  // Check 60% Tax Trap (£100k - £125,140)
-  const is60PercentTaxTrap = taxableIncomeBase > 100000 && adjustedNetIncome > 100000;
+  // Check 60% Tax Trap (paTaperThresh < ANI < paTaperCeiling)
+  const is60PercentTaxTrap = taxableIncomeBase > paTaperThresh && adjustedNetIncome > paTaperThresh && adjustedNetIncome < paTaperCeiling;
   const taxTrapAmountInBracket = is60PercentTaxTrap
-    ? Math.min(adjustedNetIncome - 100000, 25140)
+    ? Math.min(adjustedNetIncome - paTaperThresh, paBase * 2)
     : 0;
   
   // Recommended contribution to clear 60% tax trap
   const recommendedTaxTrapPensionContribution = is60PercentTaxTrap
-    ? adjustedNetIncome - 100000
+    ? adjustedNetIncome - paTaperThresh
     : 0;
 
   const grossRasToExtendBand = profile.pensionContributionMethod === 'relief_at_source'
     ? (totalWorkplacePensionGross + grossSippAnnual)
     : grossSippAnnual;
 
-  // Extract Custom Tax Bands with fallbacks to global constants
-  const cb = profile.customTaxBands;
-  const cEnabled = cb?.enabled;
+  const scotStarterThresh = cEnabled && cb?.scotStarterThreshold != null ? cb.scotStarterThreshold : SCOT_STARTER_THRESHOLD;
+  const scotBasicThresh = cEnabled && cb?.scotBasicThreshold != null ? cb.scotBasicThreshold : SCOT_BASIC_THRESHOLD;
+  const scotIntThresh = cEnabled && cb?.scotIntermediateThreshold != null ? cb.scotIntermediateThreshold : SCOT_INTERMEDIATE_THRESHOLD;
+  const scotHigherThresh = cEnabled && cb?.scotHigherThreshold != null ? cb.scotHigherThreshold : SCOT_HIGHER_THRESHOLD;
+  const scotAdvThresh = cEnabled && cb?.scotAdvancedThreshold != null ? cb.scotAdvancedThreshold : SCOT_ADVANCED_THRESHOLD;
 
-  const scotStarterThresh = cEnabled && cb.scotStarterThreshold != null ? cb.scotStarterThreshold : SCOT_STARTER_THRESHOLD;
-  const scotBasicThresh = cEnabled && cb.scotBasicThreshold != null ? cb.scotBasicThreshold : SCOT_BASIC_THRESHOLD;
-  const scotIntThresh = cEnabled && cb.scotIntermediateThreshold != null ? cb.scotIntermediateThreshold : SCOT_INTERMEDIATE_THRESHOLD;
-  const scotHigherThresh = cEnabled && cb.scotHigherThreshold != null ? cb.scotHigherThreshold : SCOT_HIGHER_THRESHOLD;
-  const scotAdvThresh = cEnabled && cb.scotAdvancedThreshold != null ? cb.scotAdvancedThreshold : SCOT_ADVANCED_THRESHOLD;
+  const scotStarterRate = cEnabled && cb?.scotStarterRatePercent != null ? cb.scotStarterRatePercent / 100 : SCOT_STARTER_RATE;
+  const scotBasicRate = cEnabled && cb?.scotBasicRatePercent != null ? cb.scotBasicRatePercent / 100 : SCOT_BASIC_RATE;
+  const scotIntRate = cEnabled && cb?.scotIntermediateRatePercent != null ? cb.scotIntermediateRatePercent / 100 : SCOT_INTERMEDIATE_RATE;
+  const scotHigherRate = cEnabled && cb?.scotHigherRatePercent != null ? cb.scotHigherRatePercent / 100 : SCOT_HIGHER_RATE;
+  const scotAdvRate = cEnabled && cb?.scotAdvancedRatePercent != null ? cb.scotAdvancedRatePercent / 100 : SCOT_ADVANCED_RATE;
+  const scotTopRate = cEnabled && cb?.scotTopRatePercent != null ? cb.scotTopRatePercent / 100 : SCOT_TOP_RATE;
 
-  const scotStarterRate = cEnabled && cb.scotStarterRatePercent != null ? cb.scotStarterRatePercent / 100 : SCOT_STARTER_RATE;
-  const scotBasicRate = cEnabled && cb.scotBasicRatePercent != null ? cb.scotBasicRatePercent / 100 : SCOT_BASIC_RATE;
-  const scotIntRate = cEnabled && cb.scotIntermediateRatePercent != null ? cb.scotIntermediateRatePercent / 100 : SCOT_INTERMEDIATE_RATE;
-  const scotHigherRate = cEnabled && cb.scotHigherRatePercent != null ? cb.scotHigherRatePercent / 100 : SCOT_HIGHER_RATE;
-  const scotAdvRate = cEnabled && cb.scotAdvancedRatePercent != null ? cb.scotAdvancedRatePercent / 100 : SCOT_ADVANCED_RATE;
-  const scotTopRate = cEnabled && cb.scotTopRatePercent != null ? cb.scotTopRatePercent / 100 : SCOT_TOP_RATE;
+  const rukBasicThresh = cEnabled && cb?.basicRateThreshold != null ? cb.basicRateThreshold : RUK_BASIC_THRESHOLD;
+  const rukAddThresh = cEnabled && cb?.higherRateThreshold != null ? cb.higherRateThreshold : RUK_ADDITIONAL_THRESHOLD;
 
-  const rukBasicThresh = cEnabled && cb.basicRateThreshold != null ? cb.basicRateThreshold : RUK_BASIC_THRESHOLD;
-  const rukAddThresh = cEnabled && cb.higherRateThreshold != null ? cb.higherRateThreshold : RUK_ADDITIONAL_THRESHOLD;
-
-  const rukBasicRate = cEnabled && cb.basicRatePercent != null ? cb.basicRatePercent / 100 : RUK_BASIC_RATE;
-  const rukHigherRate = cEnabled && cb.higherRatePercent != null ? cb.higherRatePercent / 100 : RUK_HIGHER_RATE;
-  const rukAddRate = cEnabled && cb.additionalRatePercent != null ? cb.additionalRatePercent / 100 : RUK_ADDITIONAL_RATE;
+  const rukBasicRate = cEnabled && cb?.basicRatePercent != null ? cb.basicRatePercent / 100 : RUK_BASIC_RATE;
+  const rukHigherRate = cEnabled && cb?.higherRatePercent != null ? cb.higherRatePercent / 100 : RUK_HIGHER_RATE;
+  const rukAddRate = cEnabled && cb?.additionalRatePercent != null ? cb.additionalRatePercent / 100 : RUK_ADDITIONAL_RATE;
 
   // Calculate Income Tax
   let totalIncomeTax = 0;
@@ -1125,11 +1248,12 @@ export function calculateUKTax(
 
       // Scottish Top Rate starts when taxable income > Advanced Threshold
       if (taxable > (scotAdvThresh + grossRasToExtendBand)) marginalTaxRate = scotTopRate * 100;
-      else if (is60PercentTaxTrap) marginalTaxRate = (scotAdvRate * 100) + 22.5; // PA clawback approx
+      else if (is60PercentTaxTrap) marginalTaxRate = (scotAdvRate * 100) * 1.5; // 67.5% PA clawback
       else if (taxable > (scotHigherThresh + grossRasToExtendBand)) marginalTaxRate = scotAdvRate * 100;
       else if (taxable > (scotIntThresh + grossRasToExtendBand)) marginalTaxRate = scotHigherRate * 100;
       else if (taxable > (scotBasicThresh + grossRasToExtendBand)) marginalTaxRate = scotIntRate * 100;
-      else marginalTaxRate = scotBasicRate * 100;
+      else if (taxable > scotStarterThresh) marginalTaxRate = scotBasicRate * 100;
+      else marginalTaxRate = scotStarterRate * 100;
     }
   } else {
     // Rest of UK (England, NI, Wales)
@@ -1154,7 +1278,7 @@ export function calculateUKTax(
       }
 
       if (taxable > (basicRateBandWidth + (rukAddThresh - rukBasicThresh))) marginalTaxRate = rukAddRate * 100;
-      else if (is60PercentTaxTrap) marginalTaxRate = (rukHigherRate * 100) + 20; // 60% effective
+      else if (is60PercentTaxTrap) marginalTaxRate = (rukHigherRate * 100) * 1.5; // 60% effective
       else if (taxable > basicRateBandWidth) marginalTaxRate = rukHigherRate * 100;
       else marginalTaxRate = rukBasicRate * 100;
     }
@@ -1163,21 +1287,35 @@ export function calculateUKTax(
   totalIncomeTax = Math.max(0, totalIncomeTax - marriageAllowanceTaxCredit);
 
   // Calculate National Insurance
-  // Salary sacrifice reduces employee gross salary for National Insurance purposes
+  // Salary sacrifice reduces employee gross salary for National Insurance purposes.
+  // Employee Class 1 NI = 0 once age >= ownerStatePensionAge (SSCBA 1992 s.6(3)).
   const niTaxableIncome = profile.pensionContributionMethod === 'salary_sacrifice'
     ? Math.max(0, grossSalary - niReliefEligibleSacrifice)
     : grossSalary;
-  const totalNationalInsurance = calculateStandardNI(niTaxableIncome);
+  const totalNationalInsurance = isAtOrOverSpaForNi ? 0 : calculateStandardNI(niTaxableIncome);
 
   // Net Take-Home Pay
   const grossPayAfterSalarySacrifice = effectiveGross;
   const netPayBeforeOutgoings = grossPayAfterSalarySacrifice - totalIncomeTax - totalNationalInsurance;
-  
-  const netOutgoings = sippNetAnnual + totalIsaAnnual + giaAnnual + cashSavingsAnnual;
+
+  // Deduct employee workplace pension contribution for net_pay (100%) and relief_at_source (80% net).
+  // Exclude ALL pot transfers from netOutgoings because transfers are funded from existing pots, not salary.
+  const nonTransferWorkplaceEmployee = workplaceEmployeeAnnual + Math.max(0, oneOffWorkplacePensionGross - transferWorkplacePensionGross);
+  const workplaceNetOutgoings = profile.pensionContributionMethod === 'net_pay'
+    ? nonTransferWorkplaceEmployee
+    : profile.pensionContributionMethod === 'relief_at_source'
+      ? nonTransferWorkplaceEmployee * 0.80
+      : 0;
+  const totalTransferIsaRaw = transferSsIsa + transferCashIsa + transferLisa;
+  const nonTransferSippNet = Math.max(0, sippNetAnnual - transferSippNet);
+  const nonTransferIsaAndGia = Math.max(0, (totalIsaAnnual + giaAnnual) - totalTransferIsaRaw);
+
+  const netOutgoings = workplaceNetOutgoings + nonTransferSippNet + nonTransferIsaAndGia + cashSavingsAnnual;
   const netTakeHomePay = Math.max(0, netPayBeforeOutgoings - netOutgoings);
 
-  // Total Pension Tax Relief Gained across all channels
-  const taxWithoutPension = calculateStandardIncomeTax(gross, profile.taxRegion);
+  // Total Pension Tax Relief Gained across all channels (honours customTaxBands)
+  const isScottishRegion = profile.taxRegion === 'scotland';
+  const taxWithoutPension = computeIncomeTaxOnAmount(gross, isScottishRegion, profile.customTaxBands).tax;
   const totalIncomeTaxSaved = Math.max(0, taxWithoutPension - totalIncomeTax);
 
   let pensionBasicRateTaxRelief = 0;
@@ -1189,7 +1327,7 @@ export function calculateUKTax(
     pensionHigherRateTaxReliefClaimable = Math.max(0, totalIncomeTaxSaved - pensionBasicRateTaxRelief);
     totalPensionTaxRelief = pensionBasicRateTaxRelief + pensionHigherRateTaxReliefClaimable;
   } else if (profile.pensionContributionMethod === 'salary_sacrifice') {
-    const taxWithoutWorkplace = calculateStandardIncomeTax(gross - totalWorkplacePensionGross, profile.taxRegion);
+    const taxWithoutWorkplace = computeIncomeTaxOnAmount(Math.max(0, gross - totalWorkplacePensionGross), isScottishRegion, profile.customTaxBands).tax;
     const workplaceIncomeTaxSaved = Math.max(0, taxWithoutPension - taxWithoutWorkplace);
     pensionBasicRateTaxRelief = grossSippAnnual * 0.20;
     const sippTaxSaved = Math.max(0, totalIncomeTaxSaved - workplaceIncomeTaxSaved);
@@ -1197,7 +1335,7 @@ export function calculateUKTax(
     totalPensionTaxRelief = workplaceIncomeTaxSaved + salarySacrificeNicSavedEmployee + pensionBasicRateTaxRelief + pensionHigherRateTaxReliefClaimable;
   } else {
     // net_pay
-    const taxWithoutWorkplace = calculateStandardIncomeTax(gross - totalWorkplacePensionGross, profile.taxRegion);
+    const taxWithoutWorkplace = computeIncomeTaxOnAmount(Math.max(0, gross - totalWorkplacePensionGross), isScottishRegion, profile.customTaxBands).tax;
     const workplaceIncomeTaxSaved = Math.max(0, taxWithoutPension - taxWithoutWorkplace);
     pensionBasicRateTaxRelief = grossSippAnnual * 0.20;
     const sippTaxSaved = Math.max(0, totalIncomeTaxSaved - workplaceIncomeTaxSaved);
@@ -1206,7 +1344,11 @@ export function calculateUKTax(
   }
 
   // Allowances & Pension Cap Checks
-  const eligibleEarnings = Math.max(3600, grossSalary);
+  // Under salary sacrifice, relevant UK earnings for additional personal SIPP relief is post-sacrifice salary
+  const postSacrificeSalary = profile.pensionContributionMethod === 'salary_sacrifice'
+    ? Math.max(0, grossSalary - totalWorkplacePensionGross)
+    : grossSalary;
+  const eligibleEarnings = Math.max(3600, postSacrificeSalary);
 
   // Threshold Income Test (£200,000): Taxable earnings minus member pension contributions
   const thresholdIncome = Math.max(0, gross - totalWorkplacePensionGross - grossSippAnnual);
@@ -1249,6 +1391,64 @@ export function calculateUKTax(
   const actualPensionAllowanceRemaining = pensionAnnualAllowanceRemaining;
   const exceedsAnnualAllowanceOnly = pensionAnnualAllowanceUsed > pensionAnnualAllowanceLimit && !exceedsEligibleIncome;
 
+  // HMRC Annual Allowance & MPAA Tax Charge Calculation (Finance Act 2004 s.227)
+  const excessPensionContributions = Math.max(0, pensionAnnualAllowanceUsed - pensionAnnualAllowanceLimit);
+  let annualAllowanceCharge = 0;
+  if (excessPensionContributions > 0) {
+    const computeSliceTax = (slice: number): number => {
+      if (slice <= 0) return 0;
+      if (profile.taxRegion === 'scotland') {
+        let taxAcc = 0;
+        let rem = slice;
+        const b1 = Math.min(rem, scotStarterThresh);
+        taxAcc += b1 * scotStarterRate;
+        rem -= b1;
+        if (rem > 0) {
+          const b2 = Math.min(rem, (scotBasicThresh - scotStarterThresh) + grossRasToExtendBand);
+          taxAcc += b2 * scotBasicRate;
+          rem -= b2;
+        }
+        if (rem > 0) {
+          const b3 = Math.min(rem, scotIntThresh - scotBasicThresh);
+          taxAcc += b3 * scotIntRate;
+          rem -= b3;
+        }
+        if (rem > 0) {
+          const b4 = Math.min(rem, scotHigherThresh - scotIntThresh);
+          taxAcc += b4 * scotHigherRate;
+          rem -= b4;
+        }
+        if (rem > 0) {
+          const b5 = Math.min(rem, scotAdvThresh - scotHigherThresh);
+          taxAcc += b5 * scotAdvRate;
+          rem -= b5;
+        }
+        if (rem > 0) {
+          taxAcc += rem * scotTopRate;
+        }
+        return taxAcc;
+      } else {
+        let taxAcc = 0;
+        const basicWidth = rukBasicThresh + grossRasToExtendBand;
+        const basicPart = Math.min(slice, basicWidth);
+        taxAcc += basicPart * rukBasicRate;
+        const remAfterBasic = slice - basicPart;
+        if (remAfterBasic > 0) {
+          const higherPart = Math.min(remAfterBasic, Math.max(0, rukAddThresh - rukBasicThresh));
+          taxAcc += higherPart * rukHigherRate;
+          const addPart = remAfterBasic - higherPart;
+          if (addPart > 0) {
+            taxAcc += addPart * rukAddRate;
+          }
+        }
+        return taxAcc;
+      }
+    };
+    annualAllowanceCharge = Math.round(
+      Math.max(0, computeSliceTax(taxable + excessPensionContributions) - computeSliceTax(taxable))
+    );
+  }
+
   const isaAllowanceLimit = profile.customTaxBands?.enabled
     ? (profile.customTaxBands.isaAnnualAllowance ?? ISA_ANNUAL_LIMIT)
     : ISA_ANNUAL_LIMIT;
@@ -1262,8 +1462,8 @@ export function calculateUKTax(
 
   // PCLS & NMPA calculations
   const totalCurrentPension = pots.workplacePensionBalance + pots.sippBalance;
-  // Use regular pension contributions for ongoing annual projections
-  const annualPensionContributionTotal = regularWorkplaceEmployeeAnnual + regularEmployerMatchAnnual + regularSippGrossAnnual;
+  // Use regular pension contributions for ongoing annual projections (including any salary sacrifice employer NI pass-through)
+  const annualPensionContributionTotal = workplaceEmployeeAnnual + (regularEmployerMatchAnnual + employerNiRebateRegularAnnual + (!hasWorkplaceInActive && currentEvalAge < ownerRetireAge ? grossSalary * ((pots.employerMatchPercentage || 0) / 100) : 0)) + regularSippGrossAnnual;
   const projectedPensionAtAccessAge = getProjectedPensionAtAccessAge(profile, pots, annualPensionContributionTotal);
   const { maxTaxFreeCash: maxTaxFreeCashCurrentBalance } = calculateMaxPcls(totalCurrentPension, profile);
   const { maxTaxFreeCash: maxTaxFreeCashAtAccessAge } = calculateMaxPcls(projectedPensionAtAccessAge, profile);
@@ -1284,7 +1484,10 @@ export function calculateUKTax(
   let isPclsRecyclingRisk = false;
   let pclsRecyclingDetails: { pclsAmount: number; annualContributions: number; threshold: number; recyclingReason: string } | undefined = undefined;
 
-  if (isUpfrontPcls && pclsLumpSumValue > 7500) {
+  const takeAgeForRecycling = isPartner ? getPartnerLumpSumTakeAge(profile) : getLumpSumTakeAge(profile);
+  const inRecyclingWindow = evalAge === undefined || Math.abs(currentEvalAge - takeAgeForRecycling) <= 2;
+
+  if (isUpfrontPcls && inRecyclingWindow && pclsLumpSumValue > 7500) {
     const recyclingThreshold = Math.round(pclsLumpSumValue * 0.3);
 
     // Additional one-off pension contributions in the current tax year window beyond baseline routine salary contributions
@@ -1302,14 +1505,18 @@ export function calculateUKTax(
   }
 
   // Personal Savings Allowance (PSA) & Savings Interest Tax Calculation
-  const cashSavingsRate = ((profile.potReturnOverrides?.cashSavingsReturn ?? 3.5) / 100);
+  // Respect potReturnOverrides?.enabled and do NOT double-count RAS (use taxableIncomeBase - PA with grossRasToExtendBand).
+  const cashSavingsRate = ((profile.potReturnOverrides?.enabled ? (profile.potReturnOverrides.cashSavingsReturn ?? 3.5) : 3.5) / 100);
   const savingsInterestEarned = Math.round((pots.cashSavingsBalance || 0) * cashSavingsRate);
+  const postAllowanceNonSavings = Math.max(0, taxableIncomeBase - personalAllowance);
+  const unusedPersonalAllowance = Math.max(0, personalAllowance - taxableIncomeBase);
   const psaResult = calculatePSAAndSavingsTax(
-    taxableIncomeBase,
+    postAllowanceNonSavings,
     savingsInterestEarned,
     profile.taxRegion === 'scotland',
-    taxableIncomeBase,
-    Math.max(0, personalAllowance - taxableIncomeBase) // unused PA
+    postAllowanceNonSavings,
+    unusedPersonalAllowance,
+    grossRasToExtendBand
   );
 
   return {
@@ -1322,13 +1529,14 @@ export function calculateUKTax(
     netTakeHomePay,
     marginalTaxRate,
     totalPensionContributionsAnnual,
-    regularPensionContributionsAnnual: workplaceEmployeeAnnual + employerMatchAnnual + regularSippGrossAnnual,
+    regularPensionContributionsAnnual: annualPensionContributionTotal,
     employeePensionContributionsAnnual: totalWorkplacePensionGross + sippNetAnnual,
     employerPensionContributionsAnnual: employerMatchAnnual,
     pensionBasicRateTaxRelief,
     pensionHigherRateTaxReliefClaimable,
     totalPensionTaxRelief,
     salarySacrificeNicSavedEmployee,
+    annualAllowanceCharge,
     salarySacrificeNicSavedEmployer,
     totalIsaContributionsAnnual: totalIsaAnnual,
     regularIsaContributionsAnnual: regularSsIsaAnnual + regularCashIsaAnnual + regularLisaAnnual,
@@ -1361,6 +1569,8 @@ export function calculateUKTax(
     isaAllowanceUsed,
     isaAllowanceLimit,
     isaAllowanceRemaining,
+    isaAllowanceRemainingForOneOffs,
+    oneOffIsaOverflowToGiaAnnual,
     lisaAllowanceUsed,
     lisaAllowanceLimit,
     maxTaxFreeCashCurrentBalance: Math.round(maxTaxFreeCashCurrentBalance),
@@ -1391,7 +1601,8 @@ export function calculatePSAAndSavingsTax(
   grossInterestEarned: number,
   isScottish: boolean = false,
   nonSavingsEarnedIncome?: number,
-  unusedPersonalAllowance: number = 0
+  unusedPersonalAllowance: number = 0,
+  grossRasToExtendBand: number = 0
 ): {
   personalSavingsAllowance: number;
   startingRateForSavingsUsed: number;
@@ -1405,10 +1616,12 @@ export function calculatePSAAndSavingsTax(
   let taxBandLabel: 'Basic Rate' | 'Higher Rate' | 'Additional Rate' = 'Basic Rate';
 
   // Savings interest tax is NOT devolved to Scotland. Always use UK-wide rates and thresholds.
-  const thresholdBasic = RUK_BASIC_THRESHOLD;
-  const totalTaxableIncome = taxableIncome + Math.max(0, grossInterestEarned - unusedPersonalAllowance);
+  // `taxableIncome` represents post-Personal-Allowance non-savings taxable income.
+  const thresholdBasic = RUK_BASIC_THRESHOLD + grossRasToExtendBand;
+  const additionalThreshold = RUK_ADDITIONAL_THRESHOLD + grossRasToExtendBand;
+  const totalTaxableIncome = Math.max(0, taxableIncome) + Math.max(0, grossInterestEarned - unusedPersonalAllowance);
 
-  if (totalTaxableIncome > RUK_ADDITIONAL_THRESHOLD) {
+  if (totalTaxableIncome > additionalThreshold) {
     personalSavingsAllowance = 0;
     taxBandLabel = 'Additional Rate';
   } else if (totalTaxableIncome > thresholdBasic) {
@@ -1419,9 +1632,9 @@ export function calculatePSAAndSavingsTax(
     taxBandLabel = 'Basic Rate';
   }
 
-  // 0% Starting Rate for Savings (up to £5,000 if non-savings earned income <= PA)
-  const earnedInc = nonSavingsEarnedIncome !== undefined ? nonSavingsEarnedIncome : taxableIncome;
-  const startingRateAllowance = Math.max(0, 5000 - earnedInc);
+  // 0% Starting Rate for Savings (up to £5,000 reduced by £1 per £1 of post-PA non-savings income)
+  const earnedIncAbovePA = Math.max(0, nonSavingsEarnedIncome !== undefined ? nonSavingsEarnedIncome : taxableIncome);
+  const startingRateAllowance = Math.max(0, 5000 - earnedIncAbovePA);
   const interestAfterPA = Math.max(0, grossInterestEarned - unusedPersonalAllowance);
   const startingRateForSavingsUsed = Math.min(interestAfterPA, startingRateAllowance);
 
@@ -1431,7 +1644,7 @@ export function calculatePSAAndSavingsTax(
   // Band the taxable savings interest
   let remainingInterest = taxableSavingsInterest;
   let savingsInterestTax = 0;
-  let currentIncome = taxableIncome + startingRateForSavingsUsed + Math.min(interestAfterStartingRate, personalSavingsAllowance);
+  let currentIncome = Math.max(0, taxableIncome) + startingRateForSavingsUsed + Math.min(interestAfterStartingRate, personalSavingsAllowance);
 
   // Basic Rate Band (20%)
   if (currentIncome < thresholdBasic && remainingInterest > 0) {
@@ -1443,8 +1656,8 @@ export function calculatePSAAndSavingsTax(
   }
 
   // Higher Rate Band (40%)
-  if (currentIncome < RUK_ADDITIONAL_THRESHOLD && remainingInterest > 0) {
-    const spaceInHigher = RUK_ADDITIONAL_THRESHOLD - currentIncome;
+  if (currentIncome < additionalThreshold && remainingInterest > 0) {
+    const spaceInHigher = additionalThreshold - currentIncome;
     const amountInHigher = Math.min(spaceInHigher, remainingInterest);
     savingsInterestTax += amountInHigher * 0.40;
     remainingInterest -= amountInHigher;
@@ -1490,16 +1703,22 @@ export function calculatePartnerUKTax(
 
   const partnerAge = profile.partnerCurrentAge || profile.currentAge || 35;
   const partnerBirthYear = new Date().getFullYear() - partnerAge;
+  const partnerEvalAge = evalAge ?? partnerAge;
+  const matchingPrimaryEvalAge = partnerEvalAge - (partnerAge - profile.currentAge);
+  const primaryAggIncomeForMA = aggregateIncome(profile, false, matchingPrimaryEvalAge).nonInvestmentTaxableIncome;
 
   const partnerProfile: UserProfile = {
     ...profile,
+    _primaryGrossAnnualSalaryForMA: primaryAggIncomeForMA,
+    _primaryTaxRegionForMA: profile.taxRegion,
     name: profile.partnerName || 'Partner',
     grossAnnualSalary: profile.partnerGrossAnnualSalary ?? 35000,
     taxRegion: profile.partnerTaxRegion || profile.taxRegion,
     pensionContributionMethod: profile.partnerPensionContributionMethod || profile.pensionContributionMethod,
     currentAge: partnerAge,
     targetRetirementAge: profile.partnerTargetRetirementAge ?? 60,
-    dateOfBirth: `${partnerBirthYear}-06-15`,
+    dateOfBirth: profile.partnerDateOfBirth || `${partnerBirthYear}-06-15`,
+    pensionAccessAge: profile.partnerPensionAccessAge,
     protectedPensionAccessAge: profile.partnerProtectedPensionAccessAge,
     pclsLumpSumPercent: profile.partnerPclsLumpSumPercent ?? 25,
     takeLumpSumAtStart: profile.partnerTakeLumpSumAtStart ?? false,
@@ -1524,10 +1743,10 @@ export function calculatePartnerUKTax(
 }
 
 /**
- * Calculates UK Dividend Tax for 2024/25 tax year.
+ * Calculates UK Dividend Tax for 2026/27 tax year.
  * - Dividend Allowance: £500
- * - Basic Rate: 8.75%
- * - Higher Rate: 33.75%
+ * - Basic Rate: 10.75%
+ * - Higher Rate: 35.75%
  * - Additional Rate: 39.35%
  */
 export function calculateDividendTax(
@@ -1555,22 +1774,22 @@ export function calculateDividendTax(
 
   let remainingDividend = taxableDividendIncome;
   let dividendTax = 0;
-  let currentIncome = taxableIncome + Math.min(dividendAfterPA, dividendAllowance);
+  let currentIncome = Math.max(0, taxableIncome) + Math.min(dividendAfterPA, dividendAllowance);
 
-  // Basic Rate Band (8.75%)
+  // Basic Rate Band (10.75% from April 2026)
   if (currentIncome < basicRateCeiling && remainingDividend > 0) {
     const spaceInBasic = basicRateCeiling - currentIncome;
     const amountInBasic = Math.min(spaceInBasic, remainingDividend);
-    dividendTax += amountInBasic * 0.0875;
+    dividendTax += amountInBasic * 0.1075;
     remainingDividend -= amountInBasic;
     currentIncome += amountInBasic;
   }
 
-  // Higher Rate Band (33.75%)
+  // Higher Rate Band (35.75% from April 2026)
   if (currentIncome < additionalRateThreshold && remainingDividend > 0) {
     const spaceInHigher = additionalRateThreshold - currentIncome;
     const amountInHigher = Math.min(spaceInHigher, remainingDividend);
-    dividendTax += amountInHigher * 0.3375;
+    dividendTax += amountInHigher * 0.3575;
     remainingDividend -= amountInHigher;
     currentIncome += amountInHigher;
   }
@@ -1643,47 +1862,50 @@ export function calculateCapitalGainsTax(
 }
 
 /**
- * Calculates UK Stamp Duty Land Tax (SDLT)
- * Standard rates for 2024/25:
- * £0 - £250,000 : 0%
+ * Calculates UK Stamp Duty Land Tax (SDLT) for England & Northern Ireland residential properties (from 1 April 2025):
+ * £0 - £125,000 : 0%
+ * £125,001 - £250,000 : 2%
  * £250,001 - £925,000 : 5%
  * £925,001 - £1,500,000 : 10%
  * Over £1,500,000 : 12%
- * Second Home Surcharge adds 3% to all bands.
+ * Additional-dwelling surcharge adds 5% to all bands (for properties >= £40,000).
  */
 export function calculateUKStampDuty(propertyValue: number, isSecondHome: boolean = false): number {
   if (propertyValue <= 0) return 0;
 
-  const surcharge = isSecondHome ? 0.03 : 0;
+  const surcharge = (isSecondHome && propertyValue >= 40000) ? 0.05 : 0;
   let tax = 0;
 
-  // Band 1: 0 - 250,000 (0% or 3%)
-  const band1Limit = 250000;
-  const band1Rate = 0.0 + surcharge;
+  // Band 1: 0 - 125,000 (0% or 5%)
+  const band1Limit = 125000;
   const band1Taxable = Math.min(propertyValue, band1Limit);
-  tax += band1Taxable * band1Rate;
+  tax += band1Taxable * (0.0 + surcharge);
 
-  // Band 2: 250,001 - 925,000 (5% or 8%)
-  const band2Limit = 925000;
-  const band2Rate = 0.05 + surcharge;
+  // Band 2: 125,001 - 250,000 (2% or 7%)
+  const band2Limit = 250000;
   if (propertyValue > band1Limit) {
     const band2Taxable = Math.min(propertyValue - band1Limit, band2Limit - band1Limit);
-    tax += band2Taxable * band2Rate;
+    tax += band2Taxable * (0.02 + surcharge);
   }
 
-  // Band 3: 925,001 - 1,500,000 (10% or 13%)
-  const band3Limit = 1500000;
-  const band3Rate = 0.10 + surcharge;
+  // Band 3: 250,001 - 925,000 (5% or 10%)
+  const band3Limit = 925000;
   if (propertyValue > band2Limit) {
     const band3Taxable = Math.min(propertyValue - band2Limit, band3Limit - band2Limit);
-    tax += band3Taxable * band3Rate;
+    tax += band3Taxable * (0.05 + surcharge);
   }
 
-  // Band 4: Over 1,500,000 (12% or 15%)
-  const band4Rate = 0.12 + surcharge;
+  // Band 4: 925,001 - 1,500,000 (10% or 15%)
+  const band4Limit = 1500000;
   if (propertyValue > band3Limit) {
-    const band4Taxable = propertyValue - band3Limit;
-    tax += band4Taxable * band4Rate;
+    const band4Taxable = Math.min(propertyValue - band3Limit, band4Limit - band3Limit);
+    tax += band4Taxable * (0.10 + surcharge);
+  }
+
+  // Band 5: Over 1,500,000 (12% or 17%)
+  if (propertyValue > band4Limit) {
+    const band5Taxable = propertyValue - band4Limit;
+    tax += band5Taxable * (0.12 + surcharge);
   }
 
   return tax;

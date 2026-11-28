@@ -23,7 +23,9 @@ import {
   AssetAllocation,
   HistoricRunResult,
   HistoricYearSnapshot,
+  HistoricSimulationSummary,
 } from '../utils/historicModelingEngine';
+import { runHistoricAsync } from '../utils/simulationWorkerClient';
 import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
 import {
   History,
@@ -124,10 +126,33 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
   const partnerAccessPrimaryAge = partnerAccessAgeRaw - partnerAgeDiff;
   const isSameAccessYear = isCouple && (primaryAccessAge === partnerAccessPrimaryAge);
 
-  // Run the 50-year historic simulation
+  // Run the 50-year historic simulation (off-thread via Web Worker in browsers; sync in test/SSR)
+  const hasWebWorker = typeof window !== 'undefined' && typeof Worker !== 'undefined';
+  const [workerSimSummary, setWorkerSimSummary] = useState<HistoricSimulationSummary | null>(() =>
+    hasWebWorker ? null : runHistoricSimulation(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence)
+  );
+
+  React.useEffect(() => {
+    if (!hasWebWorker) return;
+    let cancelled = false;
+    runHistoricAsync(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence)
+      .then((res) => {
+        if (!cancelled) setWorkerSimSummary(res);
+      })
+      .catch((err) => {
+        if (!cancelled) console.error('Historic worker error:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasWebWorker, profile, pots, taxResult, debouncedAllocation, maxAge, reverseSequence]);
+
   const simSummary = useMemo(() => {
-    return runHistoricSimulation(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence);
-  }, [profile, pots, taxResult, debouncedAllocation, maxAge, reverseSequence]);
+    if (!hasWebWorker) {
+      return runHistoricSimulation(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence);
+    }
+    return workerSimSummary || runHistoricSimulation(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence);
+  }, [hasWebWorker, workerSimSummary, profile, pots, taxResult, debouncedAllocation, maxAge, reverseSequence]);
 
   // Set default selected start year once computed
   React.useEffect(() => {
@@ -378,8 +403,15 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
               onChange={(e) => {
                 const val = Number(e.target.value);
                 setMaxAge(val);
-                if (onChange && profile.lifeExpectancyAge !== val) {
-                  onChange({ ...profile, lifeExpectancyAge: val });
+                if (onChange && (profile.lifeExpectancyAge !== val || profile.monteCarloParams?.maxAge !== val)) {
+                  onChange({
+                    ...profile,
+                    lifeExpectancyAge: val,
+                    monteCarloParams: {
+                      ...(profile.monteCarloParams || {}),
+                      maxAge: val,
+                    } as UserProfile['monteCarloParams'],
+                  });
                 }
               }}
               className="bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl px-2.5 py-1 text-xs font-bold outline-none cursor-pointer"
@@ -1235,7 +1267,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
                   tickFormatter={(v) => `£${(v / 1000).toFixed(0)}k`}
                 />
                 <Tooltip
-                  formatter={(value: any, name: string) => [
+                  formatter={(value: any, name: any) => [
                     formatCurrency(Number(value) || 0),
                     name === 'p90'
                       ? '90th Percentile (Strong Growth)'

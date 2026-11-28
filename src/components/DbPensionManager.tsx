@@ -340,7 +340,7 @@ export const DbPensionManager: React.FC<DbPensionManagerProps> = ({ profile, onC
                 </select>
               </div>
 
-              {(editItem.durationOption || 'until_age') === 'until_age' && (
+              {(editItem.durationOption || 'lifetime') === 'until_age' && (
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">Stops Age</label>
                   <input

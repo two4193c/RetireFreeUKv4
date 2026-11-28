@@ -10,6 +10,11 @@ const RATE_LIMIT_WINDOW_MS = 60_000; // 1 minute
 
 function isRateLimited(ip: string): boolean {
   const now = Date.now();
+  if (rateLimitMap.size > 200) {
+    for (const [k, v] of rateLimitMap.entries()) {
+      if (now > v.resetAt) rateLimitMap.delete(k);
+    }
+  }
   const entry = rateLimitMap.get(ip);
   if (!entry || now > entry.resetAt) {
     rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
@@ -33,7 +38,7 @@ async function startServer() {
   const app = express();
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: '1mb' }));
 
   // Health check
   app.get('/api/health', (req, res) => {
@@ -94,7 +99,7 @@ User Profile:
 - UK Tax Region: ${s(profile?.taxRegion)}
 - Pension Method: ${s(profile?.pensionContributionMethod)}
 - Target Annual Retirement Income: £${s(profile?.targetRetirementIncomeAnnual)} (today's value)
-- State Pension Included: ${profile?.includeStatePension ? 'Yes (£11,541.40/yr at age ' + s(profile?.statePensionAge) + ')' : 'No'}
+- State Pension Included: ${profile?.includeStatePension ? 'Yes (£' + s(profile?.statePensionAmountAnnual ?? 11973) + '/yr at age ' + s(profile?.statePensionAge) + ')' : 'No'}
 ${profile?.isCouplePlanning ? `- Partner: ${s(profile?.partnerName) || 'Partner'} (Age ${s(profile?.partnerCurrentAge)}, Retire Age ${s(profile?.partnerTargetRetirementAge)}, Salary £${s(profile?.partnerGrossAnnualSalary)}, Partner State Pension: £${s(profile?.partnerStatePensionAmountAnnual)}/yr)
 - Dual Household Personal Allowance in Drawdown: £25,140/yr tax-free` : ''}
 
@@ -107,7 +112,7 @@ Tax Calculations:
 - Marginal Tax Rate: ${s(taxResult?.marginalTaxRate)}%
 - Total Tax Relief Gained: £${s(taxResult?.totalPensionTaxRelief)}/yr
 - 60% Tax Trap Active (£100k-£125k): ${taxResult?.is60PercentTaxTrap ? 'YES (Amount in trap: £' + s(taxResult?.taxTrapAmountInBracket) + ')' : 'NO'}
-- Pension Annual Allowance Used: £${s(taxResult?.pensionAnnualAllowanceUsed)} / £60,000
+- Pension Annual Allowance Used: £${s(taxResult?.pensionAnnualAllowanceUsed)} / £${s(taxResult?.pensionAnnualAllowanceLimit ?? 60000)}
 
 Projections:
 - Estimated Total Pot at Retirement (Age ${s(profile?.targetRetirementAge)}): £${s(projectedAtRetirement?.totalPot)}
@@ -125,7 +130,7 @@ Return ONLY a valid JSON object matching this TypeScript format:
 }`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.6-flash',
+        model: 'gemini-2.5-flash',
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -133,13 +138,23 @@ Return ONLY a valid JSON object matching this TypeScript format:
         },
       });
 
-      const responseText = response.text || '{}';
-      const parsedData = JSON.parse(responseText);
+      const rawText = (response.text || '{}')
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, '')
+        .trim();
+
+      let parsedData: unknown;
+      try {
+        parsedData = JSON.parse(rawText);
+      } catch (parseErr) {
+        console.error('Gemini JSON parse error:', parseErr);
+        return res.status(502).json({ error: 'Received an invalid response format from the AI service.' });
+      }
 
       return res.json(parsedData);
     } catch (err: any) {
       console.error('Gemini API Error:', err);
-      return res.status(500).json({ error: err.message || 'Failed to analyze retirement plan with Gemini AI.' });
+      return res.status(502).json({ error: 'Failed to analyze retirement plan with Gemini AI.' });
     }
   });
 
@@ -158,8 +173,9 @@ Return ONLY a valid JSON object matching this TypeScript format:
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on http://0.0.0.0:${PORT}`);
+  const HOST = process.env.HOST || '127.0.0.1';
+  app.listen(PORT, HOST, () => {
+    console.log(`Server running on http://${HOST}:${PORT}`);
   });
 }
 

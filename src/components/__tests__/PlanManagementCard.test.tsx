@@ -208,7 +208,8 @@ describe('PlanManagementCard', () => {
       expect(onImportScenarios).toHaveBeenCalledWith(expect.arrayContaining([
         expect.objectContaining({ id: 'plan-1' })
       ]));
-      expect(screen.getByText(/Successfully imported 2 retirement plan scenario\(s\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Loaded 2 retirement plan scenario\(s\) for review/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Successfully imported/i)).not.toBeInTheDocument();
     });
 
     // 2. Object format with { scenarios: [...] }

@@ -450,7 +450,25 @@ export const InvestmentContributionManager: React.FC<InvestmentContributionManag
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Frequency</label>
               <select
                 value={modalFreq}
-                onChange={(e) => updateDraft({ frequency: e.target.value as 'one_off' | 'regular_monthly' })}
+                onChange={(e) => {
+                  const nextFreq = e.target.value as 'one_off' | 'regular_monthly';
+                  if (nextFreq === 'regular_monthly') {
+                    const isPartnerOwner = editItem.owner === 'partner';
+                    const defaultStartAge = isPartnerOwner
+                      ? (profile.partnerCurrentAge ?? profile.currentAge)
+                      : profile.currentAge;
+                    const defaultEndAge = isPartnerOwner
+                      ? (profile.partnerTargetRetirementAge ?? profile.targetRetirementAge)
+                      : profile.targetRetirementAge;
+                    updateDraft({
+                      frequency: nextFreq,
+                      startAge: editItem.startAge ?? defaultStartAge,
+                      endAge: editItem.endAge ?? defaultEndAge,
+                    });
+                  } else {
+                    updateDraft({ frequency: nextFreq });
+                  }
+                }}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 cursor-pointer"
               >
                 <option value="regular_monthly">Regular Monthly</option>

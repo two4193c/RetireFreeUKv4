@@ -25,6 +25,7 @@ import {
   RUK_ADDITIONAL_THRESHOLD,
   RUK_ADDITIONAL_RATE,
 } from '../config/ukTaxRates';
+import { getLsaLimit, getPartnerLsaLimit } from '../utils/ukTaxEngine';
 
 interface AnnuityPclsTaxAdviceCardProps {
   profile: UserProfile;
@@ -66,8 +67,9 @@ export const AnnuityPclsTaxAdviceCard: React.FC<AnnuityPclsTaxAdviceCardProps> =
   );
   const dbPensionIncome = activeDbs.reduce((acc, p) => acc + (p.annualIncome || 0), 0) || (isPartner ? profile.partnerDbPensionAmount || 0 : profile.dbPensionAmount || 0);
 
-  // 1. SCENARIO A: Taking 25% PCLS Tax-Free Lump Sum Upfront
-  const pclsAmount = Math.round(projectedPot * (pclsPercent / 100));
+  // 1. SCENARIO A: Taking 25% PCLS Tax-Free Lump Sum Upfront (capped at LSA)
+  const lsaCap = isPartner ? getPartnerLsaLimit(profile) : getLsaLimit(profile);
+  const pclsAmount = Math.min(lsaCap, Math.round(projectedPot * (pclsPercent / 100)));
   const postPclsPot = Math.max(0, projectedPot - pclsAmount);
   const annualAnnuityWithPcls = Math.round(postPclsPot * (annuityRate / 100));
   const monthlyAnnuityWithPcls = Math.round(annualAnnuityWithPcls / 12);

@@ -74,8 +74,15 @@ export const CrystallisationTrancheManager: React.FC<CrystallisationTrancheManag
   const [expandedTrancheId, setExpandedTrancheId] = useState<string | null>(null);
 
   const dbLumpSumAmount = Math.max(0, dbLumpSum);
-  // Phased crystallisation tranches have access to the full allowance, not minus DB pension lump sum
-  const effectiveLsaLimitForDc = lsaLimit;
+  // Effective LSA limit available for DC tranches after accounting for DB pension tax-free lump sums
+  const effectiveLsaLimitForDc = Math.max(0, lsaLimit - dbLumpSumAmount);
+
+  // Calculate total crystallised and total PCLS from tranches accounting for recurring
+  const getTrancheMultiplier = (t: CrystallisationTranche) => {
+    if (t.frequency !== 'recurring') return 1;
+    const end = t.endAge && t.endAge >= t.age ? t.endAge : t.age;
+    return Math.max(1, end - t.age + 1);
+  };
 
   const isRose = accentColor === 'rose';
   const borderActive = isRose
@@ -93,7 +100,7 @@ export const CrystallisationTrancheManager: React.FC<CrystallisationTrancheManag
 
     const currentTotalPcls = tranches
       .filter((t) => t.enabled)
-      .reduce((sum, t) => sum + Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100)), 0);
+      .reduce((sum, t) => sum + Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100)) * getTrancheMultiplier(t), 0);
     const availableLsa = Math.max(0, effectiveLsaLimitForDc - currentTotalPcls);
     const maxGrossForLsa = Math.floor(availableLsa * 4); // for 25% standard PCLS
     const defaultAmount = Math.min(100000, maxGrossForLsa);
@@ -119,20 +126,22 @@ export const CrystallisationTrancheManager: React.FC<CrystallisationTrancheManag
     const nextAge = tranches.length > 0
       ? Math.max(...tranches.map((t) => t.age)) + 1
       : Math.max(pensionAccessAge, 58);
+    const recurringEndAge = Math.min(85, nextAge + 4);
+    const recurringYears = Math.max(1, recurringEndAge - nextAge + 1);
 
     const currentTotalPcls = tranches
       .filter((t) => t.enabled)
-      .reduce((sum, t) => sum + Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100)), 0);
+      .reduce((sum, t) => sum + Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100)) * getTrancheMultiplier(t), 0);
     const availableLsa = Math.max(0, effectiveLsaLimitForDc - currentTotalPcls);
-    const maxGrossForLsa = Math.floor(availableLsa * 4);
-    const safeAnnual = Math.min(annualAmount, Math.max(10000, maxGrossForLsa > 0 ? Math.min(annualAmount, maxGrossForLsa) : annualAmount));
+    const maxAnnualGrossForLsa = Math.floor((availableLsa * 4) / recurringYears);
+    const safeAnnual = Math.min(annualAmount, Math.max(10000, maxAnnualGrossForLsa > 0 ? Math.min(annualAmount, maxAnnualGrossForLsa) : annualAmount));
 
     const newTranche: CrystallisationTranche = {
       id: `tranche-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       name: `Annual Crystallisation (£${Math.round(safeAnnual / 1000)}k/yr)`,
       owner,
       age: nextAge,
-      endAge: Math.min(85, nextAge + 4),
+      endAge: recurringEndAge,
       frequency: 'recurring',
       amount: safeAnnual,
       pclsPercent: 25,
@@ -154,13 +163,6 @@ export const CrystallisationTrancheManager: React.FC<CrystallisationTrancheManag
     const updated = tranches.filter((t) => t.id !== id);
     onTranchesChange(updated);
     if (expandedTrancheId === id) setExpandedTrancheId(null);
-  };
-
-  // Calculate total crystallised and total PCLS from tranches accounting for recurring
-  const getTrancheMultiplier = (t: CrystallisationTranche) => {
-    if (t.frequency !== 'recurring') return 1;
-    const end = t.endAge && t.endAge >= t.age ? t.endAge : t.age;
-    return Math.max(1, end - t.age + 1);
   };
 
   const totalCrystallised = tranches
@@ -370,10 +372,11 @@ export const CrystallisationTrancheManager: React.FC<CrystallisationTrancheManag
                   // Compute LSA limit available specifically to this tranche (accounting for DB lump sum & other enabled tranches)
                   const otherTranchesPcls = tranches
                     .filter((t, i) => i !== idx && t.enabled)
-                    .reduce((sum, t) => sum + Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100)), 0);
+                    .reduce((sum, t) => sum + Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100)) * getTrancheMultiplier(t), 0);
                   const availableLsaForThisTranche = Math.max(0, effectiveLsaLimitForDc - otherTranchesPcls);
                   const pclsRate = Math.max(0.01, (tranche.pclsPercent ?? 25) / 100);
-                  const maxGrossForLsa = Math.floor(availableLsaForThisTranche / pclsRate);
+                  const trancheMult = Math.max(1, getTrancheMultiplier(tranche));
+                  const maxGrossForLsa = Math.floor(availableLsaForThisTranche / (pclsRate * trancheMult));
 
                   // Calculate cumulative values up to and including this tranche
                   const cumulativeCrystallisedUpToThis = tranches

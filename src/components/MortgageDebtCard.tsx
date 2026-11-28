@@ -140,11 +140,14 @@ export const MortgageDebtCard: React.FC<MortgageDebtCardProps> = ({ profile, onC
       }
     }
 
-    // Overpaid run (includes regular overpayment + lump sums + retirement payoff)
+    // Overpaid run (includes regular overpayment + lump sums + retirement payoff + ERC)
     let ovBal = balance;
     let ovTotalInterest = 0;
+    let ovTotalErc = 0;
     let ovMonths = 0;
-    const ovSchedule: { month: number; year: number; age: number; startBal: number; interest: number; regularPayment: number; overpayment: number; totalPayment: number; capital: number; endBal: number }[] = [];
+    let yearStartBal = balance;
+    let annualOverpaymentSoFar = 0;
+    const ovSchedule: { month: number; year: number; age: number; startBal: number; interest: number; regularPayment: number; overpayment: number; ercCharge: number; totalPayment: number; capital: number; endBal: number }[] = [];
 
     const lumpSums = mortgage.lumpSumOverpayments || [];
 
@@ -153,6 +156,11 @@ export const MortgageDebtCard: React.FC<MortgageDebtCardProps> = ({ profile, onC
       const age = currentAge + Math.floor((m - 1) / 12);
       const monthInYear = ((m - 1) % 12) + 1;
       const year = currentYear + Math.floor((m - 1) / 12);
+
+      if (monthInYear === 1) {
+        yearStartBal = ovBal;
+        annualOverpaymentSoFar = 0;
+      }
 
       const interest = ovBal * rateMonthly;
       ovTotalInterest += interest;
@@ -175,13 +183,30 @@ export const MortgageDebtCard: React.FC<MortgageDebtCardProps> = ({ profile, onC
         });
       }
 
+      if (monthInYear === 1 && mortgage.payoffAtRetirement && age >= (profile.targetRetirementAge || 60)) {
+        lumpSumExtra += ovBal;
+      }
+
       const totalOverpayment = extraMonthly + lumpSumExtra;
       const regularCapital = Math.max(0, stdPmt - interest);
       let capital = Math.min(ovBal, regularCapital + totalOverpayment);
       
-      let actualTotalPayment = interest + capital;
       let actualRegularPayment = Math.min(stdPmt, interest + capital);
-      let actualOverpayment = Math.max(0, actualTotalPayment - actualRegularPayment);
+      let actualOverpayment = Math.max(0, interest + capital - actualRegularPayment);
+
+      // Early Repayment Charge (ERC) on annual overpayments exceeding penalty-free threshold
+      let ercCharge = 0;
+      if (mortgage.ercEnabled && (mortgage.ercPercent || 0) > 0 && actualOverpayment > 0) {
+        const allowance = yearStartBal * ((mortgage.ercThresholdPercent ?? 10) / 100);
+        const remainingFree = Math.max(0, allowance - annualOverpaymentSoFar);
+        const chargeableExcess = Math.max(0, actualOverpayment - remainingFree);
+        ercCharge = chargeableExcess * ((mortgage.ercPercent || 0) / 100);
+        ovTotalErc += ercCharge;
+        ovTotalInterest += ercCharge;
+      }
+      annualOverpaymentSoFar += actualOverpayment;
+
+      let actualTotalPayment = interest + capital + ercCharge;
 
       const endBal = Math.max(0, ovBal - capital);
       ovSchedule.push({
@@ -192,6 +217,7 @@ export const MortgageDebtCard: React.FC<MortgageDebtCardProps> = ({ profile, onC
         interest,
         regularPayment: actualRegularPayment,
         overpayment: actualOverpayment,
+        ercCharge,
         totalPayment: actualTotalPayment,
         capital,
         endBal,
@@ -374,17 +400,14 @@ export const MortgageDebtCard: React.FC<MortgageDebtCardProps> = ({ profile, onC
         <div className="space-y-1 text-xs leading-relaxed">
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="font-bold text-slate-900 dark:text-white text-sm">
-              Standalone Planning Sandbox
+              Integrated Mortgage &amp; Debt Modeling
             </h3>
             <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-              Informational Guidance Only
+              Synced With Projections &amp; Estate Planning
             </span>
           </div>
           <p className="text-slate-600 dark:text-slate-300">
-            The <strong>Mortgage Debt</strong> tab is a dedicated, standalone planning function. Its output is designed to provide guidance and scenario modeling (such as overpayments vs balloon payments) to help shape your overall plan.
-          </p>
-          <p className="text-slate-500 dark:text-slate-400 text-[11px]">
-            <em>Note:</em> Calculations in this module operate independently and are not integrated into or automatically deducted from other tabs or core retirement projections.
+            Active mortgage balances, overpayments, early repayment charges (ERCs), and retirement payoff settings are integrated with your retirement cash-flow projections, property right-sizing equity release, and IHT estate valuations.
           </p>
         </div>
       </div>

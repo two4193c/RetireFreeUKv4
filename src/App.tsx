@@ -1,16 +1,17 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef, Component, ErrorInfo, ReactNode } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Component, ErrorInfo, ReactNode, lazy, Suspense } from 'react';
 import { PlannerScenario, UserProfile, InvestmentPots, DrawdownStrategy, AppMode, DashboardTab } from './types';
 import { STRATEGY_DEFINITIONS } from './components/QuickDrawdownStrategyBar';
 import { DEFAULT_PROFILE, DEFAULT_POTS, DEFAULT_PARTNER_POTS, PRESET_SCENARIOS, sanitizePots, sanitizeProfile, createBlankScenario, ZERO_POTS } from './utils/defaultData';
 import { NewPlanModal } from './components/NewPlanModal';
 import { JsonImportModal } from './components/JsonImportModal';
 import { DeletePlanModal } from './components/DeletePlanModal';
-import { ManagePlansModal, ManagePlansTab } from './components/ManagePlansModal';
+import type { ManagePlansTab } from './components/ManagePlansModal';
 import { ResetPresetsModal } from './components/ResetPresetsModal';
 import { calculateUKTax } from './utils/ukTaxEngine';
 import { generateProjections, getProjectionEndAge } from './utils/projectionEngine';
 import { solveMaximizedSpend, disableMaximizedSpend } from './utils/maximizedSpendSolver';
 import { runMonteCarloSimulation, MonteCarloResult } from './utils/monteCarloEngine';
+import { runMonteCarloAsync } from './utils/simulationWorkerClient';
 import { Header } from './components/Header';
 import { GuidedTour } from './components/GuidedTour';
 import { ProfileInputs } from './components/ProfileInputs';
@@ -28,25 +29,18 @@ import { MonthlySavingsRateCard } from './components/MonthlySavingsRateCard';
 import { SpendingPhasesCard } from './components/SpendingPhasesCard';
 import { ProjectionChart } from './components/ProjectionChart';
 import { AnnualBreakdownTable } from './components/AnnualBreakdownTable';
-import { MonteCarloCard } from './components/MonteCarloCard';
 import { DynamicSpendingCard } from './components/DynamicSpendingCard';
 import { DrawdownPlanner } from './components/DrawdownPlanner';
 import { AssetLocationTaxDragCard } from './components/AssetLocationTaxDragCard';
 import { GiltLadderCard } from './components/GiltLadderCard';
-import { ExportSection } from './components/ExportSection';
-import { ScenarioComparer } from './components/ScenarioComparer';
 import { MacroSettingsCard } from './components/MacroSettingsCard';
 import { AdvancedSettingsCard } from './components/AdvancedSettingsCard';
-import { HistoricModelingCard } from './components/HistoricModelingCard';
-import { IhtEstatePlanningCard } from './components/IhtEstatePlanningCard';
 import { SummaryCommentsCard } from './components/SummaryCommentsCard';
 import { StrategySummaryCard } from './components/StrategySummaryCard';
 import { PlanInsightsCard } from './components/PlanInsightsCard';
 import { IsaVsPensionEfficiencyCard } from './components/IsaVsPensionEfficiencyCard';
-import { MaximizedSpendSolverModal } from './components/MaximizedSpendSolverModal';
 import { SavePlanModal } from './components/SavePlanModal';
 import { DuplicateVariantConflictModal, ConflictPlanInfo } from './components/DuplicateVariantConflictModal';
-import { AiTaxAdvisorModal } from './components/AiTaxAdvisorModal';
 import { TaxGuideCard } from './components/TaxGuideCard';
 import { UserGuideCard } from './components/UserGuideCard';
 import { FeaturesGuideCard } from './components/FeaturesGuideCard';
@@ -84,11 +78,9 @@ import { PwrMetricBannerCard } from './components/PwrMetricBannerCard';
 import { SwrTrajectoryChart } from './components/SwrTrajectoryChart';
 import { SwrUkUsBenchmarkCard } from './components/SwrUkUsBenchmarkCard';
 import { AccumulationLedgerCard } from './components/AccumulationLedgerCard';
-import { MortgageDebtCard } from './components/MortgageDebtCard';
 import { RightSizingCard } from './components/RightSizingCard';
 import { LifeEventsDecumulationCard } from './components/LifeEventsDecumulationCard';
 import { InvestmentFeesCard } from './components/InvestmentFeesCard';
-import { CashFlowSankeyCard } from './components/CashFlowSankeyCard';
 import { PlanManagementCard } from './components/PlanManagementCard';
 import { Sparkles, ArrowUpRight, RotateCcw, Pencil, X, Check, LayoutDashboard, Wallet, Percent, LineChart, Shield, Landmark, Download, ArrowRightLeft, TrendingUp, Home, Trash2, AlertTriangle, BookOpen, Award, Scale, Heart, Users, Briefcase, Flame, ShieldAlert, Smile } from 'lucide-react';
 import { SidebarNav } from './components/SidebarNav';
@@ -96,10 +88,24 @@ import { AppearanceModal, ColorTheme, UiScale } from './components/AppearanceMod
 import { PlanErrorBoundary } from './components/PlanErrorBoundary';
 import { DynamicOptimiserCard } from './components/DynamicOptimiserCard';
 import { TrancheCrystallisationVisualiserCard } from './components/TrancheCrystallisationVisualiserCard';
-import { DocumentationModal, DocSubTabType } from './components/DocumentationModal';
+import type { DocSubTabType } from './components/DocumentationModal';
 import { MortgageDebtModal } from './components/MortgageDebtModal';
-import { SummaryModal, SummaryModalSubTab } from './components/SummaryModal';
-import { CompareModal } from './components/CompareModal';
+import type { SummaryModalSubTab } from './components/SummaryModal';
+
+// Lazy-loaded heavy tabs & modals to keep the initial client bundle lean
+const ExportSection = lazy(() => import('./components/ExportSection').then((m) => ({ default: m.ExportSection })));
+const ScenarioComparer = lazy(() => import('./components/ScenarioComparer').then((m) => ({ default: m.ScenarioComparer })));
+const MonteCarloCard = lazy(() => import('./components/MonteCarloCard').then((m) => ({ default: m.MonteCarloCard })));
+const HistoricModelingCard = lazy(() => import('./components/HistoricModelingCard').then((m) => ({ default: m.HistoricModelingCard })));
+const IhtEstatePlanningCard = lazy(() => import('./components/IhtEstatePlanningCard').then((m) => ({ default: m.IhtEstatePlanningCard })));
+const MortgageDebtCard = lazy(() => import('./components/MortgageDebtCard').then((m) => ({ default: m.MortgageDebtCard })));
+const CashFlowSankeyCard = lazy(() => import('./components/CashFlowSankeyCard').then((m) => ({ default: m.CashFlowSankeyCard })));
+const MaximizedSpendSolverModal = lazy(() => import('./components/MaximizedSpendSolverModal').then((m) => ({ default: m.MaximizedSpendSolverModal })));
+const AiTaxAdvisorModal = lazy(() => import('./components/AiTaxAdvisorModal').then((m) => ({ default: m.AiTaxAdvisorModal })));
+const DocumentationModal = lazy(() => import('./components/DocumentationModal').then((m) => ({ default: m.DocumentationModal })));
+const SummaryModal = lazy(() => import('./components/SummaryModal').then((m) => ({ default: m.SummaryModal })));
+const CompareModal = lazy(() => import('./components/CompareModal').then((m) => ({ default: m.CompareModal })));
+const ManagePlansModal = lazy(() => import('./components/ManagePlansModal').then((m) => ({ default: m.ManagePlansModal })));
 
 const STORAGE_KEY = 'uk_retirement_planner_scenarios_v2';
 const THEME_STORAGE_KEY = 'retireready_theme_v1';
@@ -196,18 +202,34 @@ function App() {
 
   const [isAppearanceModalOpen, setIsAppearanceModalOpen] = useState(false);
   const [colorTheme, setColorTheme] = useState<ColorTheme>(() => {
-    return (localStorage.getItem('retireready_colorTheme') as ColorTheme) || 'emerald';
+    try {
+      return (localStorage.getItem('retireready_colorTheme') as ColorTheme) || 'emerald';
+    } catch {
+      return 'emerald';
+    }
   });
   const [appName, setAppName] = useState<string>(() => {
-    return localStorage.getItem('retireready_appName') || 'RetireFree UK';
+    try {
+      return localStorage.getItem('retireready_appName') || 'RetireFree UK';
+    } catch {
+      return 'RetireFree UK';
+    }
   });
 
   useEffect(() => {
-    localStorage.setItem('retireready_appName', appName || 'RetireFree UK');
+    try {
+      localStorage.setItem('retireready_appName', appName || 'RetireFree UK');
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
   }, [appName]);
 
   const [uiScale, setUiScale] = useState<UiScale>(() => {
-    return (localStorage.getItem('retireready_uiScale') as UiScale) || 'normal';
+    try {
+      return (localStorage.getItem('retireready_uiScale') as UiScale) || 'normal';
+    } catch {
+      return 'normal';
+    }
   });
 
   // Apply theme, color, and scale
@@ -220,14 +242,27 @@ function App() {
     } else {
       root.classList.remove('dark');
     }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
     
     // Color theme
     root.setAttribute('data-theme', colorTheme);
-    localStorage.setItem('retireready_colorTheme', colorTheme);
+    try {
+      localStorage.setItem('retireready_colorTheme', colorTheme);
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
     
     // UI Scale
     root.setAttribute('data-ui-scale', uiScale);
-    localStorage.setItem('retireready_uiScale', uiScale);
+    try {
+      localStorage.setItem('retireready_uiScale', uiScale);
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
   }, [theme, colorTheme, uiScale]);
 
 
@@ -840,36 +875,45 @@ function App() {
     const currentSig = JSON.stringify({
       profile,
       pots,
-      taxSummary: { gross: taxResult.grossIncome, tax: taxResult.totalTaxPaid },
+      taxSummary: {
+        gross: taxResult.grossIncome,
+        tax: (taxResult.totalIncomeTax || 0) + (taxResult.totalNationalInsurance || 0),
+      },
     });
 
     if (prevSimInputSigRef.current === currentSig && centralMonteCarloResult !== null) {
       return;
     }
 
+    let cancelled = false;
     const timer = setTimeout(() => {
-      try {
-        const mc = runMonteCarloSimulation(profile, pots, taxResult, {
-          numSimulations: profile.monteCarloParams?.numSimulations ?? 500,
-          accumulationVolatility: profile.monteCarloParams?.accumulationVolatility ?? 12.0,
-          decumulationVolatility: profile.monteCarloParams?.decumulationVolatility ?? 8.0,
-          maxAge: getProjectionEndAge(profile),
-          marketScenario: profile.monteCarloParams?.marketScenario ?? 'standard',
-          stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
-          crashStartAge: profile.monteCarloParams?.crashStartAge ?? profile.targetRetirementAge,
-          crashDurationYears: profile.monteCarloParams?.crashDurationYears ?? 2,
-          crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
-          useCashBuffer: profile.monteCarloParams?.useCashBuffer ?? false,
-          cashBufferYears: profile.monteCarloParams?.cashBufferYears ?? 2,
+      runMonteCarloAsync(profile, pots, taxResult, {
+        numSimulations: profile.monteCarloParams?.numSimulations ?? 500,
+        accumulationVolatility: profile.monteCarloParams?.accumulationVolatility ?? 12.0,
+        decumulationVolatility: profile.monteCarloParams?.decumulationVolatility ?? 8.0,
+        maxAge: getProjectionEndAge(profile),
+        marketScenario: profile.monteCarloParams?.marketScenario ?? 'standard',
+        stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
+        crashStartAge: profile.monteCarloParams?.crashStartAge ?? profile.targetRetirementAge,
+        crashDurationYears: profile.monteCarloParams?.crashDurationYears ?? 2,
+        crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
+        useCashBuffer: profile.monteCarloParams?.useCashBuffer ?? false,
+        cashBufferYears: profile.monteCarloParams?.cashBufferYears ?? 2,
+      })
+        .then((mc) => {
+          if (cancelled) return;
+          prevSimInputSigRef.current = currentSig;
+          setCentralMonteCarloResult(mc);
+        })
+        .catch((err) => {
+          if (!cancelled) console.error('Central Monte Carlo calculation error:', err);
         });
-        prevSimInputSigRef.current = currentSig;
-        setCentralMonteCarloResult(mc);
-      } catch (err) {
-        console.error('Central Monte Carlo calculation error:', err);
-      }
     }, 60);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [profile, pots, taxResult, centralMonteCarloResult]);
 
   return (
@@ -1075,6 +1119,7 @@ function App() {
       />
 
       {/* Main Container */}
+      <Suspense fallback={<div className="flex-1 flex items-center justify-center p-8 text-xs font-semibold text-slate-400">Loading planner module...</div>}>
       <main className={`flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 ${studioMode ? '' : 'space-y-6'}`}>
         
         
@@ -1425,17 +1470,22 @@ function App() {
             {/* Tab: Plan Management */}
             {!studioMode && activeTab === 'plan_management' && (
               <div className="space-y-6">
-                <PlanManagementCard
-                  scenarios={scenarios}
-                  activeScenarioId={activeScenarioId}
-                  onSelectScenario={handleSelectScenario}
-                  onSaveScenario={handleSaveScenario}
-                  onNewScenario={handleOpenNewPlanModal}
-                  onRequestDeleteScenario={(id, name) => setPlanToDelete({ id, name })}
-                  onRenameScenario={handleRenameScenario}
-                  onOpenManagePlans={() => setIsManagePlansModalOpen(true)}
-                  onImportScenarios={handleImportScenarios}
-                />
+                <div id="card-plan-mgmt-overview" className="scroll-mt-24 transition-all duration-300">
+                  <PlanManagementCard
+                    scenarios={scenarios}
+                    activeScenarioId={activeScenarioId}
+                    onSelectScenario={handleSelectScenario}
+                    onSaveScenario={handleOpenSavePlanModal}
+                    onNewScenario={handleOpenNewPlanModal}
+                    onRequestDeleteScenario={(id, name) => setPlanToDelete({ id, name })}
+                    onRenameScenario={handleRenameScenario}
+                    onOpenManagePlans={() => {
+                      setManagePlansInitialTab('overview');
+                      setIsManagePlansModalOpen(true);
+                    }}
+                    onImportScenarios={handleImportScenarios}
+                  />
+                </div>
               </div>
             )}
 
@@ -1845,28 +1895,6 @@ function App() {
               </div>
             )}
 
-            {/* Tab: Plan Management */}
-            {!studioMode && activeTab === 'plan_management' && (
-              <div className="space-y-6">
-                <div id="card-plan-mgmt-overview" className="scroll-mt-24 transition-all duration-300">
-                  <PlanManagementCard
-                    scenarios={scenarios}
-                    activeScenarioId={activeScenarioId}
-                    onSelectScenario={handleSelectScenario}
-                    onSaveScenario={handleOpenSavePlanModal}
-                    onNewScenario={handleOpenNewPlanModal}
-                    onRequestDeleteScenario={(id, name) => setPlanToDelete({ id, name })}
-                    onRenameScenario={handleRenameScenario}
-                    onOpenManagePlans={() => {
-                      setManagePlansInitialTab('overview');
-                      setIsManagePlansModalOpen(true);
-                    }}
-                    onImportScenarios={handleImportScenarios}
-                  />
-                </div>
-              </div>
-            )}
-
             {/* Tab 10: Documentation */}
             {!studioMode && activeTab === 'documentation' && (
               <div className="space-y-6">
@@ -2183,7 +2211,7 @@ function App() {
           const source = scenarios.find((s) => s.id === id) || activeScenario;
           handleCreatePlan('clone', id, `${source.name} (Copy)`);
         }}
-        onImportScenarios={setPendingImportScenarios}
+        onImportScenarios={handleImportScenarios}
         onOpenResetPresets={() => setIsResetPresetsModalOpen(true)}
         initialTab={managePlansInitialTab}
       />
@@ -2294,6 +2322,7 @@ function App() {
         onSelectScenarioA={setCompareScenarioAId}
         onSelectScenarioB={setCompareScenarioBId}
       />
+      </Suspense>
 
       </div>
     </div>

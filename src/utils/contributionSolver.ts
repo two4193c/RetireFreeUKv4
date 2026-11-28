@@ -101,46 +101,94 @@ export function solveContributionIncrease(
   const maxMonthlyIsaIncrease = Math.floor(remainingIsaAnnual / 12);
   const canContributeIsa = maxMonthlyIsaIncrease >= 1;
 
-  function runBisection(potType: 'sipp' | 'isa' | 'workplace'): ContributionSolution | null {
-    if (potType === 'isa' && !canContributeIsa) {
-      return null;
-    }
+  const remainingPensionAnnual = Math.max(0, baseTax.pensionAnnualAllowanceRemaining ?? 60000);
+  const maxMonthlyWorkplaceCap = Math.max(0, Math.floor(grossSalary / 12 - baseWorkplaceMonthly));
+  const existingSippGrossAnnual = (activePots.sippMonthlyContribution || 0) * 12 * (activePots.sippContributionType === 'gross' ? 1 : 1.25);
+  const existingEligiblePersonalPension = isSalarySacrifice
+    ? existingSippGrossAnnual
+    : (baseWorkplaceMonthly * 12 + existingSippGrossAnnual);
+  const maxMonthlySippCap = Math.max(0, Math.floor((Math.max(3600, grossSalary) - existingEligiblePersonalPension) / 12));
 
-    let low = 0;
-    let high = 25000; // Search ceiling up to £25k/month
+  function buildTestPots(potType: 'sipp' | 'isa' | 'workplace', monthlyGrossAmount: number): InvestmentPots {
+    const sippPotDelta = potType === 'sipp'
+      ? (activePots.sippContributionType === 'gross' ? monthlyGrossAmount : monthlyGrossAmount / 1.25)
+      : 0;
+    return {
+      ...activePots,
+      sippMonthlyContribution: potType === 'sipp' ? (activePots.sippMonthlyContribution || 0) + sippPotDelta : activePots.sippMonthlyContribution,
+      stocksAndSharesIsaMonthlyContribution: potType === 'isa' ? (activePots.stocksAndSharesIsaMonthlyContribution || 0) + monthlyGrossAmount : activePots.stocksAndSharesIsaMonthlyContribution,
+      workplacePensionMonthlyEmployee: potType === 'workplace' ? baseWorkplaceMonthly + monthlyGrossAmount : activePots.workplacePensionMonthlyEmployee,
+      workplacePensionMonthlyEmployeeType: potType === 'workplace' ? 'fixed' : activePots.workplacePensionMonthlyEmployeeType,
+    };
+  }
+
+  function searchRange(
+    potType: 'sipp' | 'isa' | 'workplace',
+    rangeLow: number,
+    rangeHigh: number,
+    useMandatorySchemePays: boolean = false
+  ): { bestMid: number | null; bestProjections: YearProjection[] | null } {
+    let low = rangeLow;
+    let high = rangeHigh;
     let bestMid: number | null = null;
     let bestProjections: YearProjection[] | null = null;
+    const evalProfile: UserProfile = useMandatorySchemePays
+      ? { ...profile, annualAllowanceSchemePays: true }
+      : profile;
 
-    // 18 binary search iterations provides < £0.10 precision
     for (let iter = 0; iter < 18; iter++) {
       const mid = (low + high) / 2;
-      // IMPORTANT: pots.sippMonthlyContribution is treated as NET (out-of-pocket) by the tax engine,
-      // which multiplies by 1.25 to get the gross going into the SIPP (relief at source).
-      // The bisection `mid` represents a GROSS monthly contribution, so we convert to net (÷1.25)
-      // before storing in the pot field so the engine produces the correct gross in projection.
-      const sippNetDelta = potType === 'sipp' ? mid / 1.25 : 0;
-      const testPots: InvestmentPots = {
-        ...activePots,
-        sippMonthlyContribution: potType === 'sipp' ? (activePots.sippMonthlyContribution || 0) + sippNetDelta : activePots.sippMonthlyContribution,
-        stocksAndSharesIsaMonthlyContribution: potType === 'isa' ? (activePots.stocksAndSharesIsaMonthlyContribution || 0) + mid : activePots.stocksAndSharesIsaMonthlyContribution,
-        workplacePensionMonthlyEmployee: potType === 'workplace' ? baseWorkplaceMonthly + mid : activePots.workplacePensionMonthlyEmployee,
-        workplacePensionMonthlyEmployeeType: potType === 'workplace' ? 'fixed' : activePots.workplacePensionMonthlyEmployeeType,
-      };
+      const testPots = buildTestPots(potType, mid);
 
-      const candTax = calculateUKTax(profile, testPots);
-      const candProjections = generateProjections(profile, testPots, candTax);
+      const candTax = calculateUKTax(evalProfile, testPots);
+      const candProjections = generateProjections(evalProfile, testPots, candTax);
 
-      // Check whether any retired year has an income shortfall > £25 (ignoring integer rounding noise)
       const retiredYears = candProjections.filter((p) => p.isRetired && p.age <= maxPlanAge);
       const shortfalls = retiredYears.filter((p) => (p.incomeShortfall || 0) > 25);
 
       if (shortfalls.length === 0) {
         bestMid = mid;
         bestProjections = candProjections;
-        high = mid; // Try smaller contribution
+        high = mid;
       } else {
-        low = mid; // Need more contribution
+        low = mid;
       }
+    }
+
+    return { bestMid, bestProjections };
+  }
+
+  function runBisection(potType: 'sipp' | 'isa' | 'workplace'): ContributionSolution | null {
+    if (potType === 'isa' && !canContributeIsa) {
+      return null;
+    }
+
+    const potUpperCap = potType === 'workplace'
+      ? Math.min(25000, maxMonthlyWorkplaceCap)
+      : potType === 'sipp'
+        ? Math.min(25000, maxMonthlySippCap)
+        : 25000;
+
+    if (potType !== 'isa' && potUpperCap < 1) {
+      return null;
+    }
+
+    const aaMonthlyCap = Math.min(potUpperCap, Math.floor(remainingPensionAnnual / 12));
+
+    // For pensions (SIPP / Workplace), search within remaining Annual Allowance headroom first
+    // so excess contributions do not trigger Annual Allowance tax charges that drain Cash/GIA early-retirement bridges.
+    let { bestMid, bestProjections } =
+      potType === 'isa'
+        ? searchRange('isa', 0, 25000)
+        : (aaMonthlyCap >= 1
+            ? searchRange(potType, 0, aaMonthlyCap)
+            : { bestMid: null, bestProjections: null });
+
+    if (bestMid === null && potType !== 'isa' && aaMonthlyCap < potUpperCap) {
+      // Contributions above £60k AA elect HMRC Mandatory Scheme Pays (FA 2004 s.237B) so Cash/ISA early-retirement bridges remain intact
+      const fallback = searchRange(potType, aaMonthlyCap, potUpperCap, true);
+      bestMid = fallback.bestMid;
+      bestProjections = fallback.bestProjections;
     }
 
     let monthlyGross: number;
@@ -155,20 +203,20 @@ export function solveContributionIncrease(
       } else {
         // Deficit requires more than remaining ISA allowance, so contribute up to the ISA limit
         monthlyGross = maxMonthlyIsaIncrease;
-        const maxIsaPots: InvestmentPots = {
-          ...activePots,
-          stocksAndSharesIsaMonthlyContribution: (activePots.stocksAndSharesIsaMonthlyContribution || 0) + monthlyGross,
-        };
+        const maxIsaPots = buildTestPots('isa', monthlyGross);
         const maxIsaTax = calculateUKTax(profile, maxIsaPots);
         bestProjections = generateProjections(profile, maxIsaPots, maxIsaTax);
         const initDeficit = baseShortfalls.reduce((sum, p) => sum + (p.incomeShortfall || 0), 0);
         const newDeficit = bestProjections
           .filter((p) => p.isRetired && p.age <= maxPlanAge)
           .reduce((sum, p) => sum + (p.incomeShortfall || 0), 0);
-        deficitEliminatedPct = initDeficit > 0
-          ? Math.max(1, Math.min(100, Math.round(((initDeficit - newDeficit) / initDeficit) * 100)))
+        isSuccessful = newDeficit <= 25;
+        const rawPct = initDeficit > 0
+          ? Math.round(((initDeficit - newDeficit) / initDeficit) * 100)
           : 100;
-        isSuccessful = deficitEliminatedPct >= 100;
+        deficitEliminatedPct = isSuccessful
+          ? 100
+          : Math.max(1, Math.min(99, rawPct));
       }
     } else {
       if (bestMid === null || bestMid <= 0.01) return null;
@@ -177,20 +225,37 @@ export function solveContributionIncrease(
       deficitEliminatedPct = 100;
     }
 
-    const effectiveReliefRate = potType === 'isa'
-      ? 0
-      : (potType === 'workplace' && isSalarySacrifice ? salarySacrificeReliefRate : marginalTaxRate);
-
-    const monthlyNetCost = Math.round(monthlyGross * (1 - effectiveReliefRate));
     const annualGross = monthlyGross * 12;
-    const annualNetCost = monthlyNetCost * 12;
-    const monthlyTaxRelief = monthlyGross - monthlyNetCost;
+
+    // Compute exact net cost from actual tax/NI delta (handles crossing tax bands & PA taper accurately)
+    const finalPots = buildTestPots(potType, monthlyGross);
+    const finalTax = calculateUKTax(profile, finalPots);
+    let actualAnnualNetCost: number;
+    if (potType === 'isa') {
+      actualAnnualNetCost = annualGross;
+    } else if (baseTax.netTakeHomePay > 0 && finalTax.netTakeHomePay > 0) {
+      actualAnnualNetCost = Math.max(0, baseTax.netTakeHomePay - finalTax.netTakeHomePay);
+    } else {
+      const taxSaved = Math.max(0, baseTax.totalIncomeTax - finalTax.totalIncomeTax);
+      const niSaved = Math.max(0, baseTax.totalNationalInsurance - finalTax.totalNationalInsurance);
+      const rasBasicRelief = (potType === 'sipp' || (potType === 'workplace' && profile.pensionContributionMethod === 'relief_at_source'))
+        ? annualGross * 0.20
+        : 0;
+      actualAnnualNetCost = Math.max(0, annualGross - rasBasicRelief - taxSaved - niSaved);
+    }
+
+    const annualNetCost = Math.round(actualAnnualNetCost);
+    const monthlyNetCost = Math.round(actualAnnualNetCost / 12);
+    const monthlyTaxRelief = Math.max(0, monthlyGross - monthlyNetCost);
+    const effectiveReliefRate = annualGross > 0
+      ? Math.max(0, Math.min(1, (annualGross - actualAnnualNetCost) / annualGross))
+      : 0;
 
     // monthlyPotFieldValue: the value to WRITE into the pots field to produce this gross.
-    // For SIPP: the pot field is net (out-of-pocket); engine multiplies by 1.25 → gross/1.25 = net.
+    // For SIPP: respects sippContributionType ('gross' vs default 'net' out-of-pocket).
     // For ISA and Workplace: the pot field IS the gross amount.
     const monthlyPotFieldValue = potType === 'sipp'
-      ? Math.round(monthlyGross / 1.25)
+      ? (activePots.sippContributionType === 'gross' ? monthlyGross : Math.round(monthlyGross / 1.25))
       : monthlyGross;
 
     // Projected retirement pot at target retirement age
@@ -210,8 +275,8 @@ export function solveContributionIncrease(
       potLabel: potType === 'sipp'
         ? 'SIPP / Personal Pension'
         : potType === 'workplace'
-        ? workplaceLabel
-        : 'Stocks & Shares ISA',
+          ? workplaceLabel
+          : 'Stocks & Shares ISA',
       monthlyGross,
       monthlyNetCost,
       monthlyPotFieldValue,

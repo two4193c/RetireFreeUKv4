@@ -125,9 +125,18 @@ export const MilestoneTimelineCard: React.FC<MilestoneTimelineCardProps> = ({
     });
 
     // 2. Mortgage Payoff (if configured)
-    if (profile.mortgageDebt?.enabled && profile.mortgageDebt.remainingTermYears) {
-      const payoffAge = currentAge + profile.mortgageDebt.remainingTermYears;
+    if (profile.mortgage?.enabled && profile.mortgage.currentBalance > 0 && profile.mortgage.remainingTermYears > 0) {
+      const payoffAge = currentAge + profile.mortgage.remainingTermYears;
       if (payoffAge <= maxHorizon) {
+        const monthlyRate = (profile.mortgage.interestRatePercent || 0) / 100 / 12;
+        const totalMos = (profile.mortgage.remainingTermYears * 12) + (profile.mortgage.remainingTermMonths || 0);
+        const estMonthly = profile.mortgage.customMonthlyPayment && profile.mortgage.customMonthlyPayment > 0
+          ? profile.mortgage.customMonthlyPayment
+          : profile.mortgage.repaymentType === 'interest_only'
+          ? profile.mortgage.currentBalance * monthlyRate
+          : monthlyRate > 0 && totalMos > 0
+          ? (profile.mortgage.currentBalance * monthlyRate * Math.pow(1 + monthlyRate, totalMos)) / (Math.pow(1 + monthlyRate, totalMos) - 1)
+          : totalMos > 0 ? profile.mortgage.currentBalance / totalMos : 0;
         list.push({
           id: 'ms-mortgage-payoff',
           key: 'mortgage_payoff',
@@ -135,10 +144,10 @@ export const MilestoneTimelineCard: React.FC<MilestoneTimelineCardProps> = ({
           shortLabel: 'Mortgage Free',
           category: 'property',
           age: payoffAge,
-          year: currentYear + profile.mortgageDebt.remainingTermYears,
+          year: currentYear + profile.mortgage.remainingTermYears,
           color: '#0ea5e9', // cyan-500
           icon: Home,
-          description: `Mortgage term ends, releasing £${Math.round(profile.mortgageDebt.monthlyPayment * 12).toLocaleString()}/yr of debt payments.`,
+          description: `Mortgage term ends, releasing £${Math.round(estMonthly * 12).toLocaleString()}/yr of debt payments.`,
           isEditable: false,
           badge: 'Debt-Free',
           owner: 'joint',
@@ -544,13 +553,13 @@ export const MilestoneTimelineCard: React.FC<MilestoneTimelineCardProps> = ({
     );
 
     if (milestone.key === 'target_retire') {
-      onChange({ ...profile, targetRetirementAge: clampedAge });
+      onChange?.({ ...profile, targetRetirementAge: clampedAge });
     } else if (milestone.key === 'partner_retire') {
       const partnerOffset = (profile.partnerCurrentAge || currentAge) - currentAge;
-      onChange({ ...profile, partnerTargetRetirementAge: clampedAge + partnerOffset });
+      onChange?.({ ...profile, partnerTargetRetirementAge: clampedAge + partnerOffset });
     } else if (milestone.key === 'downsize') {
       if (profile.propertyDownsizePlan) {
-        onChange({
+        onChange?.({
           ...profile,
           propertyDownsizePlan: {
             ...profile.propertyDownsizePlan,
@@ -559,15 +568,15 @@ export const MilestoneTimelineCard: React.FC<MilestoneTimelineCardProps> = ({
         });
       }
     } else if (milestone.key === 'primary_spa') {
-      onChange({ ...profile, statePensionAge: clampedAge });
+      onChange?.({ ...profile, statePensionAge: clampedAge });
     } else if (milestone.key === 'partner_spa') {
       const partnerOffset = (profile.partnerCurrentAge || currentAge) - currentAge;
-      onChange({ ...profile, partnerStatePensionAge: clampedAge + partnerOffset });
+      onChange?.({ ...profile, partnerStatePensionAge: clampedAge + partnerOffset });
     } else if (milestone.key === 'horizon') {
-      if (onChange) onChange({ ...profile, lifeExpectancyAge: clampedAge });
+      onChange?.({ ...profile, lifeExpectancyAge: clampedAge });
     } else if (milestone.key === 'gilt_purchase') {
-      if (onChange && profile.giltLadderConfig) {
-        onChange({
+      if (profile.giltLadderConfig) {
+        onChange?.({
           ...profile,
           giltLadderConfig: {
             ...profile.giltLadderConfig,
@@ -586,18 +595,16 @@ export const MilestoneTimelineCard: React.FC<MilestoneTimelineCardProps> = ({
         }
         return db;
       });
-      if (onChange) onChange({ ...profile, dbPensions: updatedDb });
+      onChange?.({ ...profile, dbPensions: updatedDb });
     } else if (milestone.key === 'annuity_purchase') {
-      if (onChange) {
-        onChange({
-          ...profile,
-          annuityPurchaseAge: clampedAge,
-          annuityFloorAge: profile.annuityFloorAge ? clampedAge : undefined,
-        });
-      }
+      onChange?.({
+        ...profile,
+        annuityPurchaseAge: clampedAge,
+        annuityFloorAge: profile.annuityFloorAge ? clampedAge : undefined,
+      });
     } else if (milestone.key === 'partner_annuity_purchase') {
       const partnerOffset = (profile.partnerCurrentAge || currentAge) - currentAge;
-      if (onChange) onChange({ ...profile, partnerAnnuityPurchaseAge: clampedAge + partnerOffset });
+      onChange?.({ ...profile, partnerAnnuityPurchaseAge: clampedAge + partnerOffset });
     } else if (milestone.key.startsWith('annuity_tranche_')) {
       const trancheId = milestone.key.replace('annuity_tranche_', '');
       const updatedTranches = (profile.annuityTranches || []).map((t, idx) => {
@@ -608,13 +615,13 @@ export const MilestoneTimelineCard: React.FC<MilestoneTimelineCardProps> = ({
         }
         return t;
       });
-      if (onChange) onChange({ ...profile, annuityTranches: updatedTranches });
+      onChange?.({ ...profile, annuityTranches: updatedTranches });
     } else if (milestone.key.startsWith('event_')) {
       const eventId = milestone.key.replace('event_', '');
       const updatedEvents = (profile.decumulationLifeEvents || []).map((e) =>
         e.id === eventId ? { ...e, age: clampedAge } : e
       );
-      if (onChange) onChange({ ...profile, decumulationLifeEvents: updatedEvents });
+      onChange?.({ ...profile, decumulationLifeEvents: updatedEvents });
     }
   };
 
@@ -634,7 +641,7 @@ export const MilestoneTimelineCard: React.FC<MilestoneTimelineCardProps> = ({
     };
 
     const updated = [...(profile.decumulationLifeEvents || []), newEvent];
-    onChange({
+    onChange?.({
       ...profile,
       decumulationLifeEvents: updated,
     });
@@ -648,7 +655,7 @@ export const MilestoneTimelineCard: React.FC<MilestoneTimelineCardProps> = ({
     if (!milestone.key.startsWith('event_')) return;
     const eventId = milestone.key.replace('event_', '');
     const updated = (profile.decumulationLifeEvents || []).filter((e) => e.id !== eventId);
-    onChange({
+    onChange?.({
       ...profile,
       decumulationLifeEvents: updated,
     });

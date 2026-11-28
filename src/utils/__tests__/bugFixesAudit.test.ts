@@ -40,10 +40,10 @@ describe('Bug Fixes Verification Suite', () => {
       expect(res110k.marginalRate).toBe(60); // 40% higher rate + 20% taper
     });
 
-    it('adds 20% taper adjustment to Scottish higher rate in the taper zone', () => {
+    it('multiplies Scottish advanced rate by 1.5x (67.5%) in the PA taper zone', () => {
       const res110kScot = computeIncomeTaxOnAmount(110000, true);
-      // In Scotland £110k is in the Advanced Rate (45%), so 45 + 20 = 65%
-      expect(res110kScot.marginalRate).toBe(65);
+      // In Scotland £110k is in the Advanced Rate (45%), so PA taper gives 45 * 1.5 = 67.5%
+      expect(res110kScot.marginalRate).toBe(67.5);
     });
   });
 

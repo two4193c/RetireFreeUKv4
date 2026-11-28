@@ -113,12 +113,12 @@ export interface SalarySacrificeResult {
 }
 
 /**
- * Weekly rates for UK Child Benefit:
- * 1st child: £25.60/week (£1,331.20/yr)
- * Each additional child: £16.95/week (£881.40/yr)
+ * Weekly rates for UK Child Benefit (2026/27):
+ * 1st child: £27.05/week (£1,406.60/yr)
+ * Each additional child: £17.90/week (£930.80/yr)
  */
-export const CB_FIRST_CHILD_ANNUAL = 25.60 * 52; // 1331.20
-export const CB_ADDITIONAL_CHILD_ANNUAL = 16.95 * 52; // 881.40
+export const CB_FIRST_CHILD_ANNUAL = 27.05 * 52; // 1406.60
+export const CB_ADDITIONAL_CHILD_ANNUAL = 17.90 * 52; // 930.80
 export const HICBC_LOWER_THRESHOLD = 60_000;
 export const HICBC_UPPER_THRESHOLD = 80_000;
 export const NMW_ESTIMATED_ANNUAL = 23_810; // ~37.5 hrs/wk at £12.21/hr (April 2025 NMW)
@@ -151,10 +151,11 @@ export function calculateChildBenefitDetails(
     };
   }
 
-  // 1% clawback for every £200 over £60,000, 100% at £80,000+
+  // Statutory HICBC: 1% clawback for each complete £200 over £60,000, 100% at £80,000+
+  // Statutory charge is rounded down to the nearest whole pound.
   const excess = adjustedNetIncome - HICBC_LOWER_THRESHOLD;
-  const clawbackPercent = Math.min(100, (excess / 200) * 1);
-  const clawbackTaxCharge = Math.round(((annualGrossBenefit * clawbackPercent) / 100) * 100) / 100;
+  const clawbackPercent = Math.min(100, Math.floor(excess / 200));
+  const clawbackTaxCharge = Math.floor((annualGrossBenefit * clawbackPercent) / 100);
   const netBenefitRetained = Math.max(0, annualGrossBenefit - clawbackTaxCharge);
 
   return {
@@ -203,14 +204,15 @@ export function calculateMarginalRates(
   const niB = calculateStandardNI(Math.max(0, salary - delta));
   const employeeNiRatePercent = Math.round(((niA - niB) / delta) * 1000) / 10;
 
-  // Marginal HICBC
+  // Marginal HICBC (use £200 step to match statutory £200 HICBC bracket width)
   let hicbcClawbackRatePercent = 0;
   const isInHicbcTaper = claimChildBenefit && childrenCount > 0 && salary > 60000 && salary <= 80000;
   if (isInHicbcTaper) {
+    const cbDelta = 200;
     const cbA = calculateChildBenefitDetails(salary, childrenCount).netBenefitRetained;
-    const cbB = calculateChildBenefitDetails(Math.max(0, salary - delta), childrenCount).netBenefitRetained;
+    const cbB = calculateChildBenefitDetails(Math.max(0, salary - cbDelta), childrenCount).netBenefitRetained;
     // As salary drops, benefit retained increases (saving)
-    hicbcClawbackRatePercent = Math.round(((cbB - cbA) / delta) * 1000) / 10;
+    hicbcClawbackRatePercent = Math.round(((cbB - cbA) / cbDelta) * 1000) / 10;
   }
 
   const isInPaTaper = salary > 100000 && salary <= 125140;
@@ -277,11 +279,13 @@ export function calculateSalarySacrificeComparison(input: SalarySacrificeInput):
     ? calculateChildBenefitDetails(rasAni, childrenCount).netBenefitRetained
     : 0;
   
-  // Tax relief received = baselineTax - rasTax
-  const rasTaxRelief = Math.max(0, baselineTax - rasTax);
+  // Under Relief at Source (RAS), HMRC ALWAYS adds 20% basic-rate relief at source
+  // (employee pays 80% out of pocket even inside Personal Allowance or Scottish Starter band),
+  // plus any additional higher-rate / PA taper tax relief above 20% reclaimed via Self Assessment.
+  const rasBasicReliefAtSource = sacrificeAmount * 0.20;
+  const rasHigherRateRelief = Math.max(0, (baselineTax - rasTax) - rasBasicReliefAtSource);
   const rasCbSaved = Math.max(0, rasCb - baselineCb);
-  // Net cost to employee = sacrificeAmount - taxRelief - cbSaved
-  const rasNetCost = Math.max(0, sacrificeAmount - rasTaxRelief - rasCbSaved);
+  const rasNetCost = Math.max(0, sacrificeAmount * 0.80 - rasHigherRateRelief - rasCbSaved);
   const rasTakeHome = Math.max(0, baselineTakeHome - rasNetCost);
   const rasEffectiveCostPer100 =
     sacrificeAmount > 0 ? (rasNetCost / sacrificeAmount) * 100 : 0;
@@ -426,19 +430,39 @@ export function calculateTrapOptimizations(
 ): TrapOptimization[] {
   const traps: TrapOptimization[] = [];
 
+  const baseTax = computeIncomeTaxOnAmount(salary, isScottish).tax;
+  const baseNi = calculateStandardNI(salary);
+  const baseCb = claimChildBenefit
+    ? calculateChildBenefitDetails(salary, childrenCount).netBenefitRetained
+    : 0;
+
+  const computeActualSaving = (sac: number): { annualNetSaving: number; effectiveRate: number } => {
+    if (sac <= 0 || salary <= 0) return { annualNetSaving: 0, effectiveRate: 0 };
+    const clampedSac = Math.min(salary, sac);
+    const newSal = Math.max(0, salary - clampedSac);
+    const newTax = computeIncomeTaxOnAmount(newSal, isScottish).tax;
+    const newNi = calculateStandardNI(newSal);
+    const newCb = claimChildBenefit
+      ? calculateChildBenefitDetails(newSal, childrenCount).netBenefitRetained
+      : 0;
+    const totalSaved = Math.max(0, (baseTax - newTax) + (baseNi - newNi) + (newCb - baseCb));
+    const effectiveRate = clampedSac > 0 ? Math.round((totalSaved / clampedSac) * 1000) / 10 : 0;
+    return { annualNetSaving: Math.round(totalSaved), effectiveRate };
+  };
+
   // 0. Current Plan Contribution (if configured and > 0)
   if (currentPlanSacrifice !== undefined && currentPlanSacrifice > 0) {
-    const isHr = salary > 50270;
-    const planMarginalSaved = isHr ? (isScottish ? 44 : 42) : 28;
+    const planSac = Math.min(salary, currentPlanSacrifice);
+    const planStats = computeActualSaving(planSac);
     traps.push({
       id: 'current_plan',
       title: 'Current Plan Contribution',
       badge: 'Current Plan',
       description: `Sacrifice your current configured workplace pension contribution (£${Math.round(currentPlanSacrifice).toLocaleString()}/yr) via SMART pensions.`,
-      recommendedSacrifice: Math.min(salary, currentPlanSacrifice),
-      targetSalary: Math.max(0, salary - currentPlanSacrifice),
-      marginalRateSavedPercent: planMarginalSaved,
-      annualNetSaving: Math.round(currentPlanSacrifice * (planMarginalSaved / 100)),
+      recommendedSacrifice: planSac,
+      targetSalary: Math.max(0, salary - planSac),
+      marginalRateSavedPercent: planStats.effectiveRate,
+      annualNetSaving: planStats.annualNetSaving,
       isApplicable: true,
     });
   }
@@ -449,8 +473,7 @@ export function calculateTrapOptimizations(
   const paSacrifice = isEligiblePa
     ? Math.min(salary - targetPaSalary, PENSION_ANNUAL_ALLOWANCE)
     : 0;
-  const paMarginalSaved = isScottish ? 69.5 : 62; // 60% tax + 2% NI (or 67.5% Scot Advanced Rate taper + 2% NI)
-  const paNetSaving = paSacrifice * (paMarginalSaved / 100);
+  const paStats = computeActualSaving(paSacrifice);
 
   traps.push({
     id: 'pa_taper',
@@ -459,8 +482,8 @@ export function calculateTrapOptimizations(
     description: `Sacrifice earnings down to £100,000 to eliminate the brutal Personal Allowance taper and reclaim £1 of tax-free allowance for every £2 sacrificed.`,
     recommendedSacrifice: paSacrifice,
     targetSalary: targetPaSalary,
-    marginalRateSavedPercent: paMarginalSaved,
-    annualNetSaving: Math.round(paNetSaving),
+    marginalRateSavedPercent: isEligiblePa ? paStats.effectiveRate : (isScottish ? 69.5 : 62),
+    annualNetSaving: paStats.annualNetSaving,
     isApplicable: isEligiblePa,
   });
 
@@ -470,8 +493,7 @@ export function calculateTrapOptimizations(
   const cbSacrifice = isEligibleCb
     ? Math.min(salary - targetCbSalary, PENSION_ANNUAL_ALLOWANCE)
     : 0;
-  const cbMarginalSaved = 42 + (childrenCount >= 2 ? 11 : 6.6); // 40% + 2% NI + HICBC clawback
-  const cbNetSaving = cbSacrifice * (cbMarginalSaved / 100);
+  const cbStats = computeActualSaving(cbSacrifice);
 
   traps.push({
     id: 'child_benefit',
@@ -480,8 +502,8 @@ export function calculateTrapOptimizations(
     description: `Sacrifice down to £60,000 to eliminate the High Income Child Benefit Charge (HICBC) and reclaim 100% of your family's Child Benefit.`,
     recommendedSacrifice: cbSacrifice,
     targetSalary: targetCbSalary,
-    marginalRateSavedPercent: Math.round(cbMarginalSaved),
-    annualNetSaving: Math.round(cbNetSaving),
+    marginalRateSavedPercent: isEligibleCb ? Math.round(cbStats.effectiveRate) : 0,
+    annualNetSaving: cbStats.annualNetSaving,
     isApplicable: isEligibleCb,
   });
 
@@ -491,26 +513,26 @@ export function calculateTrapOptimizations(
   const hrSacrifice = isEligibleHr
     ? Math.min(salary - targetHrSalary, PENSION_ANNUAL_ALLOWANCE)
     : 0;
-  // In Scotland: 42% Higher Rate + 2% NI (above £50,270) or + 8% NI (between £43,662 and £50,270)
-  const hrMarginalSaved = isScottish ? (salary > 50270 ? 44 : 50) : 42;
-  const hrNetSaving = hrSacrifice * (hrMarginalSaved / 100);
+  const hrStats = computeActualSaving(hrSacrifice);
+  const hrBadgeRate = isScottish ? (salary > 50270 ? 44 : 50) : 42;
 
   traps.push({
     id: 'higher_rate',
     title: isScottish ? 'Higher Rate (42%) Bracket Buster' : 'Higher Rate (40%) Bracket Buster',
-    badge: `${hrMarginalSaved}% Relief`,
+    badge: `${hrBadgeRate}% Relief`,
     description: isScottish
       ? `Sacrifice all income taxed at the Scottish Higher Rate (42% + NI) down to the Intermediate Rate threshold of £43,662.`
       : `Sacrifice all income taxed at the Higher Rate (40% + 2% NI) down to the Basic Rate threshold of £50,270.`,
     recommendedSacrifice: hrSacrifice,
     targetSalary: targetHrSalary,
-    marginalRateSavedPercent: hrMarginalSaved,
-    annualNetSaving: Math.round(hrNetSaving),
+    marginalRateSavedPercent: isEligibleHr ? hrStats.effectiveRate : hrBadgeRate,
+    annualNetSaving: hrStats.annualNetSaving,
     isApplicable: isEligibleHr,
   });
 
   // 4. Maximum Pension Annual Allowance (£60,000)
   const maxAllowanceSacrifice = Math.min(salary, PENSION_ANNUAL_ALLOWANCE);
+  const maxAaStats = computeActualSaving(maxAllowanceSacrifice);
   traps.push({
     id: 'annual_allowance',
     title: 'Max Annual Allowance (£60,000)',
@@ -518,8 +540,8 @@ export function calculateTrapOptimizations(
     description: `Maximize your annual pension allowance limit (£60,000/yr) before retirement to achieve peak tax efficiency.`,
     recommendedSacrifice: maxAllowanceSacrifice,
     targetSalary: Math.max(0, salary - maxAllowanceSacrifice),
-    marginalRateSavedPercent: 42,
-    annualNetSaving: Math.round(maxAllowanceSacrifice * 0.42),
+    marginalRateSavedPercent: maxAaStats.effectiveRate,
+    annualNetSaving: maxAaStats.annualNetSaving,
     isApplicable: salary > 0,
   });
 
@@ -655,7 +677,8 @@ export function getPlanContributionsInfo(
       sippAnnual += c.sippContributionType === 'gross' ? raw : raw * 1.25;
     });
   } else if (targetPots && targetPots.sippMonthlyContribution) {
-    sippAnnual = (targetPots.sippMonthlyContribution || 0) * 12 * 1.25;
+    const rawSipp = (targetPots.sippMonthlyContribution || 0) * 12;
+    sippAnnual = targetPots.sippContributionType === 'gross' ? rawSipp : rawSipp * 1.25;
   }
 
   employeeWorkplaceAnnual = Math.round(employeeWorkplaceAnnual);

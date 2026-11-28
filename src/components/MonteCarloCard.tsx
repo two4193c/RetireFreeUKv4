@@ -14,6 +14,7 @@ import {
 } from 'recharts';
 import { UserProfile, InvestmentPots, TaxCalculationResult, AppMode } from '../types';
 import { runMonteCarloSimulation, MonteCarloParams, MarketScenario, calculateCashBufferRequiredDetails, MonteCarloResult } from '../utils/monteCarloEngine';
+import { runMonteCarloBundleAsync, MonteCarloBundleResult } from '../utils/simulationWorkerClient';
 import { getPensionAccessAge, getPartnerPensionAccessAge } from '../utils/ukTaxEngine';
 import { getProjectionEndAge } from '../utils/projectionEngine';
 import { Dices, ShieldAlert, Sparkles, Sliders, TrendingUp, TrendingDown, AlertTriangle, CheckCircle2, Zap, RefreshCw } from 'lucide-react';
@@ -56,7 +57,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
   precomputedResult,
 }) => {
   const isStudioMode = appMode === 'studio';
-  const targetHorizonAge = profile.maximizedSpendConfig?.targetEndAge || profile.lifeExpectancyAge || 95;
+  const targetHorizonAge = getProjectionEndAge(profile);
 
   const initialParams: MonteCarloParams = useMemo(() => ({
     numSimulations: profile.monteCarloParams?.numSimulations ?? 500,
@@ -101,15 +102,31 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
     }
   }, [profile.monteCarloParams]);
 
+  const prevTargetHorizonRef = React.useRef(targetHorizonAge);
+  const prevTargetRetAgeRef = React.useRef(profile.targetRetirementAge);
+
   React.useEffect(() => {
+    const horizonChanged = prevTargetHorizonRef.current !== targetHorizonAge;
+    const retAgeChanged = prevTargetRetAgeRef.current !== profile.targetRetirementAge;
+    const prevRetAge = prevTargetRetAgeRef.current;
+    prevTargetHorizonRef.current = targetHorizonAge;
+    prevTargetRetAgeRef.current = profile.targetRetirementAge;
+
+    if (!horizonChanged && !retAgeChanged) return;
+
     setLocalParams((prev) => {
-      if (prev.maxAge === targetHorizonAge && prev.crashStartAge === profile.targetRetirementAge) {
+      const nextMaxAge = horizonChanged ? targetHorizonAge : prev.maxAge;
+      const nextCrashStartAge =
+        retAgeChanged && prev.crashStartAge === prevRetAge
+          ? profile.targetRetirementAge
+          : prev.crashStartAge;
+      if (prev.maxAge === nextMaxAge && prev.crashStartAge === nextCrashStartAge) {
         return prev;
       }
       return {
         ...prev,
-        maxAge: targetHorizonAge,
-        crashStartAge: profile.targetRetirementAge,
+        maxAge: nextMaxAge,
+        crashStartAge: nextCrashStartAge,
       };
     });
   }, [targetHorizonAge, profile.targetRetirementAge]);
@@ -210,16 +227,40 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
 
   const currentCashBufferYears = Math.max(1, localParams.cashBufferYears ?? currentCrashDuration);
 
-  // Compute Monte Carlo simulation for current single selection
+  // Off-thread Web Worker bundle for real browsers (keeps UI responsive on slider drags; sync fallback in jsdom/SSR)
+  const hasWebWorker = typeof window !== 'undefined' && typeof Worker !== 'undefined';
+  const [workerBundle, setWorkerBundle] = useState<MonteCarloBundleResult | null>(null);
+
+  React.useEffect(() => {
+    if (!hasWebWorker || !taxResult) return;
+    let cancelled = false;
+    const crashParams: Partial<MonteCarloParams> = {
+      ...params,
+      marketScenario: 'early_crash',
+      useCashBuffer: params.useCashBuffer ?? false,
+      cashBufferYears: params.cashBufferYears ?? params.crashDurationYears ?? 2,
+    };
+    runMonteCarloBundleAsync(profile, pots, taxResult, params, crashParams, iterationSeed)
+      .then((bundle) => {
+        if (!cancelled) setWorkerBundle(bundle);
+      })
+      .catch((err) => {
+        if (!cancelled) console.error('Monte Carlo worker bundle error:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasWebWorker, profile, pots, taxResult, params, iterationSeed]);
+
+  // Run main Monte Carlo simulation (or reuse precomputedResult / workerBundle)
   const mcResult = useMemo(() => {
     if (!taxResult) return null;
-    const isScenarioMatch =
-      (params.marketScenario || 'standard') === (precomputedResult?.params?.marketScenario || 'standard');
+    if (hasWebWorker && workerBundle) return workerBundle.mcResult;
     if (
       precomputedResult?.params &&
       iterationSeed === 0 &&
-      isScenarioMatch &&
       params.numSimulations === precomputedResult.params.numSimulations &&
+      (params.marketScenario || 'standard') === (precomputedResult.params.marketScenario || 'standard') &&
       localParams.accumulationVolatility === precomputedResult.params.accumulationVolatility &&
       localParams.decumulationVolatility === precomputedResult.params.decumulationVolatility &&
       localParams.maxAge === precomputedResult.params.maxAge &&
@@ -233,11 +274,12 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
       return precomputedResult;
     }
     return runMonteCarloSimulation(profile, pots, taxResult, { ...params, iterationSeed });
-  }, [profile, pots, taxResult, params, precomputedResult, iterationSeed, localParams, targetHorizonAge]);
+  }, [hasWebWorker, workerBundle, profile, pots, taxResult, params, precomputedResult, iterationSeed, localParams, targetHorizonAge]);
 
   // Compute 3 scenario results for Overview tab comparison view
   const baseResult = useMemo(() => {
     if (!taxResult) return null;
+    if (hasWebWorker && workerBundle) return workerBundle.baseResult;
     if (params.marketScenario === 'standard') return mcResult;
     if (
       precomputedResult?.params &&
@@ -251,16 +293,18 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
       return precomputedResult;
     }
     return runMonteCarloSimulation(profile, pots, taxResult, { ...params, marketScenario: 'standard', iterationSeed });
-  }, [profile, pots, taxResult, params, precomputedResult, iterationSeed, localParams, targetHorizonAge, mcResult]);
+  }, [hasWebWorker, workerBundle, profile, pots, taxResult, params, precomputedResult, iterationSeed, localParams, targetHorizonAge, mcResult]);
 
   const stressedResult = useMemo(() => {
     if (!taxResult) return null;
+    if (hasWebWorker && workerBundle) return workerBundle.stressedResult;
     if (params.marketScenario === 'stressed') return mcResult;
     return runMonteCarloSimulation(profile, pots, taxResult, { ...params, marketScenario: 'stressed', iterationSeed });
-  }, [profile, pots, taxResult, params, iterationSeed, mcResult]);
+  }, [hasWebWorker, workerBundle, profile, pots, taxResult, params, iterationSeed, mcResult]);
 
   const crashResult = useMemo(() => {
     if (!taxResult) return null;
+    if (hasWebWorker && workerBundle) return workerBundle.crashResult;
     return runMonteCarloSimulation(profile, pots, taxResult, {
       ...params,
       marketScenario: 'early_crash',
@@ -268,7 +312,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
       cashBufferYears: params.cashBufferYears ?? params.crashDurationYears ?? 2,
       iterationSeed,
     });
-  }, [profile, pots, taxResult, params, iterationSeed]);
+  }, [hasWebWorker, workerBundle, profile, pots, taxResult, params, iterationSeed]);
 
   const projectedCashAtCrashStart = useMemo(() => {
     if (!crashResult || !crashResult.agePercentiles) return 0;

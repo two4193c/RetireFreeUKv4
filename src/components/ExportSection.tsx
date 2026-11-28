@@ -4,15 +4,14 @@ import { UserProfile, InvestmentPots, YearProjection, UKTaxResult, PlannerScenar
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, DEFAULT_MORTGAGE, DEFAULT_INVESTMENT_FEES, DEFAULT_SINGLE_POT_FEE, sanitizePots } from '../utils/defaultData';
 import { calculateGiltLadder } from '../utils/giltLadderEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
-import { jsPDF } from 'jspdf';
 import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet } from 'lucide-react';
 import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge } from '../utils/ukTaxEngine';
 import { runMonteCarloSimulation } from '../utils/monteCarloEngine';
 import { runHistoricSimulation } from '../utils/historicModelingEngine';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
+import { calculateIhtAtAge } from '../utils/ihtCalculator';
 import { computePlanInsights } from '../utils/planInsightsEngine';
-import { generateFormulaExcelWorkbook } from '../utils/excelFormulaExporter';
 import {
   computeCashFlowSankeyData,
   computeSankeyLayout,
@@ -127,6 +126,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const handleExportFormulaExcel = async () => {
     try {
       setExportSuccessMsg('Generating Formula Spreadsheet (.xlsx)...');
+      const { generateFormulaExcelWorkbook } = await import('../utils/excelFormulaExporter');
       const blob = await generateFormulaExcelWorkbook(profile, pots, projections || [], effectivePlanName);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -157,6 +157,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
     const exportTaxResult = taxResult || calculateUKTax(profile, pots);
     setIsExportingPdf(true);
     try {
+      const { jsPDF } = await import('jspdf');
       const doc = new jsPDF({
         orientation: 'portrait',
         unit: 'mm',
@@ -515,7 +516,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const totalMortgagePages = 1;
 
       // Determine Sankey Milestones for Appendix 5
-      const isCouple = Boolean(profile.isCouplePlanning || profile.maritalStatus === 'couple');
+      const isCouple = Boolean(profile.isCouplePlanning);
       const priName = profile.name || 'Primary';
       const partName = profile.partnerName || 'Partner';
       const partnerOffset = isCouple ? ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge) : 0;
@@ -658,10 +659,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       if (profile.propertyDownsizePlan?.enabled) {
         const dsAge = profile.propertyDownsizePlan.downsizeAge || 68;
         if (dsAge >= profile.currentAge && dsAge <= horizonAge) {
+          const dsProj = projections.find((p) => p.age === dsAge);
+          const releasedAmt = dsProj?.propertyDownsizeEquityReleased || 0;
           rawEvents.push({
             primaryAge: dsAge,
             title: `Property Right-Sizing Event (Age ${dsAge})`,
-            subtitle: `Equity released (£${Math.round(profile.propertyDownsizePlan.expectedReleaseAmount || 0).toLocaleString()}) from property downsizing injected into liquid retirement pots`,
+            subtitle: `Equity released (£${Math.round(releasedAmt).toLocaleString()}) from property downsizing injected into liquid retirement pots`,
             phaseLabel: `Right-Sizing Event (Age ${dsAge})`,
             priority: 10,
           });
@@ -812,8 +815,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         profile,
         projections,
         mcResult: mcNormalPrelim,
+        ihtState: profile.ihtSettings,
         taxRegion: profile.taxRegion,
-        drawdownStrategy: profile.decumulationStrategy || 'Tax-Optimised Waterfall',
+        drawdownStrategy: profile.drawdownStrategy || 'Tax-Optimised Waterfall',
       });
 
       // =========================================================================
@@ -1453,9 +1457,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       }
 
       // SECTION 2: DETAILED HOUSEHOLD INCOME & PERSONAL PROFILE (WITH TRIPLE LOCK DETAIL)
-      const macroPre = profile.expectedInvestmentReturn ?? 6.5;
-      const macroPost = profile.postRetirementReturn ?? 4.5;
-      const macroInf = profile.expectedInflationRate ?? 2.5;
+      const macroPre = Number(profile.expectedInvestmentReturn || 0);
+      const macroPost = Number(profile.postRetirementReturn || 0);
+      const macroInf = Number(profile.expectedInflationRate || 0);
 
       const priTripleLockStr = (profile.enableTripleLock !== false) ? 'Triple Lock Enabled' : 'CPI / Fixed Indexing';
       const partTripleLockStr = (profile.partnerEnableTripleLock !== false) ? 'Triple Lock Enabled' : 'CPI / Fixed Indexing';
@@ -1906,6 +1910,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           ? snapshot.partnerCashSavingsPot * snapScale
           : cashPart * partCashSavRatio) : 0;
 
+        const giltPri = (snapshot.primaryGiltLadderPot !== undefined
+          ? snapshot.primaryGiltLadderPot
+          : (!isCouple ? (snapshot.giltLadderPot || 0) : (snapshot.giltLadderPot || 0) - (snapshot.partnerGiltLadderPot || 0))) * snapScale;
+        const giltPart = isCouple ? (snapshot.partnerGiltLadderPot || 0) * snapScale : 0;
+
         const potRows = [
           { name: 'Workplace Pension', primary: wpPri, partner: wpPart, total: wpPri + wpPart },
           { name: 'SIPP / Personal Pension', primary: sippPri, partner: sippPart, total: sippPri + sippPart },
@@ -1914,6 +1923,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           { name: 'Lifetime ISA (LISA)', primary: lisaPri, partner: lisaPart, total: lisaPri + lisaPart },
           { name: 'General Investment Account (GIA)', primary: giaPri, partner: giaPart, total: giaPri + giaPart },
           { name: 'Cash Savings & Emergency Fund', primary: cashSavPri, partner: cashSavPart, total: cashSavPri + cashSavPart },
+          { name: 'UK Gilt Ladder', primary: giltPri, partner: giltPart, total: giltPri + giltPart },
         ];
 
         let totPri = 0;
@@ -3257,8 +3267,18 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const longevityScore = optMcSuccess;
       const ihtScore = Math.min(100, Math.max(0, Math.round((((optRetRows[optRetRows.length - 1]?.totalPot || 0) / (profile.isCouplePlanning ? 650000 : 325000)) * 60))));
       const volScore = Math.min(100, Math.max(0, Math.round((3.5 / Math.max((optRetRows[0]?.totalWithdrawalAmount || 0) / (optRetRows[0]?.totalPot || 1) * 100, 0.1)) * 70)));
-      const guaranteedFloor = (profile.includeStatePension ? profile.statePensionAmountAnnual || 0 : 0) + (profile.isCouplePlanning && profile.partnerIncludeStatePension ? profile.partnerStatePensionAmountAnnual || 0 : 0);
-      const floorScore = Math.min(100, Math.max(0, Math.round((guaranteedFloor / Math.max(profile.targetAnnualSpendRetirement || 30000, 1)) * 100)));
+      const retDbFloor = (profile.dbPensions || [])
+        .filter((d) => d.enabled !== false && (profile.isCouplePlanning || d.owner !== 'partner'))
+        .reduce((sum, d) => sum + (d.annualIncome || 0), 0);
+      const retAnnuityFloor = optRetRows.length > 0
+        ? Math.max(...optRetRows.map((r) => r.annuityIncomeReceived || 0), 0)
+        : 0;
+      const guaranteedFloor =
+        (profile.includeStatePension !== false ? profile.statePensionAmountAnnual || 0 : 0) +
+        (profile.isCouplePlanning && profile.partnerIncludeStatePension !== false ? profile.partnerStatePensionAmountAnnual || 0 : 0) +
+        retDbFloor +
+        retAnnuityFloor;
+      const floorScore = Math.min(100, Math.max(0, Math.round((guaranteedFloor / Math.max(profile.targetRetirementIncomeAnnual || 30000, 1)) * 100)));
 
       const radarItems = [
         { label: 'Tax Efficiency', score: taxEffScore, desc: 'Minimizes higher rate leakage' },
@@ -5731,30 +5751,19 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(51, 65, 85);
       doc.setFontSize(8);
 
-      // Milestone calculations
+      // Milestone calculations via shared calculateIhtAtAge
       const calcIhtForAge = (ageVal: number) => {
-        const yrs = Math.max(0, ageVal - currentAge);
         const pObj = projections.find((p) => p.age === ageVal) || projections[projections.length - 1];
-        const prop = Math.round((ihtSettings.primaryResidenceValue || 0) * Math.pow(1 + (ihtSettings.annualPropertyGrowthPercent || 3.0)/100, yrs));
-        const nonPen = Math.round((pObj?.isaPot || 0) + (pObj?.cashGiaPot || 0));
-        const pen = Math.round(pObj?.pensionPot || 0);
-        const gross = prop + nonPen + (ihtSettings.otherTaxableAssets || 0) + (ihtSettings.includePensionsInEstate ? pen : 0);
-        
-        const giftingYrs = Math.max(0, ageVal - targetAge);
-        const giftingTot = (ihtSettings.annualGiftingStrategy || 0) * giftingYrs;
-        const netGross = Math.max(0, gross - giftingTot);
-
-        const nrb = profile.isCouplePlanning ? 650000 : 325000;
-        let rnrb = (ihtSettings.passMainResidenceToDescendants && prop > 0) ? (profile.isCouplePlanning ? 350000 : 175000) : 0;
-        if (netGross > 2000000 && rnrb > 0) {
-          rnrb = Math.max(0, rnrb - Math.floor((netGross - 2000000) / 2));
-        }
-        const totAllow = nrb + rnrb;
-        const surplus = Math.max(0, netGross - totAllow);
-        const ihtTax = Math.round(surplus * 0.4);
-        const netPassed = netGross - ihtTax;
-
-        return { prop, nonPen, pen, netGross, totAllow, ihtTax, netPassed };
+        const res = calculateIhtAtAge(profile, pObj, ageVal);
+        return {
+          prop: res.propertyValue,
+          nonPen: res.grossNonPensionWealth,
+          pen: res.pensionWealth,
+          netGross: res.netTaxableEstateBeforeAllowances,
+          totAllow: res.totalAllowances,
+          ihtTax: res.netIhtLiability,
+          netPassed: res.netPassedToHeirs,
+        };
       };
 
       const iht80 = calcIhtForAge(80);
@@ -6270,7 +6279,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               if (mConfig.payoffAtRetirement && age === targetAge) {
                 lsExtra += mOvBal;
               }
-              if (profile.lumpSumTargetPot === 'clear_mortgage' && age === primaryAccessAge) {
+              if (profile.lumpSumTargetPot === 'spend_clear_debt' && age === primaryAccessAge) {
                 lsExtra += mOvBal;
               }
             }
@@ -7070,17 +7079,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         });
 
         // 2. Mortgage Payoff
-        if (profile.mortgageDebt?.enabled && profile.mortgageDebt.remainingTermYears) {
-          const mPayoffAge = curAge + profile.mortgageDebt.remainingTermYears;
+        if (profile.mortgage?.enabled && profile.mortgage.currentBalance > 0 && profile.mortgage.remainingTermYears > 0) {
+          const mPayoffAge = curAge + profile.mortgage.remainingTermYears;
           if (mPayoffAge <= maxLifeAge) {
+            const mRate = (profile.mortgage.interestRatePercent || 0) / 100 / 12;
+            const mMos = (profile.mortgage.remainingTermYears * 12) + (profile.mortgage.remainingTermMonths || 0);
+            const mEstMonthly = profile.mortgage.customMonthlyPayment && profile.mortgage.customMonthlyPayment > 0
+              ? profile.mortgage.customMonthlyPayment
+              : profile.mortgage.repaymentType === 'interest_only'
+              ? profile.mortgage.currentBalance * mRate
+              : mRate > 0 && mMos > 0
+              ? (profile.mortgage.currentBalance * mRate * Math.pow(1 + mRate, mMos)) / (Math.pow(1 + mRate, mMos) - 1)
+              : mMos > 0 ? profile.mortgage.currentBalance / mMos : 0;
             pdfMilestones.push({
               label: 'Mortgage Cleared',
               shortLabel: 'Debt Free',
               age: mPayoffAge,
-              year: baseYear + profile.mortgageDebt.remainingTermYears,
+              year: baseYear + profile.mortgage.remainingTermYears,
               color: [14, 165, 233],
               category: 'Property',
-              impact: `+£${Math.round(profile.mortgageDebt.monthlyPayment * 12).toLocaleString()}/yr freed cash flow`,
+              impact: `+£${Math.round(mEstMonthly * 12).toLocaleString()}/yr freed cash flow`,
               owner: 'Household',
               level: 1,
             });
@@ -7483,6 +7501,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         tmY += 6.5;
 
         pdfMilestones.forEach((m, mIdx) => {
+          if (tmY > 272) {
+            doc.addPage();
+            curPageNum++;
+            renderPageHeader('Appendix 6: Lifecycle Timeline (Cont.)', curPageNum);
+            tmY = 22;
+          }
           if (mIdx % 2 === 1) {
             doc.setFillColor(248, 250, 252);
             doc.rect(14, tmY, 182, 5.5, 'F');

@@ -228,7 +228,7 @@ export type DashboardTab = 'plan_management' | 'inputs' | 'accumulation_review' 
 
 export type LifeEventType = 'income' | 'expense';
 
-export type LifeEventPotTarget = 'cash_savings' | 'stocks_and_shares_isa' | 'cash_isa' | 'sipp' | 'gia';
+export type LifeEventPotTarget = 'cash_savings' | 'stocks_and_shares_isa' | 'cash_isa' | 'sipp' | 'gia' | 'lisa' | 'isa';
 
 export interface DecumulationLifeEvent {
   id: string;
@@ -448,6 +448,12 @@ export interface UserProfile {
   employerNiRate?: number; // Employer NI rate (e.g. 0.138 or 0.150, default 0.138)
   partnerEmployerNiPassThroughPercent?: number;
   partnerEmployerNiRate?: number;
+  annualAllowanceSchemePays?: boolean; // Settle Annual Allowance tax charge from Pension pot (Scheme Pays) instead of Cash/GIA
+  partnerAnnualAllowanceSchemePays?: boolean;
+  /** @internal Preserves primary earner salary when evaluating partner tax for Marriage Allowance */
+  _primaryGrossAnnualSalaryForMA?: number;
+  /** @internal Preserves primary earner tax region when evaluating partner tax for Marriage Allowance */
+  _primaryTaxRegionForMA?: UKTaxRegion;
   targetRetirementIncomeAnnual: number; // in today's money
   baselineIncomeRequirementAnnual?: number; // Preserved user input income requirement for comparison against SWR calculators & dynamic spending
   essentialRetirementIncomeAnnual?: number; // Essential spending floor in today's money (£/yr)
@@ -460,6 +466,9 @@ export interface UserProfile {
   incomeIncreaseMode?: 'inflation' | 'custom'; // Mode for retirement income increase
   customIncomeIncreasePercent?: number; // Custom percentage (e.g. 0, 1) when mode is custom
   indexTaxBands?: boolean; // Index Income Tax bands & Personal Allowance with CPI inflation (default true)
+  enableSalaryContributionEscalation?: boolean; // Escalate working salary & fixed regular contributions annually (default false = flat nominal)
+  salaryEscalationMode?: 'inflation' | 'custom'; // Escalate by CPI inflation or custom % p.a.
+  customSalaryEscalationPercent?: number; // Custom escalation % p.a. when salaryEscalationMode === 'custom'
   expectedInvestmentReturn: number; // percentage pre-retirement e.g. 6.5
   postRetirementReturn: number; // percentage post-retirement e.g. 4.5
   
@@ -794,6 +803,8 @@ export interface TaxCalculationResult {
   isaAllowanceUsed: number;
   isaAllowanceLimit: number; // £20,000
   isaAllowanceRemaining: number;
+  isaAllowanceRemainingForOneOffs?: number;
+  oneOffIsaOverflowToGiaAnnual?: number;
   lisaAllowanceUsed: number;
   lisaAllowanceLimit: number; // £4,000
   lisaAllowanceRemaining: number;
@@ -923,6 +934,8 @@ export interface YearProjection {
   partnerLifeEventsIncome?: number;
   partnerLifeEventsExpense?: number;
   propertyDownsizeEquityReleased?: number;
+  mortgagePaymentThisYear?: number;
+  remainingMortgageBalance?: number;
   decumulationLifeEventsSummary?: string;
   annualTaxReliefTotal: number;
   statePensionReceived: number;
@@ -981,6 +994,20 @@ export interface GeminiAnalysisResponse {
   drawdownStrategyTips: string;
   nextSteps: string[];
 }
+
+declare global {
+  interface Window {
+    electronAPI?: {
+      analyzeTaxPlan: (payload: {
+        profile: UserProfile;
+        pots: InvestmentPots;
+        taxResult: TaxCalculationResult;
+        apiKey?: string;
+      }) => Promise<GeminiAnalysisResponse>;
+    };
+  }
+}
+
 
 
 

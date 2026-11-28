@@ -18,7 +18,7 @@ describe('MortgageDebtCard', () => {
 
     render(<MortgageDebtCard profile={profile} onChange={onChange} />);
 
-    expect(screen.getByText(/Standalone Planning Sandbox/i)).toBeInTheDocument();
+    expect(screen.getByText(/Integrated Mortgage & Debt Modeling/i)).toBeInTheDocument();
     expect(screen.getByText(/Mortgage Module Currently Disabled/i)).toBeInTheDocument();
 
     const enableBtn = screen.getByRole('button', { name: /Enable Mortgage Module/i });

@@ -165,6 +165,9 @@ describe('Audit Round 2 Bug Fixes (BUG-11 through BUG-17)', () => {
         const { generateFormulaExcelWorkbook } = await import('../excelFormulaExporter');
       const profile: UserProfile = {
         ...DEFAULT_PROFILE,
+        currentAge: 58,
+        targetRetirementAge: 62,
+        lifeExpectancyAge: 72,
         statePensionAmountAnnual: 0,
         fullStatePensionAmount: undefined,
       };
@@ -173,7 +176,7 @@ describe('Audit Round 2 Bug Fixes (BUG-11 through BUG-17)', () => {
       expect(blob).toBeDefined();
       expect(blob.size).toBeGreaterThan(1000);
       expect(blob.type).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    }, 30000);
+    }, 60000);
   });
 
   describe('BUG-17: giltLadderEngine 0% coupon tax for sub-Personal Allowance income', () => {

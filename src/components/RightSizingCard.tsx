@@ -1,6 +1,7 @@
 import React from 'react';
 import { UserProfile, PropertyDownsizePlan } from '../types';
 import { calculateUKStampDuty } from '../utils/ukTaxEngine';
+import { getRemainingMortgageAtAge } from '../utils/mortgageEngine';
 import {
   Home,
   Percent,
@@ -59,16 +60,16 @@ export const RightSizingCard: React.FC<RightSizingCardProps> = ({ profile, onCha
   // Selling fees
   const estimatedSellingFees = estimatedFutureValue * (plan.sellingCostsPercent / 100);
 
-  // Mortgage to clear
-  let outstandingMortgage = 0;
-  if (profile.mortgage?.enabled) {
-    const totalTermMonths = (profile.mortgage.remainingTermYears * 12) + (profile.mortgage.remainingTermMonths || 0);
-    const monthsPassed = yearsToDownsize * 12;
-    if (monthsPassed < totalTermMonths && !(profile.mortgage.payoffAtRetirement && plan.downsizeAge >= profile.targetRetirementAge)) {
-      const ratioRemaining = 1 - (monthsPassed / totalTermMonths);
-      outstandingMortgage = profile.mortgage.currentBalance * Math.max(0, ratioRemaining);
-    }
-  }
+  // Mortgage to clear (computed via mortgageEngine amortization schedule)
+  const outstandingMortgage = profile.mortgage?.enabled
+    ? getRemainingMortgageAtAge(
+        {
+          ...profile,
+          propertyDownsizePlan: { ...plan, enabled: false },
+        },
+        plan.downsizeAge
+      )
+    : 0;
 
   const estimatedNetEquity = estimatedFutureValue - estimatedNewPropertyCost - estimatedSdlt - estimatedSellingFees - outstandingMortgage;
 

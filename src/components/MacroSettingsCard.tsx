@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { UserProfile, InvestmentPots, PerPersonPotAllocations, PotReturnOverrides, AssetAllocationSplit } from '../types';
 import { DEFAULT_POT_RETURN_OVERRIDES, DEFAULT_ASSET_ALLOCATION_SPLIT } from '../utils/defaultData';
 import { calculateWeightedAssetReturn } from '../utils/assetAllocation';
@@ -23,7 +23,10 @@ export const MacroSettingsCard: React.FC<MacroSettingsCardProps> = ({ profile, p
   const realPreReturn = (preReturn - (inflation) || 0).toFixed(1);
   const realPostReturn = (postReturn - (inflation) || 0).toFixed(1);
 
+  const [returnDrafts, setReturnDrafts] = useState<Partial<Record<'equityReturn' | 'bondReturn' | 'cashReturn', string>>>({});
+
   const updateField = (key: keyof UserProfile, val: any) => {
+    if (typeof val === 'number' && !Number.isFinite(val)) return;
     onChange({
       ...profile,
       [key]: val,
@@ -31,6 +34,7 @@ export const MacroSettingsCard: React.FC<MacroSettingsCardProps> = ({ profile, p
   };
 
   const updateOverrideField = (field: keyof PotReturnOverrides, val: any) => {
+    if (typeof val === 'number' && !Number.isFinite(val)) return;
     onChange({
       ...profile,
       potReturnOverrides: {
@@ -314,6 +318,89 @@ export const MacroSettingsCard: React.FC<MacroSettingsCardProps> = ({ profile, p
         </div>
       </div>
 
+      {/* SALARY & CONTRIBUTION ESCALATION TOGGLE */}
+      <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+        <div className={`flex flex-col justify-between gap-3 bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 ${isStudioMode ? '' : 'sm:flex-row sm:items-center'}`}>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <TrendingUp className="w-4 h-4 text-primary-600 dark:text-primary-400 shrink-0" />
+              <h3 className="font-extrabold text-slate-900 dark:text-white text-xs sm:text-sm">
+                Salary &amp; Regular Contribution Escalation
+              </h3>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+                {profile.enableSalaryContributionEscalation
+                  ? (profile.salaryEscalationMode === 'custom'
+                      ? `${profile.customSalaryEscalationPercent ?? 2.5}% p.a.`
+                      : `CPI (${inflation}% p.a.)`)
+                  : 'Flat Nominal'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Off (default) keeps working salary and monthly savings flat in nominal £. Turn on to escalate earnings and regular contributions each year while still enforcing statutory ISA (£20k), LISA (£4k), and Annual Allowance (£60k) limits.
+            </p>
+          </div>
+
+          <label className="relative inline-flex items-center cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              aria-label="Enable salary and contribution escalation"
+              checked={Boolean(profile.enableSalaryContributionEscalation)}
+              onChange={(e) => onChange({ ...profile, enableSalaryContributionEscalation: e.target.checked })}
+              className="sr-only peer"
+            />
+            <div className="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:after:border-slate-600 peer-checked:bg-primary-600"></div>
+          </label>
+        </div>
+
+        {profile.enableSalaryContributionEscalation && (
+          <div className="flex flex-wrap items-center gap-3 px-4 py-3 bg-primary-50/50 dark:bg-primary-950/30 rounded-xl border border-primary-200/60 dark:border-primary-800/60 text-xs">
+            <span className="font-bold text-slate-700 dark:text-slate-300">Escalation Rate:</span>
+            <button
+              type="button"
+              onClick={() => onChange({ ...profile, salaryEscalationMode: 'inflation' })}
+              className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                (profile.salaryEscalationMode || 'inflation') === 'inflation'
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              Match CPI Inflation ({inflation}%)
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange({ ...profile, salaryEscalationMode: 'custom' })}
+              className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                profile.salaryEscalationMode === 'custom'
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              Custom % p.a.
+            </button>
+            {profile.salaryEscalationMode === 'custom' && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  step="0.1"
+                  min="-5"
+                  max="15"
+                  aria-label="Custom salary escalation percent"
+                  value={profile.customSalaryEscalationPercent ?? 2.5}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v)) {
+                      onChange({ ...profile, customSalaryEscalationPercent: Math.max(-5, Math.min(15, v)) });
+                    }
+                  }}
+                  className="w-20 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg font-bold text-slate-900 dark:text-white"
+                />
+                <span className="font-bold text-slate-500">% p.a.</span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* ASSET ALLOCATION SPLIT (ACCUMULATION VS DECUMULATION) SECTION */}
       <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
         
@@ -589,9 +676,20 @@ export const MacroSettingsCard: React.FC<MacroSettingsCardProps> = ({ profile, p
                   <div className="flex items-center gap-1">
                     <input
                       type="number" step="0.1" min="0" max="25"
-                      value={aaSplit.assetClassReturns.equityReturn}
-                      onChange={(e) => updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, equityReturn: e.target.value === '' ? '' : Number(e.target.value) } })}
-                      onBlur={(e) => updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, equityReturn: Math.max(0, Math.min(25, Number(e.target.value) || 0)) } })}
+                      value={returnDrafts.equityReturn ?? aaSplit.assetClassReturns.equityReturn}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setReturnDrafts((prev) => ({ ...prev, equityReturn: raw }));
+                        const num = Number(raw);
+                        if (raw !== '' && Number.isFinite(num)) {
+                          updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, equityReturn: num } });
+                        }
+                      }}
+                      onBlur={(e) => {
+                        setReturnDrafts((prev) => { const next = { ...prev }; delete next.equityReturn; return next; });
+                        const num = Number(e.target.value);
+                        updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, equityReturn: Math.max(0, Math.min(25, Number.isFinite(num) ? num : 0)) } });
+                      }}
                       className="w-full px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                     />
                     <span className="text-xs text-slate-400 font-bold">%</span>
@@ -603,9 +701,20 @@ export const MacroSettingsCard: React.FC<MacroSettingsCardProps> = ({ profile, p
                   <div className="flex items-center gap-1">
                     <input
                       type="number" step="0.1" min="0" max="25"
-                      value={aaSplit.assetClassReturns.bondReturn}
-                      onChange={(e) => updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, bondReturn: e.target.value === '' ? '' : Number(e.target.value) } })}
-                      onBlur={(e) => updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, bondReturn: Math.max(0, Math.min(25, Number(e.target.value) || 0)) } })}
+                      value={returnDrafts.bondReturn ?? aaSplit.assetClassReturns.bondReturn}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setReturnDrafts((prev) => ({ ...prev, bondReturn: raw }));
+                        const num = Number(raw);
+                        if (raw !== '' && Number.isFinite(num)) {
+                          updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, bondReturn: num } });
+                        }
+                      }}
+                      onBlur={(e) => {
+                        setReturnDrafts((prev) => { const next = { ...prev }; delete next.bondReturn; return next; });
+                        const num = Number(e.target.value);
+                        updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, bondReturn: Math.max(0, Math.min(25, Number.isFinite(num) ? num : 0)) } });
+                      }}
                       className="w-full px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                     />
                     <span className="text-xs text-slate-400 font-bold">%</span>
@@ -617,9 +726,20 @@ export const MacroSettingsCard: React.FC<MacroSettingsCardProps> = ({ profile, p
                   <div className="flex items-center gap-1">
                     <input
                       type="number" step="0.1" min="0" max="25"
-                      value={aaSplit.assetClassReturns.cashReturn}
-                      onChange={(e) => updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, cashReturn: e.target.value === '' ? '' : Number(e.target.value) } })}
-                      onBlur={(e) => updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, cashReturn: Math.max(0, Math.min(25, Number(e.target.value) || 0)) } })}
+                      value={returnDrafts.cashReturn ?? aaSplit.assetClassReturns.cashReturn}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setReturnDrafts((prev) => ({ ...prev, cashReturn: raw }));
+                        const num = Number(raw);
+                        if (raw !== '' && Number.isFinite(num)) {
+                          updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, cashReturn: num } });
+                        }
+                      }}
+                      onBlur={(e) => {
+                        setReturnDrafts((prev) => { const next = { ...prev }; delete next.cashReturn; return next; });
+                        const num = Number(e.target.value);
+                        updateAaSplit({ ...aaSplit, assetClassReturns: { ...aaSplit.assetClassReturns, cashReturn: Math.max(0, Math.min(25, Number.isFinite(num) ? num : 0)) } });
+                      }}
                       className="w-full px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                     />
                     <span className="text-xs text-slate-400 font-bold">%</span>

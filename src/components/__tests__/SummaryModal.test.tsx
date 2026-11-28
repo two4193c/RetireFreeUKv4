@@ -27,10 +27,18 @@ describe('SummaryModal', () => {
     } as any,
   ];
 
+  const fastProfile = {
+    ...DEFAULT_PROFILE,
+    monteCarloParams: {
+      ...DEFAULT_PROFILE.monteCarloParams!,
+      numSimulations: 25,
+    },
+  };
+
   const defaultProps = {
     isOpen: true,
     onClose: vi.fn(),
-    profile: DEFAULT_PROFILE,
+    profile: fastProfile,
     pots: DEFAULT_POTS,
     projections: mockProjections,
     taxResult: mockTaxResult,
