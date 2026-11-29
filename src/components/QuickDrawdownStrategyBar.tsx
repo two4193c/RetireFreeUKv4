@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { UserProfile, InvestmentPots, DrawdownStrategy, PlannerScenario, AppMode } from '../types';
 import { calculateUKTax } from '../utils/ukTaxEngine';
-import { generateProjections } from '../utils/projectionEngine';
+import { generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
 import { solveMaximizedSpend, disableMaximizedSpend } from '../utils/maximizedSpendSolver';
 import {
   Zap,
@@ -358,7 +358,9 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
 }) => {
   const isStudioMode = appMode === 'studio';
   const isCouple = Boolean(profile.isCouplePlanning);
+  const horizonAge = getProjectionEndAge(profile);
   const [targetPerson, setTargetPerson] = useState<'primary' | 'partner' | 'both'>('primary');
+  const [activeCoupleTab, setActiveCoupleTab] = useState<'primary' | 'partner'>('primary');
   const [showCloneSuccess, setShowCloneSuccess] = useState(false);
   const [infoModalData, setInfoModalData] = useState<{
     def: StrategyDefinition | typeof MAX_SOLVER_DEF;
@@ -565,6 +567,18 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
             )}
           </div>
         </div>
+
+        {onCreateStrategyVariants && activeScenarioId && !isStudioMode && (
+          <button
+            type="button"
+            onClick={handleCloneVariants}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/80 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-extrabold transition-colors cursor-pointer shrink-0 shadow-2xs"
+            title="Clone your active plan into top drawdown strategy variants for side-by-side comparison"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Compare Top 4 Strategies</span>
+          </button>
+        )}
       </div>
 
       {showCloneSuccess && (
@@ -716,7 +730,7 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
                     {/* Bottom Live Metrics Bar */}
                     <div className="mt-2 pt-2 border-t border-slate-200/60 dark:border-slate-700/60 flex flex-col gap-1 text-[10px]">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500 dark:text-slate-400 font-semibold">Pot @ 90:</span>
+                        <span className="text-slate-500 dark:text-slate-400 font-semibold">Pot @ {horizonAge}:</span>
                         <span
                           className={`font-black ${
                             metrics?.hasShortfall
@@ -822,10 +836,47 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
           </div>
         )
       ) : (
-        /* Couple Mode: Dedicated Row per Person */
+        /* Couple Mode: Segmented Toggle (non-studio) or Dedicated Row per Person (studio) */
         <div className="space-y-4">
+          {!isStudioMode && (
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveCoupleTab('primary')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                    activeCoupleTab === 'primary'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5 text-indigo-500" />
+                  <span>{profile.name || 'Primary'}</span>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300">
+                    {STRATEGY_DEFINITIONS.find((s) => s.id === activePrimaryStrategy)?.shortLabel || activePrimaryStrategy}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveCoupleTab('partner')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                    activeCoupleTab === 'partner'
+                      ? 'bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Heart className="w-3.5 h-3.5 text-rose-500 fill-current" />
+                  <span>{profile.partnerName || 'Partner'}</span>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300">
+                    {STRATEGY_DEFINITIONS.find((s) => s.id === activePartnerStrategy)?.shortLabel || activePartnerStrategy}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Primary Person Row */}
-          <div className="space-y-1.5 p-3 rounded-2xl bg-indigo-50/40 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/50">
+          <div className={`${!isStudioMode && activeCoupleTab !== 'primary' ? 'hidden ' : ''}space-y-1.5 p-3 rounded-2xl bg-indigo-50/40 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/50`}>
             <div className="flex items-center justify-between px-1 mb-1">
               <div className="flex items-center gap-1.5 text-xs font-black text-indigo-900 dark:text-indigo-200 uppercase tracking-wider">
                 <User className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
@@ -956,7 +1007,7 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
 
                       <div className="mt-2 pt-2 border-t border-slate-200/60 dark:border-slate-700/60 flex flex-col gap-0.5 text-[9px]">
                         <div className="flex items-center justify-between">
-                          <span className="text-slate-500 dark:text-slate-400 font-semibold">Pot @ 90:</span>
+                          <span className="text-slate-500 dark:text-slate-400 font-semibold">Pot @ {horizonAge}:</span>
                           <span
                             className={`font-black ${
                               metrics?.hasShortfall
@@ -1046,7 +1097,7 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
           </div>
 
           {/* Partner Person Row */}
-          <div className="space-y-1.5 p-3 rounded-2xl bg-rose-50/40 dark:bg-rose-950/20 border border-rose-100 dark:border-rose-900/50">
+          <div className={`${!isStudioMode && activeCoupleTab !== 'partner' ? 'hidden ' : ''}space-y-1.5 p-3 rounded-2xl bg-rose-50/40 dark:bg-rose-950/20 border border-rose-100 dark:border-rose-900/50`}>
             <div className="flex items-center justify-between px-1 mb-1">
               <div className="flex items-center gap-1.5 text-xs font-black text-rose-900 dark:text-rose-200 uppercase tracking-wider">
                 <Heart className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 fill-current" />
@@ -1177,7 +1228,7 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
 
                       <div className="mt-2 pt-2 border-t border-slate-200/60 dark:border-slate-700/60 flex flex-col gap-0.5 text-[9px]">
                         <div className="flex items-center justify-between">
-                          <span className="text-slate-500 dark:text-slate-400 font-semibold">Pot @ 90:</span>
+                          <span className="text-slate-500 dark:text-slate-400 font-semibold">Pot @ {horizonAge}:</span>
                           <span
                             className={`font-black ${
                               metrics?.hasShortfall
@@ -1373,7 +1424,7 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
                   </span>
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     <div className="bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
-                      <span className="block text-[10px] text-slate-500 dark:text-slate-400 font-medium">Projected Pot @ Age 90</span>
+                      <span className="block text-[10px] text-slate-500 dark:text-slate-400 font-medium">Projected Pot @ Age {horizonAge}</span>
                       <span className={`font-black text-sm ${metrics.hasShortfall ? 'text-rose-600 dark:text-rose-400' : 'text-primary-600 dark:text-primary-400'}`}>
                         {formatShortCurrency(metrics.finalPot)}
                       </span>

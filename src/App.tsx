@@ -82,7 +82,7 @@ import { RightSizingCard } from './components/RightSizingCard';
 import { LifeEventsDecumulationCard } from './components/LifeEventsDecumulationCard';
 import { InvestmentFeesCard } from './components/InvestmentFeesCard';
 import { PlanManagementCard } from './components/PlanManagementCard';
-import { Sparkles, ArrowUpRight, RotateCcw, Pencil, X, Check, LayoutDashboard, Wallet, Percent, LineChart, Shield, Landmark, Download, ArrowRightLeft, TrendingUp, Home, Trash2, AlertTriangle, BookOpen, Award, Scale, Heart, Users, Briefcase, Flame, ShieldAlert, Smile } from 'lucide-react';
+import { Sparkles, ArrowUpRight, RotateCcw, Pencil, X, Check, LayoutDashboard, Wallet, Percent, LineChart, Shield, Landmark, Download, ArrowRightLeft, TrendingUp, Home, Trash2, AlertTriangle, BookOpen, Award, Scale, Heart, Users, Briefcase, Flame, ShieldAlert, Smile, Search } from 'lucide-react';
 import { SidebarNav } from './components/SidebarNav';
 import { AppearanceModal, ColorTheme, UiScale } from './components/AppearanceModal';
 import { PlanErrorBoundary } from './components/PlanErrorBoundary';
@@ -109,6 +109,38 @@ const ManagePlansModal = lazy(() => import('./components/ManagePlansModal').then
 
 const STORAGE_KEY = 'uk_retirement_planner_scenarios_v2';
 const THEME_STORAGE_KEY = 'retireready_theme_v1';
+const WELCOME_DISMISSED_KEY = 'retireready_welcome_dismissed_v1';
+const MAX_HISTORY_ENTRIES = 25;
+
+interface QuickJumpItem {
+  id: string;
+  label: string;
+  section: string;
+  keywords: string;
+  tab: DashboardTab;
+  cardId: string;
+  requiresAdvanced?: boolean;
+}
+
+const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
+  { id: 'profile', label: 'Profile & Retirement Timeline', section: 'Inputs', keywords: 'age salary income retirement timeline nmpa personal', tab: 'inputs', cardId: 'card-inputs-profile' },
+  { id: 'pots', label: 'Investment Pots (Pension, ISA, GIA)', section: 'Inputs', keywords: 'sipp workplace pension isa lisa gia cash savings balances', tab: 'inputs', cardId: 'card-inputs-pots' },
+  { id: 'state_pension', label: 'State Pension Forecast', section: 'Inputs', keywords: 'state pension ni national insurance triple lock', tab: 'inputs', cardId: 'card-inputs-statepension', requiresAdvanced: true },
+  { id: 'db_pensions', label: 'Defined Benefit (DB) Pensions', section: 'Inputs', keywords: 'db final salary nhs teachers civil service pension', tab: 'inputs', cardId: 'card-inputs-dbpension' },
+  { id: 'spending_phases', label: 'Spending Phases & Target Income', section: 'Strategy', keywords: 'spending target income phases smile go-go slow-go', tab: 'strategy', cardId: 'card-strat-phases' },
+  { id: 'drawdown_strategy', label: 'Drawdown Strategy & Tax Order', section: 'Strategy', keywords: 'drawdown strategy tax optimiser isa first pension first ufpls pcls', tab: 'strategy', cardId: 'card-strat-planner' },
+  { id: 'projections', label: 'Projections & Wealth Chart', section: 'Projections', keywords: 'projections chart wealth portfolio balance income', tab: 'projections', cardId: 'card-proj-chart' },
+  { id: 'sankey', label: 'Cash Flow Sankey Diagram', section: 'Projections', keywords: 'sankey cashflow flow diagram tax sources', tab: 'projections', cardId: 'card-cashflow-sankey', requiresAdvanced: true },
+  { id: 'monte_carlo', label: 'Monte Carlo Stress Test', section: 'Risk', keywords: 'monte carlo simulation probability success sequence risk crash', tab: 'risk', cardId: 'card-risk-monte' },
+  { id: 'historic_backtest', label: 'Historic Market Backtest', section: 'Risk', keywords: 'historic backtest 1929 1970s 2000 2008 ftse s&p', tab: 'risk', cardId: 'card-risk-historic', requiresAdvanced: true },
+  { id: 'iht_estate', label: 'IHT & Estate Planning', section: 'Estate', keywords: 'iht inheritance tax estate nil rate band 2027 pension', tab: 'estate', cardId: 'card-estate-iht', requiresAdvanced: true },
+  { id: 'mortgage', label: 'Mortgage & Property Right-Sizing', section: 'Property', keywords: 'mortgage debt overpayment house downsize right sizing property', tab: 'mortgage', cardId: 'card-mortgage-debt', requiresAdvanced: true },
+  { id: 'compare', label: 'Compare Scenarios', section: 'Compare', keywords: 'compare scenarios side by side diff benchmark', tab: 'compare', cardId: 'card-compare-scenarios', requiresAdvanced: true },
+  { id: 'overview', label: 'Executive Summary & Plan Insights', section: 'Summary', keywords: 'summary overview insights scorecard', tab: 'overview', cardId: 'card-plan-insights' },
+  { id: 'export', label: 'Export PDF, CSV & JSON Backup', section: 'Output', keywords: 'export pdf csv json backup print report', tab: 'output', cardId: 'card-output-pdf' },
+  { id: 'advanced_settings', label: 'Advanced Settings & Macro Rates', section: 'Settings', keywords: 'advanced settings inflation cpi returns tax bands macro', tab: 'advanced_settings', cardId: 'card-advanced-settings', requiresAdvanced: true },
+  { id: 'documentation', label: 'Documentation & UK Tax Guides', section: 'Help', keywords: 'docs documentation user guide tax rules help faq', tab: 'documentation', cardId: 'card-doc-userguide' },
+];
 
 interface AppErrorBoundaryProps {
   children: ReactNode;
@@ -383,6 +415,27 @@ function App() {
   const [planToDelete, setPlanToDelete] = useState<{ id: string; name: string } | null>(null);
   const [isManagePlansModalOpen, setIsManagePlansModalOpen] = useState(false);
   const [runTour, setRunTour] = useState(false);
+  const [isWelcomeDismissed, setIsWelcomeDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(WELCOME_DISMISSED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const handleDismissWelcome = useCallback(() => {
+    setIsWelcomeDismissed(true);
+    try {
+      localStorage.setItem(WELCOME_DISMISSED_KEY, 'true');
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
+  }, []);
+
+  // Global Quick-Jump Palette state (Ctrl/Cmd+K)
+  const [isQuickJumpOpen, setIsQuickJumpOpen] = useState(false);
+  const [quickJumpQuery, setQuickJumpQuery] = useState('');
+  const [quickJumpIndex, setQuickJumpIndex] = useState(0);
+
   const [managePlansInitialTab, setManagePlansInitialTab] = useState<ManagePlansTab>('overview');
   const [isResetPresetsModalOpen, setIsResetPresetsModalOpen] = useState(false);
 
@@ -414,42 +467,237 @@ function App() {
   const profile = useMemo(() => sanitizeProfile(activeScenario?.profile), [activeScenario?.profile]);
   const pots = useMemo(() => sanitizePots(activeScenario?.pots, activeScenario?.pots ? ZERO_POTS : DEFAULT_POTS), [activeScenario?.pots]);
 
+  // Undo / Redo history stack (max 25 entries, reset when switching scenarios)
+  const activeSnapshotRef = useRef<{ profile: UserProfile; pots: InvestmentPots }>({ profile, pots });
+  activeSnapshotRef.current = { profile, pots };
+
+  const historyRef = useRef<{
+    past: Array<{ profile: UserProfile; pots: InvestmentPots }>;
+    future: Array<{ profile: UserProfile; pots: InvestmentPots }>;
+  }>({ past: [], future: [] });
+  const [historyCounts, setHistoryCounts] = useState<{ past: number; future: number }>({ past: 0, future: 0 });
+
+  useEffect(() => {
+    historyRef.current = { past: [], future: [] };
+    setHistoryCounts({ past: 0, future: 0 });
+  }, [activeScenarioId]);
+
+  const handleUndo = useCallback(() => {
+    const { past, future } = historyRef.current;
+    if (past.length === 0) return;
+    const previous = past[past.length - 1];
+    const current = activeSnapshotRef.current;
+    historyRef.current = {
+      past: past.slice(0, -1),
+      future: [current, ...future.slice(0, MAX_HISTORY_ENTRIES - 1)],
+    };
+    setHistoryCounts({ past: historyRef.current.past.length, future: historyRef.current.future.length });
+    activeSnapshotRef.current = previous;
+    setScenarios((prev) =>
+      prev.map((s) =>
+        s.id === activeScenarioId
+          ? { ...s, profile: previous.profile, pots: previous.pots, updatedAt: new Date().toISOString() }
+          : s
+      )
+    );
+  }, [activeScenarioId]);
+
+  const handleRedo = useCallback(() => {
+    const { past, future } = historyRef.current;
+    if (future.length === 0) return;
+    const next = future[0];
+    const current = activeSnapshotRef.current;
+    historyRef.current = {
+      past: [...past.slice(-(MAX_HISTORY_ENTRIES - 1)), current],
+      future: future.slice(1),
+    };
+    setHistoryCounts({ past: historyRef.current.past.length, future: historyRef.current.future.length });
+    activeSnapshotRef.current = next;
+    setScenarios((prev) =>
+      prev.map((s) =>
+        s.id === activeScenarioId
+          ? { ...s, profile: next.profile, pots: next.pots, updatedAt: new Date().toISOString() }
+          : s
+      )
+    );
+  }, [activeScenarioId]);
+
+  // Global keyboard shortcuts: Ctrl/Cmd+K (Quick Jump), Ctrl/Cmd+Z (Undo), Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z (Redo)
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const isMod = e.ctrlKey || e.metaKey;
+      if (!isMod) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'k') {
+        e.preventDefault();
+        setIsQuickJumpOpen((prev) => !prev);
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+
+      if (key === 'z' && !e.shiftKey) {
+        if (historyRef.current.past.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        if (historyRef.current.future.length > 0) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  // Escape keydown listener for Rename Modal
+  useEffect(() => {
+    if (!renameTarget) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setRenameTarget(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [renameTarget]);
+
+  // Quick-Jump filtered list & navigation handler
+  const filteredQuickJumpItems = useMemo(() => {
+    const q = quickJumpQuery.trim().toLowerCase();
+    if (!q) return QUICK_JUMP_ITEMS;
+    return QUICK_JUMP_ITEMS.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.section.toLowerCase().includes(q) ||
+        item.keywords.toLowerCase().includes(q)
+    );
+  }, [quickJumpQuery]);
+
+  useEffect(() => {
+    if (isQuickJumpOpen) {
+      setQuickJumpQuery('');
+      setQuickJumpIndex(0);
+    }
+  }, [isQuickJumpOpen]);
+
+  useEffect(() => {
+    if (!isQuickJumpOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsQuickJumpOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isQuickJumpOpen]);
+
+  const handleQuickJumpSelect = useCallback((item: QuickJumpItem) => {
+    setIsQuickJumpOpen(false);
+
+    if (appMode === 'basic' && item.requiresAdvanced) {
+      setAppMode('advanced');
+    }
+
+    if (appMode === 'studio') {
+      if (item.tab === 'documentation') {
+        setDocSubTab('user_guide');
+        setIsDocPopoutOpen(true);
+        return;
+      }
+      if (item.tab === 'compare') {
+        setIsComparePopoutOpen(true);
+        return;
+      }
+      if (item.tab === 'overview') {
+        setSummaryModalSubTab('all');
+        setIsSummaryPopoutOpen(true);
+        return;
+      }
+      if (item.cardId === 'card-mortgage-debt') {
+        setIsMortgagePopoutOpen(true);
+        return;
+      }
+    }
+
+    setActiveTab(item.tab);
+    setActiveCardId(item.cardId);
+    if (item.tab === 'documentation') {
+      setDocSubTab('user_guide');
+    }
+
+    setTimeout(() => {
+      const fallbackMap: Record<string, string> = {
+        'card-advanced-settings': 'card-adv-macro',
+        'card-mortgage-debt': 'card-right-sizing',
+      };
+      const elem =
+        document.getElementById(item.cardId) ||
+        (fallbackMap[item.cardId] ? document.getElementById(fallbackMap[item.cardId]) : null);
+      if (elem) {
+        elem.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 60);
+  }, [appMode]);
+
   // Update profile for active scenario
   const handleProfileChange = useCallback((updatedProfile: UserProfile | Partial<UserProfile>) => {
-    setScenarios((prev) => {
-      let hasChange = false;
-      const next = prev.map((s) => {
-        if (s.id !== activeScenarioId) return s;
-        const currentProfile = s.profile || DEFAULT_PROFILE;
-        const merged = { ...currentProfile, ...updatedProfile };
-        const sanitized = sanitizeProfile(merged);
-        if (JSON.stringify(sanitized) === JSON.stringify(currentProfile)) {
-          return s;
-        }
-        hasChange = true;
-        return { ...s, profile: sanitized, updatedAt: new Date().toISOString() };
-      });
-      return hasChange ? next : prev;
-    });
+    const currentProfile = activeSnapshotRef.current.profile;
+    const currentPots = activeSnapshotRef.current.pots;
+    const merged = { ...currentProfile, ...updatedProfile };
+    const sanitized = sanitizeProfile(merged);
+    if (JSON.stringify(sanitized) === JSON.stringify(currentProfile)) {
+      return;
+    }
+
+    historyRef.current = {
+      past: [...historyRef.current.past.slice(-(MAX_HISTORY_ENTRIES - 1)), { profile: currentProfile, pots: currentPots }],
+      future: [],
+    };
+    setHistoryCounts({ past: historyRef.current.past.length, future: 0 });
+    activeSnapshotRef.current = { profile: sanitized, pots: currentPots };
+
+    setScenarios((prev) =>
+      prev.map((s) =>
+        s.id === activeScenarioId
+          ? { ...s, profile: sanitized, updatedAt: new Date().toISOString() }
+          : s
+      )
+    );
   }, [activeScenarioId]);
 
   // Update pots for active scenario
   const handlePotsChange = useCallback((updatedPots: InvestmentPots | Partial<InvestmentPots>) => {
-    setScenarios((prev) => {
-      let hasChange = false;
-      const next = prev.map((s) => {
-        if (s.id !== activeScenarioId) return s;
-        const currentPots = s.pots || ZERO_POTS;
-        const merged = { ...currentPots, ...updatedPots };
-        const sanitized = sanitizePots(merged, ZERO_POTS);
-        if (JSON.stringify(sanitized) === JSON.stringify(currentPots)) {
-          return s;
-        }
-        hasChange = true;
-        return { ...s, pots: sanitized, updatedAt: new Date().toISOString() };
-      });
-      return hasChange ? next : prev;
-    });
+    const currentProfile = activeSnapshotRef.current.profile;
+    const currentPots = activeSnapshotRef.current.pots;
+    const merged = { ...currentPots, ...updatedPots };
+    const sanitized = sanitizePots(merged, ZERO_POTS);
+    if (JSON.stringify(sanitized) === JSON.stringify(currentPots)) {
+      return;
+    }
+
+    historyRef.current = {
+      past: [...historyRef.current.past.slice(-(MAX_HISTORY_ENTRIES - 1)), { profile: currentProfile, pots: currentPots }],
+      future: [],
+    };
+    setHistoryCounts({ past: historyRef.current.past.length, future: 0 });
+    activeSnapshotRef.current = { profile: currentProfile, pots: sanitized };
+
+    setScenarios((prev) =>
+      prev.map((s) =>
+        s.id === activeScenarioId
+          ? { ...s, pots: sanitized, updatedAt: new Date().toISOString() }
+          : s
+      )
+    );
   }, [activeScenarioId]);
 
   const handlePartnerPotsChange = (updatedPartnerPots: InvestmentPots) => {
@@ -1065,14 +1313,15 @@ function App() {
             const aliasMap: Record<string, string> = {
               'card-strat-macro': 'card-adv-macro',
               'card-proj-macro': 'card-adv-macro',
+              'card-advanced-settings': 'card-adv-macro',
               'card-mortgage-debt': 'card-right-sizing',
               'card-mortgage-downsize': 'card-right-sizing',
               'card-studio-strat-planner': 'card-strat-planner',
               'card-studio-strat-phases': 'card-strat-phases',
               'card-studio-strat-gilt-ladder': 'card-strat-gilt-ladder',
             };
-            const targetId = aliasMap[cardId] || cardId;
-            const elem = document.getElementById(targetId) || document.getElementById(cardId);
+            const aliasId = aliasMap[cardId];
+            const elem = document.getElementById(cardId) || (aliasId ? document.getElementById(aliasId) : null);
             if (elem) {
               elem.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
@@ -1116,11 +1365,61 @@ function App() {
         onOpenMaximizedSpendModal={() => setIsMaximizedSpendModalOpen(true)}
         theme={theme}
         onToggleTheme={() => setIsAppearanceModalOpen(true)}
+        canUndo={historyCounts.past > 0}
+        canRedo={historyCounts.future > 0}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onOpenQuickJump={() => setIsQuickJumpOpen(true)}
+        isRealTerms={profile.adjustForInflation !== false}
       />
 
       {/* Main Container */}
       <Suspense fallback={<div className="flex-1 flex items-center justify-center p-8 text-xs font-semibold text-slate-400">Loading planner module...</div>}>
       <main className={`flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 ${studioMode ? '' : 'space-y-6'}`}>
+        
+        {/* First-Run Dismissible Welcome Banner */}
+        {!isWelcomeDismissed && (
+          <div className={`bg-primary-50/90 dark:bg-primary-950/40 border border-primary-200/80 dark:border-primary-800/70 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs ${studioMode ? 'mb-4' : ''}`}>
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+              <div className="p-1.5 rounded-xl bg-primary-100 dark:bg-primary-900/70 text-primary-700 dark:text-primary-300 shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-snug">
+                <span className="font-extrabold text-slate-900 dark:text-white">Sample UK retirement plan pre-loaded.</span>{' '}
+                Explore the live projections, start with your own blank plan, or take a quick tour.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  handleCreatePlan('blank');
+                  handleDismissWelcome();
+                }}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-primary-600 hover:bg-primary-700 text-white transition-colors shadow-2xs cursor-pointer"
+              >
+                Start Blank Plan
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleDismissWelcome();
+                  setRunTour(true);
+                }}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-primary-700 dark:text-primary-300 border border-primary-200 dark:border-primary-800 transition-colors cursor-pointer"
+              >
+                Take 60-Sec Tour
+              </button>
+              <button
+                type="button"
+                onClick={handleDismissWelcome}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-primary-100/60 dark:hover:bg-primary-900/40 transition-colors cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         
         
         {/* Main Dashboard Content Area */}
@@ -1166,9 +1465,9 @@ function App() {
             
             {/* STUDIO MODE */}
             {studioMode && (
-              <div className="flex h-[calc(100vh-140px)] gap-6 overflow-hidden -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8">
+              <div className="flex flex-col lg:flex-row lg:h-[calc(100vh-140px)] gap-6 lg:overflow-hidden -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8">
                 {/* Left Pane: Inputs */}
-                <div className="w-[35%] h-full overflow-y-auto pr-2 custom-scrollbar pb-32 studio-mode-left">
+                <div className="w-full lg:w-[35%] lg:h-full lg:overflow-y-auto lg:pr-2 custom-scrollbar lg:pb-32 studio-mode-left">
                   <div className="space-y-6">
                     {/* 1. Planning mode */}
                     <div id="card-inputs-couple" className="scroll-mt-24 transition-all duration-300">
@@ -1294,7 +1593,7 @@ function App() {
                   </div>
                 </div>
                 {/* Right Pane: Analysis & Strategy */}
-                <div className="w-[65%] h-full overflow-y-auto space-y-6 pl-2 custom-scrollbar pb-32">
+                <div className="w-full lg:w-[65%] lg:h-full lg:overflow-y-auto space-y-6 lg:pl-2 custom-scrollbar pb-16 lg:pb-32">
                   <div className="space-y-6">
                     <div id="card-proj-chart" className="scroll-mt-24 transition-all duration-300">
                       <ProjectionChart
@@ -1335,7 +1634,13 @@ function App() {
                         projections={projections}
                         appMode={appMode}
                         monteCarloResult={centralMonteCarloResult}
-                        onRunStressTest={() => setActiveTab('risk')}
+                        onRunStressTest={() => {
+                          setActiveTab('risk');
+                          const elem = document.getElementById('card-risk-monte');
+                          if (elem) {
+                            elem.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }
+                        }}
                         onChange={handleProfileChange}
                       />
                     </div>
@@ -1887,11 +2192,16 @@ function App() {
             {/* Tab: Advanced */}
             {!studioMode && activeTab === 'advanced_settings' && (
               <div className="space-y-6">
-                <AdvancedSettingsCard 
-                  profile={profile} 
-                  onChange={handleProfileChange} 
-                  onOpenAiAdvisor={() => setShowAiModal(true)} 
-                />
+                <div id="card-advanced-settings" className="scroll-mt-24 transition-all duration-300">
+                  <AdvancedSettingsCard 
+                    profile={profile} 
+                    onChange={handleProfileChange} 
+                    onOpenAiAdvisor={() => setShowAiModal(true)} 
+                  />
+                </div>
+                <div id="card-adv-macro" className="scroll-mt-24 transition-all duration-300">
+                  <MacroSettingsCard profile={profile} pots={pots} onChange={handleProfileChange} />
+                </div>
               </div>
             )}
 
@@ -2104,9 +2414,121 @@ function App() {
         />
       )}
 
+      {/* Global Quick-Jump Palette Modal (Ctrl/Cmd+K) */}
+      {isQuickJumpOpen && (
+        <div
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-[12vh] p-4 z-50 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quick Jump Palette"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setIsQuickJumpOpen(false);
+            }
+          }}
+        >
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-100 dark:border-slate-800">
+              <Search className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                type="text"
+                value={quickJumpQuery}
+                onChange={(e) => {
+                  setQuickJumpQuery(e.target.value);
+                  setQuickJumpIndex(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setQuickJumpIndex((prev) =>
+                      filteredQuickJumpItems.length > 0 ? (prev + 1) % filteredQuickJumpItems.length : 0
+                    );
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setQuickJumpIndex((prev) =>
+                      filteredQuickJumpItems.length > 0
+                        ? (prev - 1 + filteredQuickJumpItems.length) % filteredQuickJumpItems.length
+                        : 0
+                    );
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const chosen = filteredQuickJumpItems[quickJumpIndex] || filteredQuickJumpItems[0];
+                    if (chosen) {
+                      handleQuickJumpSelect(chosen);
+                    }
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setIsQuickJumpOpen(false);
+                  }
+                }}
+                autoFocus
+                placeholder="Jump to a section or card (e.g. Monte Carlo, IHT, Pots)..."
+                className="flex-1 bg-transparent text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setIsQuickJumpOpen(false)}
+                aria-label="Close Quick Jump"
+                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-80 overflow-y-auto p-2 space-y-1">
+              {filteredQuickJumpItems.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400 dark:text-slate-500">
+                  No matching sections found for "{quickJumpQuery}".
+                </div>
+              ) : (
+                filteredQuickJumpItems.map((item, idx) => {
+                  const isSelected = idx === quickJumpIndex;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseEnter={() => setQuickJumpIndex(idx)}
+                      onClick={() => handleQuickJumpSelect(item)}
+                      className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-primary-50 dark:bg-primary-950/70 text-primary-900 dark:text-primary-100'
+                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                      }`}
+                    >
+                      <div className="min-w-0 flex items-center gap-2.5">
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
+                          {item.section}
+                        </span>
+                        <span className="text-xs font-bold truncate">{item.label}</span>
+                      </div>
+                      <ArrowUpRight className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-primary-600 dark:text-primary-400' : 'text-slate-400'}`} />
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="px-4 py-2 bg-slate-50 dark:bg-slate-800/50 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
+              <span>Use ↑↓ to navigate, Enter to jump</span>
+              <span>Esc to close</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Rename Plan Modal */}
       {renameTarget && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
+        <div
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="rename-plan-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setRenameTarget(null);
+            }
+          }}
+        >
           <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full space-y-5 transition-colors">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
@@ -2114,12 +2536,14 @@ function App() {
                   <Pencil className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base">Rename Retirement Plan</h3>
+                  <h3 id="rename-plan-modal-title" className="font-bold text-slate-900 dark:text-white text-base">Rename Retirement Plan</h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Give your scenario a clear descriptive title</p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setRenameTarget(null)}
+                aria-label="Close rename modal"
                 className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />

@@ -143,6 +143,7 @@ export const NAV_STRUCTURE: TabGroup[] = [
     description: 'Monte Carlo stress tests and historic sequence of returns',
     cards: [
       { id: 'card-risk-monte', label: 'Monte Carlo Stress Simulation' },
+      { id: 'card-risk-dynamic-spending', label: 'Dynamic Spending Guardrails' },
       { id: 'card-risk-historic', label: 'Historic Market Sequences' },
     ],
   },
@@ -185,7 +186,7 @@ export const NAV_STRUCTURE: TabGroup[] = [
     icon: ArrowRightLeft,
     description: 'Side-by-side strategy variant comparisons',
     cards: [
-      { id: 'card-compare-scorecard', label: 'Scenario Comparison & Scorecard' },
+      { id: 'card-compare-scenarios', label: 'Scenario Comparison & Scorecard' },
     ],
   },
   {
@@ -204,8 +205,7 @@ export const NAV_STRUCTURE: TabGroup[] = [
     icon: FolderKanban,
     description: 'Manage saved plans, create new, export & import JSON',
     cards: [
-      { id: 'card-plan-mgmt-overview', label: 'Plan Management' },
-      { id: 'card-plan-mgmt-json', label: 'JSON Backup & Import' },
+      { id: 'card-plan-mgmt-overview', label: 'Plan Management & JSON Backup' },
     ],
   },
   {
@@ -381,6 +381,18 @@ export function SidebarNav({
   // Mobile drawer state
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
+  // Close mobile drawer on Escape key
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isMobileMenuOpen]);
+
   const handleExpandAll = () => {
     const allOpen: Record<string, boolean> = {};
     filteredNavStructure.forEach((group) => {
@@ -500,6 +512,9 @@ export function SidebarNav({
 
       {/* Sidebar Container */}
       <aside
+        role={isMobileMenuOpen ? 'dialog' : undefined}
+        aria-modal={isMobileMenuOpen ? true : undefined}
+        aria-label="Primary navigation"
         className={`fixed lg:sticky top-0 left-0 h-screen z-50 lg:z-30 bg-white dark:bg-slate-900/95 backdrop-blur-md border-r border-slate-200/80 dark:border-slate-800 flex flex-col transition-all duration-300 ease-in-out shadow-xl lg:shadow-none shrink-0 ${
           isCollapsed ? 'w-20' : 'w-72'
         } ${
@@ -586,49 +601,59 @@ export function SidebarNav({
               <div key={group.id} className="rounded-2xl transition-all">
                 {/* Main Tab Button */}
                 <div
-                  className={`group relative flex items-center justify-between w-full p-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`group relative flex items-center justify-between w-full rounded-xl text-xs font-bold transition-all ${
                     isTabActive
                       ? 'bg-primary-600 text-white shadow-xs'
                       : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
                   }`}
-                  onClick={() => handleTabClick(group.id)}
-                  title={isCollapsed ? group.label : undefined}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Icon className={`w-4 h-4 shrink-0 transition-transform ${isTabActive ? 'scale-110' : 'group-hover:scale-105'}`} />
-                    {!isCollapsed && (
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="truncate text-xs font-bold tracking-tight">
-                          {group.label}
-                        </span>
-                        {(group.id === 'documentation' || group.id === 'overview' || group.id === 'compare' || group.id === 'plan_management') && appMode === 'studio' && (
-                          <span title="Opens as Pop-Out Window in Studio Mode">
-                            <ExternalLink className="w-3 h-3 text-primary-400 dark:text-primary-400 shrink-0 opacity-80" />
+                  <button
+                    type="button"
+                    onClick={() => handleTabClick(group.id)}
+                    aria-current={isTabActive ? 'page' : undefined}
+                    aria-expanded={!isCollapsed ? isGroupOpen : undefined}
+                    title={isCollapsed ? group.label : undefined}
+                    className="flex-1 flex items-center justify-between gap-2 p-2.5 text-left min-w-0 cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Icon className={`w-4 h-4 shrink-0 transition-transform ${isTabActive ? 'scale-110' : 'group-hover:scale-105'}`} />
+                      {!isCollapsed && (
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="truncate text-xs font-bold tracking-tight">
+                            {group.label}
                           </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                          {(group.id === 'documentation' || group.id === 'overview' || group.id === 'compare' || group.id === 'plan_management') && appMode === 'studio' && (
+                            <span title="Opens as Pop-Out Window in Studio Mode">
+                              <ExternalLink className="w-3 h-3 text-primary-400 dark:text-primary-400 shrink-0 opacity-80" />
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
-                  {!isCollapsed && (
-                    <div className="flex items-center gap-1.5 shrink-0 ml-1">
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold transition-colors ${
+                    {!isCollapsed && (
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold transition-colors shrink-0 ${
                         isTabActive
                           ? 'bg-primary-700/60 text-primary-100'
                           : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                       }`}>
                         {group.cards.length}
                       </span>
-                      <button
-                        type="button"
-                        onClick={(e) => toggleGroup(group.id, e)}
-                        className={`p-1 rounded-lg transition-transform ${
-                          isTabActive ? 'hover:bg-primary-700/70 text-white' : 'hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400'
-                        }`}
-                      >
-                        {isGroupOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                      </button>
-                    </div>
+                    )}
+                  </button>
+
+                  {!isCollapsed && (
+                    <button
+                      type="button"
+                      onClick={(e) => toggleGroup(group.id, e)}
+                      aria-label={`${isGroupOpen ? 'Collapse' : 'Expand'} ${group.label}`}
+                      aria-expanded={isGroupOpen}
+                      className={`mr-1.5 p-1 rounded-lg transition-transform shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+                        isTabActive ? 'hover:bg-primary-700/70 text-white' : 'hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {isGroupOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    </button>
                   )}
 
                   {/* Tooltip for Collapsed Sidebar */}
@@ -726,6 +751,32 @@ export function SidebarNav({
               </button>
             </div>
           )}
+
+          {onSetAppMode && isCollapsed && (() => {
+            const nextMode: AppMode = appMode === 'basic' ? 'advanced' : appMode === 'advanced' ? 'studio' : 'basic';
+            const modeLabel = appMode === 'basic' ? 'Basic' : appMode === 'advanced' ? 'Advanced' : 'Studio';
+            const nextLabel = nextMode === 'basic' ? 'Basic' : nextMode === 'advanced' ? 'Advanced' : 'Studio';
+            const ModeIcon = appMode === 'basic' ? Zap : appMode === 'advanced' ? SlidersHorizontal : Sparkles;
+            const modeColorClass =
+              appMode === 'basic'
+                ? 'bg-primary-600 text-white hover:bg-primary-700'
+                : appMode === 'advanced'
+                ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                : 'bg-purple-600 text-white hover:bg-purple-700';
+
+            return (
+              <button
+                id="sidebar-mode-switcher"
+                type="button"
+                onClick={() => handleModeChange(nextMode)}
+                className={`w-full flex items-center justify-center p-2.5 rounded-xl transition-all cursor-pointer shadow-2xs ${modeColorClass}`}
+                title={`Mode: ${modeLabel} — click to switch to ${nextLabel}`}
+                aria-label={`Switch app mode from ${modeLabel} to ${nextLabel}`}
+              >
+                <ModeIcon className="w-4 h-4 shrink-0" />
+              </button>
+            );
+          })()}
 
           <div className={`flex gap-2 ${isCollapsed ? 'flex-col items-center w-full' : 'items-center'}`}>
             {onStartTour && (

@@ -170,6 +170,34 @@ export const GuidedTour: React.FC<GuidedTourProps> = ({ run, onFinish, theme = '
     }
   }, [run, currentStep, onSetTab]);
 
+  useEffect(() => {
+    if (!run) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onFinish();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (currentStep >= steps.length - 1) {
+          onFinish();
+        } else {
+          setCurrentStep((prev) => prev + 1);
+        }
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setCurrentStep((prev) => Math.max(0, prev - 1));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [run, currentStep, steps.length, onFinish]);
+
   if (!run) return null;
 
   const step = steps[currentStep];

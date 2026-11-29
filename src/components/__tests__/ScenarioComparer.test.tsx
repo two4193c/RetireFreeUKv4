@@ -134,9 +134,13 @@ describe('ScenarioComparer', () => {
       />
     );
 
-    const toggleRealBtn = screen.getByRole('button', { name: /Future Nominal £|Today’s Real £/i });
+    const toggleRealBtn = screen.getByRole('button', { name: /Today’s Real £/i });
     expect(toggleRealBtn).toBeInTheDocument();
     fireEvent.click(toggleRealBtn);
+
+    const toggleNominalBtn = screen.getByRole('button', { name: /Future Nominal £/i });
+    expect(toggleNominalBtn).toBeInTheDocument();
+    fireEvent.click(toggleNominalBtn);
 
     expect(screen.getByRole('button', { name: /Today’s Real £/i })).toBeInTheDocument();
   });

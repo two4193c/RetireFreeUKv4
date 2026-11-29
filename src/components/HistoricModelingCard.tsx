@@ -126,21 +126,26 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
   const partnerAccessPrimaryAge = partnerAccessAgeRaw - partnerAgeDiff;
   const isSameAccessYear = isCouple && (primaryAccessAge === partnerAccessPrimaryAge);
 
-  // Run the 50-year historic simulation (off-thread via Web Worker in browsers; sync in test/SSR)
+  // Run the 75-year historic simulation (off-thread via Web Worker in browsers; sync in test/SSR)
   const hasWebWorker = typeof window !== 'undefined' && typeof Worker !== 'undefined';
   const [workerSimSummary, setWorkerSimSummary] = useState<HistoricSimulationSummary | null>(() =>
     hasWebWorker ? null : runHistoricSimulation(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence)
   );
+  const [isWorkerRunning, setIsWorkerRunning] = useState(false);
 
   React.useEffect(() => {
     if (!hasWebWorker) return;
     let cancelled = false;
+    setIsWorkerRunning(true);
     runHistoricAsync(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence)
       .then((res) => {
         if (!cancelled) setWorkerSimSummary(res);
       })
       .catch((err) => {
         if (!cancelled) console.error('Historic worker error:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setIsWorkerRunning(false);
       });
     return () => {
       cancelled = true;
@@ -350,11 +355,17 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-extrabold text-slate-800 dark:text-slate-100 text-base flex items-center gap-2">
+              <h2 className="font-extrabold text-slate-800 dark:text-slate-100 text-base flex items-center gap-2 flex-wrap">
                 <span>Historic Market Data Modeling (75-Year Backtest)</span>
                 <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-200 px-2.5 py-0.5 rounded-full border border-amber-200/50 dark:border-amber-800/50">
                   1950 – 2024
                 </span>
+                {isWorkerRunning && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-200 px-2.5 py-0.5 rounded-full border border-amber-300 dark:border-amber-700">
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    <span>Recalculating…</span>
+                  </span>
+                )}
               </h2>
               {profile.maximizedSpendConfig?.enabled && (
                 <span className="text-[10px] font-extrabold bg-amber-500/15 border border-amber-500/40 text-amber-900 dark:text-amber-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
@@ -518,7 +529,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
             {formatCurrency(adjustReal ? simSummary.medianFinalReal : simSummary.medianFinalNominal)}
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            50th percentile outcome across 50 market cycles
+            50th percentile outcome across {simSummary.totalRuns} market cycles
           </p>
         </div>
 
@@ -815,7 +826,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
 
       {/* TAB 0: 75 SEQUENCES START YEAR PLOT CHART */}
       {activeTab === 'sequences_chart' && (
-        <div className="space-y-4">
+        <div className={`space-y-4 transition-opacity ${isWorkerRunning ? 'opacity-70' : ''}`}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div className="text-slate-500 dark:text-slate-400 flex items-center gap-2 flex-wrap">
               <span>
@@ -945,7 +956,8 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
                       stroke="#888888"
                       fontSize={10}
                       tickLine={false}
-                      interval={0}
+                      interval="preserveStartEnd"
+                      minTickGap={20}
                       angle={-60}
                       textAnchor="end"
                       height={40}
@@ -1243,7 +1255,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
         </div>
       )}
       {activeTab === 'trajectories' && (
-        <div className="space-y-4">
+        <div className={`space-y-4 transition-opacity ${isWorkerRunning ? 'opacity-70' : ''}`}>
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>
               Showing Median (50th), 90th Best, 10th Worst paths across all 75 historic sequences.
@@ -1461,9 +1473,9 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
             </span>
           </div>
 
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
+          <div className="overflow-x-auto max-h-96 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800">
             <table className="w-full text-xs text-left text-slate-700 dark:text-slate-300">
-              <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 font-bold uppercase tracking-wider text-[10px]">
+              <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold uppercase tracking-wider text-[10px]">
                 <tr>
                   <th className="p-3">Start Year</th>
                   <th className="p-3">Historical Context Event</th>

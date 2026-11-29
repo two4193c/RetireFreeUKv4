@@ -20,7 +20,7 @@ describe('CouplePlanningCard', () => {
     expect(screen.getByText(/Single Personal Allowance/i)).toBeInTheDocument();
     expect(screen.getByText('£12,570')).toBeInTheDocument();
     expect(screen.getByText(/Single State Pension/i)).toBeInTheDocument();
-    expect(screen.getByText('£11,541.40')).toBeInTheDocument();
+    expect(screen.getByText('£12,547.60')).toBeInTheDocument();
     expect(screen.getByText(/Single ISA Allowance/i)).toBeInTheDocument();
     expect(screen.getByText('£20,000')).toBeInTheDocument();
   });
@@ -57,7 +57,7 @@ describe('CouplePlanningCard', () => {
     expect(screen.getByText(/Dual Personal Allowance/i)).toBeInTheDocument();
     expect(screen.getByText('£25,140')).toBeInTheDocument();
     expect(screen.getByText(/Dual Full State Pension/i)).toBeInTheDocument();
-    expect(screen.getByText('£23,082.80')).toBeInTheDocument();
+    expect(screen.getByText('£25,095.20')).toBeInTheDocument();
     expect(screen.getByText(/Dual ISA & LSA Allowance/i)).toBeInTheDocument();
     expect(screen.getByText('£40,000')).toBeInTheDocument();
 

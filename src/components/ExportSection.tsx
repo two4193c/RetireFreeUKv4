@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { UserProfile, InvestmentPots, YearProjection, UKTaxResult, PlannerScenario, CrystallisationTranche, LumpSumSplit } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, DEFAULT_MORTGAGE, DEFAULT_INVESTMENT_FEES, DEFAULT_SINGLE_POT_FEE, sanitizePots } from '../utils/defaultData';
 import { calculateGiltLadder } from '../utils/giltLadderEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
-import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet } from 'lucide-react';
+import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge } from '../utils/ukTaxEngine';
 import { runMonteCarloSimulation } from '../utils/monteCarloEngine';
 import { runHistoricSimulation } from '../utils/historicModelingEngine';
@@ -44,7 +44,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   appName = 'RetireFree UK',
 }) => {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [exportSuccessMsg, setExportSuccessMsg] = useState<string | null>(null);
+  const [exportErrorMsg, setExportErrorMsg] = useState<string | null>(null);
+  const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showExportError = (msg: string) => {
+    setExportErrorMsg(msg);
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = setTimeout(() => setExportErrorMsg(null), 6000);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    };
+  }, []);
 
   const effectivePlanName = (planName && planName.trim()) ? planName.trim() : (profile.name && profile.name.trim()) ? profile.name.trim() : 'Retirement_Plan';
   const fileNameSlug = effectivePlanName.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -118,12 +133,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       setTimeout(() => setExportSuccessMsg(null), 4000);
     } catch (err) {
       console.error('CSV Export Error:', err);
-      alert('Error exporting CSV data.');
+      showExportError('Error exporting CSV data.');
     }
   };
 
   // Formula Excel (.xlsx) Export Handler
   const handleExportFormulaExcel = async () => {
+    setIsExportingExcel(true);
     try {
       setExportSuccessMsg('Generating Formula Spreadsheet (.xlsx)...');
       const { generateFormulaExcelWorkbook } = await import('../utils/excelFormulaExporter');
@@ -141,8 +157,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       setTimeout(() => setExportSuccessMsg(null), 4000);
     } catch (err) {
       console.error('Excel Formula Export Error:', err);
-      alert('Failed to generate Excel formula spreadsheet.');
+      showExportError('Failed to generate Excel formula spreadsheet.');
       setExportSuccessMsg(null);
+    } finally {
+      setIsExportingExcel(false);
     }
   };
 
@@ -7578,7 +7596,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       setTimeout(() => setExportSuccessMsg(null), 4000);
     } catch (err) {
       console.error('PDF Report Export Error:', err);
-      alert('Error generating PDF Report. Please check console.');
+      showExportError('Error generating PDF Report. Please check console.');
     } finally {
       setIsExportingPdf(false);
     }
@@ -7597,6 +7615,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           >
             <CheckCircle2 className="w-4 h-4 text-primary-600 dark:text-primary-400" />
             <span>{exportSuccessMsg}</span>
+          </motion.div>
+        )}
+
+        {exportErrorMsg && (
+          <motion.div
+            role="alert"
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="flex items-center justify-between gap-2 bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700 text-xs font-bold px-3.5 py-2 rounded-xl z-10 relative"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <span>{exportErrorMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setExportErrorMsg(null)}
+              className="text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-100 p-0.5 rounded-lg cursor-pointer"
+              aria-label="Dismiss error"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </motion.div>
         )}
 
@@ -7626,8 +7666,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               disabled={isExportingPdf}
               className="w-full md:w-auto flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-400 text-slate-950 font-black text-xs px-5 py-3 rounded-xl transition-all shadow-md active:scale-95 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
-              <Download className="w-4 h-4" />
-              <span>{isExportingPdf ? 'Generating PDF...' : 'Export PDF Report'}</span>
+              {isExportingPdf ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>{isExportingPdf ? 'Generating PDF…' : 'Export PDF Report'}</span>
             </button>
           </div>
         </div>
@@ -7665,6 +7705,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           )}
         </div>
 
+        {exportErrorMsg && (
+          <motion.div
+            role="alert"
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="flex items-center justify-between gap-2 bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700 text-xs font-bold px-3.5 py-2 rounded-xl"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <span>{exportErrorMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setExportErrorMsg(null)}
+              className="text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-100 p-0.5 rounded-lg cursor-pointer"
+              aria-label="Dismiss error"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </motion.div>
+        )}
+
         {/* Export Options Grid (Formula Excel, CSV Export, JSON Backup & Restore) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Option 1: Formula Spreadsheet Export (.xlsx) */}
@@ -7684,10 +7746,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
             <button
               onClick={handleExportFormulaExcel}
-              className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer"
+              disabled={isExportingExcel}
+              className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer disabled:opacity-50"
             >
-              <Download className="w-4 h-4" />
-              <span>Export Formula Excel</span>
+              {isExportingExcel ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>{isExportingExcel ? 'Generating Excel…' : 'Export Formula Excel'}</span>
             </button>
           </div>
 
@@ -7779,10 +7842,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                         if (imported.length > 0 && onImportScenarios) {
                           onImportScenarios(imported);
                         } else {
-                          alert('Invalid JSON settings file format.');
+                          showExportError('Invalid JSON settings file format.');
                         }
                       } catch (err) {
-                        alert('Failed to parse JSON settings file.');
+                        showExportError('Failed to parse JSON settings file.');
                       }
                     };
                     reader.readAsText(file);
@@ -7826,6 +7889,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         )}
       </div>
 
+      {exportErrorMsg && (
+        <motion.div
+          role="alert"
+          initial={{ opacity: 0, scale: 0.95 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className="flex items-center justify-between gap-2 bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700 text-xs font-bold px-3.5 py-2 rounded-xl"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span>{exportErrorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExportErrorMsg(null)}
+            className="text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-100 p-0.5 rounded-lg cursor-pointer"
+            aria-label="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </motion.div>
+      )}
+
       {/* Export Options Grid (PDF Report, Formula Excel, CSV Export, JSON Backup & Restore) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Option 1: PDF Report (with Diagram Illustrations & Full Analysis) */}
@@ -7848,8 +7933,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             disabled={isExportingPdf}
             className="w-full flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-400 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer disabled:opacity-50"
           >
-            <Download className="w-4 h-4" />
-            <span>{isExportingPdf ? 'Generating PDF...' : 'Export PDF Report'}</span>
+            {isExportingPdf ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+            <span>{isExportingPdf ? 'Generating PDF…' : 'Export PDF Report'}</span>
           </button>
         </div>
 
@@ -7870,10 +7955,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           <button
             onClick={handleExportFormulaExcel}
-            className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer"
+            disabled={isExportingExcel}
+            className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer disabled:opacity-50"
           >
-            <Download className="w-4 h-4" />
-            <span>Export Formula Excel</span>
+            {isExportingExcel ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+            <span>{isExportingExcel ? 'Generating Excel…' : 'Export Formula Excel'}</span>
           </button>
         </div>
 
@@ -7965,10 +8051,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                       if (imported.length > 0 && onImportScenarios) {
                         onImportScenarios(imported);
                       } else {
-                        alert('Invalid JSON settings file format.');
+                        showExportError('Invalid JSON settings file format.');
                       }
                     } catch (err) {
-                      alert('Failed to parse JSON settings file.');
+                      showExportError('Failed to parse JSON settings file.');
                     }
                   };
                   reader.readAsText(file);

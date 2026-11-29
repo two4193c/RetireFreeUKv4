@@ -2408,287 +2408,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
         </div>
       )}
 
-      {/* 0% TAX-FREE ALLOWANCE & DRAWDOWN STRATEGY CONTEXT BANNER */}
-      {flowData?.isRetired && (
-        <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-start gap-2.5">
-            <div className="p-2 rounded-xl bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 shrink-0 mt-0.5 sm:mt-0">
-              <ShieldCheck className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="font-extrabold text-emerald-900 dark:text-emerald-100 flex items-center gap-2 flex-wrap">
-                <span>
-                  {(() => {
-                    const activeStratDef = STRATEGY_DEFINITIONS.find((s) => s.id === profile.drawdownStrategy);
-                    if (profile.drawdownStrategy === 'tax_free_bracket') {
-                      return '0% Tax-Free Allowance Fill Strategy Active';
-                    }
-                    if (profile.drawdownStrategy === 'basic_rate_bracket') {
-                      return '20% Basic Rate Band Fill Strategy Active';
-                    }
-                    if (profile.drawdownStrategy === 'higher_rate_bracket') {
-                      return 'Higher Rate Band Fill Strategy Active';
-                    }
-                    return activeStratDef ? `${activeStratDef.title} Strategy Active` : 'Active Drawdown Strategy';
-                  })()}
-                </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-200/60 dark:bg-emerald-800/60 text-emerald-800 dark:text-emerald-200">
-                  {adjustInflation ? "Real Terms (Today's £)" : 'Nominal Inflated Terms'}
-                </span>
-              </div>
-              <p className="text-emerald-800/90 dark:text-emerald-300/90 mt-1 leading-relaxed">
-                {profile.drawdownStrategy === 'tax_free_bracket' ? (
-                  adjustInflation ? (
-                    <>
-                      Drawing up to your <strong>£12,570 Personal Allowance</strong> at <strong>0% tax</strong>. Because withdrawals are taken from uncrystallised pension funds (UFPLS), 25% is tax-free cash (<strong>{formatGBP(flowData.nodes.find(n => n.id === 'pension_drawdown_taxfree' || n.id === 'pri_pension_dd_taxfree')?.amount ?? 4190)}</strong>) and 75% fills the Personal Allowance (<strong>{formatGBP(flowData.nodes.find(n => n.id === 'pension_drawdown_taxable' || n.id === 'pri_pension_dd_taxable')?.amount ?? 12570)}</strong>), yielding <strong>£0 income tax</strong>. Remaining spending is funded from tax-free ISAs or Cash.
-                    </>
-                  ) : (
-                    <>
-                      Drawing up to your inflation-indexed <strong>{formatGBP(flowData.nodes.find(n => n.id === 'pension_drawdown_taxable' || n.id === 'pri_pension_dd_taxable')?.amount ?? 23304)} Personal Allowance</strong> at <strong>0% tax</strong>. With UFPLS (25% tax-free lump sum of <strong>{formatGBP(flowData.nodes.find(n => n.id === 'pension_drawdown_taxfree' || n.id === 'pri_pension_dd_taxfree')?.amount ?? 7768)}</strong>), total gross pension drawn is <strong>{formatGBP(((flowData.nodes.find(n => n.id === 'pension_drawdown_taxable' || n.id === 'pri_pension_dd_taxable')?.amount ?? 0) + (flowData.nodes.find(n => n.id === 'pension_drawdown_taxfree' || n.id === 'pri_pension_dd_taxfree')?.amount ?? 0)) || 31072)}</strong> with <strong>£0 tax</strong>. Click the toggle to view in Today's £ without inflation compounding.
-                    </>
-                  )
-                ) : profile.drawdownStrategy === 'isa_first' ? (
-                  'Depletes ISAs and Cash savings first to provide 100% tax-free income and allow pension investments to compound sheltered from tax, before beginning pension withdrawals.'
-                ) : profile.drawdownStrategy === 'tax_optimizer' ? (
-                  'Dynamic multi-pot optimization automatically balances pension, ISA, and taxable withdrawals to fill standard tax allowances, minimise higher-rate tax spikes, and maximize portfolio longevity.'
-                ) : profile.drawdownStrategy === 'pension_first' ? (
-                  'Draws from pension pots first while leaving ISAs invested to grow tax-free, utilizing pension funds early in retirement.'
-                ) : profile.drawdownStrategy === 'cash_first' ? (
-                  'Consumes cash savings and emergency liquidity buffers first to eliminate cash drag and taxable interest before accessing invested pots.'
-                ) : profile.drawdownStrategy === 'pro_rata' ? (
-                  'Withdraws proportionately across Pension, ISA, and taxable pots according to their relative asset values.'
-                ) : profile.drawdownStrategy === 'annuity' ? (
-                  'Guarantees lifetime annual income via purchased annuities, securing an essential retirement income floor.'
-                ) : profile.drawdownStrategy === 'hybrid_annuity' ? (
-                  'Blends guaranteed lifetime annuity income for baseline security with flexible pot drawdowns for discretionary spending.'
-                ) : (
-                  'Pension drawdown is calibrated to fill targeted tax thresholds without spilling into higher tax bands, with remaining lifestyle needs covered from ISAs and cash.'
-                )}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={toggleInflation}
-            className="px-3 py-1.5 rounded-xl font-bold bg-white dark:bg-emerald-900/80 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-900 cursor-pointer shadow-2xs shrink-0 self-start sm:self-center transition-colors"
-          >
-            {adjustInflation ? 'View Nominal (Future £)' : "View Real (Today's £)"}
-          </button>
-        </div>
-      )}
-
-      {/* SANKEY VISUALIZATION CANVAS */}
-      <div className="relative bg-slate-50/80 dark:bg-slate-950 text-slate-900 dark:text-white rounded-3xl p-4 sm:p-6 border border-slate-200/90 dark:border-slate-800/90 overflow-hidden shadow-md dark:shadow-2xl transition-colors">
-        {/* Column Headers */}
-        <div className="grid grid-cols-4 gap-2 pb-3 mb-2 border-b border-slate-200 dark:border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          <div className="pl-2">1. Gross Inflows</div>
-          <div className="text-center">2. Total Gross Hub</div>
-          <div className="text-center">3. Tax Deductions & Net Cash</div>
-          <div className="text-right pr-2">4. Outgoing Allocations</div>
-        </div>
-
-        {/* Interactive SVG Canvas */}
-        {svgLayout ? (
-          <div className="w-full overflow-x-auto">
-            <svg
-              viewBox={`0 0 ${svgLayout.width} ${svgLayout.height}`}
-              className="w-full h-auto min-w-[700px] select-none"
-              style={{ maxHeight: '520px' }}
-            >
-              <defs>
-                {/* Linear gradients for ribbons */}
-                {svgLayout.linkPaths.map((link) => {
-                  if (!link) return null;
-                  const srcNode = flowData?.nodes.find((n) => n.id === link.sourceId);
-                  const tgtNode = flowData?.nodes.find((n) => n.id === link.targetId);
-                  const c1 = srcNode?.color || '#38bdf8';
-                  const c2 = tgtNode?.color || '#818cf8';
-
-                  return (
-                    <linearGradient
-                      key={`grad-${link.id}`}
-                      id={`grad-${link.id}`}
-                      gradientUnits="userSpaceOnUse"
-                      x1="0%"
-                      y1="0%"
-                      x2="100%"
-                      y2="0%"
-                    >
-                      <stop offset="0%" stopColor={c1} stopOpacity={isDark ? 0.65 : 0.45} />
-                      <stop offset="100%" stopColor={c2} stopOpacity={isDark ? 0.65 : 0.45} />
-                    </linearGradient>
-                  );
-                })}
-              </defs>
-
-              {/* Draw Link Ribbons */}
-              <g className="links">
-                {svgLayout.linkPaths.map((link) => {
-                  if (!link) return null;
-                  const isHovered =
-                    hoveredLinkId === link.id ||
-                    hoveredNodeId === link.sourceId ||
-                    hoveredNodeId === link.targetId;
-
-                  return (
-                    <path
-                      key={link.id}
-                      d={link.path}
-                      fill={`url(#grad-${link.id})`}
-                      opacity={hoveredNodeId || hoveredLinkId ? (isHovered ? (isDark ? 0.95 : 0.85) : (isDark ? 0.15 : 0.08)) : (isDark ? 0.6 : 0.42)}
-                      stroke={isHovered ? (isDark ? '#ffffff' : '#0f172a') : 'none'}
-                      strokeWidth={isHovered ? (isDark ? 1.5 : 2) : 0}
-                      className="transition-all duration-200 cursor-pointer"
-                      onMouseEnter={() => setHoveredLinkId(link.id)}
-                      onMouseLeave={() => setHoveredLinkId(null)}
-                    >
-                      <title>{`${link.sourceName} ➔ ${link.targetName}: ${formatGBP(link.amount)}`}</title>
-                    </path>
-                  );
-                })}
-              </g>
-
-              {/* Draw Nodes */}
-              <g className="nodes">
-                {svgLayout.nodePositions.map(({ x, y, width, height, node }) => {
-                  const isHovered = hoveredNodeId === node.id;
-                  const isConnected =
-                    hoveredLinkId &&
-                    flowData?.links.some(
-                      (l) =>
-                        l.sourceId === node.id &&
-                        hoveredLinkId.includes(l.sourceId) &&
-                        hoveredLinkId.includes(l.targetId)
-                    );
-
-                  return (
-                    <g
-                      key={`node-${node.id}`}
-                      className="cursor-pointer transition-all duration-200"
-                      onMouseEnter={() => setHoveredNodeId(node.id)}
-                      onMouseLeave={() => setHoveredNodeId(null)}
-                    >
-                      {/* Node Rectangle */}
-                      <rect
-                        x={x}
-                        y={y}
-                        width={width}
-                        height={height}
-                        rx={6}
-                        fill={node.color}
-                        stroke={isHovered ? (isDark ? '#ffffff' : '#0f172a') : (isDark ? '#1e293b' : '#cbd5e1')}
-                        strokeWidth={isHovered ? 2.5 : 1}
-                        className="transition-all duration-150 drop-shadow-sm"
-                      />
-
-                      {/* Node Label Text */}
-                      {node.column === 0 && (
-                        <text
-                          x={x + width + 8}
-                          y={y + height / 2}
-                          dominantBaseline="middle"
-                          fill={isDark ? '#f8fafc' : '#0f172a'}
-                          fontSize="11"
-                          fontWeight="700"
-                        >
-                          <tspan x={x + width + 8} dy="-4" fontWeight="800">
-                            {node.label}
-                          </tspan>
-                          <tspan x={x + width + 8} dy="13" fill={isDark ? '#94a3b8' : '#475569'} fontSize="10" fontWeight="600">
-                            {formatGBP(node.amount)}
-                          </tspan>
-                        </text>
-                      )}
-
-                      {node.column === 1 && (
-                        <text
-                          x={x + width / 2}
-                          y={y - 10}
-                          textAnchor="middle"
-                          fill={isDark ? '#f8fafc' : '#0f172a'}
-                          fontSize="11"
-                          fontWeight="800"
-                        >
-                          {node.label} ({formatGBP(node.amount)})
-                        </text>
-                      )}
-
-                      {node.column === 2 && (
-                        <text
-                          x={x + width / 2}
-                          y={y + height + 14}
-                          textAnchor="middle"
-                          fill={isDark ? '#f8fafc' : '#0f172a'}
-                          fontSize="11"
-                          fontWeight="800"
-                        >
-                          {node.label}: {formatGBP(node.amount)}
-                        </text>
-                      )}
-
-                      {node.column === 3 && (
-                        <text
-                          x={x - 8}
-                          y={y + height / 2}
-                          textAnchor="end"
-                          dominantBaseline="middle"
-                          fill={isDark ? '#f8fafc' : '#0f172a'}
-                          fontSize="11"
-                          fontWeight="700"
-                        >
-                          <tspan x={x - 8} dy="-4" fontWeight="800">
-                            {node.label}
-                          </tspan>
-                          <tspan x={x - 8} dy="13" fill={isDark ? '#cbd5e1' : '#475569'} fontSize="10" fontWeight="600">
-                            {formatGBP(node.amount)}
-                          </tspan>
-                        </text>
-                      )}
-                    </g>
-                  );
-                })}
-              </g>
-            </svg>
-          </div>
-        ) : (
-          <div className="py-20 text-center text-slate-400 italic text-sm">
-            No active cash flow recorded for Age {selectedAge}
-          </div>
-        )}
-
-        {/* Hover inspection pill banner */}
-        <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-            <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-400" />
-            <span>
-              {hoveredNodeId ? (
-                <>
-                  Inspecting Node:{' '}
-                  <strong className="text-slate-900 dark:text-white">
-                    {flowData?.nodes.find((n) => n.id === hoveredNodeId)?.label}
-                  </strong>{' '}
-                  ({formatGBP(flowData?.nodes.find((n) => n.id === hoveredNodeId)?.amount || 0)})
-                </>
-              ) : (
-                'Hover any node or flowing ribbon to highlight exact cash trajectory'
-              )}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={toggleInflation}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-sky-500 cursor-pointer transition-all"
-            title="Toggle between Real Terms (Today's £) and Nominal Inflated Terms"
-          >
-            <span className={`w-2 h-2 rounded-full ${adjustInflation ? 'bg-emerald-500' : 'bg-sky-500'}`} />
-            <span>{adjustInflation ? "Viewing in Real Terms (Today's £) — Click for Nominal" : "Viewing in Nominal Terms (Future £) — Click for Real"}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* PROJECTION YEAR & TIMELINE CONTROLS (LOCATED DIRECTLY BELOW DIAGRAM) */}
+      {/* PROJECTION YEAR & TIMELINE CONTROLS (LOCATED ABOVE DIAGRAM FOR LIVE SCRUBBING) */}
       <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           
@@ -2845,6 +2565,270 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
               {m.label}
             </button>
           ))}
+        </div>
+      </div>
+
+      {/* 0% TAX-FREE ALLOWANCE & DRAWDOWN STRATEGY CONTEXT BANNER */}
+      {flowData?.isRetired && (
+        <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <div className="p-2 rounded-xl bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 shrink-0 mt-0.5 sm:mt-0">
+              <ShieldCheck className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="font-extrabold text-emerald-900 dark:text-emerald-100 flex items-center gap-2 flex-wrap">
+                <span>
+                  {(() => {
+                    const activeStratDef = STRATEGY_DEFINITIONS.find((s) => s.id === profile.drawdownStrategy);
+                    if (profile.drawdownStrategy === 'tax_free_bracket') {
+                      return '0% Tax-Free Allowance Fill Strategy Active';
+                    }
+                    if (profile.drawdownStrategy === 'basic_rate_bracket') {
+                      return '20% Basic Rate Band Fill Strategy Active';
+                    }
+                    if (profile.drawdownStrategy === 'higher_rate_bracket') {
+                      return 'Higher Rate Band Fill Strategy Active';
+                    }
+                    return activeStratDef ? `${activeStratDef.title} Strategy Active` : 'Active Drawdown Strategy';
+                  })()}
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-200/60 dark:bg-emerald-800/60 text-emerald-800 dark:text-emerald-200">
+                  {adjustInflation ? "Real Terms (Today's £)" : 'Nominal Inflated Terms'}
+                </span>
+              </div>
+              <p className="text-emerald-800/90 dark:text-emerald-300/90 mt-1 leading-relaxed">
+                {profile.drawdownStrategy === 'tax_free_bracket' ? (
+                  adjustInflation ? (
+                    <>
+                      Drawing up to your <strong>£12,570 Personal Allowance</strong> at <strong>0% tax</strong>. Because withdrawals are taken from uncrystallised pension funds (UFPLS), 25% is tax-free cash (<strong>{formatGBP(flowData.nodes.find(n => n.id === 'pension_drawdown_taxfree' || n.id === 'pri_pension_dd_taxfree')?.amount ?? 4190)}</strong>) and 75% fills the Personal Allowance (<strong>{formatGBP(flowData.nodes.find(n => n.id === 'pension_drawdown_taxable' || n.id === 'pri_pension_dd_taxable')?.amount ?? 12570)}</strong>), yielding <strong>£0 income tax</strong>. Remaining spending is funded from tax-free ISAs or Cash.
+                    </>
+                  ) : (
+                    <>
+                      Drawing up to your inflation-indexed <strong>{formatGBP(flowData.nodes.find(n => n.id === 'pension_drawdown_taxable' || n.id === 'pri_pension_dd_taxable')?.amount ?? 23304)} Personal Allowance</strong> at <strong>0% tax</strong>. With UFPLS (25% tax-free lump sum of <strong>{formatGBP(flowData.nodes.find(n => n.id === 'pension_drawdown_taxfree' || n.id === 'pri_pension_dd_taxfree')?.amount ?? 7768)}</strong>), total gross pension drawn is <strong>{formatGBP(((flowData.nodes.find(n => n.id === 'pension_drawdown_taxable' || n.id === 'pri_pension_dd_taxable')?.amount ?? 0) + (flowData.nodes.find(n => n.id === 'pension_drawdown_taxfree' || n.id === 'pri_pension_dd_taxfree')?.amount ?? 0)) || 31072)}</strong> with <strong>£0 tax</strong>. Click the toggle to view in Today's £ without inflation compounding.
+                    </>
+                  )
+                ) : profile.drawdownStrategy === 'isa_first' ? (
+                  'Depletes ISAs and Cash savings first to provide 100% tax-free income and allow pension investments to compound sheltered from tax, before beginning pension withdrawals.'
+                ) : profile.drawdownStrategy === 'tax_optimizer' ? (
+                  'Dynamic multi-pot optimization automatically balances pension, ISA, and taxable withdrawals to fill standard tax allowances, minimise higher-rate tax spikes, and maximize portfolio longevity.'
+                ) : profile.drawdownStrategy === 'pension_first' ? (
+                  'Draws from pension pots first while leaving ISAs invested to grow tax-free, utilizing pension funds early in retirement.'
+                ) : profile.drawdownStrategy === 'cash_first' ? (
+                  'Consumes cash savings and emergency liquidity buffers first to eliminate cash drag and taxable interest before accessing invested pots.'
+                ) : profile.drawdownStrategy === 'pro_rata' ? (
+                  'Withdraws proportionately across Pension, ISA, and taxable pots according to their relative asset values.'
+                ) : profile.drawdownStrategy === 'annuity' ? (
+                  'Guarantees lifetime annual income via purchased annuities, securing an essential retirement income floor.'
+                ) : profile.drawdownStrategy === 'hybrid_annuity' ? (
+                  'Blends guaranteed lifetime annuity income for baseline security with flexible pot drawdowns for discretionary spending.'
+                ) : (
+                  'Pension drawdown is calibrated to fill targeted tax thresholds without spilling into higher tax bands, with remaining lifestyle needs covered from ISAs and cash.'
+                )}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SANKEY VISUALIZATION CANVAS */}
+      <div className="relative bg-slate-50/80 dark:bg-slate-950 text-slate-900 dark:text-white rounded-3xl p-4 sm:p-6 border border-slate-200/90 dark:border-slate-800/90 overflow-hidden shadow-md dark:shadow-2xl transition-colors">
+        {/* Interactive SVG Canvas with Aligned Column Headers */}
+        {svgLayout ? (
+          <div className="w-full overflow-x-auto">
+            <div className="min-w-[700px]">
+              {/* Column Headers */}
+              <div className="grid grid-cols-4 gap-2 pb-3 mb-2 border-b border-slate-200 dark:border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <div className="pl-2">1. Gross Inflows</div>
+                <div className="text-center">2. Total Gross Hub</div>
+                <div className="text-center">3. Tax Deductions & Net Cash</div>
+                <div className="text-right pr-2">4. Outgoing Allocations</div>
+              </div>
+
+              <svg
+                viewBox={`0 0 ${svgLayout.width} ${svgLayout.height}`}
+                className="w-full h-auto min-w-[700px] select-none"
+                style={{ maxHeight: '520px' }}
+              >
+              <defs>
+                {/* Linear gradients for ribbons */}
+                {svgLayout.linkPaths.map((link) => {
+                  if (!link) return null;
+                  const srcNode = flowData?.nodes.find((n) => n.id === link.sourceId);
+                  const tgtNode = flowData?.nodes.find((n) => n.id === link.targetId);
+                  const c1 = srcNode?.color || '#38bdf8';
+                  const c2 = tgtNode?.color || '#818cf8';
+
+                  return (
+                    <linearGradient
+                      key={`grad-${link.id}`}
+                      id={`grad-${link.id}`}
+                      gradientUnits="userSpaceOnUse"
+                      x1="0%"
+                      y1="0%"
+                      x2="100%"
+                      y2="0%"
+                    >
+                      <stop offset="0%" stopColor={c1} stopOpacity={isDark ? 0.65 : 0.45} />
+                      <stop offset="100%" stopColor={c2} stopOpacity={isDark ? 0.65 : 0.45} />
+                    </linearGradient>
+                  );
+                })}
+              </defs>
+
+              {/* Draw Link Ribbons */}
+              <g className="links">
+                {svgLayout.linkPaths.map((link) => {
+                  if (!link) return null;
+                  const isHovered =
+                    hoveredLinkId === link.id ||
+                    hoveredNodeId === link.sourceId ||
+                    hoveredNodeId === link.targetId;
+
+                  return (
+                    <path
+                      key={link.id}
+                      d={link.path}
+                      fill={`url(#grad-${link.id})`}
+                      opacity={hoveredNodeId || hoveredLinkId ? (isHovered ? (isDark ? 0.95 : 0.85) : (isDark ? 0.15 : 0.08)) : (isDark ? 0.6 : 0.42)}
+                      stroke={isHovered ? (isDark ? '#ffffff' : '#0f172a') : 'none'}
+                      strokeWidth={isHovered ? (isDark ? 1.5 : 2) : 0}
+                      className="transition-all duration-200 cursor-pointer"
+                      onMouseEnter={() => setHoveredLinkId(link.id)}
+                      onMouseLeave={() => setHoveredLinkId(null)}
+                    >
+                      <title>{`${link.sourceName} ➔ ${link.targetName}: ${formatGBP(link.amount)}`}</title>
+                    </path>
+                  );
+                })}
+              </g>
+
+              {/* Draw Nodes */}
+              <g className="nodes">
+                {svgLayout.nodePositions.map(({ x, y, width, height, node }) => {
+                  const isHovered = hoveredNodeId === node.id;
+                  const isConnected =
+                    hoveredLinkId &&
+                    flowData?.links.some(
+                      (l) =>
+                        l.sourceId === node.id &&
+                        hoveredLinkId.includes(l.sourceId) &&
+                        hoveredLinkId.includes(l.targetId)
+                    );
+
+                  return (
+                    <g
+                      key={`node-${node.id}`}
+                      className="cursor-pointer transition-all duration-200"
+                      onMouseEnter={() => setHoveredNodeId(node.id)}
+                      onMouseLeave={() => setHoveredNodeId(null)}
+                    >
+                      {/* Node Rectangle */}
+                      <rect
+                        x={x}
+                        y={y}
+                        width={width}
+                        height={height}
+                        rx={6}
+                        fill={node.color}
+                        stroke={isHovered ? (isDark ? '#ffffff' : '#0f172a') : (isDark ? '#1e293b' : '#cbd5e1')}
+                        strokeWidth={isHovered ? 2.5 : 1}
+                        className="transition-all duration-150 drop-shadow-sm"
+                      />
+
+                      {/* Node Label Text */}
+                      {node.column === 0 && (
+                        <text
+                          x={x + width + 8}
+                          y={y + height / 2}
+                          dominantBaseline="middle"
+                          fill={isDark ? '#f8fafc' : '#0f172a'}
+                          fontSize="11"
+                          fontWeight="700"
+                        >
+                          <tspan x={x + width + 8} dy="-4" fontWeight="800">
+                            {node.label}
+                          </tspan>
+                          <tspan x={x + width + 8} dy="13" fill={isDark ? '#94a3b8' : '#475569'} fontSize="10" fontWeight="600">
+                            {formatGBP(node.amount)}
+                          </tspan>
+                        </text>
+                      )}
+
+                      {node.column === 1 && (
+                        <text
+                          x={x + width / 2}
+                          y={y - 10}
+                          textAnchor="middle"
+                          fill={isDark ? '#f8fafc' : '#0f172a'}
+                          fontSize="11"
+                          fontWeight="800"
+                        >
+                          {node.label} ({formatGBP(node.amount)})
+                        </text>
+                      )}
+
+                      {node.column === 2 && (
+                        <text
+                          x={x + width / 2}
+                          y={y + height + 14}
+                          textAnchor="middle"
+                          fill={isDark ? '#f8fafc' : '#0f172a'}
+                          fontSize="11"
+                          fontWeight="800"
+                        >
+                          {node.label}: {formatGBP(node.amount)}
+                        </text>
+                      )}
+
+                      {node.column === 3 && (
+                        <text
+                          x={x - 8}
+                          y={y + height / 2}
+                          textAnchor="end"
+                          dominantBaseline="middle"
+                          fill={isDark ? '#f8fafc' : '#0f172a'}
+                          fontSize="11"
+                          fontWeight="700"
+                        >
+                          <tspan x={x - 8} dy="-4" fontWeight="800">
+                            {node.label}
+                          </tspan>
+                          <tspan x={x - 8} dy="13" fill={isDark ? '#cbd5e1' : '#475569'} fontSize="10" fontWeight="600">
+                            {formatGBP(node.amount)}
+                          </tspan>
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            </svg>
+            </div>
+          </div>
+        ) : (
+          <div className="py-20 text-center text-slate-400 italic text-sm">
+            No active cash flow recorded for Age {selectedAge}
+          </div>
+        )}
+
+        {/* Hover inspection pill banner */}
+        <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
+            <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-400" />
+            <span>
+              {hoveredNodeId ? (
+                <>
+                  Inspecting Node:{' '}
+                  <strong className="text-slate-900 dark:text-white">
+                    {flowData?.nodes.find((n) => n.id === hoveredNodeId)?.label}
+                  </strong>{' '}
+                  ({formatGBP(flowData?.nodes.find((n) => n.id === hoveredNodeId)?.amount || 0)})
+                </>
+              ) : (
+                'Hover any node or flowing ribbon to highlight exact cash trajectory'
+              )}
+            </span>
+          </div>
         </div>
       </div>
 

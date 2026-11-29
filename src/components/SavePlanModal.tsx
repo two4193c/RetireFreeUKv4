@@ -39,6 +39,17 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
     }
   }, [isOpen, activeScenario, existingScenarios]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   // Dynamically check name changes in input field
   const currentMatch = existingScenarios.find(
     (s) => s.name.trim().toLowerCase() === planName.trim().toLowerCase()
@@ -62,7 +73,17 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="save-plan-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 relative overflow-hidden">
         {/* Modal Header */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
@@ -71,12 +92,14 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
               <RefreshCw className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-extrabold text-slate-900 dark:text-slate-100">Save Retirement Plan</h2>
+              <h2 id="save-plan-modal-title" className="text-lg font-extrabold text-slate-900 dark:text-slate-100">Save Retirement Plan</h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">Save current updates or save under a new plan name</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close save plan modal"
             className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />

@@ -43,6 +43,126 @@ export const PlanInsightsCard: React.FC<PlanInsightsCardProps> = ({
   monteCarloResult,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [appliedIds, setAppliedIds] = useState<Record<string, boolean>>({});
+
+  const getOpportunityQuickAction = (opp: ActionableOpportunity): { label: string; onApply: () => void } | null => {
+    if (opp.status !== 'recommended') return null;
+    const id = opp.id.toLowerCase();
+
+    if (id === 'salary_sacrifice_opportunity_primary' || (id.includes('salary_sacrifice') && !id.includes('partner'))) {
+      if (!onChange) return null;
+      return {
+        label: 'Switch to Salary Sacrifice',
+        onApply: () => onChange({ ...profile, pensionContributionMethod: 'salary_sacrifice' }),
+      };
+    }
+
+    if (id === 'salary_sacrifice_opportunity_partner' || (id.includes('salary_sacrifice') && id.includes('partner'))) {
+      if (!onChange) return null;
+      return {
+        label: 'Switch to Salary Sacrifice',
+        onApply: () => onChange({ ...profile, partnerPensionContributionMethod: 'salary_sacrifice' }),
+      };
+    }
+
+    if (id.includes('tax_optimal') || id.includes('tax_optimizer') || id.includes('drawdown_strategy')) {
+      if (!onChange || profile.drawdownStrategy === 'tax_optimizer') return null;
+      return {
+        label: 'Switch to Tax Optimizer',
+        onApply: () => onChange({ ...profile, drawdownStrategy: 'tax_optimizer' }),
+      };
+    }
+
+    if (id.includes('spending_phase')) {
+      if (!onChange || profile.spendingPhases?.enabled) return null;
+      const baseIncome = profile.targetRetirementIncomeAnnual || 35000;
+      return {
+        label: 'Enable Spending Phases',
+        onApply: () =>
+          onChange({
+            ...profile,
+            spendingPhases: {
+              ...(profile.spendingPhases || {}),
+              enabled: true,
+              goGoEndAge: profile.spendingPhases?.goGoEndAge ?? 75,
+              goGoIncomeAnnual: profile.spendingPhases?.goGoIncomeAnnual ?? baseIncome,
+              slowGoEndAge: profile.spendingPhases?.slowGoEndAge ?? 85,
+              slowGoIncomeAnnual: profile.spendingPhases?.slowGoIncomeAnnual ?? Math.round(baseIncome * 0.85),
+              noGoIncomeAnnual: profile.spendingPhases?.noGoIncomeAnnual ?? Math.round(baseIncome * 0.7),
+            },
+          }),
+      };
+    }
+
+    if (id.includes('guardrail') || id.includes('dynamic_spending')) {
+      if (!onChange || profile.dynamicSpending?.enabled) return null;
+      return {
+        label: 'Enable Dynamic Guardrails',
+        onApply: () =>
+          onChange({
+            ...profile,
+            dynamicSpending: {
+              ...(profile.dynamicSpending || {
+                strategy: 'guyton_klinger',
+                upperGuardrailPct: 20,
+                lowerGuardrailPct: 20,
+                adjustmentPct: 10,
+              }),
+              enabled: true,
+            },
+          }),
+      };
+    }
+
+    if (id === 'mortgage_retirement_clearance') {
+      if (!onChange || !profile.mortgage || profile.mortgage.payoffAtRetirement) return null;
+      return {
+        label: 'Pay Off Mortgage at Retirement',
+        onApply: () =>
+          onChange({
+            ...profile,
+            mortgage: { ...profile.mortgage!, payoffAtRetirement: true },
+          }),
+      };
+    }
+
+    if (id === 'maximized_spend_potential' && onOpenMaximizedSpendModal) {
+      return {
+        label: 'Open Max Spend Solver',
+        onApply: () => onOpenMaximizedSpendModal(),
+      };
+    }
+
+    if (id === 'plan_shortfall_remedy' && onChange) {
+      if (profile.drawdownStrategy !== 'tax_optimizer') {
+        return {
+          label: 'Switch to Tax Optimizer',
+          onApply: () => onChange({ ...profile, drawdownStrategy: 'tax_optimizer' }),
+        };
+      }
+      if (!profile.spendingPhases?.enabled) {
+        const baseIncome = profile.targetRetirementIncomeAnnual || 35000;
+        return {
+          label: 'Enable Spending Phases',
+          onApply: () =>
+            onChange({
+              ...profile,
+              spendingPhases: {
+                ...(profile.spendingPhases || {}),
+                enabled: true,
+                goGoEndAge: profile.spendingPhases?.goGoEndAge ?? 75,
+                goGoIncomeAnnual: profile.spendingPhases?.goGoIncomeAnnual ?? baseIncome,
+                slowGoEndAge: profile.spendingPhases?.slowGoEndAge ?? 85,
+                slowGoIncomeAnnual: profile.spendingPhases?.slowGoIncomeAnnual ?? Math.round(baseIncome * 0.85),
+                noGoIncomeAnnual: profile.spendingPhases?.noGoIncomeAnnual ?? Math.round(baseIncome * 0.7),
+              },
+            }),
+        };
+      }
+    }
+
+    return null;
+  };
 
   const insights = useMemo(() => {
     return computePlanInsights(profile, pots, projections, taxResult, monteCarloResult);
@@ -350,13 +470,40 @@ export const PlanInsightsCard: React.FC<PlanInsightsCardProps> = ({
                 </div>
               </div>
 
-              {/* Projected Benefit */}
-              <div className="flex items-center gap-2 p-2.5 bg-primary-50/70 dark:bg-primary-950/30 rounded-xl border border-primary-200/60 dark:border-primary-800/50 text-xs">
-                <CheckCircle2 className="w-4 h-4 text-primary-600 dark:text-primary-400 shrink-0" />
-                <div className="text-[11px] text-primary-900 dark:text-primary-200">
-                  <span className="font-bold">Projected Financial Benefit: </span>
-                  {opp.projectedBenefit}
+              {/* Projected Benefit & 1-Click Action CTA */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 bg-primary-50/70 dark:bg-primary-950/30 rounded-xl border border-primary-200/60 dark:border-primary-800/50 text-xs">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-primary-600 dark:text-primary-400 shrink-0" />
+                  <div className="text-[11px] text-primary-900 dark:text-primary-200">
+                    <span className="font-bold">Projected Financial Benefit: </span>
+                    {opp.projectedBenefit}
+                  </div>
                 </div>
+                {(() => {
+                  const isApplied = Boolean(appliedIds[opp.id]);
+                  const quickAction = getOpportunityQuickAction(opp);
+                  if (isApplied) {
+                    return (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 text-[11px] font-extrabold shrink-0 self-start sm:self-center">
+                        Applied ✓
+                      </span>
+                    );
+                  }
+                  if (!quickAction) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        quickAction.onApply();
+                        setAppliedIds((prev) => ({ ...prev, [opp.id]: true }));
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-xs transition-colors cursor-pointer shrink-0 self-start sm:self-center"
+                    >
+                      <span>{quickAction.label}</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           ))}

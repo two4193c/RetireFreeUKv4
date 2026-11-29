@@ -1,6 +1,7 @@
 import React from 'react';
 import { UserProfile } from '../types';
 import { Users, User, Heart, Sparkles } from 'lucide-react';
+import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 
 interface CouplePlanningCardProps {
   isStudioMode?: boolean;
@@ -10,6 +11,14 @@ interface CouplePlanningCardProps {
 
 export const CouplePlanningCard: React.FC<CouplePlanningCardProps> = ({ profile, onChange, isStudioMode }) => {
   const isCouple = Boolean(profile.isCouplePlanning);
+  const singleStatePensionFormatted = STATE_PENSION_FULL_ANNUAL.toLocaleString('en-GB', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const dualStatePensionFormatted = (STATE_PENSION_FULL_ANNUAL * 2).toLocaleString('en-GB', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 
   const updateProfile = (updates: Partial<UserProfile>) => {
     onChange({
@@ -139,7 +148,7 @@ export const CouplePlanningCard: React.FC<CouplePlanningCardProps> = ({ profile,
               </div>
               <div className="bg-white/80 dark:bg-white/10 rounded-xl p-3 border border-primary-100 dark:border-white/10">
                 <p className="text-[10px] text-primary-900 dark:text-slate-300 font-medium">Single State Pension</p>
-                <p className="text-base font-extrabold text-primary-600 dark:text-primary-300 mt-0.5">£11,541.40 <span className="text-xs font-normal text-slate-600 dark:text-white/80">/ yr</span></p>
+                <p className="text-base font-extrabold text-primary-600 dark:text-primary-300 mt-0.5">{`£${singleStatePensionFormatted}`} <span className="text-xs font-normal text-slate-600 dark:text-white/80">/ yr</span></p>
                 <p className="text-[10px] text-slate-600 dark:text-slate-300/80 mt-1">Full guaranteed inflation-protected State Pension at SP age.</p>
               </div>
               <div className="bg-white/80 dark:bg-white/10 rounded-xl p-3 border border-primary-100 dark:border-white/10">
@@ -168,7 +177,7 @@ export const CouplePlanningCard: React.FC<CouplePlanningCardProps> = ({ profile,
               </div>
               <div className="bg-white/80 dark:bg-white/10 rounded-xl p-3 border border-indigo-100 dark:border-white/10">
                 <p className="text-[10px] text-indigo-900 dark:text-indigo-200 font-medium">Dual Full State Pension</p>
-                <p className="text-base font-extrabold text-primary-600 dark:text-primary-300 mt-0.5">£23,082.80 <span className="text-xs font-normal text-slate-600 dark:text-white/80">/ yr</span></p>
+                <p className="text-base font-extrabold text-primary-600 dark:text-primary-300 mt-0.5">{`£${dualStatePensionFormatted}`} <span className="text-xs font-normal text-slate-600 dark:text-white/80">/ yr</span></p>
                 <p className="text-[10px] text-slate-600 dark:text-indigo-100/70 mt-1">Combined guaranteed inflation-protected income at SP age.</p>
               </div>
               <div className="bg-white/80 dark:bg-white/10 rounded-xl p-3 border border-indigo-100 dark:border-white/10">

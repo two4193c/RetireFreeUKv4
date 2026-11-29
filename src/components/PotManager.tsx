@@ -173,8 +173,18 @@ export const PotManager: React.FC<PotManagerProps> = ({
 
           {/* Card 2: Primary Portfolio */}
           <div
+            role="button"
+            tabIndex={0}
+            aria-pressed={activePerson === 'primary'}
+            aria-label="Edit primary portfolio"
             onClick={() => setActivePerson('primary')}
-            className={`p-3.5 sm:p-4 rounded-2xl transition-all cursor-pointer border space-y-2 relative ${
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setActivePerson('primary');
+              }
+            }}
+            className={`p-3.5 sm:p-4 rounded-2xl transition-all cursor-pointer border space-y-2 relative focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
               activePerson === 'primary'
                 ? 'bg-indigo-50/90 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-700 ring-2 ring-indigo-500/30 shadow-xs'
                 : 'bg-slate-50/80 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
@@ -209,8 +219,18 @@ export const PotManager: React.FC<PotManagerProps> = ({
 
           {/* Card 3: Partner Portfolio */}
           <div
+            role="button"
+            tabIndex={0}
+            aria-pressed={activePerson === 'partner'}
+            aria-label="Edit partner portfolio"
             onClick={() => setActivePerson('partner')}
-            className={`p-3.5 sm:p-4 rounded-2xl transition-all cursor-pointer border space-y-2 relative ${
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setActivePerson('partner');
+              }
+            }}
+            className={`p-3.5 sm:p-4 rounded-2xl transition-all cursor-pointer border space-y-2 relative focus:outline-none focus:ring-2 focus:ring-rose-500/50 ${
               activePerson === 'partner'
                 ? 'bg-rose-50/90 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700 ring-2 ring-rose-500/30 shadow-xs'
                 : 'bg-slate-50/80 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-rose-300'
@@ -337,11 +357,13 @@ export const PotManager: React.FC<PotManagerProps> = ({
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
+                <label htmlFor="pot-workplace-pension-balance" className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
                 <input
+                  id="pot-workplace-pension-balance"
                   type="number"
                   value={currentPots.workplacePensionBalance ?? ''}
                   onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
+                  onWheel={(e) => e.currentTarget.blur()}
                   onChange={(e) => updateField('workplacePensionBalance', e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))}
                   className="w-full mt-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm sm:text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   placeholder="0"
@@ -359,11 +381,13 @@ export const PotManager: React.FC<PotManagerProps> = ({
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
+                <label htmlFor="pot-sipp-balance" className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
                 <input
+                  id="pot-sipp-balance"
                   type="number"
                   value={currentPots.sippBalance ?? ''}
                   onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
+                  onWheel={(e) => e.currentTarget.blur()}
                   onChange={(e) => updateField('sippBalance', e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))}
                   className="w-full mt-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm sm:text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   placeholder="0"
@@ -382,11 +406,13 @@ export const PotManager: React.FC<PotManagerProps> = ({
             <div className="p-4 sm:p-5 bg-slate-50/80 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
               <span className="font-bold text-xs text-slate-800 dark:text-slate-100 block">Stocks & Shares ISA Starting Balance</span>
               <div>
-                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
+                <label htmlFor="pot-stocks-shares-isa-balance" className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
                 <input
+                  id="pot-stocks-shares-isa-balance"
                   type="number"
                   value={currentPots.stocksAndSharesIsaBalance ?? ''}
                   onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
+                  onWheel={(e) => e.currentTarget.blur()}
                   onChange={(e) => updateField('stocksAndSharesIsaBalance', e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))}
                   className="w-full mt-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm sm:text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   placeholder="0"
@@ -398,11 +424,13 @@ export const PotManager: React.FC<PotManagerProps> = ({
             <div className="p-4 sm:p-5 bg-slate-50/80 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
               <span className="font-bold text-xs text-slate-800 dark:text-slate-100 block">Cash ISA Starting Balance</span>
               <div>
-                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
+                <label htmlFor="pot-cash-isa-balance" className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
                 <input
+                  id="pot-cash-isa-balance"
                   type="number"
                   value={currentPots.cashIsaBalance ?? ''}
                   onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
+                  onWheel={(e) => e.currentTarget.blur()}
                   onChange={(e) => updateField('cashIsaBalance', e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))}
                   className="w-full mt-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm sm:text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   placeholder="0"
@@ -416,11 +444,13 @@ export const PotManager: React.FC<PotManagerProps> = ({
                 <span className="font-bold text-xs text-slate-800 dark:text-slate-100">Lifetime ISA (LISA) Starting Balance</span>
               </div>
               <div>
-                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
+                <label htmlFor="pot-lisa-balance" className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
                 <input
+                  id="pot-lisa-balance"
                   type="number"
                   value={currentPots.lisaBalance ?? ''}
                   onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
+                  onWheel={(e) => e.currentTarget.blur()}
                   onChange={(e) => updateField('lisaBalance', e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))}
                   className="w-full mt-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm sm:text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   placeholder="0"
@@ -439,11 +469,13 @@ export const PotManager: React.FC<PotManagerProps> = ({
             <div className="p-4 sm:p-5 bg-slate-50/80 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
               <span className="font-bold text-xs text-slate-800 dark:text-slate-100 block">General Investment Account (GIA) Starting Balance</span>
               <div>
-                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
+                <label htmlFor="pot-gia-balance" className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
                 <input
+                  id="pot-gia-balance"
                   type="number"
                   value={currentPots.giaBalance ?? ''}
                   onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
+                  onWheel={(e) => e.currentTarget.blur()}
                   onChange={(e) => updateField('giaBalance', e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))}
                   className="w-full mt-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm sm:text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   placeholder="0"
@@ -455,11 +487,13 @@ export const PotManager: React.FC<PotManagerProps> = ({
             <div className="p-4 sm:p-5 bg-slate-50/80 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
               <span className="font-bold text-xs text-slate-800 dark:text-slate-100 block">Cash Savings Starting Balance</span>
               <div>
-                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
+                <label htmlFor="pot-cash-savings-balance" className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£)</label>
                 <input
+                  id="pot-cash-savings-balance"
                   type="number"
                   value={currentPots.cashSavingsBalance ?? ''}
                   onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
+                  onWheel={(e) => e.currentTarget.blur()}
                   onChange={(e) => updateField('cashSavingsBalance', e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))}
                   className="w-full mt-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm sm:text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   placeholder="0"

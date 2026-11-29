@@ -40,6 +40,41 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
   const [failureResolutionTab, setFailureResolutionTab] = useState<'contributions' | 'delay'>('contributions');
   const adjustInflation = profile.adjustForInflation !== false;
 
+  const [isDark, setIsDark] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+  );
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncTheme = () => setIsDark(document.documentElement.classList.contains('dark'));
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
+  const tooltipContentStyle: React.CSSProperties = isDark
+    ? {
+        borderRadius: '12px',
+        border: '1px solid #334155',
+        backgroundColor: '#0f172a',
+        color: '#f8fafc',
+        opacity: 1,
+        boxShadow: '0 10px 15px -3px rgba(0,0,0,0.45)',
+      }
+    : {
+        borderRadius: '12px',
+        border: '1px solid #cbd5e1',
+        backgroundColor: '#ffffff',
+        color: '#0f172a',
+        opacity: 1,
+        boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+      };
+
+  const tooltipLabelStyle: React.CSSProperties = {
+    color: isDark ? '#f8fafc' : '#0f172a',
+    fontWeight: 700,
+  };
+
   const potKeys = {
     pension: 'pensionPot',
     ssIsa: 'stocksAndSharesIsaPot',
@@ -618,6 +653,34 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
     });
   }, [projections, profile, adjustInflation, portfolioViewMode]);
 
+  const {
+    hasAnyDbIncome,
+    hasAnyAnnuityIncome,
+    hasAnyGiltIncome,
+    hasAnyTaxFreeFixedIncome,
+    hasAnyTaxableFixedIncome,
+  } = useMemo(() => {
+    const retiredRows = chartData.filter((d) => d.isRetired);
+    return {
+      hasAnyDbIncome: retiredRows.some((d) => (d.dbPensionIncome || 0) > 0),
+      hasAnyAnnuityIncome: retiredRows.some((d) => (d.annuityIncome || 0) > 0),
+      hasAnyGiltIncome: retiredRows.some((d) => (d.giltLadderIncome || 0) > 0),
+      hasAnyTaxFreeFixedIncome: retiredRows.some((d) => (d.taxFreeFixedIncome || 0) > 0),
+      hasAnyTaxableFixedIncome: retiredRows.some((d) => (d.taxableFixedIncome || 0) > 0),
+    };
+  }, [chartData]);
+
+  const failureRootCauseDiagnosis = useMemo(() => {
+    if (!hasPlanFailure || !firstShortfallYear) return null;
+    if (firstShortfallYear.age < primaryAccessAge) {
+      return `Root cause: Pre-NMPA bridge depletion — liquid ISA & Cash pots run out before private pension access at Age ${primaryAccessAge}.`;
+    }
+    if (firstShortfallYear.age < primarySpa) {
+      return `Root cause: Early-retirement bridge pressure — portfolio depletes before State Pension starts at Age ${primarySpa}.`;
+    }
+    return `Root cause: Late-retirement portfolio depletion — cumulative withdrawals outpace post-retirement returns after Age ${firstShortfallYear.age}.`;
+  }, [hasPlanFailure, firstShortfallYear, primaryAccessAge, primarySpa]);
+
   const renderDrawdownIncomeTooltip = ({ active, payload }: any) => {
     if (!active || !payload || !payload.length) return null;
     const data = payload[0]?.payload;
@@ -840,6 +903,74 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
         </div>
       )}
 
+      {/* Top Chart Mode Selector & Real/Nominal Toggle Bar */}
+      {!showAllCharts ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+          <div className="bg-slate-100 dark:bg-slate-800/80 p-1 rounded-2xl flex items-center text-xs font-bold border border-slate-200/60 dark:border-slate-700/60 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setChartMode('pots')}
+              className={`px-3.5 py-1.5 rounded-xl transition-all cursor-pointer ${
+                chartMode === 'pots'
+                  ? 'bg-slate-900 dark:bg-primary-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Portfolio Trajectory (£)
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartMode('income')}
+              className={`px-3.5 py-1.5 rounded-xl transition-all cursor-pointer ${
+                chartMode === 'income'
+                  ? 'bg-slate-900 dark:bg-primary-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Drawdown Income (£/yr)
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartMode('shortfall')}
+              className={`px-3.5 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
+                chartMode === 'shortfall'
+                  ? 'bg-rose-600 text-white shadow-xs font-black'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <span>Annual Shortfall (£/yr)</span>
+              {hasPlanFailure && (
+                <span className="bg-rose-200 text-rose-900 text-[10px] px-1.5 py-0.2 rounded-full font-extrabold">
+                  {shortfallYears.length}
+                </span>
+              )}
+            </button>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 font-bold cursor-pointer bg-slate-50 dark:bg-slate-800/60 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700/80 self-start sm:self-auto">
+            <input
+              type="checkbox"
+              checked={adjustInflation}
+              onChange={(e) => onChange?.({ adjustForInflation: e.target.checked })}
+              className="w-4 h-4 text-primary-600 rounded border-slate-300 dark:border-slate-700 focus:ring-primary-500 cursor-pointer accent-primary-600"
+            />
+            <span>Today's £ (Real Terms)</span>
+          </label>
+        </div>
+      ) : (
+        <div className="flex justify-end pb-2 border-b border-slate-100 dark:border-slate-800/80">
+          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 font-bold cursor-pointer bg-slate-50 dark:bg-slate-800/60 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700/80">
+            <input
+              type="checkbox"
+              checked={adjustInflation}
+              onChange={(e) => onChange?.({ adjustForInflation: e.target.checked })}
+              className="w-4 h-4 text-primary-600 rounded border-slate-300 dark:border-slate-700 focus:ring-primary-500 cursor-pointer accent-primary-600"
+            />
+            <span>Today's £ (Real Terms)</span>
+          </label>
+        </div>
+      )}
+
       {/* OVERVIEW SECTION AT TOP (PLAN STATUS & RISK COMMENT) */}
       <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-700/60 space-y-4">
         {/* Section Title */}
@@ -857,63 +988,35 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
           )}
         </div>
 
-        {/* Plan Status Banner */}
-        <div
-          className={`p-4 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
-            hasPlanFailure
-              ? 'bg-rose-50/90 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800/80 text-rose-950 dark:text-rose-100'
-              : 'bg-primary-50/90 dark:bg-primary-950/60 border-primary-300 dark:border-primary-800/80 text-primary-950 dark:text-primary-100'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                hasPlanFailure
-                  ? 'bg-rose-200 dark:bg-rose-900 text-rose-700 dark:text-rose-200 border-rose-300 dark:border-rose-700'
-                  : 'bg-primary-200 dark:bg-primary-900 text-primary-700 dark:text-primary-200 border-primary-300 dark:border-primary-700'
-              }`}
-            >
-              {hasPlanFailure ? (
-                <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-300 animate-pulse" />
-              ) : (
+        {/* Plan Status Banner (only shown when plan is on track; deficits use the unified failure banner below) */}
+        {!hasPlanFailure && (
+          <div className="p-4 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-primary-50/90 dark:bg-primary-950/60 border-primary-300 dark:border-primary-800/80 text-primary-950 dark:text-primary-100">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border bg-primary-200 dark:bg-primary-900 text-primary-700 dark:text-primary-200 border-primary-300 dark:border-primary-700">
                 <CheckCircle2 className="w-5 h-5 text-primary-600 dark:text-primary-300" />
-              )}
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Plan Status:
-                </span>
-                <span
-                  className={`text-sm font-black ${
-                    hasPlanFailure ? 'text-rose-600 dark:text-rose-400' : 'text-primary-600 dark:text-primary-400'
-                  }`}
-                >
-                  {hasPlanFailure
-                    ? `PLAN DEFICIT DETECTED (Age ${firstShortfallYear?.age}+)`
-                    : 'ON TRACK (100% Target Met)'}
-                </span>
               </div>
-              <p className="text-xs mt-0.5 opacity-90 leading-relaxed">
-                {hasPlanFailure
-                  ? `Your projected income falls short of your £${targetIncomeGoal.toLocaleString()}/yr target starting at Age ${firstShortfallYear?.age} (${firstShortfallYear?.year}). Max deficit: £${Math.round(maxAnnualShortfall || 0).toLocaleString()}/yr.`
-                  : `Your projected retirement income meets or exceeds your £${targetIncomeGoal.toLocaleString()}/yr target requirement every year from Age ${profile.targetRetirementAge} through Age 100.`}
-              </p>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Plan Status:
+                  </span>
+                  <span className="text-sm font-black text-primary-600 dark:text-primary-400">
+                    ON TRACK (100% Target Met)
+                  </span>
+                </div>
+                <p className="text-xs mt-0.5 opacity-90 leading-relaxed">
+                  Your projected retirement income meets or exceeds your £{targetIncomeGoal.toLocaleString()}/yr target requirement every year from Age {profile.targetRetirementAge} through Age 100.
+                </p>
+              </div>
+            </div>
+
+            <div className="shrink-0 text-right self-end sm:self-center">
+              <span className="text-xs font-black px-3 py-1.5 rounded-xl inline-block bg-primary-600 text-white">
+                100% Feasible
+              </span>
             </div>
           </div>
-
-          <div className="shrink-0 text-right self-end sm:self-center">
-            <span
-              className={`text-xs font-black px-3 py-1.5 rounded-xl inline-block ${
-                hasPlanFailure
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-primary-600 text-white'
-              }`}
-            >
-              {hasPlanFailure ? 'Action Required' : '100% Feasible'}
-            </span>
-          </div>
-        </div>
+        )}
 
         {/* Overview Key Metrics Grid */}
         {!isStudioMode && (
@@ -999,18 +1102,26 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                 <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-300 animate-pulse" />
               </div>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="font-extrabold text-base text-rose-900 dark:text-rose-100">
                     PLAN FAILURE DETECTED: Income Target Cannot Be Achieved
                   </h3>
+                  <span className="text-[10px] font-black uppercase tracking-wider bg-rose-200 dark:bg-rose-900 text-rose-900 dark:text-rose-200 px-2 py-0.5 rounded-full">
+                    PLAN DEFICIT DETECTED (Age {firstShortfallYear?.age}+)
+                  </span>
                   <span className="text-[10px] font-black uppercase tracking-wider bg-rose-600 text-white px-2 py-0.5 rounded-full">
                     Action Required
                   </span>
                 </div>
                 <p className="text-xs text-rose-800 dark:text-rose-200/90 mt-0.5">
-                  Your projected retirement income falls short of your target requirement starting at{' '}
+                  Your projected retirement income falls short of your £{targetIncomeGoal.toLocaleString()}/yr target requirement starting at{' '}
                   <strong className="font-bold underline">Age {firstShortfallYear?.age} ({firstShortfallYear?.year})</strong>.
                 </p>
+                {failureRootCauseDiagnosis && (
+                  <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 mt-1">
+                    {failureRootCauseDiagnosis}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1807,10 +1918,21 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                     <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                     <XAxis dataKey="age" tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                     <YAxis tickFormatter={formatCurrency} tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
+                    {hasPurchasedAnnuity && portfolioViewMode === 'combined' && (hasAnyAnnuityIncome || maxAnnuityIncomeAcrossTimeline > 0) && (
+                      <YAxis
+                        yAxisId="income"
+                        orientation="right"
+                        tickFormatter={(v) => `${formatCurrency(v)}/yr`}
+                        tickLine={false}
+                        tick={{ fontSize: 11, fill: '#ec4899' }}
+                        width={68}
+                      />
+                    )}
                     <Tooltip
                       formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]}
                       labelFormatter={(label) => `Age ${label}`}
-                      contentStyle={{ borderRadius: '12px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', opacity: 1 }}
+                      contentStyle={tooltipContentStyle}
+                      labelStyle={tooltipLabelStyle}
                       wrapperStyle={{ zIndex: 1000, pointerEvents: 'none' }}
                     />
                     <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
@@ -1858,8 +1980,8 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                     {hasAnyGilt && (
                       <Area type="monotone" dataKey={potKeys.gilt} name={potKeys.giltName} stackId="1" stroke="#0d9488" fill="url(#giltGradAll)" />
                     )}
-                    {hasPurchasedAnnuity && portfolioViewMode === 'combined' && (
-                      <Line type="stepAfter" dataKey="annuityIncome" name="🌸 Guaranteed Annuity Floor (£/yr)" stroke="#ec4899" strokeWidth={3} strokeDasharray="5 5" dot={false} />
+                    {hasPurchasedAnnuity && portfolioViewMode === 'combined' && (hasAnyAnnuityIncome || maxAnnuityIncomeAcrossTimeline > 0) && (
+                      <Line yAxisId="income" type="stepAfter" dataKey="annuityIncome" name="🌸 Guaranteed Annuity Floor (£/yr)" stroke="#ec4899" strokeWidth={3} strokeDasharray="5 5" dot={false} />
                     )}
                     {portfolioViewMode === 'combined' && (
                       <Line type="monotone" dataKey="cumulativeExcessIncome" name="Cumulative Income Surplus (£)" stroke="#0d9488" strokeWidth={2.5} strokeDasharray="3 3" dot={false} />
@@ -1870,10 +1992,21 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                     <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                     <XAxis dataKey="age" tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                     <YAxis tickFormatter={formatCurrency} tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
+                    {hasPurchasedAnnuity && portfolioViewMode === 'combined' && (hasAnyAnnuityIncome || maxAnnuityIncomeAcrossTimeline > 0) && (
+                      <YAxis
+                        yAxisId="income"
+                        orientation="right"
+                        tickFormatter={(v) => `${formatCurrency(v)}/yr`}
+                        tickLine={false}
+                        tick={{ fontSize: 11, fill: '#ec4899' }}
+                        width={68}
+                      />
+                    )}
                     <Tooltip
                       formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]}
                       labelFormatter={(label) => `Age ${label}`}
-                      contentStyle={{ borderRadius: '12px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', opacity: 1 }}
+                      contentStyle={tooltipContentStyle}
+                      labelStyle={tooltipLabelStyle}
                       wrapperStyle={{ zIndex: 1000, pointerEvents: 'none' }}
                     />
                     <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
@@ -1922,8 +2055,8 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                     {hasAnyGilt && (
                       <Line type="monotone" dataKey={potKeys.gilt} name={potKeys.giltName} stroke="#0d9488" strokeWidth={2.5} dot={false} />
                     )}
-                    {hasPurchasedAnnuity && portfolioViewMode === 'combined' && (
-                      <Line type="stepAfter" dataKey="annuityIncome" name="🌸 Guaranteed Annuity Floor (£/yr)" stroke="#ec4899" strokeWidth={2.5} strokeDasharray="5 5" dot={false} />
+                    {hasPurchasedAnnuity && portfolioViewMode === 'combined' && (hasAnyAnnuityIncome || maxAnnuityIncomeAcrossTimeline > 0) && (
+                      <Line yAxisId="income" type="stepAfter" dataKey="annuityIncome" name="🌸 Guaranteed Annuity Floor (£/yr)" stroke="#ec4899" strokeWidth={2.5} strokeDasharray="5 5" dot={false} />
                     )}
                     {portfolioViewMode === 'combined' && (
                       <Line type="monotone" dataKey="cumulativeExcessIncome" name="Cumulative Income Surplus (£)" stroke="#0d9488" strokeWidth={2} strokeDasharray="3 3" dot={false} />
@@ -1959,10 +2092,21 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                   <Tooltip content={renderDrawdownIncomeTooltip} wrapperStyle={{ backgroundColor: 'transparent', border: 'none', padding: 0, boxShadow: 'none', zIndex: 1000, pointerEvents: 'none' }} />
                   <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
                   <Bar dataKey="statePension" name="State Pension" stackId="a" fill="#8b5cf6" />
-                  <Bar dataKey="dbPensionIncome" name="Defined Benefit (DB) Pension" stackId="a" fill="#d97706" />
-                  <Bar dataKey="annuityIncome" name="Guaranteed Annuity Income" stackId="a" fill="#ec4899" />
-                  <Bar dataKey="taxFreeFixedIncome" name="Tax-Free Fixed Income" stackId="a" fill="#14b8a6" />
-                  <Bar dataKey="taxableFixedIncome" name="Taxable Fixed Income" stackId="a" fill="#2563eb" />
+                  {hasAnyDbIncome && (
+                    <Bar dataKey="dbPensionIncome" name="Defined Benefit (DB) Pension" stackId="a" fill="#d97706" />
+                  )}
+                  {hasAnyAnnuityIncome && (
+                    <Bar dataKey="annuityIncome" name="Guaranteed Annuity Income" stackId="a" fill="#ec4899" />
+                  )}
+                  {hasAnyGiltIncome && (
+                    <Bar dataKey="giltLadderIncome" name="UK Gilt Ladder Payout (0% CGT)" stackId="a" fill="#0d9488" />
+                  )}
+                  {hasAnyTaxFreeFixedIncome && (
+                    <Bar dataKey="taxFreeFixedIncome" name="Tax-Free Fixed Income" stackId="a" fill="#14b8a6" />
+                  )}
+                  {hasAnyTaxableFixedIncome && (
+                    <Bar dataKey="taxableFixedIncome" name="Taxable Fixed Income" stackId="a" fill="#2563eb" />
+                  )}
                   <Bar dataKey="pensionDrawdownTaxFree" name="Pension Drawdown (Tax-Free)" stackId="a" fill="#34d399" />
                   <Bar dataKey="pensionDrawdownTaxable" name="Pension Drawdown (Taxable)" stackId="a" fill="#059669" />
                   <Bar dataKey="isaDrawdown" name="ISA Drawdown (Tax-Free)" stackId="a" fill="#6366f1" />
@@ -1990,7 +2134,8 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                   <Tooltip
                     formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]}
                     labelFormatter={(label) => `Age ${label}`}
-                    contentStyle={{ borderRadius: '12px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', opacity: 1 }}
+                    contentStyle={tooltipContentStyle}
+                    labelStyle={tooltipLabelStyle}
                     wrapperStyle={{ zIndex: 1000, pointerEvents: 'none' }}
                   />
                   <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
@@ -2107,6 +2252,16 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                       <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" strokeOpacity={0.5} />
                       <XAxis dataKey="age" tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                       <YAxis tickFormatter={formatCurrency} tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
+                      {hasPurchasedAnnuity && (hasAnyAnnuityIncome || maxAnnuityIncomeAcrossTimeline > 0) && (
+                        <YAxis
+                          yAxisId="income"
+                          orientation="right"
+                          tickFormatter={(v) => `${formatCurrency(v)}/yr`}
+                          tickLine={false}
+                          tick={{ fontSize: 11, fill: '#ec4899' }}
+                          width={68}
+                        />
+                      )}
                       <Tooltip
                         content={({ active, payload }) => {
                           if (!active || !payload || !payload.length) return null;
@@ -2302,8 +2457,8 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                       {hasAnyGilt && (
                         <Area type="monotone" dataKey={potKeys.gilt} name={potKeys.giltName} stackId="1" stroke="#0d9488" fill="url(#giltGradient)" />
                       )}
-                      {hasPurchasedAnnuity && (
-                        <Line type="stepAfter" dataKey="annuityIncome" name="🌸 Guaranteed Annuity Floor (£/yr)" stroke="#ec4899" strokeWidth={3} strokeDasharray="5 5" dot={false} />
+                      {hasPurchasedAnnuity && (hasAnyAnnuityIncome || maxAnnuityIncomeAcrossTimeline > 0) && (
+                        <Line yAxisId="income" type="stepAfter" dataKey="annuityIncome" name="🌸 Guaranteed Annuity Floor (£/yr)" stroke="#ec4899" strokeWidth={3} strokeDasharray="5 5" dot={false} />
                       )}
                       <Line type="monotone" dataKey="cumulativeExcessIncome" name="Cumulative Income Surplus (£)" stroke="#0d9488" strokeWidth={2.5} strokeDasharray="3 3" dot={false} />
                     </AreaChart>
@@ -2312,6 +2467,16 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                       <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" strokeOpacity={0.5} />
                       <XAxis dataKey="age" tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                       <YAxis tickFormatter={formatCurrency} tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
+                      {hasPurchasedAnnuity && (hasAnyAnnuityIncome || maxAnnuityIncomeAcrossTimeline > 0) && (
+                        <YAxis
+                          yAxisId="income"
+                          orientation="right"
+                          tickFormatter={(v) => `${formatCurrency(v)}/yr`}
+                          tickLine={false}
+                          tick={{ fontSize: 11, fill: '#ec4899' }}
+                          width={68}
+                        />
+                      )}
                       <Tooltip
                         content={({ active, payload }) => {
                           if (!active || !payload || !payload.length) return null;
@@ -2508,8 +2673,8 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                       {hasAnyGilt && (
                         <Line type="monotone" dataKey={potKeys.gilt} name={potKeys.giltName} stroke="#0d9488" strokeWidth={2.5} dot={false} />
                       )}
-                      {hasPurchasedAnnuity && (
-                        <Line type="stepAfter" dataKey="annuityIncome" name="🌸 Guaranteed Annuity Floor (£/yr)" stroke="#ec4899" strokeWidth={2.5} strokeDasharray="5 5" dot={false} />
+                      {hasPurchasedAnnuity && (hasAnyAnnuityIncome || maxAnnuityIncomeAcrossTimeline > 0) && (
+                        <Line yAxisId="income" type="stepAfter" dataKey="annuityIncome" name="🌸 Guaranteed Annuity Floor (£/yr)" stroke="#ec4899" strokeWidth={2.5} strokeDasharray="5 5" dot={false} />
                       )}
                       <Line type="monotone" dataKey="cumulativeExcessIncome" name="Cumulative Income Surplus (£)" stroke="#0d9488" strokeWidth={2} strokeDasharray="3 3" dot={false} />
                     </ComposedChart>
@@ -2523,11 +2688,21 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                     <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
 
                     <Bar dataKey="statePension" name="State Pension" stackId="a" fill="#8b5cf6" />
-                    <Bar dataKey="dbPensionIncome" name="Defined Benefit (DB) Pension" stackId="a" fill="#d97706" />
-                    <Bar dataKey="annuityIncome" name="Guaranteed Annuity Income" stackId="a" fill="#ec4899" />
-                    <Bar dataKey="giltLadderIncome" name="UK Gilt Ladder Payout (0% CGT)" stackId="a" fill="#0d9488" />
-                    <Bar dataKey="taxFreeFixedIncome" name="Tax-Free Fixed Income (e.g. PIP)" stackId="a" fill="#14b8a6" />
-                    <Bar dataKey="taxableFixedIncome" name="Taxable Fixed Income (e.g. Rental)" stackId="a" fill="#2563eb" />
+                    {hasAnyDbIncome && (
+                      <Bar dataKey="dbPensionIncome" name="Defined Benefit (DB) Pension" stackId="a" fill="#d97706" />
+                    )}
+                    {hasAnyAnnuityIncome && (
+                      <Bar dataKey="annuityIncome" name="Guaranteed Annuity Income" stackId="a" fill="#ec4899" />
+                    )}
+                    {hasAnyGiltIncome && (
+                      <Bar dataKey="giltLadderIncome" name="UK Gilt Ladder Payout (0% CGT)" stackId="a" fill="#0d9488" />
+                    )}
+                    {hasAnyTaxFreeFixedIncome && (
+                      <Bar dataKey="taxFreeFixedIncome" name="Tax-Free Fixed Income (e.g. PIP)" stackId="a" fill="#14b8a6" />
+                    )}
+                    {hasAnyTaxableFixedIncome && (
+                      <Bar dataKey="taxableFixedIncome" name="Taxable Fixed Income (e.g. Rental)" stackId="a" fill="#2563eb" />
+                    )}
                     <Bar dataKey="pensionDrawdownTaxFree" name="Pension Drawdown (Tax-Free)" stackId="a" fill="#34d399" />
                     <Bar dataKey="pensionDrawdownTaxable" name="Pension Drawdown (Taxable)" stackId="a" fill="#059669" />
                     <Bar dataKey="isaDrawdown" name="ISA Drawdown (Tax-Free)" stackId="a" fill="#6366f1" />
@@ -2619,71 +2794,6 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
       )}
 
       {!showAllCharts && renderRetirementAgeSliders(chartMode)}
-
-      {/* View Mode & Inflation Controls (Positioned After Chart) */}
-      {!showAllCharts ? (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-100 dark:border-slate-800/80">
-          <div className="bg-slate-100 dark:bg-slate-800/80 p-1 rounded-2xl flex items-center text-xs font-bold border border-slate-200/60 dark:border-slate-700/60 flex-wrap">
-            <button
-              onClick={() => setChartMode('pots')}
-              className={`px-3.5 py-1.5 rounded-xl transition-all cursor-pointer ${
-                chartMode === 'pots'
-                  ? 'bg-slate-900 dark:bg-primary-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Portfolio Trajectory (£)
-            </button>
-            <button
-              onClick={() => setChartMode('income')}
-              className={`px-3.5 py-1.5 rounded-xl transition-all cursor-pointer ${
-                chartMode === 'income'
-                  ? 'bg-slate-900 dark:bg-primary-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Drawdown Income (£/yr)
-            </button>
-            <button
-              onClick={() => setChartMode('shortfall')}
-              className={`px-3.5 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
-                chartMode === 'shortfall'
-                  ? 'bg-rose-600 text-white shadow-xs font-black'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <span>Annual Shortfall (£/yr)</span>
-              {hasPlanFailure && (
-                <span className="bg-rose-200 text-rose-900 text-[10px] px-1.5 py-0.2 rounded-full font-extrabold">
-                  {shortfallYears.length}
-                </span>
-              )}
-            </button>
-          </div>
-
-          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 font-bold cursor-pointer bg-slate-50 dark:bg-slate-800/60 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700/80">
-            <input
-              type="checkbox"
-              checked={adjustInflation}
-              onChange={(e) => onChange?.({ adjustForInflation: e.target.checked })}
-              className="w-4 h-4 text-primary-600 rounded border-slate-300 dark:border-slate-700 focus:ring-primary-500 cursor-pointer accent-primary-600"
-            />
-            <span>Today's £ (Real Terms)</span>
-          </label>
-        </div>
-      ) : (
-        <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800/80">
-          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 font-bold cursor-pointer bg-slate-50 dark:bg-slate-800/60 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700/80">
-            <input
-              type="checkbox"
-              checked={adjustInflation}
-              onChange={(e) => onChange?.({ adjustForInflation: e.target.checked })}
-              className="w-4 h-4 text-primary-600 rounded border-slate-300 dark:border-slate-700 focus:ring-primary-500 cursor-pointer accent-primary-600"
-            />
-            <span>Today's £ (Real Terms)</span>
-          </label>
-        </div>
-      )}
     </motion.div>
   );
 };

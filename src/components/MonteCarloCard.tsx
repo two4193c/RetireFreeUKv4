@@ -161,6 +161,41 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
   const [activeTab, setActiveTab] = useState<'fan' | 'breakdown' | 'survival'>('fan');
   const adjustInflation = profile.adjustForInflation !== false;
 
+  const [isDark, setIsDark] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+  );
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncTheme = () => setIsDark(document.documentElement.classList.contains('dark'));
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
+  const tooltipContentStyle: React.CSSProperties = isDark
+    ? {
+        borderRadius: '12px',
+        border: '1px solid #334155',
+        backgroundColor: '#0f172a',
+        color: '#f8fafc',
+        opacity: 1,
+        boxShadow: '0 10px 15px -3px rgba(0,0,0,0.45)',
+      }
+    : {
+        borderRadius: '12px',
+        border: '1px solid #e2e8f0',
+        backgroundColor: '#ffffff',
+        color: '#0f172a',
+        opacity: 1,
+        boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+      };
+
+  const tooltipLabelStyle: React.CSSProperties = {
+    color: isDark ? '#f8fafc' : '#0f172a',
+    fontWeight: 700,
+  };
+
   const isCouple = Boolean(profile.isCouplePlanning);
   const primarySpEnabled = profile.includeStatePension ?? true;
   const partnerSpEnabled = isCouple && (profile.partnerIncludeStatePension ?? true);
@@ -230,10 +265,12 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
   // Off-thread Web Worker bundle for real browsers (keeps UI responsive on slider drags; sync fallback in jsdom/SSR)
   const hasWebWorker = typeof window !== 'undefined' && typeof Worker !== 'undefined';
   const [workerBundle, setWorkerBundle] = useState<MonteCarloBundleResult | null>(null);
+  const [isWorkerRunning, setIsWorkerRunning] = useState(false);
 
   React.useEffect(() => {
     if (!hasWebWorker || !taxResult) return;
     let cancelled = false;
+    setIsWorkerRunning(true);
     const crashParams: Partial<MonteCarloParams> = {
       ...params,
       marketScenario: 'early_crash',
@@ -246,6 +283,9 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
       })
       .catch((err) => {
         if (!cancelled) console.error('Monte Carlo worker bundle error:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setIsWorkerRunning(false);
       });
     return () => {
       cancelled = true;
@@ -403,11 +443,17 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
               <Dices className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-extrabold text-slate-800 dark:text-slate-100 text-base flex items-center gap-2">
+              <h2 className="font-extrabold text-slate-800 dark:text-slate-100 text-base flex items-center gap-2 flex-wrap">
                 <span>Monte Carlo Volatility &amp; Risk Simulation</span>
                 <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 px-2.5 py-0.5 rounded-full border border-emerald-200/50 dark:border-emerald-800/50">
                   Live Simulated
                 </span>
+                {isWorkerRunning && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 px-2.5 py-0.5 rounded-full border border-indigo-200 dark:border-indigo-800">
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    <span>Recalculating…</span>
+                  </span>
+                )}
               </h2>
               {!isStudioMode && (
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -584,7 +630,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
 
       {/* CHART RENDERING CONTAINER */}
       {showAllScenarios ? (
-        <div className="space-y-8 pt-2">
+        <div className={`space-y-8 pt-2 transition-opacity ${isWorkerRunning ? 'opacity-70' : ''}`}>
           {/* Scenario 1: Standard Volatility Model */}
           <div className="space-y-3 bg-slate-50/60 dark:bg-slate-800/40 p-4.5 rounded-2xl border border-slate-200/80 dark:border-slate-700/80">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-700/80 pb-3">
@@ -622,7 +668,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                   <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                   <XAxis dataKey="age" tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                   <YAxis tickFormatter={formatCurrency} tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <Tooltip formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]} labelFormatter={(label) => `Age ${label}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0' }} />
+                  <Tooltip formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]} labelFormatter={(label) => `Age ${label}`} contentStyle={tooltipContentStyle} labelStyle={tooltipLabelStyle} />
                   <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
                   {isSameRetireYear || !isCouple ? (
                     <ReferenceLine x={primaryRetireAge} stroke="#10b981" strokeDasharray="4 4" label={{ value: isCouple ? 'Retire (Both)' : 'Retire', fill: '#10b981', fontSize: 11, fontWeight: 'bold', position: 'top', dy: -2 }} />
@@ -689,7 +735,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                   <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                   <XAxis dataKey="age" tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                   <YAxis tickFormatter={formatCurrency} tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <Tooltip formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]} labelFormatter={(label) => `Age ${label}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0' }} />
+                  <Tooltip formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]} labelFormatter={(label) => `Age ${label}`} contentStyle={tooltipContentStyle} labelStyle={tooltipLabelStyle} />
                   <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
                   {isSameRetireYear || !isCouple ? (
                     <ReferenceLine x={primaryRetireAge} stroke="#10b981" strokeDasharray="4 4" label={{ value: isCouple ? 'Retire (Both)' : 'Retire', fill: '#10b981', fontSize: 11, fontWeight: 'bold', position: 'top', dy: -2 }} />
@@ -756,7 +802,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                   <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                   <XAxis dataKey="age" tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                   <YAxis tickFormatter={formatCurrency} tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <Tooltip formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]} labelFormatter={(label) => `Age ${label}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0' }} />
+                  <Tooltip formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]} labelFormatter={(label) => `Age ${label}`} contentStyle={tooltipContentStyle} labelStyle={tooltipLabelStyle} />
                   <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
                   {isSameRetireYear || !isCouple ? (
                     <ReferenceLine x={primaryRetireAge} stroke="#10b981" strokeDasharray="4 4" label={{ value: isCouple ? 'Retire (Both)' : 'Retire', fill: '#10b981', fontSize: 11, fontWeight: 'bold', position: 'top', dy: -2 }} />
@@ -787,7 +833,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
           </div>
         </div>
       ) : (
-        <div className="h-88 w-full pt-2">
+        <div className={`h-88 w-full pt-2 transition-opacity ${isWorkerRunning ? 'opacity-70' : ''}`}>
           <ResponsiveContainer width="100%" height="100%">
             {activeTab === 'fan' ? (
               <AreaChart data={chartData} margin={{ top: 54, right: 15, left: 0, bottom: 0 }}>
@@ -816,7 +862,8 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                 <Tooltip
                   formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]}
                   labelFormatter={(label) => `Age ${label}`}
-                  contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}
+                  contentStyle={tooltipContentStyle}
+                  labelStyle={tooltipLabelStyle}
                 />
                 <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
 
@@ -927,7 +974,8 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                 <Tooltip
                   formatter={(value: any, name: any) => [`£${Number((value) || 0).toLocaleString()}`, name]}
                   labelFormatter={(label) => `Age ${label}`}
-                  contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0' }}
+                  contentStyle={tooltipContentStyle}
+                  labelStyle={tooltipLabelStyle}
                 />
                 <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
 
@@ -1021,7 +1069,8 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                 <Tooltip
                   formatter={(value: any) => [`${value}% Probability`, 'Surviving Portfolio']}
                   labelFormatter={(label) => `Age ${label}`}
-                  contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0' }}
+                  contentStyle={tooltipContentStyle}
+                  labelStyle={tooltipLabelStyle}
                 />
                 <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px' }} />
 

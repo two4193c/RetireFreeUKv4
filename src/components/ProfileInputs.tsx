@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { UserProfile, InvestmentPots, CustomTaxBandOverrides } from '../types';
 import { getPensionAccessAge, getPartnerPensionAccessAge } from '../utils/ukTaxEngine';
 import { getProjectionEndAge } from '../utils/projectionEngine';
 import { DEFAULT_CUSTOM_TAX_BANDS } from '../utils/defaultData';
 import { RetirementTargetInput } from './RetirementTargetInput';
+import { CurrencyInput } from './CurrencyInput';
 import { calculateRetirementDateFromAge, calculateAgeFromRetirementDate } from '../utils/dateAgeUtils';
 import { User, Heart, Users, HelpCircle, AlertTriangle, ShieldCheck, Sliders, RotateCcw, Receipt, Percent, Sparkles, CheckCircle2 } from 'lucide-react';
 
@@ -95,6 +96,120 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
   const partnerAge = profile.partnerCurrentAge ?? 35;
   const partnerRetireAge = profile.partnerTargetRetirementAge ?? 60;
   const isPartnerEarlyRetirement = isCouple && partnerRetireAge < partnerAccessAge;
+
+  const effectiveLifeExpectancy = profile.lifeExpectancyAge ?? 90;
+  const isPrimaryHorizonInvalid = profile.targetRetirementAge >= effectiveLifeExpectancy;
+  const isPartnerHorizonInvalid = isCouple && partnerRetireAge >= effectiveLifeExpectancy;
+
+  const effectivePrimaryNmpa = profile.pensionAccessAge ?? profile.protectedPensionAccessAge ?? primaryAccessAge;
+  const effectivePartnerNmpa = profile.partnerPensionAccessAge ?? profile.partnerProtectedPensionAccessAge ?? partnerAccessAge;
+
+  const [primaryNmpaFocused, setPrimaryNmpaFocused] = useState(false);
+  const [primaryNmpaDraft, setPrimaryNmpaDraft] = useState(String(effectivePrimaryNmpa));
+
+  const [partnerNmpaFocused, setPartnerNmpaFocused] = useState(false);
+  const [partnerNmpaDraft, setPartnerNmpaDraft] = useState(String(effectivePartnerNmpa));
+
+  const [partnerSalaryFocused, setPartnerSalaryFocused] = useState(false);
+  const [partnerSalaryDraft, setPartnerSalaryDraft] = useState(String(profile.partnerGrossAnnualSalary ?? 35000));
+
+  const primaryNmpaNumeric = primaryNmpaFocused
+    ? (primaryNmpaDraft.trim() === '' ? null : Number(primaryNmpaDraft))
+    : effectivePrimaryNmpa;
+  const isPrimaryNmpaOutOfRange =
+    primaryNmpaNumeric !== null &&
+    Number.isFinite(primaryNmpaNumeric) &&
+    (primaryNmpaNumeric < 50 || primaryNmpaNumeric > 75);
+
+  const partnerNmpaNumeric = partnerNmpaFocused
+    ? (partnerNmpaDraft.trim() === '' ? null : Number(partnerNmpaDraft))
+    : effectivePartnerNmpa;
+  const isPartnerNmpaOutOfRange =
+    isCouple &&
+    partnerNmpaNumeric !== null &&
+    Number.isFinite(partnerNmpaNumeric) &&
+    (partnerNmpaNumeric < 50 || partnerNmpaNumeric > 75);
+
+  const handlePrimaryNmpaChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    setPrimaryNmpaDraft(raw);
+    if (raw.trim() === '') return;
+    const val = Number(raw);
+    if (Number.isFinite(val) && val > 0) {
+      onChange({
+        ...profile,
+        pensionAccessAge: val,
+        protectedPensionAccessAge: val,
+      });
+    }
+  };
+
+  const handlePrimaryNmpaBlur = () => {
+    setPrimaryNmpaFocused(false);
+    const raw = primaryNmpaDraft.trim();
+    if (raw === '') {
+      setPrimaryNmpaDraft(String(primaryAccessAge));
+      onChange({
+        ...profile,
+        pensionAccessAge: undefined,
+        protectedPensionAccessAge: undefined,
+      });
+      return;
+    }
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.min(75, Math.max(50, Math.round(parsed)));
+      setPrimaryNmpaDraft(String(clamped));
+      if (clamped !== effectivePrimaryNmpa || parsed !== clamped) {
+        onChange({
+          ...profile,
+          pensionAccessAge: clamped,
+          protectedPensionAccessAge: clamped,
+        });
+      }
+    }
+  };
+
+  const handlePartnerNmpaChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    setPartnerNmpaDraft(raw);
+    if (raw.trim() === '') return;
+    const val = Number(raw);
+    if (Number.isFinite(val) && val > 0) {
+      onChange({
+        ...profile,
+        partnerPensionAccessAge: val,
+        partnerProtectedPensionAccessAge: val,
+      });
+    }
+  };
+
+  const handlePartnerNmpaBlur = () => {
+    setPartnerNmpaFocused(false);
+    const raw = partnerNmpaDraft.trim();
+    if (raw === '') {
+      setPartnerNmpaDraft(String(partnerAccessAge));
+      onChange({
+        ...profile,
+        partnerPensionAccessAge: undefined,
+        partnerProtectedPensionAccessAge: undefined,
+      });
+      return;
+    }
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.min(75, Math.max(50, Math.round(parsed)));
+      setPartnerNmpaDraft(String(clamped));
+      if (clamped !== effectivePartnerNmpa || parsed !== clamped) {
+        onChange({
+          ...profile,
+          partnerPensionAccessAge: clamped,
+          protectedPensionAccessAge: profile.protectedPensionAccessAge,
+          partnerProtectedPensionAccessAge: clamped,
+        });
+      }
+    }
+  };
 
   return (
     <div className={`bg-white dark:bg-slate-900 shadow-xs border border-slate-200 dark:border-slate-800 transition-colors ${
@@ -201,8 +316,9 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
             <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2`}>
               {/* Primary Name */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Primary Name</label>
+                <label htmlFor="primary-name" className="text-xs font-bold text-slate-700 dark:text-slate-300">Primary Name</label>
                 <input
+                  id="primary-name"
                   type="text"
                   value={profile.name || ''}
                   onChange={(e) => updateField('name', e.target.value)}
@@ -234,13 +350,12 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                 </label>
                 <div className="relative">
                   <span className="absolute left-3 top-2 text-slate-400 dark:text-slate-500 font-bold text-xs">£</span>
-                  <input
+                  <CurrencyInput
                     id="primary-salary"
-                    type="number"
-                    step="1000"
-                    min="0"
+                    step={1000}
+                    min={0}
                     value={profile.grossAnnualSalary}
-                    onChange={(e) => updateField('grossAnnualSalary', Math.max(0, Number(e.target.value)))}
+                    onChange={(val) => updateField('grossAnnualSalary', val)}
                     className="w-full pl-7 pr-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
                   />
                 </div>
@@ -293,32 +408,43 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
 
               {/* Primary Private Pension Access Age Input */}
               <div className="space-y-1.5 sm:col-span-2">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                  <span>Private Pension Access Age (NMPA / Scheme Age)</span>
-                  <div className="group relative cursor-pointer">
-                    <HelpCircle className="w-3.5 h-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300" />
-                    <div className="absolute right-0 top-5 hidden group-hover:block w-72 p-3 bg-slate-900 text-white text-[11px] rounded-xl shadow-xl z-20 font-normal leading-relaxed border border-slate-800">
-                      Standard UK NMPA is <strong>55</strong> (born &lt; 6 Apr 1971) or <strong>57</strong> (born ≥ 6 Apr 1971).
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                  <label htmlFor="primary-nmpa-age">Private Pension Access Age (NMPA / Scheme Age)</label>
+                  <div className="group relative">
+                    <button
+                      type="button"
+                      aria-label="About Primary Private Pension Access Age (NMPA)"
+                      className="flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 focus:outline-none focus:ring-2 focus:ring-primary-500/40 rounded-full cursor-pointer"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                    </button>
+                    <div role="tooltip" className="absolute right-0 top-5 hidden group-hover:block group-focus-within:block w-72 p-3 bg-slate-900 text-white text-[11px] rounded-xl shadow-xl z-20 font-normal leading-relaxed border border-slate-800">
+                      Standard UK NMPA is <strong>55</strong> (born &lt; 6 Apr 1973) or <strong>57</strong> (born ≥ 6 Apr 1973).
                       You can enter any custom age if your scheme permits or if you hold a protected pension age (e.g. 50, 55, 56, 58, 60).
                     </div>
                   </div>
-                </label>
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
+                    id="primary-nmpa-age"
                     type="number"
                     min="50"
                     max="75"
-                    value={profile.pensionAccessAge ?? profile.protectedPensionAccessAge ?? primaryAccessAge}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      onChange({
-                        ...profile,
-                        pensionAccessAge: val > 0 ? val : undefined,
-                        protectedPensionAccessAge: val > 0 ? val : undefined,
-                      });
+                    value={primaryNmpaFocused ? primaryNmpaDraft : effectivePrimaryNmpa}
+                    onFocus={() => {
+                      setPrimaryNmpaFocused(true);
+                      setPrimaryNmpaDraft(String(effectivePrimaryNmpa));
                     }}
+                    onChange={handlePrimaryNmpaChange}
+                    onBlur={handlePrimaryNmpaBlur}
+                    onWheel={(e) => e.currentTarget.blur()}
                     placeholder={`e.g. ${primaryAccessAge}`}
-                    className="w-24 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-extrabold text-primary-600 dark:text-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
+                    aria-invalid={isPrimaryNmpaOutOfRange}
+                    className={`w-24 px-3 py-2 bg-white dark:bg-slate-900 border rounded-xl text-xs font-extrabold text-primary-600 dark:text-primary-400 focus:outline-none focus:ring-2 ${
+                      isPrimaryNmpaOutOfRange
+                        ? 'border-rose-400 dark:border-rose-600 focus:ring-rose-500/20 focus:border-rose-500'
+                        : 'border-slate-200 dark:border-slate-700 focus:ring-primary-500/20 focus:border-primary-500'
+                    }`}
                   />
                   <div className="flex items-center gap-1">
                     {[55, 57, 58, 60].map((age) => (
@@ -326,6 +452,7 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                         key={age}
                         type="button"
                         onClick={() => {
+                          setPrimaryNmpaDraft(String(age));
                           onChange({
                             ...profile,
                             pensionAccessAge: age,
@@ -333,7 +460,7 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                           });
                         }}
                         className={`px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
-                          (profile.pensionAccessAge ?? profile.protectedPensionAccessAge ?? primaryAccessAge) === age
+                          effectivePrimaryNmpa === age
                             ? 'bg-primary-600 text-white border-primary-600 shadow-xs'
                             : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
                         }`}
@@ -346,8 +473,27 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                     (Standard NMPA: Age {primaryAccessAge})
                   </span>
                 </div>
+                {isPrimaryNmpaOutOfRange && (
+                  <p role="alert" className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Custom pension access age must be between 50 and 75. Value will be clamped on blur.</span>
+                  </p>
+                )}
               </div>
             </div>
+
+            {/* Primary Horizon Validation Warning */}
+            {isPrimaryHorizonInvalid && (
+              <div role="alert" className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-2xl p-3.5 flex items-start gap-3 text-xs text-rose-900 dark:text-rose-200 mt-3">
+                <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Target Retirement Age Exceeds Projection Horizon</p>
+                  <p className="mt-0.5 text-rose-800 dark:text-rose-300 leading-relaxed">
+                    Target retirement age (<strong>{profile.targetRetirementAge}</strong>) must be lower than the projection horizon (<strong>Age {effectiveLifeExpectancy}</strong>). Lower the target retirement age or increase the projection horizon.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Primary Early Retirement Access Notice */}
             {isPrimaryEarlyRetirement && (
@@ -381,8 +527,9 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
             <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2`}>
               {/* Partner Name */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Partner Name</label>
+                <label htmlFor="partner-name" className="text-xs font-bold text-slate-700 dark:text-slate-300">Partner Name</label>
                 <input
+                  id="partner-name"
                   type="text"
                   value={profile.partnerName || 'Partner'}
                   onChange={(e) => updateField('partnerName', e.target.value)}
@@ -393,11 +540,12 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
 
               {/* Partner Date of Birth */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                <label htmlFor="partner-dob" className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
                   <span>Partner Date of Birth</span>
                   <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold uppercase bg-indigo-50 dark:bg-indigo-950/80 px-1.5 py-0.5 rounded-md border border-indigo-200/60 dark:border-indigo-800/60">Age {partnerAge}</span>
                 </label>
                 <input
+                  id="partner-dob"
                   type="date"
                   value={profile.partnerDateOfBirth || ''}
                   onChange={(e) => handlePartnerDobChange(e.target.value)}
@@ -407,18 +555,37 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
 
               {/* Partner Gross Annual Salary */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex justify-between">
+                <label htmlFor="partner-salary" className="text-xs font-bold text-slate-700 dark:text-slate-300 flex justify-between">
                   <span>Partner Annual Salary</span>
                   <span className="text-slate-400 dark:text-slate-500 text-[10px] uppercase font-semibold">Pre-tax</span>
                 </label>
                 <div className="relative">
                   <span className="absolute left-3 top-2 text-slate-400 dark:text-slate-500 font-bold text-xs">£</span>
                   <input
+                    id="partner-salary"
                     type="number"
                     step="1000"
                     min="0"
-                    value={profile.partnerGrossAnnualSalary ?? 35000}
-                    onChange={(e) => updateField('partnerGrossAnnualSalary', Math.max(0, Number(e.target.value)))}
+                    value={partnerSalaryFocused ? partnerSalaryDraft : (profile.partnerGrossAnnualSalary ?? 35000)}
+                    onFocus={() => {
+                      const cur = profile.partnerGrossAnnualSalary ?? 35000;
+                      setPartnerSalaryFocused(true);
+                      setPartnerSalaryDraft(cur === 0 ? '' : String(cur));
+                    }}
+                    onBlur={() => setPartnerSalaryFocused(false)}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setPartnerSalaryDraft(raw);
+                      if (raw.trim() === '') {
+                        updateField('partnerGrossAnnualSalary', 0);
+                        return;
+                      }
+                      const parsed = Number(raw);
+                      if (Number.isFinite(parsed)) {
+                        updateField('partnerGrossAnnualSalary', Math.max(0, parsed));
+                      }
+                    }}
+                    onWheel={(e) => e.currentTarget.blur()}
                     className="w-full pl-7 pr-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   />
                 </div>
@@ -446,32 +613,43 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
 
               {/* Partner Private Pension Access Age Input */}
               <div className="space-y-1.5 sm:col-span-2">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                  <span>Partner Private Pension Access Age (NMPA / Scheme Age)</span>
-                  <div className="group relative cursor-pointer">
-                    <HelpCircle className="w-3.5 h-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300" />
-                    <div className="absolute right-0 top-5 hidden group-hover:block w-72 p-3 bg-slate-900 text-white text-[11px] rounded-xl shadow-xl z-20 font-normal leading-relaxed border border-slate-800">
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                  <label htmlFor="partner-nmpa-age">Partner Private Pension Access Age (NMPA / Scheme Age)</label>
+                  <div className="group relative">
+                    <button
+                      type="button"
+                      aria-label="About Partner Private Pension Access Age (NMPA)"
+                      className="flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 rounded-full cursor-pointer"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                    </button>
+                    <div role="tooltip" className="absolute right-0 top-5 hidden group-hover:block group-focus-within:block w-72 p-3 bg-slate-900 text-white text-[11px] rounded-xl shadow-xl z-20 font-normal leading-relaxed border border-slate-800">
                       Standard UK NMPA is <strong>55</strong> or <strong>57</strong>.
                       Enter any custom age if partner holds a scheme protected age (e.g. 50, 55, 56, 58, 60).
                     </div>
                   </div>
-                </label>
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
+                    id="partner-nmpa-age"
                     type="number"
                     min="50"
                     max="75"
-                    value={profile.partnerPensionAccessAge ?? profile.partnerProtectedPensionAccessAge ?? partnerAccessAge}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      onChange({
-                        ...profile,
-                        partnerPensionAccessAge: val > 0 ? val : undefined,
-                        partnerProtectedPensionAccessAge: val > 0 ? val : undefined,
-                      });
+                    value={partnerNmpaFocused ? partnerNmpaDraft : effectivePartnerNmpa}
+                    onFocus={() => {
+                      setPartnerNmpaFocused(true);
+                      setPartnerNmpaDraft(String(effectivePartnerNmpa));
                     }}
+                    onChange={handlePartnerNmpaChange}
+                    onBlur={handlePartnerNmpaBlur}
+                    onWheel={(e) => e.currentTarget.blur()}
                     placeholder={`e.g. ${partnerAccessAge}`}
-                    className="w-24 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-extrabold text-indigo-600 dark:text-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                    aria-invalid={isPartnerNmpaOutOfRange}
+                    className={`w-24 px-3 py-2 bg-white dark:bg-slate-900 border rounded-xl text-xs font-extrabold text-indigo-600 dark:text-indigo-400 focus:outline-none focus:ring-2 ${
+                      isPartnerNmpaOutOfRange
+                        ? 'border-rose-400 dark:border-rose-600 focus:ring-rose-500/20 focus:border-rose-500'
+                        : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500/20 focus:border-indigo-500'
+                    }`}
                   />
                   <div className="flex items-center gap-1">
                     {[55, 57, 58, 60].map((age) => (
@@ -479,6 +657,7 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                         key={age}
                         type="button"
                         onClick={() => {
+                          setPartnerNmpaDraft(String(age));
                           onChange({
                             ...profile,
                             partnerPensionAccessAge: age,
@@ -486,7 +665,7 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                           });
                         }}
                         className={`px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
-                          (profile.partnerPensionAccessAge ?? profile.partnerProtectedPensionAccessAge ?? partnerAccessAge) === age
+                          effectivePartnerNmpa === age
                             ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                             : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
                         }`}
@@ -499,8 +678,27 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                     (Standard NMPA: Age {partnerAccessAge})
                   </span>
                 </div>
+                {isPartnerNmpaOutOfRange && (
+                  <p role="alert" className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Custom pension access age must be between 50 and 75. Value will be clamped on blur.</span>
+                  </p>
+                )}
               </div>
             </div>
+
+            {/* Partner Horizon Validation Warning */}
+            {isPartnerHorizonInvalid && (
+              <div role="alert" className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-2xl p-3.5 flex items-start gap-3 text-xs text-rose-900 dark:text-rose-200 mt-3">
+                <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Partner Target Retirement Age Exceeds Projection Horizon</p>
+                  <p className="mt-0.5 text-rose-800 dark:text-rose-300 leading-relaxed">
+                    Partner target retirement age (<strong>{partnerRetireAge}</strong>) must be lower than the projection horizon (<strong>Age {effectiveLifeExpectancy}</strong>). Lower the target retirement age or increase the projection horizon.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Partner Early Retirement Access Notice */}
             {isPartnerEarlyRetirement && (
@@ -573,13 +771,12 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
               </label>
               <div className="relative">
                 <span className="absolute left-3 top-2 text-slate-400 dark:text-slate-500 font-bold text-xs">£</span>
-                <input
+                <CurrencyInput
                   id="single-salary"
-                  type="number"
-                  step="1000"
-                  min="0"
+                  step={1000}
+                  min={0}
                   value={profile.grossAnnualSalary}
-                  onChange={(e) => updateField('grossAnnualSalary', Math.max(0, Number(e.target.value)))}
+                  onChange={(val) => updateField('grossAnnualSalary', val)}
                   className="w-full pl-7 pr-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
                 />
               </div>
@@ -632,32 +829,43 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
 
             {/* Private Pension Access Age Input */}
             <div className="space-y-1.5 sm:col-span-2">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                <span>Private Pension Access Age (NMPA / Scheme Age)</span>
-                <div className="group relative cursor-pointer">
-                  <HelpCircle className="w-3.5 h-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300" />
-                  <div className="absolute right-0 top-5 hidden group-hover:block w-72 p-3 bg-slate-900 text-white text-[11px] rounded-xl shadow-xl z-20 font-normal leading-relaxed border border-slate-800">
-                    Standard UK NMPA is <strong>55</strong> (born &lt; 6 Apr 1971) or <strong>57</strong> (born ≥ 6 Apr 1971).
+              <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                <label htmlFor="single-nmpa-age">Private Pension Access Age (NMPA / Scheme Age)</label>
+                <div className="group relative">
+                  <button
+                    type="button"
+                    aria-label="About Private Pension Access Age (NMPA)"
+                    className="flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 focus:outline-none focus:ring-2 focus:ring-primary-500/40 rounded-full cursor-pointer"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                  </button>
+                  <div role="tooltip" className="absolute right-0 top-5 hidden group-hover:block group-focus-within:block w-72 p-3 bg-slate-900 text-white text-[11px] rounded-xl shadow-xl z-20 font-normal leading-relaxed border border-slate-800">
+                    Standard UK NMPA is <strong>55</strong> (born &lt; 6 Apr 1973) or <strong>57</strong> (born ≥ 6 Apr 1973).
                     You can enter any custom age if your scheme permits or if you hold a protected pension age (e.g. 50, 55, 56, 58, 60).
                   </div>
                 </div>
-              </label>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <input
+                  id="single-nmpa-age"
                   type="number"
                   min="50"
                   max="75"
-                  value={profile.pensionAccessAge ?? profile.protectedPensionAccessAge ?? primaryAccessAge}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    onChange({
-                      ...profile,
-                      pensionAccessAge: val > 0 ? val : undefined,
-                      protectedPensionAccessAge: val > 0 ? val : undefined,
-                    });
+                  value={primaryNmpaFocused ? primaryNmpaDraft : effectivePrimaryNmpa}
+                  onFocus={() => {
+                    setPrimaryNmpaFocused(true);
+                    setPrimaryNmpaDraft(String(effectivePrimaryNmpa));
                   }}
+                  onChange={handlePrimaryNmpaChange}
+                  onBlur={handlePrimaryNmpaBlur}
+                  onWheel={(e) => e.currentTarget.blur()}
                   placeholder={`e.g. ${primaryAccessAge}`}
-                  className="w-24 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-extrabold text-primary-600 dark:text-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
+                  aria-invalid={isPrimaryNmpaOutOfRange}
+                  className={`w-24 px-3 py-2 bg-white dark:bg-slate-900 border rounded-xl text-xs font-extrabold text-primary-600 dark:text-primary-400 focus:outline-none focus:ring-2 ${
+                    isPrimaryNmpaOutOfRange
+                      ? 'border-rose-400 dark:border-rose-600 focus:ring-rose-500/20 focus:border-rose-500'
+                      : 'border-slate-200 dark:border-slate-700 focus:ring-primary-500/20 focus:border-primary-500'
+                  }`}
                 />
                 <div className="flex items-center gap-1">
                   {[55, 57, 58, 60].map((age) => (
@@ -665,6 +873,7 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                       key={age}
                       type="button"
                       onClick={() => {
+                        setPrimaryNmpaDraft(String(age));
                         onChange({
                           ...profile,
                           pensionAccessAge: age,
@@ -672,7 +881,7 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                         });
                       }}
                       className={`px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
-                        (profile.pensionAccessAge ?? profile.protectedPensionAccessAge ?? primaryAccessAge) === age
+                        effectivePrimaryNmpa === age
                           ? 'bg-primary-600 text-white border-primary-600 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
@@ -685,8 +894,27 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
                   (Standard NMPA: Age {primaryAccessAge})
                 </span>
               </div>
+              {isPrimaryNmpaOutOfRange && (
+                <p role="alert" className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Custom pension access age must be between 50 and 75. Value will be clamped on blur.</span>
+                </p>
+              )}
             </div>
           </div>
+
+          {/* Primary Horizon Validation Warning for Single Mode */}
+          {isPrimaryHorizonInvalid && (
+            <div role="alert" className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-2xl p-3.5 flex items-start gap-3 text-xs text-rose-900 dark:text-rose-200 mt-3">
+              <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Target Retirement Age Exceeds Projection Horizon</p>
+                <p className="mt-0.5 text-rose-800 dark:text-rose-300 leading-relaxed">
+                  Target retirement age (<strong>{profile.targetRetirementAge}</strong>) must be lower than the projection horizon (<strong>Age {effectiveLifeExpectancy}</strong>). Lower the target retirement age or increase the projection horizon.
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Primary Early Retirement Access Notice for Single Mode */}
           {isPrimaryEarlyRetirement && (
@@ -708,11 +936,12 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
       <div className={`grid grid-cols-1 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800 sm:grid-cols-2`}>
         {/* UK Tax Region */}
         <div className="space-y-1.5">
-          <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+          <label htmlFor="profile-tax-region" className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
             <span>UK Tax Region</span>
             <span className="text-[10px] text-primary-600 dark:text-primary-400 font-semibold uppercase">Rates</span>
           </label>
           <select
+            id="profile-tax-region"
             value={profile.taxRegion}
             onChange={(e) => updateField('taxRegion', e.target.value as any)}
             className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer"
@@ -724,18 +953,25 @@ export const ProfileInputs: React.FC<ProfileInputsProps> = ({ profile, onChange,
 
         {/* Tax Relief Method */}
         <div className="space-y-1.5">
-          <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-            <span>Tax Relief Method</span>
-            <div className="group relative cursor-pointer">
-              <HelpCircle className="w-3.5 h-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300" />
-              <div className="absolute right-0 top-5 hidden group-hover:block w-64 p-3 bg-slate-900 text-white text-[11px] rounded-xl shadow-xl z-20 font-normal leading-relaxed border border-slate-800">
+          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+            <label htmlFor="profile-tax-relief-method">Tax Relief Method</label>
+            <div className="group relative">
+              <button
+                type="button"
+                aria-label="About Tax Relief Methods"
+                className="flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 focus:outline-none focus:ring-2 focus:ring-primary-500/40 rounded-full cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+              </button>
+              <div role="tooltip" className="absolute right-0 top-5 hidden group-hover:block group-focus-within:block w-64 p-3 bg-slate-900 text-white text-[11px] rounded-xl shadow-xl z-20 font-normal leading-relaxed border border-slate-800">
                 <strong>Salary Sacrifice:</strong> Deducted before Tax & NI (saves 8% or 2% NI!).
                 <br />
                 <strong>Relief at Source:</strong> Net pay after tax; basic 20% added automatically, higher rate claimed via HMRC.
               </div>
             </div>
-          </label>
+          </div>
           <select
+            id="profile-tax-relief-method"
             value={profile.pensionContributionMethod}
             onChange={(e) => updateField('pensionContributionMethod', e.target.value as any)}
             className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer"

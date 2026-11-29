@@ -22,8 +22,9 @@ import {
 } from 'recharts';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
-import { runMonteCarloSimulation } from '../utils/monteCarloEngine';
-import { runHistoricSimulation } from '../utils/historicModelingEngine';
+import { runMonteCarloSimulation, MonteCarloResult } from '../utils/monteCarloEngine';
+import { runHistoricSimulation, HistoricSimulationSummary } from '../utils/historicModelingEngine';
+import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
 import {
   ArrowRightLeft,
   CheckCircle2,
@@ -125,7 +126,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
   const [showFullLedgerDelta, setShowFullLedgerDelta] = useState(false);
   const [chartMetric, setChartMetric] = useState<'wealth' | 'income' | 'tax' | 'guaranteed'>('wealth');
   const [showOnlyDifferences, setShowOnlyDifferences] = useState(false);
-  const [isRealTodayPounds, setIsRealTodayPounds] = useState(false);
+  const [isRealTodayPounds, setIsRealTodayPounds] = useState(true);
 
   const rawScenarioA = scenarios.find((s) => s.id === scenarioAId) || scenarios[0];
   const rawScenarioB = scenarios.find((s) => s.id === scenarioBId) || scenarios[1] || scenarios[0];
@@ -665,6 +666,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [exportSuccessMsg, setExportSuccessMsg] = useState<string | null>(null);
+  const [exportErrorMsg, setExportErrorMsg] = useState<string | null>(null);
 
   // Lifetime tax calculations for KPI Delta Cards & Tax Efficiency Scorecard
   const lifetimeTaxA = useMemo(() => projA.reduce((sum, p) => sum + (p.totalTaxPaid || 0), 0), [projA]);
@@ -771,8 +773,77 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
   ].sort((a, b) => b.netEstate - a.netEstate);
   const estateWinnerName = estateCandidates[0].name;
 
+  // Off-thread Web Worker risk benchmark metrics for real browsers (sync fallback in Vitest/jsdom)
+  const hasWebWorker = typeof window !== 'undefined' && typeof Worker !== 'undefined';
+  const [workerRiskMetrics, setWorkerRiskMetrics] = useState<{
+    mcSimA: MonteCarloResult | null;
+    mcSimB: MonteCarloResult | null;
+    mcSimC: MonteCarloResult | null;
+    historicA: HistoricSimulationSummary | null;
+    historicB: HistoricSimulationSummary | null;
+    historicC: HistoricSimulationSummary | null;
+  }>({
+    mcSimA: null,
+    mcSimB: null,
+    mcSimC: null,
+    historicA: null,
+    historicB: null,
+    historicC: null,
+  });
+  const [isComputingRiskMetrics, setIsComputingRiskMetrics] = useState(false);
+
+  useEffect(() => {
+    if (!hasWebWorker) return;
+    let cancelled = false;
+    setIsComputingRiskMetrics(true);
+
+    const buildMcParams = (profile: UserProfile) => ({
+      numSimulations: 300,
+      accumulationVolatility: 12.0,
+      decumulationVolatility: 8.0,
+      maxAge: getProjectionEndAge(profile),
+      stressedReturnDropPercent: 2.0,
+      crashStartAge: profile.targetRetirementAge,
+      crashDurationYears: 2,
+      crashYearDropsPercent: [30, 15],
+    });
+    const histAlloc = { equityPercent: 70, bondPercent: 20, cashPercent: 10 };
+
+    Promise.all([
+      taxA ? runMonteCarloAsync(scenarioA.profile, scenarioA.pots, taxA, buildMcParams(scenarioA.profile)) : Promise.resolve(null),
+      taxB ? runMonteCarloAsync(scenarioB.profile, scenarioB.pots, taxB, buildMcParams(scenarioB.profile)) : Promise.resolve(null),
+      showScenarioC && taxC ? runMonteCarloAsync(scenarioC.profile, scenarioC.pots, taxC, buildMcParams(scenarioC.profile)) : Promise.resolve(null),
+      taxA ? runHistoricAsync(scenarioA.profile, scenarioA.pots, taxA, 95, histAlloc) : Promise.resolve(null),
+      taxB ? runHistoricAsync(scenarioB.profile, scenarioB.pots, taxB, 95, histAlloc) : Promise.resolve(null),
+      showScenarioC && taxC ? runHistoricAsync(scenarioC.profile, scenarioC.pots, taxC, 95, histAlloc) : Promise.resolve(null),
+    ])
+      .then(([resMcA, resMcB, resMcC, resHistA, resHistB, resHistC]) => {
+        if (!cancelled) {
+          setWorkerRiskMetrics({
+            mcSimA: resMcA,
+            mcSimB: resMcB,
+            mcSimC: resMcC,
+            historicA: resHistA,
+            historicB: resHistB,
+            historicC: resHistC,
+          });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) console.error('ScenarioComparer worker risk metrics error:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setIsComputingRiskMetrics(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasWebWorker, scenarioA, scenarioB, scenarioC, showScenarioC, taxA, taxB, taxC]);
+
   // Monte Carlo & Historic Market Data simulations for comparison
   const mcSimA = useMemo(() => {
+    if (hasWebWorker) return workerRiskMetrics.mcSimA;
     if (!taxA) return null;
     return runMonteCarloSimulation(scenarioA.profile, scenarioA.pots, taxA, {
       numSimulations: 300,
@@ -784,9 +855,10 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
       crashDurationYears: 2,
       crashYearDropsPercent: [30, 15],
     });
-  }, [scenarioA, taxA]);
+  }, [hasWebWorker, workerRiskMetrics.mcSimA, scenarioA, taxA]);
 
   const mcSimB = useMemo(() => {
+    if (hasWebWorker) return workerRiskMetrics.mcSimB;
     if (!taxB) return null;
     return runMonteCarloSimulation(scenarioB.profile, scenarioB.pots, taxB, {
       numSimulations: 300,
@@ -798,9 +870,10 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
       crashDurationYears: 2,
       crashYearDropsPercent: [30, 15],
     });
-  }, [scenarioB, taxB]);
+  }, [hasWebWorker, workerRiskMetrics.mcSimB, scenarioB, taxB]);
 
   const mcSimC = useMemo(() => {
+    if (hasWebWorker) return showScenarioC ? workerRiskMetrics.mcSimC : null;
     if (!showScenarioC || !taxC) return null;
     return runMonteCarloSimulation(scenarioC.profile, scenarioC.pots, taxC, {
       numSimulations: 300,
@@ -812,35 +885,38 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
       crashDurationYears: 2,
       crashYearDropsPercent: [30, 15],
     });
-  }, [showScenarioC, scenarioC, taxC]);
+  }, [hasWebWorker, workerRiskMetrics.mcSimC, showScenarioC, scenarioC, taxC]);
 
   // Historic 75-Year Sequence Simulations
   const historicA = useMemo(() => {
+    if (hasWebWorker) return workerRiskMetrics.historicA;
     if (!taxA) return null;
     return runHistoricSimulation(scenarioA.profile, scenarioA.pots, taxA, 95, {
       equityPercent: 70,
       bondPercent: 20,
       cashPercent: 10,
     });
-  }, [scenarioA, taxA]);
+  }, [hasWebWorker, workerRiskMetrics.historicA, scenarioA, taxA]);
 
   const historicB = useMemo(() => {
+    if (hasWebWorker) return workerRiskMetrics.historicB;
     if (!taxB) return null;
     return runHistoricSimulation(scenarioB.profile, scenarioB.pots, taxB, 95, {
       equityPercent: 70,
       bondPercent: 20,
       cashPercent: 10,
     });
-  }, [scenarioB, taxB]);
+  }, [hasWebWorker, workerRiskMetrics.historicB, scenarioB, taxB]);
 
   const historicC = useMemo(() => {
+    if (hasWebWorker) return showScenarioC ? workerRiskMetrics.historicC : null;
     if (!showScenarioC || !taxC) return null;
     return runHistoricSimulation(scenarioC.profile, scenarioC.pots, taxC, 95, {
       equityPercent: 70,
       bondPercent: 20,
       cashPercent: 10,
     });
-  }, [showScenarioC, scenarioC, taxC]);
+  }, [hasWebWorker, workerRiskMetrics.historicC, showScenarioC, scenarioC, taxC]);
 
   // 4-Dimensional Radar Scores (0 to 100)
   const scoreLongevityA = Math.round(mcSimA?.successRate ?? (depA ? Math.max(10, Math.round((depA.age / 95) * 100)) : 95));
@@ -1198,7 +1274,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
       setTimeout(() => setExportSuccessMsg(null), 4000);
     } catch (err) {
       console.error('PDF Comparison Export Error:', err);
-      alert('Error generating PDF comparison report.');
+      setExportErrorMsg('Error generating PDF comparison report.');
     } finally {
       setIsExportingPdf(false);
     }
@@ -1294,6 +1370,23 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
         <div className="p-3 bg-primary-100 dark:bg-primary-950/80 border border-primary-300 dark:border-primary-700 text-primary-800 dark:text-primary-200 text-xs font-bold rounded-xl flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-primary-600 dark:text-primary-400" />
           <span>{exportSuccessMsg}</span>
+        </div>
+      )}
+
+      {exportErrorMsg && (
+        <div role="alert" className="p-3 bg-rose-100 dark:bg-rose-950/80 border border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 text-xs font-bold rounded-xl flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span>{exportErrorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExportErrorMsg(null)}
+            className="text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-100 p-1 rounded-lg cursor-pointer"
+            aria-label="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -1431,19 +1524,33 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
           <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Portfolio Wealth @ Age 75
           </div>
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-2 flex-wrap">
             <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
               {formatCurrency(pot75A)}
             </div>
-            <div className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
-              B: {formatCurrency(pot75B)}
+            <div className="flex items-center gap-2">
+              <div className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                B: {formatCurrency(pot75B)}
+              </div>
+              {showScenarioC && scenarioC && (
+                <div className="text-[10px] font-bold text-primary-600 dark:text-primary-400">
+                  C: {formatCurrency(pot75C)}
+                </div>
+              )}
             </div>
           </div>
-          {pot75B !== pot75A && (
-            <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${pot75B > pot75A ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'}`}>
-              {pot75B > pot75A ? `+${formatCurrency(pot75B - pot75A)} (+${pot75A > 0 ? ((pot75B - pot75A) / pot75A * 100).toFixed(1) : 0}%)` : `-${formatCurrency(pot75A - pot75B)}`} in Scenario B
-            </div>
-          )}
+          <div className="flex flex-wrap gap-1.5">
+            {pot75B !== pot75A && (
+              <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${pot75B > pot75A ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'}`}>
+                {pot75B > pot75A ? `+${formatCurrency(pot75B - pot75A)} (+${pot75A > 0 ? ((pot75B - pot75A) / pot75A * 100).toFixed(1) : 0}%)` : `-${formatCurrency(pot75A - pot75B)}`} in Scenario B
+              </div>
+            )}
+            {showScenarioC && scenarioC && pot75C !== pot75A && (
+              <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${pot75C > pot75A ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'}`}>
+                {pot75C > pot75A ? `+${formatCurrency(pot75C - pot75A)} (+${pot75A > 0 ? ((pot75C - pot75A) / pot75A * 100).toFixed(1) : 0}%)` : `-${formatCurrency(pot75A - pot75C)}`} in Scenario C
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Card 2: Age 85 Net Wealth */}
@@ -1451,19 +1558,33 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
           <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Portfolio Wealth @ Age 85
           </div>
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-2 flex-wrap">
             <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
               {formatCurrency(pot85A > 0 ? pot85A : 0)}
             </div>
-            <div className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
-              B: {formatCurrency(pot85B > 0 ? pot85B : 0)}
+            <div className="flex items-center gap-2">
+              <div className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                B: {formatCurrency(pot85B > 0 ? pot85B : 0)}
+              </div>
+              {showScenarioC && scenarioC && (
+                <div className="text-[10px] font-bold text-primary-600 dark:text-primary-400">
+                  C: {formatCurrency(pot85C > 0 ? pot85C : 0)}
+                </div>
+              )}
             </div>
           </div>
-          {pot85B !== pot85A && (
-            <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${pot85B > pot85A ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'}`}>
-              {pot85B > pot85A ? `+${formatCurrency(pot85B - pot85A)} (+${pot85A > 0 ? ((pot85B - pot85A) / pot85A * 100).toFixed(1) : 0}%)` : `-${formatCurrency(pot85A - pot85B)}`} in Scenario B
-            </div>
-          )}
+          <div className="flex flex-wrap gap-1.5">
+            {pot85B !== pot85A && (
+              <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${pot85B > pot85A ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'}`}>
+                {pot85B > pot85A ? `+${formatCurrency(pot85B - pot85A)} (+${pot85A > 0 ? ((pot85B - pot85A) / pot85A * 100).toFixed(1) : 0}%)` : `-${formatCurrency(pot85A - pot85B)}`} in Scenario B
+              </div>
+            )}
+            {showScenarioC && scenarioC && Number.isFinite(pot85C) && pot85C !== pot85A && (
+              <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${pot85C > pot85A ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'}`}>
+                {pot85C > pot85A ? `+${formatCurrency(pot85C - pot85A)} (+${pot85A > 0 ? ((pot85C - pot85A) / pot85A * 100).toFixed(1) : 0}%)` : `-${formatCurrency(pot85A - pot85C)}`} in Scenario C
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Card 3: Lifetime Income Tax Friction */}
@@ -1471,19 +1592,33 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
           <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Lifetime Tax Paid (Total)
           </div>
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-2 flex-wrap">
             <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
               {formatCurrency(lifetimeTaxA)}
             </div>
-            <div className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
-              B: {formatCurrency(lifetimeTaxB)}
+            <div className="flex items-center gap-2">
+              <div className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                B: {formatCurrency(lifetimeTaxB)}
+              </div>
+              {showScenarioC && scenarioC && (
+                <div className="text-[10px] font-bold text-primary-600 dark:text-primary-400">
+                  C: {formatCurrency(lifetimeTaxC)}
+                </div>
+              )}
             </div>
           </div>
-          {lifetimeTaxB !== lifetimeTaxA && (
-            <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${lifetimeTaxB < lifetimeTaxA ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'}`}>
-              {lifetimeTaxB < lifetimeTaxA ? `✓ Save ${formatCurrency(lifetimeTaxA - lifetimeTaxB)} Tax in B` : `+${formatCurrency(lifetimeTaxB - lifetimeTaxA)} Tax in B`}
-            </div>
-          )}
+          <div className="flex flex-wrap gap-1.5">
+            {lifetimeTaxB !== lifetimeTaxA && (
+              <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${lifetimeTaxB < lifetimeTaxA ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'}`}>
+                {lifetimeTaxB < lifetimeTaxA ? `✓ Save ${formatCurrency(lifetimeTaxA - lifetimeTaxB)} Tax in B` : `+${formatCurrency(lifetimeTaxB - lifetimeTaxA)} Tax in B`}
+              </div>
+            )}
+            {showScenarioC && scenarioC && lifetimeTaxC !== lifetimeTaxA && (
+              <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${lifetimeTaxC < lifetimeTaxA ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'}`}>
+                {lifetimeTaxC < lifetimeTaxA ? `✓ Save ${formatCurrency(lifetimeTaxA - lifetimeTaxC)} Tax in C` : `+${formatCurrency(lifetimeTaxC - lifetimeTaxA)} Tax in C`}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Card 4: Net Estate to Heirs @ Age 85 */}
@@ -1491,19 +1626,33 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
           <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Net Estate to Heirs @ Age 85
           </div>
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-2 flex-wrap">
             <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
               {formatCurrency(ihtA85.netPassedToHeirs)}
             </div>
-            <div className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
-              B: {formatCurrency(ihtB85.netPassedToHeirs)}
+            <div className="flex items-center gap-2">
+              <div className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                B: {formatCurrency(ihtB85.netPassedToHeirs)}
+              </div>
+              {showScenarioC && scenarioC && ihtC85 && (
+                <div className="text-[10px] font-bold text-primary-600 dark:text-primary-400">
+                  C: {formatCurrency(ihtC85.netPassedToHeirs)}
+                </div>
+              )}
             </div>
           </div>
-          {ihtB85.netPassedToHeirs !== ihtA85.netPassedToHeirs && (
-            <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${ihtB85.netPassedToHeirs > ihtA85.netPassedToHeirs ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'}`}>
-              {ihtB85.netPassedToHeirs > ihtA85.netPassedToHeirs ? `+${formatCurrency(ihtB85.netPassedToHeirs - ihtA85.netPassedToHeirs)} Estate in B` : `-${formatCurrency(ihtA85.netPassedToHeirs - ihtB85.netPassedToHeirs)} Estate in B`}
-            </div>
-          )}
+          <div className="flex flex-wrap gap-1.5">
+            {ihtB85.netPassedToHeirs !== ihtA85.netPassedToHeirs && (
+              <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${ihtB85.netPassedToHeirs > ihtA85.netPassedToHeirs ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'}`}>
+                {ihtB85.netPassedToHeirs > ihtA85.netPassedToHeirs ? `+${formatCurrency(ihtB85.netPassedToHeirs - ihtA85.netPassedToHeirs)} Estate in B` : `-${formatCurrency(ihtA85.netPassedToHeirs - ihtB85.netPassedToHeirs)} Estate in B`}
+              </div>
+            )}
+            {showScenarioC && scenarioC && ihtC85 && ihtC85.netPassedToHeirs !== ihtA85.netPassedToHeirs && (
+              <div className={`text-[10px] font-extrabold px-2 py-1 rounded-md inline-block whitespace-nowrap ${ihtC85.netPassedToHeirs > ihtA85.netPassedToHeirs ? 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'}`}>
+                {ihtC85.netPassedToHeirs > ihtA85.netPassedToHeirs ? `+${formatCurrency(ihtC85.netPassedToHeirs - ihtA85.netPassedToHeirs)} Estate in C` : `-${formatCurrency(ihtA85.netPassedToHeirs - ihtC85.netPassedToHeirs)} Estate in C`}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1784,9 +1933,9 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
         <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
           <table className="w-full text-left text-xs border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-10">
               <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700 font-bold">
-                <th className="py-3 px-4">Structural Parameter</th>
+                <th className="sticky left-0 z-20 bg-slate-100 dark:bg-slate-800 py-3 px-4">Structural Parameter</th>
                 <th className="py-3 px-4 text-slate-900 dark:text-slate-100">{scenarioA.name}</th>
                 <th className="py-3 px-4 text-indigo-700 dark:text-indigo-300">{scenarioB.name}</th>
                 {showScenarioC && (
@@ -1800,7 +1949,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               {/* Couple vs Single Planning Mode */}
               {(!showOnlyDifferences || (scenarioA.profile.isCouplePlanning !== scenarioB.profile.isCouplePlanning || (showScenarioC && scenarioA.profile.isCouplePlanning !== scenarioC.profile.isCouplePlanning))) && (
                 <tr>
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Planning Mode</td>
+                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Planning Mode</td>
                   <td className="py-3 px-4">
                     <span className="font-extrabold text-[10px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
                       {scenarioA.profile.isCouplePlanning ? 'Couple Dual Planning' : 'Single Individual Planning'}
@@ -1827,7 +1976,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               {/* Primary Member Details */}
               {(!showOnlyDifferences || (scenarioA.profile.targetRetirementAge !== scenarioB.profile.targetRetirementAge || scenarioA.profile.grossAnnualSalary !== scenarioB.profile.grossAnnualSalary || (showScenarioC && (scenarioA.profile.targetRetirementAge !== scenarioC.profile.targetRetirementAge || scenarioA.profile.grossAnnualSalary !== scenarioC.profile.grossAnnualSalary)))) && (
                 <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                     <User className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span>Primary Member Details</span>
                   </td>
@@ -1869,7 +2018,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               {/* Partner Member Details */}
               {(!showOnlyDifferences || (scenarioA.profile.partnerTargetRetirementAge !== scenarioB.profile.partnerTargetRetirementAge || scenarioA.profile.partnerGrossAnnualSalary !== scenarioB.profile.partnerGrossAnnualSalary || (showScenarioC && (scenarioA.profile.partnerTargetRetirementAge !== scenarioC.profile.partnerTargetRetirementAge || scenarioA.profile.partnerGrossAnnualSalary !== scenarioC.profile.partnerGrossAnnualSalary)))) && (
                 <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
                     <span>Partner Member Details</span>
                   </td>
@@ -1932,7 +2081,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                 (showScenarioC && wealthC && wealthA.total !== wealthC.total)
               )) && (
                 <tr>
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Initial Wealth Pots</td>
+                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Initial Wealth Pots</td>
                   <td className="py-3 px-4">
                     <div className="font-extrabold text-slate-900 dark:text-slate-100">
                       £{wealthA.total.toLocaleString()}
@@ -1971,7 +2120,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                 (showScenarioC && contribC && contribA.total !== contribC.total)
               )) && (
                 <tr>
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Monthly Contribution Rates</td>
+                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Monthly Contribution Rates</td>
                   <td className="py-3 px-4">
                     <div className="font-extrabold text-slate-900 dark:text-slate-100">
                       £{contribA.total.toLocaleString()}/pm
@@ -2011,7 +2160,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                 (showScenarioC && (scenarioA.profile.incomeProductOption !== scenarioC.profile.incomeProductOption || scenarioA.profile.partnerIncomeProductOption !== scenarioC.profile.partnerIncomeProductOption))
               )) && (
                 <tr>
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Income Product Strategy</td>
+                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Income Product Strategy</td>
                   <td className="py-3 px-4">
                     <div>Primary: <strong className="uppercase text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">{scenarioA.profile.incomeProductOption || 'flexi_drawdown'}</strong></div>
                     {scenarioA.profile.isCouplePlanning && (
@@ -2044,7 +2193,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                 (showScenarioC && scenarioA.profile.drawdownStrategy !== scenarioC.profile.drawdownStrategy)
               )) && (
                 <tr>
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Drawdown Asset Sequencing</td>
+                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Drawdown Asset Sequencing</td>
                   <td className="py-3 px-4 font-semibold">{formatStrategy(scenarioA.profile.drawdownStrategy)}</td>
                   <td className="py-3 px-4 font-semibold text-indigo-700 dark:text-indigo-300">{formatStrategy(scenarioB.profile.drawdownStrategy)}</td>
                   {showScenarioC && (
@@ -2063,7 +2212,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                 (showScenarioC && (scenarioA.profile.targetRetirementIncomeAnnual !== scenarioC.profile.targetRetirementIncomeAnnual || Boolean(scenarioA.profile.spendingPhases?.enabled) !== Boolean(scenarioC.profile.spendingPhases?.enabled)))
               )) && (
                 <tr>
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">
+                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">
                     <div>Target Net Income Requirement</div>
                     <div className="text-[10px] text-slate-400 font-normal">Reflects Flexible Age-Based Spending</div>
                   </td>
@@ -2123,7 +2272,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                 (showScenarioC && scenarioA.profile.expectedInvestmentReturn !== scenarioC.profile.expectedInvestmentReturn)
               )) && (
                 <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Pre-Retirement Investment Return</td>
+                  <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Pre-Retirement Investment Return</td>
                   <td className="py-3 px-4">
                     <span className="font-extrabold text-primary-700 dark:text-primary-300">{scenarioA.profile.expectedInvestmentReturn ?? 6.5}% p.a.</span>
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 block mt-0.5">
@@ -2156,7 +2305,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                 (showScenarioC && scenarioA.profile.postRetirementReturn !== scenarioC.profile.postRetirementReturn)
               )) && (
                 <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Post-Retirement Investment Return</td>
+                  <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Post-Retirement Investment Return</td>
                   <td className="py-3 px-4">
                     <span className="font-extrabold text-indigo-700 dark:text-indigo-300">{scenarioA.profile.postRetirementReturn ?? 4.5}% p.a.</span>
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 block mt-0.5">
@@ -2189,7 +2338,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                 (showScenarioC && scenarioA.profile.expectedInflationRate !== scenarioC.profile.expectedInflationRate)
               )) && (
                 <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                  <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Expected Annual CPI Inflation</td>
+                  <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Expected Annual CPI Inflation</td>
                   <td className="py-3 px-4 font-bold text-amber-700 dark:text-amber-400">
                     {scenarioA.profile.expectedInflationRate ?? 2.5}% p.a.
                   </td>
@@ -2360,9 +2509,9 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
         <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
           <table className="w-full text-left text-xs border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-10">
               <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700 font-bold">
-                <th className="py-3 px-4">Milestone Age (Year)</th>
+                <th className="sticky left-0 z-20 bg-slate-100 dark:bg-slate-800 py-3 px-4">Milestone Age (Year)</th>
                 <th className="py-3 px-4 text-slate-900 dark:text-slate-100">{scenarioA.name} Wealth & Pots</th>
                 <th className="py-3 px-4 text-indigo-700 dark:text-indigo-300">{scenarioB.name} Wealth & Pots</th>
                 {showScenarioC && (
@@ -2374,7 +2523,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">
               {milestoneComparison.map((m) => (
                 <tr key={m.age} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
-                  <td className="py-3.5 px-4">
+                  <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 py-3.5 px-4">
                     <div className="font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                       <span>Age {m.age} ({m.year})</span>
                       {m.age === 100 && (
@@ -2485,9 +2634,9 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
         <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
           <table className="w-full text-left text-xs border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-10">
               <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700 font-bold">
-                <th className="py-3 px-4">PCLS Parameter / Metric</th>
+                <th className="sticky left-0 z-20 bg-slate-100 dark:bg-slate-800 py-3 px-4">PCLS Parameter / Metric</th>
                 <th className="py-3 px-4 text-slate-900 dark:text-slate-100">{scenarioA.name}</th>
                 <th className="py-3 px-4 text-indigo-700 dark:text-indigo-300">{scenarioB.name}</th>
                 {showScenarioC && (
@@ -2500,7 +2649,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               
               {/* Primary Pension Balance at Take Age */}
               <tr>
-                <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">
+                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">
                   <div>Primary Pension Balance @ Take Age</div>
                   <div className="text-[10px] text-slate-400 font-normal">Projected pot at Age {pclsA.primaryTakeAge}</div>
                 </td>
@@ -2522,7 +2671,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Primary Max Tax-Free Cash */}
               <tr className="bg-amber-50/40 dark:bg-amber-950/20">
-                <td className="py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
+                <td className="sticky left-0 z-10 bg-amber-50 dark:bg-amber-950 py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
                   <div>Primary Potential Max Tax-Free Cash</div>
                   <div className="text-[10px] text-slate-400 font-normal">Min(25% Pension Pot, LSA £{(pclsA.primaryLsaLimit/1000).toFixed(1)}k)</div>
                 </td>
@@ -2559,7 +2708,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               {pclsA.isCouple && (
                 <>
                   <tr>
-                    <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">
+                    <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">
                       <div>Partner Pension Balance @ Take Age</div>
                       <div className="text-[10px] text-slate-400 font-normal">Projected pot at Age {pclsA.partnerTakeAge}</div>
                     </td>
@@ -2580,7 +2729,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
                   </tr>
 
                   <tr className="bg-amber-50/40 dark:bg-amber-950/20">
-                    <td className="py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
+                    <td className="sticky left-0 z-10 bg-amber-50 dark:bg-amber-950 py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
                       <div>Partner Potential Max Tax-Free Cash</div>
                       <div className="text-[10px] text-slate-400 font-normal">Min(25% Pension Pot, LSA £{(pclsA.partnerLsaLimit/1000).toFixed(1)}k)</div>
                     </td>
@@ -2617,7 +2766,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Household Combined Max Tax-Free Cash */}
               <tr className="bg-primary-500/10 dark:bg-primary-950/30 font-bold border-t border-b border-primary-200 dark:border-primary-800">
-                <td className="py-3 px-4 text-slate-900 dark:text-slate-100">
+                <td className="sticky left-0 z-10 bg-primary-50 dark:bg-primary-950 py-3 px-4 text-slate-900 dark:text-slate-100">
                   <div className="font-extrabold flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400" />
                     <span>Household Tax-Free Lump Sum</span>
@@ -2646,7 +2795,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Strategy & Destination */}
               <tr>
-                <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">
+                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">
                   <div>PCLS Timing & Destination Strategy</div>
                   <div className="text-[10px] text-slate-400 font-normal">Planned usage for lump sum withdrawal</div>
                 </td>
@@ -2688,9 +2837,9 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
         <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
           <table className="w-full text-left text-xs border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-10">
               <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700 font-bold">
-                <th className="py-3 px-4">Estate Milestone / Parameter</th>
+                <th className="sticky left-0 z-20 bg-slate-100 dark:bg-slate-800 py-3 px-4">Estate Milestone / Parameter</th>
                 <th className="py-3 px-4 text-slate-900 dark:text-slate-100">{scenarioA.name}</th>
                 <th className="py-3 px-4 text-indigo-700 dark:text-indigo-300">{scenarioB.name}</th>
                 {showScenarioC && (
@@ -2703,7 +2852,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               
               {/* Age 80 IHT Estate */}
               <tr>
-                <td className="py-3.5 px-4 font-bold text-slate-700 dark:text-slate-300">
+                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3.5 px-4 font-bold text-slate-700 dark:text-slate-300">
                   <div>Estate Valuation & IHT @ Age 80</div>
                   <div className="text-[10px] text-slate-400 font-normal">Property + Savings + Pensions (if 2027 rule)</div>
                 </td>
@@ -2743,7 +2892,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Age 90 IHT Estate */}
               <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                <td className="py-3.5 px-4 font-bold text-slate-700 dark:text-slate-300">
+                <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 py-3.5 px-4 font-bold text-slate-700 dark:text-slate-300">
                   <div>Estate Valuation & IHT @ Age 90</div>
                   <div className="text-[10px] text-slate-400 font-normal">Mid-Decumulation Longevity Stage</div>
                 </td>
@@ -2783,7 +2932,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Age 100 IHT Estate */}
               <tr>
-                <td className="py-3.5 px-4 font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3.5 px-4 font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
                   <div>
                     <span>Estate Valuation & IHT @ Age 100</span>
@@ -2826,7 +2975,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Pensions Taxed in Estate (April 2027 Rule) */}
               <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Pensions Taxed in Estate (April 2027 Rule)</td>
+                <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Pensions Taxed in Estate (April 2027 Rule)</td>
                 <td className="py-3 px-4">
                   <span className={`font-bold text-[10px] px-2 py-0.5 rounded-full ${iht80A.includePensionsInEstate ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' : 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300'}`}>
                     {iht80A.includePensionsInEstate ? 'Included (40% Taxed)' : 'Exempt (Legacy Pre-2027)'}
@@ -2851,7 +3000,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Primary Residence & Growth */}
               <tr>
-                <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Primary Residence & Property Growth</td>
+                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Primary Residence & Property Growth</td>
                 <td className="py-3 px-4 font-semibold">
                   £{(iht80A.primaryResidenceValue || 0).toLocaleString()} (+{iht80A.annualPropertyGrowthPercent}% p.a.)
                 </td>
@@ -2870,7 +3019,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Annual Gifting Strategy */}
               <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                <td className="py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Annual Gifting Strategy (£/yr)</td>
+                <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 py-3 px-4 font-bold text-slate-700 dark:text-slate-300">Annual Gifting Strategy (£/yr)</td>
                 <td className="py-3 px-4 font-semibold text-primary-700 dark:text-primary-300">
                   £{(iht80A.annualGiftingStrategy || 0).toLocaleString()}/yr
                 </td>
@@ -2899,16 +3048,24 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
             <Dices className="w-4 h-4 text-purple-500" />
             <span>6. Risk-Adjusted Longevity & Stress Benchmark (Monte Carlo & 75-Year Backtest)</span>
           </h3>
-          <span className="text-[10px] font-bold uppercase tracking-wider bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-300 px-2.5 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
-            Sequence of Returns & Volatility Stress
-          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            {isComputingRiskMetrics && (
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 px-2.5 py-0.5 rounded-full border border-indigo-200 dark:border-indigo-800 animate-pulse">
+                <RefreshCw className="w-3 h-3 animate-spin" />
+                <span>Computing risk metrics…</span>
+              </span>
+            )}
+            <span className="text-[10px] font-bold uppercase tracking-wider bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-300 px-2.5 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
+              Sequence of Returns & Volatility Stress
+            </span>
+          </div>
         </div>
 
         <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
           <table className="w-full text-left text-xs border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-10">
               <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700 font-bold">
-                <th className="py-3 px-4">Risk & Stress Parameter / Metric</th>
+                <th className="sticky left-0 z-20 bg-slate-100 dark:bg-slate-800 py-3 px-4">Risk & Stress Parameter / Metric</th>
                 <th className="py-3 px-4 text-slate-900 dark:text-slate-100">{scenarioA.name}</th>
                 <th className="py-3 px-4 text-indigo-700 dark:text-indigo-300">{scenarioB.name}</th>
                 {showScenarioC && (
@@ -2921,7 +3078,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
               
               {/* Monte Carlo Success Rate */}
               <tr className="bg-purple-50/40 dark:bg-purple-950/20">
-                <td className="py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
+                <td className="sticky left-0 z-10 bg-purple-50 dark:bg-purple-950 py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
                   <div className="flex items-center gap-1.5">
                     <Dices className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
                     <span>Monte Carlo Success Rate (300 Runs)</span>
@@ -2949,7 +3106,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* 75-Year Historic Backtest Success Rate */}
               <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                <td className="py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
+                <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
                   <div className="flex items-center gap-1.5">
                     <History className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span>75-Year Historic Market Backtest (1950–2024)</span>
@@ -2977,7 +3134,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
               {/* Worst Historic Sequence Run Outcome */}
               <tr>
-                <td className="py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
+                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
                   <div className="flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
                     <span>Worst Historic Run Outcome (e.g. 1973 Crash)</span>

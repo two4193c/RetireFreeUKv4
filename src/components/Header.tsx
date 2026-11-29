@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { DashboardTab, InvestmentPots, PlannerScenario } from '../types';
-import { ChevronDown, Check, Plus, FolderKanban, Save } from 'lucide-react';
+import { ChevronDown, Check, Plus, FolderKanban, Save, Undo2, Redo2, Search } from 'lucide-react';
 
 interface HeaderProps {
   scenarios: PlannerScenario[];
@@ -20,6 +20,12 @@ interface HeaderProps {
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
   onStartTour?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onOpenQuickJump?: () => void;
+  isRealTerms?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -29,6 +35,12 @@ export const Header: React.FC<HeaderProps> = ({
   onNewScenario,
   onSaveScenario,
   onOpenManagePlans,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
+  onOpenQuickJump,
+  isRealTerms,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -41,12 +53,21 @@ export const Header: React.FC<HeaderProps> = ({
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   return (
-    <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 sticky top-0 z-30 shadow-xs min-h-[3.5rem] h-auto py-1.5 transition-colors">
+    <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 sticky top-[52px] lg:top-0 z-30 shadow-xs min-h-[3.5rem] h-auto py-1.5 transition-colors">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-full flex items-center justify-between gap-3">
         
         {/* Active Plan Selector Dropdown with Save Action */}
@@ -57,13 +78,17 @@ export const Header: React.FC<HeaderProps> = ({
             className="group flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/80 transition-all text-left w-full sm:w-auto cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-500/30"
             aria-expanded={isOpen}
             aria-haspopup="listbox"
+            title="Auto-saved locally"
           >
             <div className="w-6 h-6 sm:w-7 sm:h-7 bg-primary-600 dark:bg-primary-500/20 border border-primary-500/30 rounded-lg flex items-center justify-center text-white dark:text-primary-400 shadow-xs shrink-0">
-              <span className="w-2 h-2 rounded-full bg-primary-400 animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-primary-400" />
             </div>
 
             <div className="flex items-center gap-2 min-w-0 flex-1">
-              <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-primary-700 dark:text-primary-400 shrink-0 bg-primary-100 dark:bg-primary-950/80 px-2 py-0.5 rounded-full border border-primary-200 dark:border-primary-800">
+              <span
+                className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-primary-700 dark:text-primary-400 shrink-0 bg-primary-100 dark:bg-primary-950/80 px-2 py-0.5 rounded-full border border-primary-200 dark:border-primary-800"
+                title="Auto-saved"
+              >
                 Active Plan
               </span>
               <span className="text-slate-300 dark:text-slate-700 font-bold">•</span>
@@ -174,7 +199,7 @@ export const Header: React.FC<HeaderProps> = ({
                                     ].filter((v) => typeof v === 'number' && v > 0).length;
                               return (
                                 countInPots(s.pots) +
-                                (s.profile?.planningMode === 'couple' ? countInPots(s.profile?.partnerPots) : 0)
+                                (Boolean(s.profile?.isCouplePlanning) ? countInPots(s.profile?.partnerPots) : 0)
                               );
                             })()}
                           </span>
@@ -209,6 +234,73 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
         </div>
+
+        {/* Right Utility Controls: Real/Nominal Pill, Undo/Redo, Quick Jump */}
+        {(typeof isRealTerms === 'boolean' || onUndo || onRedo || onOpenQuickJump) && (
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {typeof isRealTerms === 'boolean' && (
+              <span
+                className={`hidden md:inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${
+                  isRealTerms
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/80'
+                    : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/80'
+                }`}
+                title={
+                  isRealTerms
+                    ? "Displaying values in Today's £ (inflation-adjusted real terms)"
+                    : 'Displaying values in Nominal £ (future money, not inflation-adjusted)'
+                }
+              >
+                {isRealTerms ? "Today's £" : 'Nominal £'}
+              </span>
+            )}
+
+            {(onUndo || onRedo) && (
+              <div className="flex items-center gap-1">
+                {onUndo && (
+                  <button
+                    type="button"
+                    onClick={onUndo}
+                    disabled={!canUndo}
+                    className="p-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/80 transition-all cursor-pointer"
+                    title="Undo (Ctrl+Z)"
+                    aria-label="Undo"
+                  >
+                    <Undo2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  </button>
+                )}
+                {onRedo && (
+                  <button
+                    type="button"
+                    onClick={onRedo}
+                    disabled={!canRedo}
+                    className="p-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/80 transition-all cursor-pointer"
+                    title="Redo (Ctrl+Y)"
+                    aria-label="Redo"
+                  >
+                    <Redo2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {onOpenQuickJump && (
+              <button
+                type="button"
+                onClick={onOpenQuickJump}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/80 hover:border-slate-400 transition-all cursor-pointer"
+                title="Quick Jump (Ctrl+K)"
+                aria-label="Quick Jump (Ctrl+K)"
+              >
+                <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                <span className="hidden sm:inline text-xs font-semibold text-slate-500 dark:text-slate-400">Jump</span>
+                <kbd className="hidden md:inline-block px-1.5 py-0.5 text-[10px] font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md">
+                  Ctrl+K
+                </kbd>
+              </button>
+            )}
+          </div>
+        )}
 
       </div>
     </header>
