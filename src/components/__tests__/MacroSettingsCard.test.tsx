@@ -153,9 +153,9 @@ describe('MacroSettingsCard', () => {
       />
     );
 
-    // Enable AA Split via checkbox
+    // Enable AA Split via checkbox (index 0 is Salary & Contribution Escalation, index 1 is Asset Allocation Split)
     const checkboxes = screen.getAllByRole('checkbox');
-    fireEvent.click(checkboxes[0]);
+    fireEvent.click(checkboxes[1]);
 
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -216,8 +216,8 @@ describe('MacroSettingsCard', () => {
       })
     );
 
-    // Enable per-pot granular allocations
-    const perPotCheckbox = screen.getAllByRole('checkbox')[1];
+    // Enable per-pot granular allocations (index 0: Salary Escalation, index 1: AA Split, index 2: Per-Pot Allocations)
+    const perPotCheckbox = screen.getAllByRole('checkbox')[2];
     fireEvent.click(perPotCheckbox);
 
     expect(onChange).toHaveBeenCalledWith(

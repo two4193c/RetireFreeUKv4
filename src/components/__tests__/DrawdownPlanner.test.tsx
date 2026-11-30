@@ -194,10 +194,10 @@ describe('DrawdownPlanner', () => {
 
     expect(screen.getByText(/Couple Tax-Free Cash:/i)).toBeInTheDocument();
 
-    // Switch to partner tab
+    // Switch to partner tab (both Income Product and PCLS sections have a Partner tab button)
     const partnerTabs = screen.getAllByRole('button', { name: /Morgan/i });
     expect(partnerTabs.length).toBeGreaterThan(0);
-    fireEvent.click(partnerTabs[0]);
+    partnerTabs.forEach((btn) => fireEvent.click(btn));
 
     // Check partner details are shown
     expect(screen.getByText(/Morgan Total Max Tax-Free Lump Sum/i)).toBeInTheDocument();

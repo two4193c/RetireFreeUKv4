@@ -403,9 +403,9 @@ describe('getProjectedPotBalance partner handling', () => {
     expect(getProjectedPotBalance(p, primaryPots, 'primary', 'gia', 2027, '2027-03-15', undefined, now)).toBeCloseTo(111, 6);
   });
 
-  it('falls back to primary pots when partner requested but not a couple', () => {
+  it('returns 0 when partner requested but not a couple', () => {
     const p = makeProfile({ isCouplePlanning: false, partnerPots: makePots({ giaBalance: 777 }) });
-    expect(getProjectedPotBalance(p, makePots({ giaBalance: 111 }), 'partner', 'gia', 2027, '2027-03-15', undefined, now)).toBeCloseTo(111, 6);
+    expect(getProjectedPotBalance(p, makePots({ giaBalance: 111 }), 'partner', 'gia', 2027, '2027-03-15', undefined, now)).toBe(0);
   });
 
   it('ignores partner-involved transfers when not a couple', () => {

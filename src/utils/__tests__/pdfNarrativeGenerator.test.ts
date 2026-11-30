@@ -161,4 +161,68 @@ describe('pdfNarrativeGenerator - generatePlanNarrative', () => {
     expect(narrative.stochasticRisk).toContain('Deterministic projections assume a steady investment return profile');
     expect(narrative.estateTaxSummary).toContain('Inheritance tax analysis projects total estate wealth transfer');
   });
+
+  it('reflects spending phases, couple distinct strategies, and LSA-capped phased crystallisation + DB lump sum', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      name: 'Richard',
+      partnerName: 'Natasha',
+      isCouplePlanning: true,
+      currentAge: 50,
+      targetRetirementAge: 53,
+      lifeExpectancyAge: 95,
+      drawdownStrategy: 'basic_rate_bracket',
+      partnerDrawdownStrategy: 'tax_free_bracket',
+      crystallisationMode: 'phased_tranches',
+      spendingPhases: {
+        enabled: true,
+        customRanges: [
+          { id: 'r1', name: 'Bridge', startAge: 55, endAge: 56, annualTargetIncome: 30000 },
+          { id: 'r2', name: 'Go-Go', startAge: 57, endAge: 65, annualTargetIncome: 45000 },
+        ],
+      },
+      crystallisationTranches: [
+        { id: 't1', name: 'T1', owner: 'primary', age: 57, amount: 500000, pclsPercent: 25, targetPot: 'stocks_and_shares_isa', enabled: true },
+        { id: 't2', name: 'T2', owner: 'primary', age: 66, amount: 600000, pclsPercent: 25, targetPot: 'stocks_and_shares_isa', enabled: true },
+      ],
+      dbPensions: [
+        { id: 'db1', name: 'DB 1', owner: 'primary', startAge: 60, annualIncome: 5000, taxFreeLumpSum: 30000, inflationLinked: true, enabled: true },
+      ],
+    };
+
+    const narrative = generatePlanNarrative({
+      profile,
+      projections: mockProjectionsFeasible,
+      drawdownStrategy: 'basic_rate_bracket',
+    });
+
+    expect(narrative.executiveSummary).toContain('ranging from £30,000 to £45,000/yr across 2 spending phases');
+    expect(narrative.decumulationStrategy).toContain("'basic rate bracket' (Richard) and 'tax free bracket' (Natasha)");
+    expect(narrative.decumulationStrategy).toContain('Phased crystallisation schedules 2 tranches across ages 57–66');
+    expect(narrative.decumulationStrategy).toContain('extract £238,275 in Tax-Free Cash (PCLS) alongside a £30,000 DB tax-free lump sum');
+  });
+
+  it('does not falsely claim upfront PCLS in ufpls mode when legacy takeLumpSumAtStart is true, and filters shortfall to horizon', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 47,
+      targetRetirementAge: 53,
+      lifeExpectancyAge: 90,
+      crystallisationMode: 'ufpls',
+      takeLumpSumAtStart: true,
+    };
+
+    const projs: YearProjection[] = [
+      { age: 53, year: 2032, isRetired: true, pensionPot: 200000, totalPot: 250000, incomeShortfall: 0 } as unknown as YearProjection,
+      { age: 88, year: 2067, isRetired: true, pensionPot: 0, totalPot: 0, incomeShortfall: 10000 } as unknown as YearProjection,
+      { age: 95, year: 2074, isRetired: true, pensionPot: 0, totalPot: 0, incomeShortfall: 50000 } as unknown as YearProjection,
+    ];
+
+    const narrative = generatePlanNarrative({ profile, projections: projs });
+    expect(narrative.decumulationStrategy).toContain('Uncrystallised funds remain invested');
+    expect(narrative.decumulationStrategy).not.toContain('At retirement (age 53)');
+    // Shortfall at age 95 (> horizon 90) is excluded, leaving only £10,000
+    expect(narrative.executiveSummary).toContain('£10,000');
+    expect(narrative.executiveSummary).not.toContain('£60,000');
+  });
 });

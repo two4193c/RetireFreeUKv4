@@ -107,8 +107,9 @@ describe('Phases 1–3 Comprehensive Bug-Fix Regression Suite (ERR-01 to ERR-13)
     const tax = calculateUKTax(profile, DEFAULT_POTS);
     const hist = runHistoricModelingSimulation(profile, DEFAULT_POTS, tax, 70);
 
-    expect(hist.allocation.equityPercent).toBe(80);
-    expect(hist.allocation.bondPercent).toBe(0);
+    // At currentAge 60 === targetRetirementAge 60, historic modeling uses the normalized decumulation allocation (70/10/20)
+    expect(hist.allocation.equityPercent).toBe(70);
+    expect(hist.allocation.bondPercent).toBe(10);
     expect(hist.allocation.cashPercent).toBe(20);
     expect(hist.allocation.equityPercent + hist.allocation.bondPercent + hist.allocation.cashPercent).toBe(100);
   });
