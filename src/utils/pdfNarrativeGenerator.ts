@@ -1,5 +1,6 @@
 import { UserProfile, YearProjection } from '../types';
 import { getProjectionEndAge } from './projectionEngine';
+import { getLsaLimit, getPensionAccessAge } from './ukTaxEngine';
 
 export interface NarrativeContext {
   profile: UserProfile;
@@ -26,7 +27,33 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
   const annualSpend = (profile.maximizedSpendConfig?.enabled ? profile.maximizedSpendConfig.targetAnnualIncome : undefined) ?? profile.targetRetirementIncomeAnnual ?? 30000;
   const isCouple = profile.isCouplePlanning ?? false;
 
-  const retiredYears = (projections || []).filter((p) => p.isRetired);
+  // Build accurate spending description when spending phases are active
+  const activePhases = profile.maximizedSpendConfig?.enabled
+    ? (profile.maximizedSpendConfig.spendingPhases || profile.spendingPhases)
+    : profile.spendingPhases;
+  let spendingPhrase = `a desired net annual expenditure of £${annualSpend.toLocaleString()} (in present-day terms)`;
+  if (activePhases?.enabled) {
+    if (activePhases.customRanges && activePhases.customRanges.length > 0) {
+      const amounts = activePhases.customRanges.map((r) => r.annualTargetIncome || 0).filter((v) => v > 0);
+      if (amounts.length > 0) {
+        const minAmt = Math.min(...amounts);
+        const maxAmt = Math.max(...amounts);
+        spendingPhrase = minAmt === maxAmt
+          ? `a phased net annual expenditure of £${minAmt.toLocaleString()} (in present-day terms)`
+          : `a phased net annual expenditure ranging from £${minAmt.toLocaleString()} to £${maxAmt.toLocaleString()}/yr across ${activePhases.customRanges.length} spending phases (in present-day terms)`;
+      }
+    } else if (activePhases.goGoIncomeAnnual !== undefined) {
+      const amounts = [activePhases.goGoIncomeAnnual, activePhases.slowGoIncomeAnnual, activePhases.noGoIncomeAnnual]
+        .filter((v): v is number => typeof v === 'number' && v > 0);
+      if (amounts.length > 0) {
+        const minAmt = Math.min(...amounts);
+        const maxAmt = Math.max(...amounts);
+        spendingPhrase = `a phased net annual expenditure ranging from £${minAmt.toLocaleString()} to £${maxAmt.toLocaleString()}/yr (in present-day terms)`;
+      }
+    }
+  }
+
+  const retiredYears = (projections || []).filter((p) => p.isRetired && p.age <= maxAge);
   const shortfallYears = retiredYears.filter((p) => (p.incomeShortfall || 0) > 0);
   const isPlanFeasible = shortfallYears.length === 0;
   const firstShortfall = shortfallYears[0];
@@ -38,7 +65,7 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
   const mcSuccessRate = mcResult ? Math.round(mcResult.successRate ?? mcResult.successRateTargetAge ?? 0) : 0;
 
   if (isPlanFeasible) {
-    execNarrative = `Your financial plan demonstrates strong long-term sustainability. Based on retiring at age ${retAge} with a desired net annual expenditure of £${annualSpend.toLocaleString()} (in present-day terms), your portfolio is projected to fund your retirement through age ${maxAge} without income shortfalls.`;
+    execNarrative = `Your financial plan demonstrates strong long-term sustainability. Based on retiring at age ${retAge} with ${spendingPhrase}, your portfolio is projected to fund your retirement through age ${maxAge} without income shortfalls.`;
     if (mcResult) {
       const simCount = mcResult.params?.numSimulations ?? mcResult.simulationsRun ?? 500;
       execNarrative += ` Under stochastic stress-testing across ${simCount} randomized market paths, your plan achieves a ${mcSuccessRate}% probability of success.`;
@@ -61,13 +88,50 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
   // ---------------------------------------------------------------------------
   let decumNarrative = '';
   const strategyName = (drawdownStrategy || 'Tax-Optimised Waterfall').replace(/_/g, ' ');
+  const partnerStratRaw = isCouple ? (profile.partnerDrawdownStrategy || drawdownStrategy) : undefined;
+  const partnerStratName = partnerStratRaw ? partnerStratRaw.replace(/_/g, ' ') : undefined;
+
+  if (isCouple && partnerStratName && partnerStratName !== strategyName) {
+    const priLabel = profile.name || 'Primary';
+    const partLabel = profile.partnerName || 'Partner';
+    decumNarrative = `Your drawdown strategy is configured to '${strategyName}' (${priLabel}) and '${partnerStratName}' (${partLabel}). `;
+  } else {
+    decumNarrative = `Your drawdown strategy is configured to '${strategyName}'. `;
+  }
+
+  const activePrimaryTranches = profile.crystallisationMode === 'phased_tranches'
+    ? (profile.crystallisationTranches || []).filter((t) => t.enabled !== false && t.owner !== 'partner')
+    : [];
+  const primaryDbLumpSum = (profile.dbPensions || [])
+    .filter((db) => db.enabled !== false && (db.owner || 'primary') !== 'partner')
+    .reduce((sum, db) => sum + (db.taxFreeLumpSum || 0), 0);
+  const primaryLsaLimit = getLsaLimit(profile);
+
+  const accessAge = getPensionAccessAge(profile);
+  const pclsCheckAge = Math.max(retAge, accessAge);
   const retRow = (projections || []).find((p) => p.age === retAge);
-  const pclsTaken = retRow?.pclsTaxFreeDrawnThisYear || (profile.takeLumpSumAtStart ? (retRow?.pensionPot || 0) * ((profile.pclsLumpSumPercent || 25) / 100) : 0);
+  const pclsRow = (projections || []).find((p) => p.age === pclsCheckAge) || retRow;
+  const isUpfrontMode = profile.crystallisationMode === 'upfront' || (!profile.crystallisationMode && Boolean(profile.takeLumpSumAtStart));
+  const actualPclsAtCheckAge = pclsRow?.pclsTaxFreeDrawnThisYear || 0;
+  const pclsTaken = actualPclsAtCheckAge > 0
+    ? actualPclsAtCheckAge
+    : (isUpfrontMode ? (pclsRow?.pensionPot || 0) * ((profile.pclsLumpSumPercent || 25) / 100) : 0);
 
-  decumNarrative = `Your drawdown strategy is configured to '${strategyName}'. `;
-
-  if (pclsTaken > 0) {
-    decumNarrative += `At retirement (age ${retAge}), a Tax-Free Lump Sum (PCLS) of £${Math.round(pclsTaken).toLocaleString()} is extracted, remaining within the UK lifetime Lump Sum Allowance (LSA) cap of £268,275. `;
+  if (activePrimaryTranches.length > 0) {
+    const totalGrossTranches = activePrimaryTranches.reduce((sum, t) => sum + (t.amount || 0), 0);
+    const rawPclsTranches = activePrimaryTranches.reduce((sum, t) => sum + Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100)), 0);
+    const maxDcLsaRemaining = Math.max(0, primaryLsaLimit - primaryDbLumpSum);
+    const totalPclsTranches = Math.min(rawPclsTranches, maxDcLsaRemaining);
+    const ages = activePrimaryTranches.map((t) => t.age).filter((a): a is number => typeof a === 'number');
+    const ageRangeStr = ages.length > 0 ? `ages ${Math.min(...ages)}–${Math.max(...ages)}` : `retirement`;
+    const dbSuffix = primaryDbLumpSum > 0
+      ? ` alongside a £${Math.round(primaryDbLumpSum).toLocaleString()} DB tax-free lump sum`
+      : '';
+    decumNarrative += `Phased crystallisation schedules ${activePrimaryTranches.length} tranches across ${ageRangeStr}, crystallising £${Math.round(totalGrossTranches).toLocaleString()} to extract £${Math.round(totalPclsTranches).toLocaleString()} in Tax-Free Cash (PCLS)${dbSuffix} within the £${Math.round(primaryLsaLimit).toLocaleString()} LSA cap. `;
+  } else if (pclsTaken > 0) {
+    const cappedPcls = Math.min(Math.round(pclsTaken), Math.max(0, primaryLsaLimit - primaryDbLumpSum));
+    const takeAgeLabel = isUpfrontMode ? pclsCheckAge : retAge;
+    decumNarrative += `At retirement (age ${takeAgeLabel}), a Tax-Free Lump Sum (PCLS) of £${cappedPcls.toLocaleString()} is extracted, remaining within the UK lifetime Lump Sum Allowance (LSA) cap of £${Math.round(primaryLsaLimit).toLocaleString()}. `;
   } else {
     decumNarrative += `Uncrystallised funds remain invested to maximize compounding growth, taking tax-free cash dynamically alongside income drawdowns. `;
   }

@@ -6,6 +6,7 @@ import { calculateGiltLadder } from '../utils/giltLadderEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge } from '../utils/ukTaxEngine';
+import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '../utils/assetAllocation';
 import { runMonteCarloSimulation } from '../utils/monteCarloEngine';
 import { runHistoricSimulation } from '../utils/historicModelingEngine';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
@@ -1475,8 +1476,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       }
 
       // SECTION 2: DETAILED HOUSEHOLD INCOME & PERSONAL PROFILE (WITH TRIPLE LOCK DETAIL)
-      const macroPre = Number(profile.expectedInvestmentReturn || 0);
-      const macroPost = Number(profile.postRetirementReturn || 0);
+      const macroPre = profile.assetAllocationSplit?.enabled
+        ? calculateWeightedAssetReturn(profile.assetAllocationSplit.accumulation, profile.assetAllocationSplit.assetClassReturns)
+        : Number(profile.expectedInvestmentReturn || 0);
+      const macroPost = profile.assetAllocationSplit?.enabled
+        ? calculateWeightedAssetReturn(profile.assetAllocationSplit.decumulation, profile.assetAllocationSplit.assetClassReturns)
+        : Number(profile.postRetirementReturn || 0);
+      const macroPreNet = getEffectiveAccumulationReturn(profile.expectedInvestmentReturn ?? 6.5, profile.assetAllocationSplit, profile.investmentFees);
+      const macroPostNet = getEffectiveDecumulationReturn(profile.postRetirementReturn ?? 4.5, profile.assetAllocationSplit, profile.investmentFees);
       const macroInf = Number(profile.expectedInflationRate || 0);
 
       const priTripleLockStr = (profile.enableTripleLock !== false) ? 'Triple Lock Enabled' : 'CPI / Fixed Indexing';
@@ -2012,16 +2019,36 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         return 'Reinvest into ISA';
       };
 
+      const formatCrystModeLabel6a = (mode?: string, takeAtStart?: boolean) => {
+        if (mode === 'phased_tranches') return 'Phased Crystallisation (Split-Pot)';
+        if (mode === 'upfront' || (!mode && takeAtStart)) return 'Upfront PCLS';
+        return 'UFPLS Drip-Feed';
+      };
+
       const primaryTakeAgePcls = getLumpSumTakeAge(profile);
-      const primaryPensionAtTakePcls = getProjectedPensionAtTakeAge(profile, pots, primaryTakeAgePcls, false);
+      const primaryTakeProj = (projections || []).find((p) => p.age === primaryTakeAgePcls);
+      const primaryPensionAtTakePcls = primaryTakeProj
+        ? (primaryTakeProj.primaryPensionPotBeforePcls ?? primaryTakeProj.primaryPensionPotBeforeAnnuity ?? primaryTakeProj.primaryPensionPot ?? getProjectedPensionAtTakeAge(profile, pots, primaryTakeAgePcls, false))
+        : getProjectedPensionAtTakeAge(profile, pots, primaryTakeAgePcls, false);
       const primaryMaxPcls = calculateMaxPcls(primaryPensionAtTakePcls, profile);
-      const primaryCrystMode = profile.crystallisationMode === 'phased_tranches' ? 'Phased UFPLS Tranches' : 'Upfront PCLS';
+      const primaryCrystMode = formatCrystModeLabel6a(profile.crystallisationMode, profile.takeLumpSumAtStart);
       const primaryDestStr = formatPclsTargetPot(profile.lumpSumTargetPot, profile.lumpSumSplits);
 
       const partnerTakeAgePcls = isCoupleForPcls ? getPartnerLumpSumTakeAge(profile) : primaryTakeAgePcls;
-      const partnerPensionAtTakePcls = isCoupleForPcls ? getProjectedPensionAtTakeAge(profile, pots, partnerTakeAgePcls, true) : 0;
+      const partnerAgeDelta = (profile.partnerCurrentAge ?? currentAge) - currentAge;
+      const partnerTakeProj = isCoupleForPcls
+        ? (projections || []).find((p) => (p.age + partnerAgeDelta) === partnerTakeAgePcls)
+        : undefined;
+      const partnerPensionAtTakePcls = isCoupleForPcls
+        ? (partnerTakeProj
+            ? (partnerTakeProj.partnerPensionPotBeforePcls ?? partnerTakeProj.partnerPensionPotBeforeAnnuity ?? partnerTakeProj.partnerPensionPot ?? getProjectedPensionAtTakeAge(profile, pots, partnerTakeAgePcls, true))
+            : getProjectedPensionAtTakeAge(profile, pots, partnerTakeAgePcls, true))
+        : 0;
       const partnerMaxPcls = isCoupleForPcls ? calculatePartnerMaxPcls(partnerPensionAtTakePcls, profile) : { maxTaxFreeCash: 0, lsaLimit: 268275, pclsPercent: 25, isCappedByLsa: false };
-      const partnerCrystMode = (profile.partnerCrystallisationMode || profile.crystallisationMode) === 'phased_tranches' ? 'Phased UFPLS Tranches' : 'Upfront PCLS';
+      const partnerCrystMode = formatCrystModeLabel6a(
+        profile.partnerCrystallisationMode || profile.crystallisationMode,
+        profile.partnerTakeLumpSumAtStart ?? profile.takeLumpSumAtStart
+      );
       const partnerDestStr = formatPclsTargetPot(profile.partnerLumpSumTargetPot || profile.lumpSumTargetPot, profile.partnerLumpSumSplits || profile.lumpSumSplits);
 
       doc.setFillColor(254, 243, 199);
@@ -2138,8 +2165,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         p2Y = 24;
       }
 
-      const realPre = (macroPre - macroInf).toFixed(1);
-      const realPost = (macroPost - macroInf).toFixed(1);
+      const realPre = (macroPreNet - macroInf).toFixed(2);
+      const realPost = (macroPostNet - macroInf).toFixed(2);
+      const feeSuffixPre = profile.investmentFees?.enabled ? ` (${macroPreNet.toFixed(2)}% net)` : '';
+      const feeSuffixPost = profile.investmentFees?.enabled ? ` (${macroPostNet.toFixed(2)}% net)` : '';
 
       doc.setFillColor(248, 250, 252);
       doc.roundedRect(14, p2Y, 182, 23, 3, 3, 'F');
@@ -2149,7 +2178,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9.5);
-      doc.text('8. Investment Returns & Macroeconomic Growth Assumptions', 18, p2Y + 6.5);
+      doc.text(`8. Investment Returns & Macroeconomic Growth Assumptions${profile.assetAllocationSplit?.enabled ? ' (Asset Allocation Split)' : ''}`, 18, p2Y + 6.5);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
@@ -2158,12 +2187,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.text('Pre-Retirement Return:', 18, p2Y + 13);
       doc.setFont('helvetica', 'normal');
-      doc.text(`${macroPre}% p.a. (+${realPre}% p.a. real growth)`, 58, p2Y + 13);
+      doc.text(`${macroPre.toFixed(2)}%${feeSuffixPre} (+${realPre}% real)`, 56, p2Y + 13);
 
       doc.setFont('helvetica', 'bold');
       doc.text('Post-Retirement Return:', 18, p2Y + 18.5);
       doc.setFont('helvetica', 'normal');
-      doc.text(`${macroPost}% p.a. (+${realPost}% p.a. real growth)`, 58, p2Y + 18.5);
+      doc.text(`${macroPost.toFixed(2)}%${feeSuffixPost} (+${realPost}% real)`, 56, p2Y + 18.5);
 
       doc.setFont('helvetica', 'bold');
       doc.text('Expected Annual Inflation:', 112, p2Y + 13);
@@ -2678,6 +2707,19 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         p3Y += 18;
       }
 
+      if (profile.dynamicSpendingRules?.enabled) {
+        const dsr = profile.dynamicSpendingRules;
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(7.2);
+        doc.setTextColor(79, 70, 229);
+        doc.text(
+          `* Dynamic Spending Guardrails Active (Guyton-Klinger): +${dsr.prosperityIncreasePercent ?? 10}% prosperity increase (if SWR < -${dsr.prosperityThresholdPercent ?? 20}%) | -${dsr.capitalPreservationCutPercent ?? 5}% cut (if SWR > +${dsr.capitalPreservationThresholdPercent ?? 20}%)${dsr.skipInflationOnNegativeReturn ? ' | Skip CPI on negative years' : ''}.`,
+          14,
+          p3Y - 1.5
+        );
+        p3Y += 4.5;
+      }
+
       // SECTION 9a: PLANNED LIFE EVENTS IN DECUMULATION (ONE-OFF CAPITAL INFLOWS & OUTLAYS)
       const decumEvents = profile.decumulationLifeEvents || [];
       const activeDecumEvents = decumEvents.filter((e) => e.enabled);
@@ -2967,6 +3009,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           let totalGross = 0;
           let totalPcls = 0;
           let totalDrawdown = 0;
+          const memberDbLumpSumForTable = (profile.dbPensions || [])
+            .filter((db) => db.enabled !== false && (isPartner ? db.owner === 'partner' : (db.owner || 'primary') !== 'partner'))
+            .reduce((sum, db) => sum + (db.taxFreeLumpSum || 0), 0);
+          let remLsaRunning = Math.max(0, lsaLimitVal - memberDbLumpSumForTable);
 
           activePhasedTranches.forEach((t, idx) => {
             if (idx % 2 === 1) {
@@ -2977,7 +3023,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             const trYear = curYear + Math.max(0, trAge - memberCurAge);
             const grossAmt = t.amount || 0;
             const pclsPctVal = t.pclsPercent ?? 25;
-            const pclsCash = Math.round(grossAmt * (pclsPctVal / 100));
+            const rawPclsCash = Math.round(grossAmt * (pclsPctVal / 100));
+            const pclsCash = Math.min(rawPclsCash, remLsaRunning);
+            remLsaRunning = Math.max(0, remLsaRunning - pclsCash);
             const ddPot = grossAmt - pclsCash;
             const destLabel = formatDestPotLabel(t.targetPot, t.splits);
 
@@ -3005,7 +3053,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           // Summary Metrics Strip
           curY += 1;
           const uncrystPot = Math.max(0, basePensionPot - totalGross);
-          const remLsa = Math.max(0, lsaLimitVal - totalPcls);
+          const memberDbLumpSum = (profile.dbPensions || [])
+            .filter((db) => db.enabled !== false && (isPartner ? db.owner === 'partner' : (db.owner || 'primary') !== 'partner'))
+            .reduce((sum, db) => sum + (db.taxFreeLumpSum || 0), 0);
+          const remLsa = Math.max(0, lsaLimitVal - totalPcls - memberDbLumpSum);
 
           doc.setFillColor(248, 250, 252);
           doc.roundedRect(18, curY, 174, 7.5, 1.5, 1.5, 'F');
@@ -3974,8 +4025,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const hasAnnuityIncome = (p.annuityIncomeReceived || 0) > 0;
         const isPurchaseYear = (priPurAge && p.age === priPurAge) || (partPurAge && p.age === partPurAge);
 
+        const pPartnerAge = partCurAge + (p.age - currentAge);
+        const phaseLabel = !p.isRetired
+          ? 'Accumulation'
+          : (profile.isCouplePlanning && partRetAge !== undefined && (p.age < targetAge || pPartnerAge < partRetAge))
+          ? 'Partial Retirement'
+          : 'Retirement';
+
         doc.text(`Age ${p.age} (${p.year})`, 17, p3Y + 4);
-        doc.text(p.isRetired ? 'Retirement' : 'Accumulation', 40, p3Y + 4);
+        doc.text(phaseLabel, 40, p3Y + 4);
         doc.text(`£${Math.round(p.pensionPot || 0).toLocaleString()}`, 66, p3Y + 4);
         doc.text(`£${Math.round(p.isaPot || 0).toLocaleString()}`, 94, p3Y + 4);
         doc.text(`£${Math.round(p.totalPot || 0).toLocaleString()}`, 120, p3Y + 4);
@@ -3997,7 +4055,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         p3Y += 6;
       });
 
-      // Footnote clarifying starting balance (Section 3) vs end-of-year balance (Section 9)
+      // Footnote clarifying starting balance (Section 3) vs end-of-year balance (Section 11)
       doc.setFontSize(6.5);
       doc.setFont('helvetica', 'italic');
       doc.setTextColor(100, 116, 139);
@@ -5746,10 +5804,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text(`£${(ihtSettings.otherTaxableAssets || 0).toLocaleString()}`, 58, mc3Y + 12);
 
       doc.setFont('helvetica', 'bold');
-      doc.text('Available Allowances (NRB + RNRB):', 110, mc3Y + 12);
+      doc.text('Base Allowances (NRB + RNRB):', 110, mc3Y + 12);
       doc.setFont('helvetica', 'normal');
-      const baseAllowances = profile.isCouplePlanning ? '£650k NRB + £350k RNRB' : '£325k NRB + £175k RNRB';
-      doc.text(baseAllowances, 160, mc3Y + 12);
+      const baseAllowances = ihtSettings.passMainResidenceToDescendants
+        ? (profile.isCouplePlanning ? '£650k NRB + up to £350k RNRB*' : '£325k NRB + up to £175k RNRB*')
+        : (profile.isCouplePlanning ? '£650k NRB (RNRB N/A)' : '£325k NRB (RNRB N/A)');
+      doc.text(baseAllowances, 156, mc3Y + 12);
 
       mc3Y += 23;
 

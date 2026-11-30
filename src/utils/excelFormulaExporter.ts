@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { UserProfile, InvestmentPots, YearProjection, InvestmentPotType, OneOffContribution, PotTransfer, LumpSumTargetPot, LumpSumSplit } from '../types';
 import { sanitizePots, DEFAULT_PARTNER_POTS } from './defaultData';
-import { getEffectiveDecumulationReturn } from './assetAllocation';
+import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from './assetAllocation';
 import {
   getLsaLimit,
   getPartnerLsaLimit,
@@ -814,6 +814,7 @@ export async function generateFormulaExcelWorkbook(
     { header: 'End Age', key: 'd', width: 14 },
     { header: 'Annual Amount (£/yr)', key: 'e', width: 22 },
     { header: 'Indexation & Notes', key: 'f', width: 38 },
+    { header: 'Tax Treatment', key: 'g', width: 16 },
   ];
 
   // Title Banner
@@ -823,12 +824,12 @@ export async function generateFormulaExcelWorkbook(
   fixedTitle.getCell(1).font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF0F172A' } };
   fixedTitle.getCell(1).fill = sectionHeaderFill;
   fixedTitle.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
-  wsFixed.mergeCells('A1:F1');
+  wsFixed.mergeCells('A1:G1');
 
   wsFixed.addRow([]); // Row 2 Blank
 
   // Table Header
-  wsFixed.addRow(['Description / Income Source', 'Owner', 'Start Age', 'End Age', 'Annual Amount (£/yr)', 'Indexation & Notes']); // Row 3
+  wsFixed.addRow(['Description / Income Source', 'Owner', 'Start Age', 'End Age', 'Annual Amount (£/yr)', 'Indexation & Notes', 'Tax Treatment']); // Row 3
   const fHeadRow = wsFixed.getRow(3);
   fHeadRow.height = 26;
   fHeadRow.eachCell((cell) => {
@@ -849,7 +850,8 @@ export async function generateFormulaExcelWorkbook(
         db.startAge || 60,
         db.endAge || 120,
         db.annualIncome || 0,
-        db.inflationLinked ? 'CPI Indexed' : 'Level Pension Income'
+        db.inflationLinked ? 'CPI Indexed' : 'Level Pension Income',
+        'Taxable',
       ]);
     });
     activeFixedStreams.forEach((fs) => {
@@ -860,22 +862,23 @@ export async function generateFormulaExcelWorkbook(
         fs.startAge || 60,
         fs.endAge || 120,
         fs.annualAmount || 0,
-        fs.inflationLinked ? 'CPI Indexed' : 'Level Fixed Stream'
+        fs.inflationLinked ? 'CPI Indexed' : 'Level Fixed Stream',
+        fs.type === 'tax_free' ? 'Tax-Free' : 'Taxable',
       ]);
     });
   } else {
-    wsFixed.addRow(['Defined Benefit Pension (YOU)', 'YOU', 60, 120, 0, 'No active DB pension recorded']);
-    wsFixed.addRow(['Defined Benefit Pension (PARTNER)', 'PARTNER', 60, 120, 0, 'No active partner DB pension']);
+    wsFixed.addRow(['Defined Benefit Pension (YOU)', 'YOU', 60, 120, 0, 'No active DB pension recorded', 'Taxable']);
+    wsFixed.addRow(['Defined Benefit Pension (PARTNER)', 'PARTNER', 60, 120, 0, 'No active partner DB pension', 'Taxable']);
   }
 
   // Pre-fill extra empty template rows up to Row 25
   const currentFixedRows = wsFixed.lastRow!.number;
   for (let r = currentFixedRows + 1; r <= 25; r++) {
-    wsFixed.addRow(['Extra Fixed Income / Rental (Optional)', 'YOU', 99, 120, 0, 'User Added Custom Stream']);
+    wsFixed.addRow(['Extra Fixed Income / Rental (Optional)', 'YOU', 99, 120, 0, 'User Added Custom Stream', 'Taxable']);
   }
 
   // Summary total row
-  wsFixed.addRow(['TOTAL FIXED ANNUAL INCOME', '', '', '', { formula: 'SUM(E4:E25)', result: 0 }, 'All Active Fixed Streams']);
+  wsFixed.addRow(['TOTAL FIXED ANNUAL INCOME', '', '', '', { formula: 'SUM(E4:E25)', result: 0 }, 'All Active Fixed Streams', '']);
   const fixedTotRow = wsFixed.lastRow!;
   fixedTotRow.font = fontBold;
 
@@ -1227,16 +1230,19 @@ export async function generateFormulaExcelWorkbook(
     .filter((db) => db.enabled !== false && (db.owner || 'primary') !== 'partner')
     .reduce((sum, db) => sum + (db.taxFreeLumpSum || 0), 0);
 
-  // 1. Phased Crystallisation Tranches (Split Pot Tracking)
+  // 1. Phased Crystallisation Tranches (Split Pot Tracking, capped at Remaining LSA after DB Lump Sums)
   const activeTranchesPrimary = isPhasedPrimary
-    ? (profile.crystallisationTranches || []).filter(t => t.enabled !== false && t.owner !== 'partner')
+    ? [...(profile.crystallisationTranches || []).filter(t => t.enabled !== false && t.owner !== 'partner')].sort((a, b) => (a.age ?? 57) - (b.age ?? 57))
     : [];
+  let primaryRemainingLsa = Math.max(0, primaryLsaLimit - primaryDbLumpSumTotal);
   activeTranchesPrimary.forEach((t) => {
     const tAge = t.age ?? getPensionAccessAge(profile);
     const tYear = (new Date().getFullYear()) + Math.max(0, tAge - primaryCurrentAge);
     const tGross = t.amount || 0;
     const tPct = (t.pclsPercent ?? 25) / 100;
-    const tPcls = Math.round(tGross * tPct);
+    const rawPcls = Math.round(tGross * tPct);
+    const tPcls = Math.min(rawPcls, primaryRemainingLsa);
+    primaryRemainingLsa = Math.max(0, primaryRemainingLsa - tPcls);
     const tCrystDrawdown = Math.max(0, tGross - tPcls);
     const tDest = getPclsDestStr(t.targetPot as any, t.splits);
     const tAlloc = allocateLumpSumToPots(tPcls, t.targetPot as any, t.splits);
@@ -1322,15 +1328,18 @@ export async function generateFormulaExcelWorkbook(
       .filter((db) => db.enabled !== false && db.owner === 'partner')
       .reduce((sum, db) => sum + (db.taxFreeLumpSum || 0), 0);
     const partnerActiveTranches = isPhasedPartner
-      ? (profile.partnerCrystallisationTranches || profile.crystallisationTranches || []).filter(t => t.enabled !== false && t.owner === 'partner')
+      ? [...(profile.partnerCrystallisationTranches || profile.crystallisationTranches || []).filter(t => t.enabled !== false && t.owner === 'partner')].sort((a, b) => (a.age ?? 57) - (b.age ?? 57))
       : [];
+    let partnerRemainingLsa = Math.max(0, partnerLsaLimit - partnerDbLumpSumTotal);
 
     partnerActiveTranches.forEach((t) => {
       const tAge = t.age ?? getPartnerPensionAccessAge(profile);
       const tYear = (new Date().getFullYear()) + Math.max(0, tAge - partnerCurrentAge);
       const tGross = t.amount || 0;
       const tPct = (t.pclsPercent ?? 25) / 100;
-      const tPcls = Math.round(tGross * tPct);
+      const rawPcls = Math.round(tGross * tPct);
+      const tPcls = Math.min(rawPcls, partnerRemainingLsa);
+      partnerRemainingLsa = Math.max(0, partnerRemainingLsa - tPcls);
       const tCrystDrawdown = Math.max(0, tGross - tPcls);
       const tDest = getPclsDestStr((t.targetPot || profile.partnerLumpSumTargetPot) as any, t.splits || profile.partnerLumpSumSplits);
       const tAlloc = allocateLumpSumToPots(tPcls, (t.targetPot || profile.partnerLumpSumTargetPot) as any, t.splits || profile.partnerLumpSumSplits);
@@ -1626,8 +1635,17 @@ export async function generateFormulaExcelWorkbook(
     ]);
   }
 
-  // Add Custom Tranches if defined
-  const activeTranches = (profile.annuityTranches || []).filter(t => t.enabled !== false);
+  // Add Custom Tranches ONLY when the owner's income product option is 'hybrid' (matching projectionEngine.ts)
+  const partnerOptForTranches = profile.partnerIncomeProductOption || profile.incomeProductOption || 'flexi_drawdown';
+  const rawTranches = [
+    ...(primOpt === 'hybrid' ? (profile.annuityTranches || []).filter((t) => t.enabled !== false && (t.owner || 'primary') !== 'partner') : []),
+    ...(isCouple && partnerOptForTranches === 'hybrid'
+      ? (profile.partnerAnnuityTranches && profile.partnerAnnuityTranches.length > 0
+          ? profile.partnerAnnuityTranches.filter((t) => t.enabled !== false)
+          : (profile.annuityTranches || []).filter((t) => t.enabled !== false && t.owner === 'partner'))
+      : []),
+  ];
+  const activeTranches = rawTranches;
   activeTranches.forEach((t) => {
     lastSummaryRow++;
     const tOwner = t.owner === 'partner' ? 'PARTNER' : 'YOU';
@@ -1671,7 +1689,6 @@ export async function generateFormulaExcelWorkbook(
     const noticeRow = wsAnnuity.getRow(lastSummaryRow);
     noticeRow.font = { name: 'Calibri', size: 11, italic: true, bold: true, color: { argb: 'FF475569' } };
     wsAnnuity.mergeCells(`B${lastSummaryRow}:M${lastSummaryRow}`);
-    sec1LastDataRow = lastSummaryRow;
   }
 
   // Format Section 1 rows
@@ -1754,8 +1771,8 @@ export async function generateFormulaExcelWorkbook(
     }
 
     const rowNum = currentTimelineRow;
-    const primIncFormula = `SUMIFS(I$4:I$${sec1LastDataRow}, A$4:A$${sec1LastDataRow}, "YOU", D$4:D$${sec1LastDataRow}, "<="&B${rowNum}, J$4:J$${sec1LastDataRow}, "*Inflation*") * ((1+'Settings'!$B$11)^${idx}) + SUMIFS(I$4:I$${sec1LastDataRow}, A$4:A$${sec1LastDataRow}, "YOU", D$4:D$${sec1LastDataRow}, "<="&B${rowNum}, J$4:J$${sec1LastDataRow}, "<>*Inflation*")`;
-    const partIncFormula = isCouple ? `SUMIFS(I$4:I$${sec1LastDataRow}, A$4:A$${sec1LastDataRow}, "PARTNER", D$4:D$${sec1LastDataRow}, "<="&C${rowNum}, J$4:J$${sec1LastDataRow}, "*Inflation*") * ((1+'Settings'!$B$11)^${idx}) + SUMIFS(I$4:I$${sec1LastDataRow}, A$4:A$${sec1LastDataRow}, "PARTNER", D$4:D$${sec1LastDataRow}, "<="&C${rowNum}, J$4:J$${sec1LastDataRow}, "<>*Inflation*")` : '0';
+    const primIncFormula = `SUMPRODUCT((I$4:I$${sec1LastDataRow})*(A$4:A$${sec1LastDataRow}="YOU")*(D$4:D$${sec1LastDataRow}<=B${rowNum})*(ISNUMBER(SEARCH("Inflation",J$4:J$${sec1LastDataRow})))*((1+'Settings'!$B$11)^((B${rowNum}-D$4:D$${sec1LastDataRow})*(B${rowNum}>=D$4:D$${sec1LastDataRow})))) + SUMIFS(I$4:I$${sec1LastDataRow}, A$4:A$${sec1LastDataRow}, "YOU", D$4:D$${sec1LastDataRow}, "<="&B${rowNum}, J$4:J$${sec1LastDataRow}, "<>*Inflation*")`;
+    const partIncFormula = isCouple ? `SUMPRODUCT((I$4:I$${sec1LastDataRow})*(A$4:A$${sec1LastDataRow}="PARTNER")*(D$4:D$${sec1LastDataRow}<=C${rowNum})*(ISNUMBER(SEARCH("Inflation",J$4:J$${sec1LastDataRow})))*((1+'Settings'!$B$11)^((C${rowNum}-D$4:D$${sec1LastDataRow})*(C${rowNum}>=D$4:D$${sec1LastDataRow})))) + SUMIFS(I$4:I$${sec1LastDataRow}, A$4:A$${sec1LastDataRow}, "PARTNER", D$4:D$${sec1LastDataRow}, "<="&C${rowNum}, J$4:J$${sec1LastDataRow}, "<>*Inflation*")` : '0';
     const capAllocatedFormula = `SUMIFS(G$4:G$${sec1LastDataRow}, E$4:E$${sec1LastDataRow}, A${rowNum})`;
 
     wsAnnuity.addRow([
@@ -1920,6 +1937,72 @@ export async function generateFormulaExcelWorkbook(
   }
 
   for (let r = 4; r <= 20; r++) {
+    const row = wsPhased.getRow(r);
+    row.getCell(2).numFmt = '0';
+    row.getCell(3).numFmt = '0';
+    row.getCell(4).numFmt = '£#,##0';
+    row.eachCell((cell) => { cell.border = borderThin; });
+  }
+
+  // Section 2 (Rows 22-40): Mortgage Service & Decumulation Life Events (Adjustments to Target Requirement)
+  wsPhased.addRow([]); // Row 21 Blank
+  wsPhased.addRow(['2. MORTGAGE SERVICE & DECUMULATION LIFE EVENTS (ANNUAL ADJUSTMENTS)', '', '', '', '']); // Row 22
+  const adjTitleRow = wsPhased.getRow(22);
+  adjTitleRow.height = 24;
+  adjTitleRow.eachCell((cell) => {
+    cell.fill = sectionHeaderFill;
+    cell.font = fontSectionHeader;
+    cell.alignment = { vertical: 'middle', horizontal: 'left' };
+  });
+  wsPhased.mergeCells('A22:E22');
+
+  wsPhased.addRow(['Event / Adjustment Name', 'Start Age', 'End Age', 'Annual Outflow / (Inflow) (£)', 'Indexation']); // Row 23
+  const adjHeadRow = wsPhased.getRow(23);
+  adjHeadRow.height = 24;
+  adjHeadRow.eachCell((cell) => {
+    cell.fill = blueFill;
+    cell.font = fontWhiteBold;
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+  });
+
+  // Add active Mortgage service during retirement if deductFromRetirementIncome !== false
+  if (profile.mortgage?.enabled && (profile.mortgage.deductFromRetirementIncome ?? true)) {
+    const mortYears = projections.filter((p) => p.isRetired && (p.mortgagePaymentThisYear || 0) > 0);
+    if (mortYears.length > 0) {
+      const mStart = mortYears[0].age;
+      const mEnd = mortYears[mortYears.length - 1].age;
+      const mAnnual = Math.round(mortYears[0].mortgagePaymentThisYear || 0);
+      wsPhased.addRow([
+        `${profile.mortgage.propertyName || 'Mortgage'} Repayments`,
+        mStart,
+        mEnd,
+        mAnnual,
+        'Level',
+      ]);
+    }
+  }
+
+  // Add active Decumulation Life Events
+  (profile.decumulationLifeEvents || []).filter((e) => e.enabled !== false).forEach((e) => {
+    const eStart = e.age ?? (profile.targetRetirementAge || 60);
+    const eEnd = e.isRecurring && e.endAge ? e.endAge : eStart;
+    const rawAmt = Math.round(e.amount || 0);
+    const signedAmt = e.type === 'inflow' ? -rawAmt : rawAmt;
+    wsPhased.addRow([
+      e.name || (e.type === 'inflow' ? 'Life Event Inflow' : 'Life Event Outlay'),
+      eStart,
+      eEnd,
+      signedAmt,
+      e.inflationLinked ? 'CPI Indexed' : 'Level',
+    ]);
+  });
+
+  const curAdjRows = wsPhased.lastRow!.number;
+  for (let r = curAdjRows + 1; r <= 40; r++) {
+    wsPhased.addRow([`Additional Adjustment ${r - 23} (Optional)`, 999, 999, 0, 'Level']);
+  }
+
+  for (let r = 24; r <= 40; r++) {
     const row = wsPhased.getRow(r);
     row.getCell(2).numFmt = '0';
     row.getCell(3).numFmt = '0';
@@ -2306,15 +2389,19 @@ export async function generateFormulaExcelWorkbook(
 
     const annualContribFormula = `'Contributions'!V${contribRowNum} + 'Contributions'!W${contribRowNum} - 'Contributions'!X${contribRowNum} + 'Contributions'!Y${contribRowNum}`;
 
-    const targetReqFormula = `IF(D${rowNum}="Accumulation", 0, IF(SUMPRODUCT(('Income Requirements'!$D$4:$D$20) * (B${rowNum}>='Income Requirements'!$B$4:$B$20) * (B${rowNum}<='Income Requirements'!$C$4:$C$20)) > 0, SUMPRODUCT(('Income Requirements'!$D$4:$D$20) * (B${rowNum}>='Income Requirements'!$B$4:$B$20) * (B${rowNum}<='Income Requirements'!$C$4:$C$20)), 'Income Requirements'!$D$4) * ((1 + 'Settings'!$B$11)^(${idx})))`;
+    const targetAdjFormula = `SUMPRODUCT(('Income Requirements'!$D$24:$D$40) * (B${rowNum}>='Income Requirements'!$B$24:$B$40) * (B${rowNum}<='Income Requirements'!$C$24:$C$40) * ('Income Requirements'!$E$24:$E$40="CPI Indexed") * ((1 + 'Settings'!$B$11)^(${idx}))) + SUMPRODUCT(('Income Requirements'!$D$24:$D$40) * (B${rowNum}>='Income Requirements'!$B$24:$B$40) * (B${rowNum}<='Income Requirements'!$C$24:$C$40) * ('Income Requirements'!$E$24:$E$40<>"CPI Indexed"))`;
+    const targetReqFormula = `IF(D${rowNum}="Accumulation", 0, MAX(0, IF(SUMPRODUCT(('Income Requirements'!$D$4:$D$20) * (B${rowNum}>='Income Requirements'!$B$4:$B$20) * (B${rowNum}<='Income Requirements'!$C$4:$C$20)) > 0, SUMPRODUCT(('Income Requirements'!$D$4:$D$20) * (B${rowNum}>='Income Requirements'!$B$4:$B$20) * (B${rowNum}<='Income Requirements'!$C$4:$C$20)), 'Income Requirements'!$D$4) * ((1 + 'Settings'!$B$11)^(${idx})) + ${targetAdjFormula}))`;
 
     const stateYouFormula = `IF(B${rowNum}>='Inputs & Setup'!$B$7, 'Inputs & Setup'!$B$8 * ((1 + 'Settings'!$B$15)^(${idx})), 0)`;
     const statePartnerFormula = isCouple
       ? `IF(C${rowNum}>='Inputs & Setup'!$C$7, 'Inputs & Setup'!$C$8 * ((1 + 'Settings'!$B$15)^(${idx})), 0)`
       : '0';
 
-    const dbYouFormula = `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((B${rowNum}-'Fixed Income'!$C$4:$C$25)*(B${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))`;
-    const dbPartnerFormula = isCouple ? `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="PARTNER") * (C${rowNum}>='Fixed Income'!$C$4:$C$25) * (C${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((C${rowNum}-'Fixed Income'!$C$4:$C$25)*(C${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="PARTNER") * (C${rowNum}>='Fixed Income'!$C$4:$C$25) * (C${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))` : '0';
+    const dbYouFormula = `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * ('Fixed Income'!$G$4:$G$25="Taxable") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((B${rowNum}-'Fixed Income'!$C$4:$C$25)*(B${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * ('Fixed Income'!$G$4:$G$25="Taxable") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))`;
+    const dbPartnerFormula = isCouple ? `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="PARTNER") * ('Fixed Income'!$G$4:$G$25="Taxable") * (C${rowNum}>='Fixed Income'!$C$4:$C$25) * (C${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((C${rowNum}-'Fixed Income'!$C$4:$C$25)*(C${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="PARTNER") * ('Fixed Income'!$G$4:$G$25="Taxable") * (C${rowNum}>='Fixed Income'!$C$4:$C$25) * (C${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))` : '0';
+
+    const taxFreeFixedYouFormula = `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * ('Fixed Income'!$G$4:$G$25="Tax-Free") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((B${rowNum}-'Fixed Income'!$C$4:$C$25)*(B${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * ('Fixed Income'!$G$4:$G$25="Tax-Free") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))`;
+    const taxFreeFixedPartnerFormula = isCouple ? `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="PARTNER") * ('Fixed Income'!$G$4:$G$25="Tax-Free") * (C${rowNum}>='Fixed Income'!$C$4:$C$25) * (C${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((C${rowNum}-'Fixed Income'!$C$4:$C$25)*(C${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="PARTNER") * ('Fixed Income'!$G$4:$G$25="Tax-Free") * (C${rowNum}>='Fixed Income'!$C$4:$C$25) * (C${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))` : '0';
 
     // Previous Pot Balances
     const prevUncrystYouRef = idx === 0 ? initPensionYou : `X${prevRowNum}`;
@@ -2327,59 +2414,77 @@ export async function generateFormulaExcelWorkbook(
     const prevIsaPartnerRef = idx === 0 ? initIsaPartner : `AG${prevRowNum}`;
     const prevCashPartnerRef = idx === 0 ? initCashPartner : `AH${prevRowNum}`;
 
-    // Crystallised Tranches & PCLS Cash (Looked up from Sheet 6)
-    const crystTrancheYouFormula = `SUMIFS('Tax Free Lump Sums'!$I$4:$I$25, 'Tax Free Lump Sums'!$A$4:$A$25, "YOU", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum})`;
-    const crystTranchePartnerFormula = isCouple ? `SUMIFS('Tax Free Lump Sums'!$I$4:$I$25, 'Tax Free Lump Sums'!$A$4:$A$25, "PARTNER", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum})` : '0';
+    // Crystallised Tranches & PCLS Cash (DC Pension only — exclude DB Scheme Lump Sums so they don't deduct from DC pots)
+    const crystTrancheYouFormula = `SUMIFS('Tax Free Lump Sums'!$I$4:$I$25, 'Tax Free Lump Sums'!$A$4:$A$25, "YOU", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum}, 'Tax Free Lump Sums'!$F$4:$F$25, "<>DB Scheme Lump Sum")`;
+    const crystTranchePartnerFormula = isCouple ? `SUMIFS('Tax Free Lump Sums'!$I$4:$I$25, 'Tax Free Lump Sums'!$A$4:$A$25, "PARTNER", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum}, 'Tax Free Lump Sums'!$F$4:$F$25, "<>DB Scheme Lump Sum")` : '0';
 
-    const pclsCashYouFormula = `SUMIFS('Tax Free Lump Sums'!$J$4:$J$25, 'Tax Free Lump Sums'!$A$4:$A$25, "YOU", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum})`;
-    const pclsCashPartnerFormula = isCouple ? `SUMIFS('Tax Free Lump Sums'!$J$4:$J$25, 'Tax Free Lump Sums'!$A$4:$A$25, "PARTNER", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum})` : '0';
+    const pclsCashYouFormula = `SUMIFS('Tax Free Lump Sums'!$J$4:$J$25, 'Tax Free Lump Sums'!$A$4:$A$25, "YOU", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum}, 'Tax Free Lump Sums'!$F$4:$F$25, "<>DB Scheme Lump Sum")`;
+    const pclsCashPartnerFormula = isCouple ? `SUMIFS('Tax Free Lump Sums'!$J$4:$J$25, 'Tax Free Lump Sums'!$A$4:$A$25, "PARTNER", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum}, 'Tax Free Lump Sums'!$F$4:$F$25, "<>DB Scheme Lump Sum")` : '0';
+
+    const dbLumpSumYouFormula = `SUMIFS('Tax Free Lump Sums'!$J$4:$J$25, 'Tax Free Lump Sums'!$A$4:$A$25, "YOU", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum}, 'Tax Free Lump Sums'!$F$4:$F$25, "DB Scheme Lump Sum")`;
+    const dbLumpSumPartnerFormula = isCouple ? `SUMIFS('Tax Free Lump Sums'!$J$4:$J$25, 'Tax Free Lump Sums'!$A$4:$A$25, "PARTNER", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum}, 'Tax Free Lump Sums'!$F$4:$F$25, "DB Scheme Lump Sum")` : '0';
+
+    const spentLumpSumYouFormula = `SUMIFS('Tax Free Lump Sums'!$M$4:$M$25, 'Tax Free Lump Sums'!$A$4:$A$25, "YOU", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum})`;
+    const spentLumpSumPartnerFormula = isCouple ? `SUMIFS('Tax Free Lump Sums'!$M$4:$M$25, 'Tax Free Lump Sums'!$A$4:$A$25, "PARTNER", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum})` : '0';
 
     const strategy = profile.drawdownStrategy || 'isa_first';
+    const partnerStrategy = profile.partnerDrawdownStrategy || strategy;
+    const bandIdxMult = profile.indexTaxBands ? ` * ((1 + 'Settings'!$B$11)^(${idx}))` : '';
+    const paBandRef = `('Settings'!$B$5${bandIdxMult})`;
+    const brBandRef = `('Settings'!$B$6${bandIdxMult})`;
+    const hrBandRef = `('Settings'!$B$7${bandIdxMult})`;
+    const paTaperRef = `(100000${bandIdxMult})`;
     
     // Taxable Drawdown from Pension / Crystallised Drawdown Pot (Col O & P)
-    // When filling a tax band (tax-free, basic, higher), accesses up to the band ceiling ('Settings'!$B$5, $B$6, $B$7) minus taxable fixed income (State Pension & DB pensions)
+    // Enforces NMPA access age ('Inputs & Setup'!$B$5 / $C$5), CPI-indexed tax bands when enabled, and each person's own drawdown strategy
     const targetYouRef = isCouple ? `(F${rowNum}/2)` : `F${rowNum}`;
+    const youLockedCond = `OR(D${rowNum}="Accumulation", B${rowNum}<'Inputs & Setup'!$B$5)`;
     let taxableDrawdownYouFormula = '';
     if (strategy === 'basic_rate_bracket') {
-      taxableDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75)), MAX(0, 'Settings'!$B$6 - (G${rowNum} + I${rowNum}))))`;
+      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75)), MAX(0, ${brBandRef} - (G${rowNum} + I${rowNum}))))`;
     } else if (strategy === 'tax_free_bracket') {
-      taxableDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75)), MAX(0, 'Settings'!$B$5 - (G${rowNum} + I${rowNum}))))`;
+      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75)), MAX(0, ${paBandRef} - (G${rowNum} + I${rowNum}))))`;
     } else if (strategy === 'higher_rate_bracket') {
-      taxableDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75)), MAX(0, 'Settings'!$B$7 - (G${rowNum} + I${rowNum}))))`;
+      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75)), MAX(0, ${hrBandRef} - (G${rowNum} + I${rowNum}))))`;
+    } else if (strategy === 'isa_first' || strategy === 'cash_first') {
+      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75)), MAX(0, ${targetYouRef} - (G${rowNum} + I${rowNum} + M${rowNum} + ${prevIsaYouRef} + ${prevCashYouRef})) / 0.8))`;
     } else {
-      taxableDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75)), MAX(0, ${targetYouRef} - (G${rowNum} + I${rowNum} + M${rowNum})) / 0.8))`;
+      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75)), MAX(0, ${targetYouRef} - (G${rowNum} + I${rowNum} + M${rowNum})) / 0.8))`;
     }
 
     let taxableDrawdownPartnerFormula = '0';
     if (isCouple) {
-      if (strategy === 'basic_rate_bracket') {
-        taxableDrawdownPartnerFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75)), MAX(0, 'Settings'!$B$6 - (H${rowNum} + J${rowNum}))))`;
-      } else if (strategy === 'tax_free_bracket') {
-        taxableDrawdownPartnerFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75)), MAX(0, 'Settings'!$B$5 - (H${rowNum} + J${rowNum}))))`;
-      } else if (strategy === 'higher_rate_bracket') {
-        taxableDrawdownPartnerFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75)), MAX(0, 'Settings'!$B$7 - (H${rowNum} + J${rowNum}))))`;
+      const partnerLockedCond = `OR(D${rowNum}="Accumulation", C${rowNum}<'Inputs & Setup'!$C$5)`;
+      if (partnerStrategy === 'basic_rate_bracket') {
+        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75)), MAX(0, ${brBandRef} - (H${rowNum} + J${rowNum}))))`;
+      } else if (partnerStrategy === 'tax_free_bracket') {
+        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75)), MAX(0, ${paBandRef} - (H${rowNum} + J${rowNum}))))`;
+      } else if (partnerStrategy === 'higher_rate_bracket') {
+        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75)), MAX(0, ${hrBandRef} - (H${rowNum} + J${rowNum}))))`;
+      } else if (partnerStrategy === 'isa_first' || partnerStrategy === 'cash_first') {
+        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75)), MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + N${rowNum} + ${prevIsaPartnerRef} + ${prevCashPartnerRef})) / 0.8))`;
       } else {
-        taxableDrawdownPartnerFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75)), MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + N${rowNum})) / 0.8))`;
+        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75)), MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + N${rowNum})) / 0.8))`;
       }
     }
 
     const totalTaxableYouFormula = `G${rowNum} + I${rowNum} + O${rowNum}`;
     const totalTaxablePartnerFormula = `H${rowNum} + J${rowNum} + P${rowNum}`;
 
-    const paYou = `MAX(0, 'Settings'!$B$5 - MAX(0, (Q${rowNum} - 100000)/2))`;
-      const taxPaidYouFormula = `IF(Q${rowNum}>${paYou}, MAX(0, MIN(Q${rowNum}-${paYou}, 'Settings'!$B$6-${paYou})*0.20) + MAX(0, MIN(Q${rowNum}-'Settings'!$B$6, 'Settings'!$B$7-'Settings'!$B$6))*0.40 + MAX(0, Q${rowNum}-'Settings'!$B$7)*0.45, 0)`;
-    const paPartner = `MAX(0, 'Settings'!$B$5 - MAX(0, (R${rowNum} - 100000)/2))`;
-      const taxPaidPartnerFormula = isCouple ? `IF(R${rowNum}>${paPartner}, MAX(0, MIN(R${rowNum}-${paPartner}, 'Settings'!$B$6-${paPartner})*0.20) + MAX(0, MIN(R${rowNum}-'Settings'!$B$6, 'Settings'!$B$7-'Settings'!$B$6))*0.40 + MAX(0, R${rowNum}-'Settings'!$B$7)*0.45, 0)` : '0';
+    const paYou = `MAX(0, ${paBandRef} - MAX(0, (Q${rowNum} - ${paTaperRef})/2))`;
+      const taxPaidYouFormula = `IF(Q${rowNum}>${paYou}, MAX(0, MIN(Q${rowNum}-${paYou}, ${brBandRef}-${paYou})*0.20) + MAX(0, MIN(Q${rowNum}-${brBandRef}, ${hrBandRef}-${brBandRef}))*0.40 + MAX(0, Q${rowNum}-${hrBandRef})*0.45, 0)`;
+    const paPartner = `MAX(0, ${paBandRef} - MAX(0, (R${rowNum} - ${paTaperRef})/2))`;
+      const taxPaidPartnerFormula = isCouple ? `IF(R${rowNum}>${paPartner}, MAX(0, MIN(R${rowNum}-${paPartner}, ${brBandRef}-${paPartner})*0.20) + MAX(0, MIN(R${rowNum}-${brBandRef}, ${hrBandRef}-${brBandRef}))*0.40 + MAX(0, R${rowNum}-${hrBandRef})*0.45, 0)` : '0';
 
 
     const dynamicCrystYouFormula = `MAX(0, O${rowNum} - (${prevCrystYouRef} + K${rowNum} - M${rowNum})) / 0.75`;
       const dynamicPclsYouFormula = `(${dynamicCrystYouFormula}) * 0.25`;
-      const baseNetIncomeYouFormula = `Q${rowNum} - S${rowNum} + M${rowNum} + ${dynamicPclsYouFormula}`;
-      const remainingShortfallYouFormula = `MAX(0, ${targetYouRef} - (${baseNetIncomeYouFormula}))`;
+      const baseNetIncomeYouFormula = `Q${rowNum} - S${rowNum} + M${rowNum} + (${dbLumpSumYouFormula}) + (${taxFreeFixedYouFormula}) + ${dynamicPclsYouFormula}`;
+      const remainingShortfallYouFormula = `MAX(0, ${targetYouRef} - (${baseNetIncomeYouFormula} - (${spentLumpSumYouFormula})))`;
     const dynamicCrystPartnerFormula = isCouple ? `MAX(0, P${rowNum} - (${prevCrystPartnerRef} + L${rowNum} - N${rowNum})) / 0.75` : '0';
       const dynamicPclsPartnerFormula = isCouple ? `(${dynamicCrystPartnerFormula}) * 0.25` : '0';
-      const baseNetIncomePartnerFormula = isCouple ? `R${rowNum} - T${rowNum} + N${rowNum} + ${dynamicPclsPartnerFormula}` : '0';
-      const remainingShortfallPartnerFormula = isCouple ? `MAX(0, (F${rowNum}/2) - (${baseNetIncomePartnerFormula}))` : '0';
+      const baseNetIncomePartnerFormula = isCouple ? `R${rowNum} - T${rowNum} + N${rowNum} + (${dbLumpSumPartnerFormula}) + (${taxFreeFixedPartnerFormula}) + ${dynamicPclsPartnerFormula}` : '0';
+      const remainingShortfallPartnerFormula = isCouple ? `MAX(0, (F${rowNum}/2) - (${baseNetIncomePartnerFormula} - (${spentLumpSumPartnerFormula})))` : '0';
 
     let isaDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevIsaYouRef}), ${remainingShortfallYouFormula}))`;
     let cashDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCashYouRef}), MAX(0, ${remainingShortfallYouFormula} - MIN(MAX(0, ${prevIsaYouRef}), ${remainingShortfallYouFormula}))))`;
@@ -2391,15 +2496,30 @@ export async function generateFormulaExcelWorkbook(
     const netIncomePartnerFormula = isCouple ? `IF(D${rowNum}="Accumulation", 0, ${baseNetIncomePartnerFormula} + (${isaDrawdownPartnerFormula}) + (${cashDrawdownPartnerFormula}))` : '0';
     const householdNetIncomeFormula = `U${rowNum} + V${rowNum}`;
 
-
-
+    // One-Off Contributions & Pot Transfers across ALL 3 pot categories (DC Pensions, ISAs, Cash & GIA)
     const pInYou = `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "DC Pensions", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "YOU")`;
     const pTrInYou = `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "DC Pensions", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "YOU")`;
     const pTrOutYou = `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "DC Pensions", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "YOU")`;
 
+    const isaInYou = `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "ISAs", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "YOU")`;
+    const isaTrInYou = `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "ISAs", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "YOU")`;
+    const isaTrOutYou = `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "ISAs", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "YOU")`;
+
+    const cashInYou = `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "Cash & GIA", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "YOU")`;
+    const cashTrInYou = `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "Cash & GIA", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "YOU")`;
+    const cashTrOutYou = `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "Cash & GIA", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "YOU")`;
+
     const pInPartner = isCouple ? `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "DC Pensions", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "PARTNER")` : '0';
     const pTrInPartner = isCouple ? `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "DC Pensions", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "PARTNER")` : '0';
     const pTrOutPartner = isCouple ? `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "DC Pensions", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "PARTNER")` : '0';
+
+    const isaInPartner = isCouple ? `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "ISAs", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "PARTNER")` : '0';
+    const isaTrInPartner = isCouple ? `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "ISAs", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "PARTNER")` : '0';
+    const isaTrOutPartner = isCouple ? `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "ISAs", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "PARTNER")` : '0';
+
+    const cashInPartner = isCouple ? `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "Cash & GIA", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "PARTNER")` : '0';
+    const cashTrInPartner = isCouple ? `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "Cash & GIA", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "PARTNER")` : '0';
+    const cashTrOutPartner = isCouple ? `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "Cash & GIA", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "PARTNER")` : '0';
 
     const pclsToIsaYou = `SUMIFS('Tax Free Lump Sums'!$K$4:$K$25, 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum}, 'Tax Free Lump Sums'!$A$4:$A$25, "YOU")`;
     const pclsToCashYou = `SUMIFS('Tax Free Lump Sums'!$L$4:$L$25, 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum}, 'Tax Free Lump Sums'!$A$4:$A$25, "YOU")`;
@@ -2407,54 +2527,80 @@ export async function generateFormulaExcelWorkbook(
     const pclsToIsaPartner = isCouple ? `SUMIFS('Tax Free Lump Sums'!$K$4:$K$25, 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum}, 'Tax Free Lump Sums'!$A$4:$A$25, "PARTNER")` : '0';
     const pclsToCashPartner = isCouple ? `SUMIFS('Tax Free Lump Sums'!$L$4:$L$25, 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum}, 'Tax Free Lump Sums'!$A$4:$A$25, "PARTNER")` : '0';
 
+    // Use Accumulation net return ('Settings'!$B$22) during Accumulation, Decumulation net return ('Settings'!$B$12/$B$13) once retired
+    const pensionGrowthRateRef = `IF(D${rowNum}="Accumulation", 'Settings'!$B$22, 'Settings'!$B$12)`;
+    const isaGrowthRateRef = `IF(D${rowNum}="Accumulation", 'Settings'!$B$22, 'Settings'!$B$13)`;
+
     // Separate Uncrystallised Pot and Crystallised Drawdown Pot
-    const uncrystPensionBalYouFormula = `MAX(0, (${prevUncrystYouRef} - K${rowNum} - (${dynamicCrystYouFormula})) * (1 + 'Settings'!$B$12) + 'Contributions'!G${contribRowNum} + (${pInYou}) + (${pTrInYou}) - (${pTrOutYou}))`;
-    const crystPensionBalYouFormula = `MAX(0, (${prevCrystYouRef} + (K${rowNum} - M${rowNum}) - O${rowNum}) * (1 + 'Settings'!$B$12))`;
+    const uncrystPensionBalYouFormula = `MAX(0, (${prevUncrystYouRef} - K${rowNum} - (${dynamicCrystYouFormula})) * (1 + ${pensionGrowthRateRef}) + 'Contributions'!G${contribRowNum} + (${pInYou}) + (${pTrInYou}) - (${pTrOutYou}))`;
+    const crystPensionBalYouFormula = `MAX(0, (${prevCrystYouRef} + (K${rowNum} - M${rowNum}) - O${rowNum}) * (1 + ${pensionGrowthRateRef}))`;
     const totalPensionBalYouFormula = `X${rowNum} + Y${rowNum}`;
 
     const reinvestDest = profile.annuityExcessReinvestOption || profile.reinvestDestinationPot || profile.maximizedSpendConfig?.reinvestDestinationPot || 'stocks_and_shares_isa';
     const isReinvestIsa = reinvestDest === 'isa' || reinvestDest === 'stocks_and_shares_isa' || reinvestDest === 'cash_isa';
     const isReinvestCashGia = reinvestDest === 'gia' || reinvestDest === 'cash' || reinvestDest === 'cash_savings';
+    const isBracketStratActive = ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(strategy)
+      || (isCouple && ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(partnerStrategy));
+    const effectiveReinvestExcess = Boolean(
+      profile.reinvestExcessDrawdown ||
+      profile.maximizedSpendConfig?.reinvestExcessDrawdown ||
+      isBracketStratActive
+    );
 
-    const surplusToIsaYou = isReinvestIsa 
-      ? (isCouple 
-          ? `+ IF(W${rowNum}>F${rowNum}, ((W${rowNum}-F${rowNum})*0.5) * (1 + 'Settings'!$B$13 * 0.5), 0)`
-          : `+ IF(U${rowNum}>F${rowNum}, (U${rowNum}-F${rowNum}) * (1 + 'Settings'!$B$13 * 0.5), 0)`)
-      : '';
-    const surplusToCashYou = isReinvestCashGia 
-      ? (isCouple 
-          ? `+ IF(W${rowNum}>F${rowNum}, ((W${rowNum}-F${rowNum})*0.5) * (1 + 'Settings'!$B$14 * 0.5), 0)`
-          : `+ IF(U${rowNum}>F${rowNum}, (U${rowNum}-F${rowNum}) * (1 + 'Settings'!$B$14 * 0.5), 0)`)
-      : '';
+    // Exclude lump sums already allocated via Tax Free Lump Sums (to ISA, Cash/GIA, or Spend/Debt) so PCLS/DB lump sums are never double-counted
+    const investableSurplusTotal = `MAX(0, W${rowNum} - F${rowNum} - (M${rowNum} + N${rowNum} + (${dbLumpSumYouFormula}) + (${dbLumpSumPartnerFormula})))`;
+    const investableSurplusYou = isCouple ? `(${investableSurplusTotal} * 0.5)` : investableSurplusTotal;
+    const investableSurplusPartner = isCouple ? `(${investableSurplusTotal} * 0.5)` : '0';
 
-    const surplusToIsaPartner = (isCouple && isReinvestIsa) 
-      ? `+ IF(W${rowNum}>F${rowNum}, ((W${rowNum}-F${rowNum})*0.5) * (1 + 'Settings'!$B$13 * 0.5), 0)` 
-      : '';
-    const surplusToCashPartner = (isCouple && isReinvestCashGia) 
-      ? `+ IF(W${rowNum}>F${rowNum}, ((W${rowNum}-F${rowNum})*0.5) * (1 + 'Settings'!$B$14 * 0.5), 0)` 
-      : '';
+    // Respect HMRC £20,000 annual ISA allowance ('Settings'!$B$23): cap PCLS+surplus routed to ISA, overflow remainder to Cash/GIA
+    const isaHeadroomYou = `MAX(0, 'Settings'!$B$23 - ('Contributions'!K${contribRowNum} + (${isaInYou}) + (${isaTrInYou})))`;
+    const rawIsaExtraYou = isReinvestIsa && effectiveReinvestExcess
+      ? `(${pclsToIsaYou}) + ${investableSurplusYou}`
+      : `(${pclsToIsaYou})`;
+    const cappedIsaExtraYou = `MIN(${rawIsaExtraYou}, ${isaHeadroomYou})`;
+    const isaOverflowToCashYou = `MAX(0, (${rawIsaExtraYou}) - ${isaHeadroomYou})`;
 
-    const isaBalYouFormula = `MAX(0, (${prevIsaYouRef} - (${isaDrawdownYouFormula})) * (1 + 'Settings'!$B$13) + 'Contributions'!K${contribRowNum} + (${pclsToIsaYou}) ${surplusToIsaYou})`;
-    const cashBalYouFormula = `MAX(0, (${prevCashYouRef} - (${cashDrawdownYouFormula})) * (1 + 'Settings'!$B$14) + 'Contributions'!N${contribRowNum} + (${pclsToCashYou}) ${surplusToCashYou})`;
+    const directCashSurplusYou = (isReinvestCashGia && effectiveReinvestExcess) ? `+ ${investableSurplusYou}` : '';
+
+    const isaHeadroomPartner = isCouple ? `MAX(0, 'Settings'!$B$23 - ('Contributions'!S${contribRowNum} + (${isaInPartner}) + (${isaTrInPartner})))` : '0';
+    const rawIsaExtraPartner = (isCouple && isReinvestIsa && effectiveReinvestExcess)
+      ? `(${pclsToIsaPartner}) + ${investableSurplusPartner}`
+      : `(${pclsToIsaPartner})`;
+    const cappedIsaExtraPartner = isCouple ? `MIN(${rawIsaExtraPartner}, ${isaHeadroomPartner})` : '0';
+    const isaOverflowToCashPartner = isCouple ? `MAX(0, (${rawIsaExtraPartner}) - ${isaHeadroomPartner})` : '0';
+
+    const directCashSurplusPartner = (isCouple && isReinvestCashGia && effectiveReinvestExcess) ? `+ ${investableSurplusPartner}` : '';
+
+    const isaBalYouFormula = `MAX(0, (${prevIsaYouRef} - (${isaDrawdownYouFormula})) * (1 + ${isaGrowthRateRef}) + 'Contributions'!K${contribRowNum} + (${isaInYou}) + (${isaTrInYou}) - (${isaTrOutYou}) + ${cappedIsaExtraYou})`;
+    const cashBalYouFormula = `MAX(0, (${prevCashYouRef} - (${cashDrawdownYouFormula})) * (1 + 'Settings'!$B$14) + 'Contributions'!N${contribRowNum} + (${cashInYou}) + (${cashTrInYou}) - (${cashTrOutYou}) + (${pclsToCashYou}) + ${isaOverflowToCashYou} ${directCashSurplusYou})`;
     const totalWealthYouFormula = `Z${rowNum} + AA${rowNum} + AB${rowNum}`;
 
-    const uncrystPensionBalPartnerFormula = isCouple ? `MAX(0, (${prevUncrystPartnerRef} - L${rowNum} - (${dynamicCrystPartnerFormula})) * (1 + 'Settings'!$B$12) + 'Contributions'!R${contribRowNum} + (${pInPartner}) + (${pTrInPartner}) - (${pTrOutPartner}))` : '0';
-    const crystPensionBalPartnerFormula = isCouple ? `MAX(0, (${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) - P${rowNum}) * (1 + 'Settings'!$B$12))` : '0';
+    const uncrystPensionBalPartnerFormula = isCouple ? `MAX(0, (${prevUncrystPartnerRef} - L${rowNum} - (${dynamicCrystPartnerFormula})) * (1 + ${pensionGrowthRateRef}) + 'Contributions'!R${contribRowNum} + (${pInPartner}) + (${pTrInPartner}) - (${pTrOutPartner}))` : '0';
+    const crystPensionBalPartnerFormula = isCouple ? `MAX(0, (${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) - P${rowNum}) * (1 + ${pensionGrowthRateRef}))` : '0';
     const totalPensionBalPartnerFormula = isCouple ? `AD${rowNum} + AE${rowNum}` : '0';
 
-    const isaBalPartnerFormula = isCouple ? `MAX(0, (${prevIsaPartnerRef} - (${isaDrawdownPartnerFormula})) * (1 + 'Settings'!$B$13) + 'Contributions'!S${contribRowNum} + (${pclsToIsaPartner}) ${surplusToIsaPartner})` : '0';
-    const cashBalPartnerFormula = isCouple ? `MAX(0, (${prevCashPartnerRef} - (${cashDrawdownPartnerFormula})) * (1 + 'Settings'!$B$14) + 'Contributions'!T${contribRowNum} + (${pclsToCashPartner}) ${surplusToCashPartner})` : '0';
+    const isaBalPartnerFormula = isCouple ? `MAX(0, (${prevIsaPartnerRef} - (${isaDrawdownPartnerFormula})) * (1 + ${isaGrowthRateRef}) + 'Contributions'!S${contribRowNum} + (${isaInPartner}) + (${isaTrInPartner}) - (${isaTrOutPartner}) + ${cappedIsaExtraPartner})` : '0';
+    const cashBalPartnerFormula = isCouple ? `MAX(0, (${prevCashPartnerRef} - (${cashDrawdownPartnerFormula})) * (1 + 'Settings'!$B$14) + 'Contributions'!T${contribRowNum} + (${cashInPartner}) + (${cashTrInPartner}) - (${cashTrOutPartner}) + (${pclsToCashPartner}) + ${isaOverflowToCashPartner} ${directCashSurplusPartner})` : '0';
     const totalWealthPartnerFormula = `AF${rowNum} + AG${rowNum} + AH${rowNum}`;
 
     const householdWealthFormula = `AC${rowNum} + AI${rowNum}`;
 
     const proj = projections[idx];
+    const ageYouVal = (profile.currentAge || 50) + idx;
+    const agePartnerVal = isCouple ? ((profile.partnerCurrentAge || 50) + idx) : 0;
+    const retAgeYouVal = profile.targetRetirementAge || 55;
+    const retAgePartnerVal = profile.partnerTargetRetirementAge || retAgeYouVal;
+    const statusCached = isCouple
+      ? (ageYouVal >= retAgeYouVal && agePartnerVal >= retAgePartnerVal
+          ? 'Retirement'
+          : (ageYouVal >= retAgeYouVal || agePartnerVal >= retAgePartnerVal ? 'Partial Retirement' : 'Accumulation'))
+      : (ageYouVal < retAgeYouVal ? 'Accumulation' : 'Retirement');
 
     wsSched.addRow([
       { formula: yearFormula, result: new Date().getFullYear() + idx },
-      { formula: ageYouFormula, result: (profile.currentAge || 50) + idx },
-      { formula: agePartnerFormula, result: isCouple ? ((profile.partnerCurrentAge || 50) + idx) : 0 },
-      { formula: statusFormula, result: ((profile.currentAge || 50) + idx) < (profile.targetRetirementAge || 55) ? 'Accumulation' : 'Retirement' },
+      { formula: ageYouFormula, result: ageYouVal },
+      { formula: agePartnerFormula, result: agePartnerVal },
+      { formula: statusFormula, result: statusCached },
       { formula: annualContribFormula, result: netCapitalInflowsList[idx] ?? (primaryTotalAnnual + partnerTotalAnnual) },
       { formula: targetReqFormula, result: proj?.targetRetirementIncome ?? (profile.targetRetirementIncomeAnnual || 35000) },
       { formula: stateYouFormula, result: proj?.primaryStatePensionReceived ?? proj?.statePensionReceived ?? 0 },
@@ -2594,8 +2740,29 @@ export async function generateFormulaExcelWorkbook(
   wsSettings.addRow(['Primary Drawdown Strategy', primaryStratLabel, 'YOU', 'Selected Decumulation Mode']); // Row 18
   wsSettings.addRow(['Partner Drawdown Strategy', partnerStratLabel, isCouple ? 'PARTNER' : 'N/A', 'Selected Decumulation Mode']); // Row 19
 
+  wsSettings.addRow([]); // Row 20 Blank
+
+  // --- SECTION 4: ACCUMULATION RETURN & ALLOWANCE CAPS ---
+  wsSettings.addRow(['4. ACCUMULATION GROWTH & ALLOWANCE CAPS', '', '', 'Engine Alignment Parameters']); // Row 21
+  const setS4 = wsSettings.getRow(21);
+  setS4.height = 24;
+  setS4.eachCell((cell) => {
+    cell.fill = sectionHeaderFill;
+    cell.font = fontSectionHeader;
+    cell.alignment = { vertical: 'middle' };
+  });
+
+  const netAccumRate = getEffectiveAccumulationReturn(profile.expectedInvestmentReturn ?? 6.5, profile.assetAllocationSplit, profile.investmentFees) / 100;
+  const isaAllowanceVal = profile.customTaxBands?.enabled ? (profile.customTaxBands.isaAnnualAllowance ?? 20000) : 20000;
+
+  wsSettings.addRow(['Accumulation Asset Growth Rate (%)', netAccumRate, '% / year', 'Net Annual Accumulation Growth (Cell B22)']); // Row 22
+  wsSettings.addRow(['ISA Annual Allowance (£)', isaAllowanceVal, '£ / year', 'Annual Tax-Free ISA Cap per Person (Cell B23)']); // Row 23
+  wsSettings.addRow(['Tax Band Inflation Indexing', profile.indexTaxBands ? 'CPI Indexed (Annual)' : 'Frozen Nominal', 'Policy Mode', 'Reflects profile.indexTaxBands setting (Cell B24)']); // Row 24
+  wsSettings.getCell('B22').numFmt = '0.00%';
+  wsSettings.getCell('B23').numFmt = '£#,##0';
+
   wsSettings.eachRow((row, rowNumber) => {
-    if (rowNumber >= 4 && rowNumber !== 9 && rowNumber !== 16) {
+    if (rowNumber >= 4 && rowNumber !== 9 && rowNumber !== 16 && rowNumber !== 20) {
       row.eachCell((cell) => {
         cell.border = borderThin;
       });
