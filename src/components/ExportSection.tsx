@@ -1642,11 +1642,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'bold');
       doc.text('Strategy / Event Name', 16, p2Y + 3.8);
-      doc.text('Member', 72, p2Y + 3.8);
-      doc.text('Category', 95, p2Y + 3.8);
-      doc.text('Target Pot', 122, p2Y + 3.8);
-      doc.text('Schedule / Period', 150, p2Y + 3.8);
-      doc.text('Amount (£)', 175, p2Y + 3.8);
+      doc.text('Member', 68, p2Y + 3.8);
+      doc.text('Category', 90, p2Y + 3.8);
+      doc.text('Target Pot', 114, p2Y + 3.8);
+      doc.text('Schedule / Period', 144, p2Y + 3.8);
+      doc.text('Amount (£)', 194, p2Y + 3.8, { align: 'right' });
 
       p2Y += 5.5;
       doc.setFont('helvetica', 'normal');
@@ -1658,26 +1658,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.rect(14, p2Y, 182, 4.8, 'F');
         }
         doc.setTextColor(51, 65, 85);
-        const nameTxt = item.name.length > 30 ? item.name.substring(0, 28) + '...' : item.name;
+        const nameTxt = item.name.length > 28 ? item.name.substring(0, 26) + '...' : item.name;
         doc.setFont('helvetica', 'bold');
         doc.text(nameTxt, 16, p2Y + 3.5);
         doc.setFont('helvetica', 'normal');
-        doc.text(item.ownerName || '', 72, p2Y + 3.5);
-        doc.text(item.category || '', 95, p2Y + 3.5);
+        doc.text(item.ownerName || '', 68, p2Y + 3.5);
+        doc.text(item.category || '', 90, p2Y + 3.5);
         let flowText = formatPotNamePDF(item.targetPot);
         if (item.sourcePot && item.category === 'Pot Transfer') {
           flowText = `${formatPotNamePDF(item.sourcePot)} -> ${flowText}`;
         }
-        if (flowText.length > 22) flowText = flowText.substring(0, 20) + '...';
-        doc.text(flowText, 122, p2Y + 3.5);
-        doc.text(item.scheduleDisplay || '', 150, p2Y + 3.5);
+        if (flowText.length > 20) flowText = flowText.substring(0, 18) + '...';
+        doc.text(flowText, 114, p2Y + 3.5);
+        const schedTxt = (item.scheduleDisplay || '').replace(/^Tax Year\s+/i, '');
+        const schedSafe = schedTxt.length > 22 ? schedTxt.substring(0, 20) + '..' : schedTxt;
+        doc.text(schedSafe, 144, p2Y + 3.5);
 
         const amtText = item.isMonthly && item.monthlyAmt !== undefined
           ? `£${Math.round(item.monthlyAmt).toLocaleString()}/mo`
           : `£${Math.round(item.grossAnnual).toLocaleString()}`;
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(13, 148, 136);
-        doc.text(amtText, 175, p2Y + 3.5);
+        doc.text(amtText, 194, p2Y + 3.5, { align: 'right' });
         doc.setFont('helvetica', 'normal');
 
         p2Y += 4.8;
@@ -4018,10 +4020,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
       doc.setTextColor(vText[0], vText[1], vText[2]);
+      const isLateLifePeak = peakSwrItem.age > targetAge + 10;
       const verdictTitle = isPeakSafe
         ? `[OK] SWR Resilient: Peak withdrawal rate is ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
         : isPeakModerate
         ? `[!] Moderate Peak SWR: Peak withdrawal rate reaches ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
+        : isLateLifePeak
+        ? `[i] Late-Life Peak SWR: Withdrawal rate reaches ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
         : `[!] Elevated Sequence Risk: Peak withdrawal rate exceeds 5.0% (${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age})`;
       doc.text(verdictTitle, 18, p3Y + 3.8);
 
@@ -4031,6 +4036,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         ? 'Drawdown demand remains sustainably within the 3.5% UK safe withdrawal corridor throughout retirement.'
         : isPeakModerate
         ? 'Higher withdrawal intensity occurs prior to State Pension access. Post-State Pension, effective SWR steps down safely.'
+        : isLateLifePeak
+        ? `Peak withdrawal rate occurs late in retirement (Age ${peakSwrItem.age}) as the portfolio naturally decumulates, rather than early-retirement sequence risk.`
         : 'Peak rate exceeds 5.0% early in retirement. Recommend utilizing cash buffers or dynamic guardrails to mitigate sequence risk.';
       doc.text(verdictDesc, 18, p3Y + 7.2);
 
@@ -6424,9 +6431,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         doc.text('Start Year', 16, h2Y + 4.2);
         doc.text('Historical Market Context / Event', 35, h2Y + 4.2);
-        doc.text('Final Real Wealth', 115, h2Y + 4.2);
-        doc.text('Min Pot Balance', 145, h2Y + 4.2);
-        doc.text('Status', 175, h2Y + 4.2);
+        doc.text('Final Real Wealth', 112, h2Y + 4.2);
+        doc.text('Min Pot Balance', 140, h2Y + 4.2);
+        doc.text('Status', 194, h2Y + 4.2, { align: 'right' });
 
         h2Y += 6;
         doc.setFontSize(6.5);
@@ -6442,19 +6449,19 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.text(`${res.startYear}`, 16, h2Y + 3.8);
           doc.setFont('helvetica', 'normal');
 
-          const evtTxt = res.startEvent.length > 42 ? res.startEvent.substring(0, 40) + '...' : res.startEvent;
+          const evtTxt = res.startEvent.length > 40 ? res.startEvent.substring(0, 38) + '...' : res.startEvent;
           doc.text(evtTxt, 35, h2Y + 3.8);
-          doc.text(`£${Math.round(res.finalRealBalance).toLocaleString()}`, 115, h2Y + 3.8);
-          doc.text(`£${Math.round(res.minPotBalance).toLocaleString()}`, 145, h2Y + 3.8);
+          doc.text(`£${Math.round(res.finalRealBalance).toLocaleString()}`, 112, h2Y + 3.8);
+          doc.text(`£${Math.round(res.minPotBalance).toLocaleString()}`, 140, h2Y + 3.8);
 
           if (res.isSuccess) {
             doc.setTextColor(22, 101, 52);
             doc.setFont('helvetica', 'bold');
-            doc.text('Sustained', 175, h2Y + 3.8);
+            doc.text('Sustained', 194, h2Y + 3.8, { align: 'right' });
           } else {
             doc.setTextColor(225, 29, 72);
             doc.setFont('helvetica', 'bold');
-            doc.text(`Depleted (${res.depletedAtAge ? `Age ${res.depletedAtAge}` : ''})`, 175, h2Y + 3.8);
+            doc.text(`Depleted${res.depletedAtAge ? ` (Age ${res.depletedAtAge})` : ''}`, 194, h2Y + 3.8, { align: 'right' });
           }
 
           h2Y += 5;
