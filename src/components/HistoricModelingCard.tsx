@@ -1540,6 +1540,10 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
                         <span className="inline-flex items-center gap-1 text-primary-600 dark:text-primary-400">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Succeeded
                         </span>
+                      ) : run.minPotBalance > 1000 ? (
+                        <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                          <AlertTriangle className="w-3.5 h-3.5" /> Bridge Gap at Age {run.depletedAtAge}
+                        </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
                           <AlertTriangle className="w-3.5 h-3.5" /> Depleted at Age {run.depletedAtAge}
@@ -1626,6 +1630,10 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
                   {selectedRun.isSuccess ? (
                     <span className="text-[10px] font-bold bg-primary-100 dark:bg-primary-500/20 text-primary-800 dark:text-primary-300 border border-primary-200 dark:border-primary-500/30 px-2 py-0.5 rounded-md">
                       Succeeded to Age {maxAge}
+                    </span>
+                  ) : selectedRun.minPotBalance > 1000 ? (
+                    <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 px-2 py-0.5 rounded-md">
+                      Bridge Gap at Age {selectedRun.depletedAtAge}
                     </span>
                   ) : (
                     <span className="text-[10px] font-bold bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 px-2 py-0.5 rounded-md">

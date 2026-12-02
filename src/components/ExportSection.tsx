@@ -6458,6 +6458,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             doc.setTextColor(22, 101, 52);
             doc.setFont('helvetica', 'bold');
             doc.text('Sustained', 194, h2Y + 3.8, { align: 'right' });
+          } else if (res.minPotBalance > 1000) {
+            doc.setTextColor(180, 83, 9);
+            doc.setFont('helvetica', 'bold');
+            doc.text(`Bridge Gap${res.depletedAtAge ? ` (Age ${res.depletedAtAge})` : ''}`, 194, h2Y + 3.8, { align: 'right' });
           } else {
             doc.setTextColor(225, 29, 72);
             doc.setFont('helvetica', 'bold');
