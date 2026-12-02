@@ -834,10 +834,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
         stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
       };
-      const [mcNormalPrelim, mcCrash] = await Promise.all([
+      const [mcNormalPrelim, mcStressed, mcCrash] = await Promise.all([
         runMonteCarloAsync(profile, pots, exportTaxResult as any, {
           ...mcBaseParams,
           marketScenario: 'standard',
+        }),
+        runMonteCarloAsync(profile, pots, exportTaxResult as any, {
+          ...mcBaseParams,
+          marketScenario: 'stressed',
         }),
         runMonteCarloAsync(profile, pots, exportTaxResult as any, {
           ...mcBaseParams,
@@ -2132,7 +2136,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFontSize(7.5);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(30, 41, 59);
-        doc.text(`Partner: ${profile.partnerName || 'Partner'} (Age ${partnerTakeAgePcls})`, partColX + 3, subY + 4.5);
+        const partnerTakePrimaryAge = partnerTakeAgePcls - partnerAgeDelta;
+        const partnerTakeLabel = partnerAgeDelta !== 0
+          ? `Partner: ${profile.partnerName || 'Partner'} (Age ${partnerTakeAgePcls} / ${profile.name || 'Primary'} ${partnerTakePrimaryAge})`
+          : `Partner: ${profile.partnerName || 'Partner'} (Age ${partnerTakeAgePcls})`;
+        doc.text(partnerTakeLabel, partColX + 3, subY + 4.5);
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(6.5);
@@ -5816,38 +5824,79 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         mc2Y += 5;
       });
 
-      // PART 3: Risk Summary & Methodology
+      // PART 3: Stressed Market Model (-X% Growth Drag), Comparison & Methodology
       doc.addPage();
       curPageNum++;
       renderPageHeader('Monte Carlo Volatility & Risk Simulation (Part 3)', curPageNum);
 
-      let mc3Y = 24;
+      let mc3Y = 23;
+      const stressDragPct = mcBaseParams.stressedReturnDropPercent ?? 2.0;
+      const stressSuccess = mcStressed?.successRate ?? mcStressed?.successRateTargetAge ?? 0;
+      const stressMedWealth = mcStressed?.medianFinalWealth ?? mcStressed?.medianEndPot ?? 0;
+      const stressP10Wealth = mcStressed?.p10FinalWealth ?? mcStressed?.p10EndPot ?? 0;
+      const crashP10Wealth = mcCrash?.p10FinalWealth ?? mcCrash?.p10EndPot ?? 0;
+
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10.5);
-      doc.text('Monte Carlo Volatility & Risk Analysis Summary', 14, mc3Y);
+      doc.setFontSize(10);
+      doc.text(`Stressed Market Model (-${stressDragPct.toFixed(1)}% Growth Drag) & Scenario Comparison`, 14, mc3Y);
 
+      mc3Y += 4.5;
+      // 3-Row Monte Carlo Scenario Comparison Table
+      doc.setFillColor(30, 41, 59);
+      doc.rect(14, mc3Y, 182, 6, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(7.2);
+      doc.setFont('helvetica', 'bold');
+      doc.text('Monte Carlo Stress Scenario', 18, mc3Y + 4.1);
+      doc.text(`Success Rate (to Age ${horizonAge})`, 92, mc3Y + 4.1);
+      doc.text('Median Wealth (P50)', 134, mc3Y + 4.1);
+      doc.text('Pessimistic (P10)', 168, mc3Y + 4.1);
       mc3Y += 6;
+
+      const mcCompRows = [
+        { label: `1. Standard Market (${pdfMcRuns} runs)`, rate: `${normSuccess.toFixed(1)}%`, med: `£${Math.round(normMedWealth).toLocaleString()}`, p10: `£${Math.round(normP10Wealth).toLocaleString()}`, highlight: false },
+        { label: `2. Stressed Market (-${stressDragPct.toFixed(1)}% p.a. Growth Drag)`, rate: `${stressSuccess.toFixed(1)}%`, med: `£${Math.round(stressMedWealth).toLocaleString()}`, p10: `£${Math.round(stressP10Wealth).toLocaleString()}`, highlight: true },
+        { label: `3. Early Crash Stress (${(mcBaseParams.crashYearDropsPercent || [30, 15]).map((d: number) => `-${d}%`).join(' / ')} @ Age ${mcBaseParams.crashStartAge})`, rate: `${crashSuccess.toFixed(1)}%`, med: `£${Math.round(crashMedWealth).toLocaleString()}`, p10: `£${Math.round(crashP10Wealth).toLocaleString()}`, highlight: false },
+      ];
+      mcCompRows.forEach((mRow, mIdx) => {
+        if (mRow.highlight) {
+          doc.setFillColor(254, 243, 199);
+          doc.rect(14, mc3Y, 182, 5.5, 'F');
+        } else if (mIdx % 2 === 1) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(14, mc3Y, 182, 5.5, 'F');
+        }
+        doc.setFont('helvetica', mRow.highlight ? 'bold' : 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(30, 41, 59);
+        doc.text(mRow.label, 18, mc3Y + 3.9);
+        doc.text(mRow.rate, 102, mc3Y + 3.9);
+        doc.text(mRow.med, 134, mc3Y + 3.9);
+        doc.text(mRow.p10, 168, mc3Y + 3.9);
+        mc3Y += 5.5;
+      });
+
+      mc3Y += 4;
       doc.setFillColor(248, 250, 252);
-      doc.roundedRect(14, mc3Y, 182, 42, 3, 3, 'F');
+      doc.roundedRect(14, mc3Y, 182, 34, 3, 3, 'F');
       doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(14, mc3Y, 182, 42, 3, 3, 'D');
+      doc.roundedRect(14, mc3Y, 182, 34, 3, 3, 'D');
 
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.5);
-      doc.text('Methodology & Sequence of Returns Risk Explanation', 18, mc3Y + 7);
+      doc.setFontSize(8);
+      doc.text('Methodology & Sequence of Returns Risk Explanation', 18, mc3Y + 6);
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
+      doc.setFontSize(7);
       doc.setTextColor(100, 116, 139);
-      doc.text('1. Stochastic Parameters: Accumulation volatility = 12.0% standard deviation p.a., Decumulation volatility = 8.0% p.a.', 18, mc3Y + 14);
-      doc.text('   Simulates 500 independent randomized Gaussian return pathways using the Box-Muller transformation.', 18, mc3Y + 19);
-      doc.text('2. Sequence of Returns Risk: A severe market downturn during early retirement years (Ages 58 to 60) significantly accelerates', 18, mc3Y + 26);
-      doc.text('   capital depletion compared to deterministic models with constant average annual returns.', 18, mc3Y + 31);
-      doc.text('3. Risk Mitigation: Consider maintaining 2-3 years of liquid cash/ISA buffers or securing guaranteed annuity income floors.', 18, mc3Y + 37);
+      doc.text(`1. Stochastic Parameters: Accumulation volatility = ${mcBaseParams.accumulationVolatility.toFixed(1)}% p.a., Decumulation = ${mcBaseParams.decumulationVolatility.toFixed(1)}% p.a. (${pdfMcRuns} Gaussian runs).`, 18, mc3Y + 12.5);
+      doc.text(`2. Stressed Return Model: Reduces expected nominal returns by -${stressDragPct.toFixed(1)}% p.a. across the full horizon to test lower-growth regimes.`, 18, mc3Y + 18.5);
+      doc.text('3. Sequence Risk Mitigation: Ring-fence major planned capital outflows (e.g. house moves) into short-dated UK Gilts/Cash 3-5 years prior.', 18, mc3Y + 24.5);
+      doc.text('   Maintain 2-3 years of liquid cash/ISA buffers to avoid forced equity sales during early-retirement downturns.', 18, mc3Y + 29.5);
 
-      mc3Y += 48;
+      mc3Y += 40;
 
       // =========================================================================
       // SECTION 9: INHERITANCE TAX (IHT) & ESTATE PLANNING ANALYSIS
@@ -5997,6 +6046,47 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           182
         );
         doc.text(spouseNoteLines, 14, mc3Y);
+        mc3Y += spouseNoteLines.length * 3.8 + 2;
+      }
+
+      const maxProjIht = Math.max(
+        iht80.isSpouse ? iht80.secondDeathIht : iht80.ihtTax,
+        iht90.isSpouse ? iht90.secondDeathIht : iht90.ihtTax,
+        iht100.isSpouse ? iht100.secondDeathIht : iht100.ihtTax
+      );
+      if (maxProjIht > 100000 && ihtSettings.includePensionsInEstate) {
+        mc3Y += 2;
+        const ihtTipText = `IHT Mitigation Strategy: Rather than preserving large unspent DC pensions into the 40% post-April 2027 IHT net, consider accelerating drawdowns within ${profile.isCouplePlanning ? "both spouses'" : 'your'} 20% basic rate band during your 60s and 70s — either to fund higher lifestyle spending or to make regular, IHT-exempt gifts out of surplus income to heirs.`;
+        const ihtTipLines = doc.splitTextToSize(ihtTipText, 174);
+        const tipBoxH = ihtTipLines.length * 3.6 + 5;
+        doc.setFillColor(254, 243, 199);
+        doc.roundedRect(14, mc3Y, 182, tipBoxH, 2, 2, 'F');
+        doc.setDrawColor(245, 158, 11);
+        doc.roundedRect(14, mc3Y, 182, tipBoxH, 2, 2, 'D');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(146, 64, 14);
+        doc.text(ihtTipLines, 18, mc3Y + 4.2);
+        mc3Y += tipBoxH + 3;
+      }
+
+      // Benefit / PIP Reassessment Contingency Caveat (if PIP or lifetime non-indexed disability benefit is modeled)
+      const pipStreams = (profile.fixedIncomeStreams || []).filter(
+        (fi) => fi.enabled !== false && /\b(pip|personal independence|disability|dla|attendance allowance)\b/i.test(fi.name || '')
+      );
+      if (pipStreams.length > 0) {
+        const pipSummary = pipStreams.map((fi) => `${fi.name} (£${Math.round(fi.annualAmount || 0).toLocaleString()}/yr${fi.inflationLinked ? ', CPI-linked' : ', 0% inflation'})`).join('; ');
+        const pipNoteText = `Benefit Longevity Caveat: ${pipSummary} is modeled as a guaranteed lifetime income stream. Because UK disability benefits (such as PIP) can be subject to periodic DWP reassessments prior to State Pension age, maintain a contingency buffer in case this stream changes.`;
+        const pipLines = doc.splitTextToSize(pipNoteText, 174);
+        const pipBoxH = pipLines.length * 3.6 + 5;
+        doc.setFillColor(241, 245, 249);
+        doc.roundedRect(14, mc3Y, 182, pipBoxH, 2, 2, 'F');
+        doc.setDrawColor(148, 163, 184);
+        doc.roundedRect(14, mc3Y, 182, pipBoxH, 2, 2, 'D');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(51, 65, 85);
+        doc.text(pipLines, 18, mc3Y + 4.2);
       }
 
       // =========================================================================

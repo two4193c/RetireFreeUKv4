@@ -854,6 +854,27 @@ export function computePlanInsights(
     });
   }
 
+  // Opportunity 8b: Early-Retirement Capital Outflow Sequence-of-Returns Ring-Fence Check
+  const earlyMajorOutflows = (profile.decumulationLifeEvents || []).filter(
+    (e) => e.enabled !== false && e.type === 'outflow' && (e.amount || 0) >= 50000 && e.age >= targetAge && e.age <= targetAge + 10
+  );
+  if (earlyMajorOutflows.length > 0) {
+    const primaryEvent = earlyMajorOutflows.sort((a, b) => (b.amount || 0) - (a.amount || 0))[0];
+    const ringFenceStart = Math.max(profile.currentAge || 50, primaryEvent.age - 5);
+    const ringFenceEnd = Math.max(ringFenceStart, primaryEvent.age - 3);
+    opportunities.push({
+      id: 'early_retirement_capital_ringfence',
+      category: 'Decumulation & SWR',
+      title: `Sequence-of-Returns Ring-Fence for Age ${primaryEvent.age} Capital Outflow`,
+      impactLevel: 'High Impact',
+      status: 'review_suggested',
+      observation: `Planned £${Math.round(primaryEvent.amount).toLocaleString()} outflow ("${primaryEvent.name}") at Age ${primaryEvent.age} falls within the early-retirement sequence-risk window (retiring at Age ${targetAge}).`,
+      actionableStep: `Ring-fence the £${Math.round(primaryEvent.amount).toLocaleString()} capital fund into a short-dated UK Gilt ladder or cash/money-market buffer 3–5 years prior (Ages ${ringFenceStart}–${ringFenceEnd}) rather than keeping 100% exposed to equity volatility until purchase.`,
+      projectedBenefit: `Protects major planned capital spending from forced equity sales during an early-retirement market crash.`,
+      owner: 'Household',
+    });
+  }
+
   // Opportunity 9: Inheritance Tax & Estate Planning
   const totalAssetsNow =
     Object.values(cleanPots).reduce((sum, val) => (typeof val === 'number' ? sum + val : sum), 0) +
@@ -862,16 +883,21 @@ export function computePlanInsights(
       : 0);
 
   if (totalAssetsNow > 650000 || finalPotBalance > 500000) {
+    const highTerminalPot = finalPotBalance >= 1000000;
     opportunities.push({
       id: 'iht_estate_planning',
       category: 'Estate & IHT',
       title: 'Post-April 2027 Pension IHT Integration & Estate Planning',
-      impactLevel: 'Strategic Value',
+      impactLevel: highTerminalPot ? 'High Impact' : 'Strategic Value',
       status: 'review_suggested',
-      observation: `Under Autumn 2024 UK Budget legislation, unspent defined contribution pensions enter the scope of Inheritance Tax (IHT) from April 2027.`,
-      actionableStep: `Model your IHT exposure in the Estate Planning tab, utilizing spousal exemptions, annual £3,000 gifting allowances, and normal expenditure from income rules.`,
-      projectedBenefit: `Mitigates up to 40% IHT on residual estate passing to non-spousal beneficiaries.`,
-        owner: 'Household',
+      observation: highTerminalPot
+        ? `Under April 2027 UK pension IHT rules, preserving £${Math.round(finalPotBalance).toLocaleString()} in unspent pensions/investments to Age ${horizonAge} exposes your estate to significant 40% IHT (and RNRB tapering above £2M).`
+        : `Under Autumn 2024 UK Budget legislation, unspent defined contribution pensions enter the scope of Inheritance Tax (IHT) from April 2027.`,
+      actionableStep: highTerminalPot
+        ? `Rather than hoarding unspent pensions to Age ${horizonAge}, consider accelerating drawdowns within ${isCouple ? "both spouses'" : 'your'} 20% basic rate band during your 60s and 70s — either to fund higher lifestyle spending or to make regular, IHT-exempt gifts out of surplus income.`
+        : `Model your IHT exposure in the Estate Planning tab, utilizing spousal exemptions, annual £3,000 gifting allowances, and normal expenditure from income rules.`,
+      projectedBenefit: `Replaces a 40% IHT charge on residual pensions with 20% basic-rate drawdown or exempt lifetime gifting.`,
+      owner: 'Household',
     });
   }
 

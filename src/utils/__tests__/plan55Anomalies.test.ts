@@ -223,4 +223,78 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
       expect(Math.round(leNode!.amount)).toBe(249773);
     }
   });
+
+  it('6. Late-life couple fallback pension drawdown splits evenly across both spouses instead of draining primary 100% first', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 55,
+      lifeExpectancyAge: 100,
+      isCouplePlanning: true,
+      partnerCurrentAge: 50,
+      partnerTargetRetirementAge: 54,
+      drawdownStrategy: 'tax_free_bracket',
+      partnerDrawdownStrategy: 'tax_free_bracket',
+      targetRetirementIncomeAnnual: 65000,
+      includeStatePension: true,
+      partnerIncludeStatePension: true,
+      partnerPots: {
+        ...DEFAULT_POTS,
+        workplacePensionBalance: 400000,
+        stocksAndSharesIsaBalance: 50000,
+      },
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      sippBalance: 500000,
+      stocksAndSharesIsaBalance: 50000,
+    };
+    const projs = generateProjections(profile, pots);
+    // By age 75, ISAs are depleted and both spouses have pensions; both should share fallback drawdown
+    const age75 = projs.find((p) => p.age === 75)!;
+    expect(age75).toBeDefined();
+    expect(age75.primaryPensionDrawdownTaxable || 0).toBeGreaterThan(5000);
+    expect(age75.partnerPensionDrawdownTaxable || 0).toBeGreaterThan(5000);
+  });
+
+  it('7. Plan Insights generates Sequence-of-Returns Ring-Fence & High-IHT Acceleration recommendations', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 53,
+      lifeExpectancyAge: 100,
+      isCouplePlanning: true,
+      partnerCurrentAge: 50,
+      partnerTargetRetirementAge: 52,
+      targetRetirementIncomeAnnual: 40000,
+      decumulationLifeEvents: [
+        {
+          id: 'evt_house',
+          name: 'Countryside House Upsize',
+          age: 60,
+          amount: 220000,
+          type: 'outflow',
+          inflationLinked: true,
+          enabled: true,
+        },
+      ],
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      sippBalance: 700000,
+      stocksAndSharesIsaBalance: 200000,
+      partnerWorkplacePensionBalance: 250000,
+    };
+    const tax = calculateUKTax(profile, pots);
+    const projs = generateProjections(profile, pots);
+    const insights = computePlanInsights(profile, pots, projs, tax);
+
+    const ringFence = insights.opportunities.find((o) => o.id === 'early_retirement_capital_ringfence');
+    expect(ringFence).toBeDefined();
+    expect(ringFence!.actionableStep).toContain('UK Gilt ladder');
+
+    const ihtOpp = insights.opportunities.find((o) => o.id === 'iht_estate_planning');
+    expect(ihtOpp).toBeDefined();
+    expect(ihtOpp!.actionableStep).toContain('20% basic rate band');
+  });
 });

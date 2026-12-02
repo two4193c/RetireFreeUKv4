@@ -3721,15 +3721,42 @@ function parseAnnuityTypeConfig(type?: string) {
           const netDrawn = executeDeduct('cashGia', fallbackRemaining, 'partner');
           fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
         }
-        if (getAccessiblePensionPot('primary') > 0 && fallbackRemaining > 0) {
-          const grossNeeded = getGrossPensionNeededForNetForOwner(fallbackRemaining, getAccessiblePensionPot('primary'), 'primary');
-          const netDrawn = executePensionDeduct(grossNeeded, 'primary');
-          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
-        }
-        if (profile.isCouplePlanning && !partnerDead && getAccessiblePensionPot('partner') > 0 && fallbackRemaining > 0) {
-          const grossNeeded = getGrossPensionNeededForNetForOwner(fallbackRemaining, getAccessiblePensionPot('partner'), 'partner');
-          const netDrawn = executePensionDeduct(grossNeeded, 'partner');
-          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+        const priAvailPenFallback = getAccessiblePensionPot('primary');
+        const partAvailPenFallback = profile.isCouplePlanning && !partnerDead ? getAccessiblePensionPot('partner') : 0;
+        if (priAvailPenFallback > 0 && partAvailPenFallback > 0 && fallbackRemaining > 0) {
+          // Equalize fallback pension drawdown 50/50 across both spouses to share 20% Basic Rate bands evenly
+          const halfNeed = fallbackRemaining * 0.5;
+          const priGross1 = getGrossPensionNeededForNetForOwner(halfNeed, priAvailPenFallback, 'primary');
+          const priNet1 = executePensionDeduct(priGross1, 'primary');
+          fallbackRemaining = Math.max(0, fallbackRemaining - priNet1);
+
+          const partTarget1 = Math.min(fallbackRemaining, halfNeed + Math.max(0, halfNeed - priNet1));
+          const partGross1 = getGrossPensionNeededForNetForOwner(partTarget1, getAccessiblePensionPot('partner'), 'partner');
+          const partNet1 = executePensionDeduct(partGross1, 'partner');
+          fallbackRemaining = Math.max(0, fallbackRemaining - partNet1);
+
+          // If one spouse's pension exhausted before covering their share, cover any remainder from the other
+          if (fallbackRemaining > 0.5 && getAccessiblePensionPot('primary') > 0) {
+            const priGross2 = getGrossPensionNeededForNetForOwner(fallbackRemaining, getAccessiblePensionPot('primary'), 'primary');
+            const priNet2 = executePensionDeduct(priGross2, 'primary');
+            fallbackRemaining = Math.max(0, fallbackRemaining - priNet2);
+          }
+          if (fallbackRemaining > 0.5 && getAccessiblePensionPot('partner') > 0) {
+            const partGross2 = getGrossPensionNeededForNetForOwner(fallbackRemaining, getAccessiblePensionPot('partner'), 'partner');
+            const partNet2 = executePensionDeduct(partGross2, 'partner');
+            fallbackRemaining = Math.max(0, fallbackRemaining - partNet2);
+          }
+        } else {
+          if (priAvailPenFallback > 0 && fallbackRemaining > 0) {
+            const grossNeeded = getGrossPensionNeededForNetForOwner(fallbackRemaining, priAvailPenFallback, 'primary');
+            const netDrawn = executePensionDeduct(grossNeeded, 'primary');
+            fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+          }
+          if (partAvailPenFallback > 0 && fallbackRemaining > 0) {
+            const grossNeeded = getGrossPensionNeededForNetForOwner(fallbackRemaining, partAvailPenFallback, 'partner');
+            const netDrawn = executePensionDeduct(grossNeeded, 'partner');
+            fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+          }
         }
       }
 
