@@ -1965,20 +1965,47 @@ export async function generateFormulaExcelWorkbook(
     cell.alignment = { vertical: 'middle', horizontal: 'center' };
   });
 
-  // Add active Mortgage service during retirement if deductFromRetirementIncome !== false
-  if (profile.mortgage?.enabled && (profile.mortgage.deductFromRetirementIncome ?? true)) {
-    const mortYears = projections.filter((p) => p.isRetired && (p.mortgagePaymentThisYear || 0) > 0);
-    if (mortYears.length > 0) {
-      const mStart = mortYears[0].age;
-      const mEnd = mortYears[mortYears.length - 1].age;
-      const mAnnual = Math.round(mortYears[0].mortgagePaymentThisYear || 0);
-      wsPhased.addRow([
-        `${profile.mortgage.propertyName || 'Mortgage'} Repayments`,
-        mStart,
-        mEnd,
-        mAnnual,
-        'Level',
-      ]);
+  // Add active Mortgage service during retirement, lump-sum overpayments, and payoff-at-retirement
+  if (profile.mortgage?.enabled) {
+    if (profile.mortgage.deductFromRetirementIncome ?? true) {
+      const mortYears = projections.filter((p) => p.isRetired && (p.mortgagePaymentThisYear || 0) > 0);
+      if (mortYears.length > 0) {
+        const mStart = mortYears[0].age;
+        const mEnd = mortYears[mortYears.length - 1].age;
+        const mAnnual = Math.round(mortYears[0].mortgagePaymentThisYear || 0);
+        wsPhased.addRow([
+          `${profile.mortgage.propertyName || 'Mortgage'} Repayments`,
+          mStart,
+          mEnd,
+          mAnnual,
+          'Level',
+        ]);
+      }
+    }
+    (profile.mortgage.lumpSumOverpayments || [])
+      .filter((o) => o.enabled !== false && (o.amount || 0) > 0)
+      .forEach((o) => {
+        wsPhased.addRow([
+          `${profile.mortgage!.propertyName || 'Mortgage'} Overpayment: ${o.name || 'Lump Sum'}`,
+          o.age,
+          o.age,
+          Math.round(o.amount || 0),
+          'Level',
+        ]);
+      });
+    if (profile.mortgage.payoffAtRetirement) {
+      const retProj = projections.find((p) => p.age === (profile.targetRetirementAge || 60));
+      const prevProj = projections.find((p) => p.age === (profile.targetRetirementAge || 60) - 1);
+      const payoffAmt = Math.round(prevProj?.remainingMortgageBalance || profile.mortgage.currentBalance || 0);
+      if (payoffAmt > 0 && retProj) {
+        wsPhased.addRow([
+          `${profile.mortgage.propertyName || 'Mortgage'} Payoff at Retirement`,
+          retProj.age,
+          retProj.age,
+          payoffAmt,
+          'Level',
+        ]);
+      }
     }
   }
 
@@ -2162,35 +2189,35 @@ export async function generateFormulaExcelWorkbook(
     const curAgeYouVal = primaryCurrentAge + idx;
     const curAgePartnerVal = partnerCurrentAge + idx;
 
-    // Contributions formulas checking Start Age & End Age from Regular Contributions Sheet
-    const cWorkplaceYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Workplace Pension") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}))`;
-    const cSippYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="SIPP / Private Pension") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}))`;
+    // Contributions formulas checking Start Age, End Age, and pre-retirement status (< Target Retirement Age, matching projectionEngine)
+    const cWorkplaceYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Workplace Pension") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (B${contribRowNum}<'Inputs & Setup'!$B$6))`;
+    const cSippYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="SIPP / Private Pension") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (B${contribRowNum}<'Inputs & Setup'!$B$6))`;
     const cDcPensionYou = `E${contribRowNum}+F${contribRowNum}`;
 
-    const cSnsIsaYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Stocks & Shares ISA") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}))`;
-    const cCashIsaYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Cash ISA") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}))`;
-    const cLisaYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Lifetime ISA (LISA)") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (B${contribRowNum}<50))`;
+    const cSnsIsaYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Stocks & Shares ISA") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (B${contribRowNum}<'Inputs & Setup'!$B$6))`;
+    const cCashIsaYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Cash ISA") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (B${contribRowNum}<'Inputs & Setup'!$B$6))`;
+    const cLisaYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Lifetime ISA (LISA)") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (B${contribRowNum}<50) * (B${contribRowNum}<'Inputs & Setup'!$B$6))`;
     const cTotalIsaYou = `H${contribRowNum}+I${contribRowNum}+J${contribRowNum}`;
 
-    const cGiaYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="General Investment Account (GIA)") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}))`;
-    const cCashSavingsYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Cash Savings") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}))`;
+    const cGiaYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="General Investment Account (GIA)") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (B${contribRowNum}<'Inputs & Setup'!$B$6))`;
+    const cCashSavingsYou = `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="YOU") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Cash Savings") * (B${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (B${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (B${contribRowNum}<'Inputs & Setup'!$B$6))`;
     const cTotalCashGiaYou = `L${contribRowNum}+M${contribRowNum}`;
 
     const cTotalYouAnnual = `G${contribRowNum}+K${contribRowNum}+N${contribRowNum}`;
 
-    // Partner Contributions
+    // Partner Contributions (stopped at Partner Target Retirement Age 'Inputs & Setup'!$C$6)
     const cWorkplacePartner = isCouple
-      ? `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="PARTNER") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Workplace Pension") * (C${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (C${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}))`
+      ? `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="PARTNER") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="Workplace Pension") * (C${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (C${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (C${contribRowNum}<'Inputs & Setup'!$C$6))`
       : '0';
     const cSippPartner = isCouple
-      ? `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="PARTNER") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="SIPP / Private Pension") * (C${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (C${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}))`
+      ? `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="PARTNER") * ('Regular Contributions'!$C$14:$C$${finalRegRow}="SIPP / Private Pension") * (C${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (C${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (C${contribRowNum}<'Inputs & Setup'!$C$6))`
       : '0';
     const cDcPensionPartner = `P${contribRowNum}+Q${contribRowNum}`;
     const cTotalIsaPartner = isCouple
-      ? `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="PARTNER") * (('Regular Contributions'!$C$14:$C$${finalRegRow}="Stocks & Shares ISA") + ('Regular Contributions'!$C$14:$C$${finalRegRow}="Cash ISA") + ('Regular Contributions'!$C$14:$C$${finalRegRow}="Lifetime ISA (LISA)")) * (C${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (C${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}))`
+      ? `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="PARTNER") * (('Regular Contributions'!$C$14:$C$${finalRegRow}="Stocks & Shares ISA") + ('Regular Contributions'!$C$14:$C$${finalRegRow}="Cash ISA") + ('Regular Contributions'!$C$14:$C$${finalRegRow}="Lifetime ISA (LISA)")) * (C${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (C${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (C${contribRowNum}<'Inputs & Setup'!$C$6))`
       : '0';
     const cTotalCashGiaPartner = isCouple
-      ? `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="PARTNER") * (('Regular Contributions'!$C$14:$C$${finalRegRow}="General Investment Account (GIA)") + ('Regular Contributions'!$C$14:$C$${finalRegRow}="Cash Savings")) * (C${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (C${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}))`
+      ? `SUMPRODUCT(('Regular Contributions'!$G$14:$G$${finalRegRow}) * ('Regular Contributions'!$B$14:$B$${finalRegRow}="PARTNER") * (('Regular Contributions'!$C$14:$C$${finalRegRow}="General Investment Account (GIA)") + ('Regular Contributions'!$C$14:$C$${finalRegRow}="Cash Savings")) * (C${contribRowNum}>='Regular Contributions'!$D$14:$D$${finalRegRow}) * (C${contribRowNum}<='Regular Contributions'!$E$14:$E$${finalRegRow}) * (C${contribRowNum}<'Inputs & Setup'!$C$6))`
       : '0';
     const cTotalPartnerAnnual = `R${contribRowNum}+S${contribRowNum}+T${contribRowNum}`;
 
@@ -2202,28 +2229,30 @@ export async function generateFormulaExcelWorkbook(
     const cTransferInflow = `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$D$4:$D$50, A${contribRowNum})`;
     const cNetCapitalInflow = `V${contribRowNum}+W${contribRowNum}-X${contribRowNum}+Y${contribRowNum}`;
 
-    // Compute exact dynamic results for this year:
-    const resWorkplaceYou = regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'Workplace Pension' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0);
-    const resSippYou = regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'SIPP / Private Pension' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0);
+    // Compute exact dynamic results for this year (respecting pre-retirement cutoff):
+    const priPreRet = curAgeYouVal < primaryRetireAge;
+    const partPreRet = curAgePartnerVal < partnerRetireAge;
+    const resWorkplaceYou = priPreRet ? regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'Workplace Pension' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
+    const resSippYou = priPreRet ? regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'SIPP / Private Pension' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
     const resDcPensionYou = resWorkplaceYou + resSippYou;
 
-    const resSnsIsaYou = regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'Stocks & Shares ISA' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0);
-    const resCashIsaYou = regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'Cash ISA' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0);
-    const resLisaYou = curAgeYouVal < 50 ? regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'Lifetime ISA (LISA)' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
+    const resSnsIsaYou = priPreRet ? regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'Stocks & Shares ISA' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
+    const resCashIsaYou = priPreRet ? regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'Cash ISA' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
+    const resLisaYou = (priPreRet && curAgeYouVal < 50) ? regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'Lifetime ISA (LISA)' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
     const resTotalIsaYou = resSnsIsaYou + resCashIsaYou + resLisaYou;
 
-    const resGiaYou = regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'General Investment Account (GIA)' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0);
-    const resCashSavingsYou = regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'Cash Savings' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0);
+    const resGiaYou = priPreRet ? regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'General Investment Account (GIA)' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
+    const resCashSavingsYou = priPreRet ? regRows.filter((r) => r.ownerStr === 'YOU' && r.potLabel === 'Cash Savings' && curAgeYouVal >= r.startAge && curAgeYouVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
     const resTotalCashGiaYou = resGiaYou + resCashSavingsYou;
 
     const resTotalYouAnnual = resDcPensionYou + resTotalIsaYou + resTotalCashGiaYou;
 
-    const resWorkplacePartner = isCouple ? regRows.filter((r) => r.ownerStr === 'PARTNER' && r.potLabel === 'Workplace Pension' && curAgePartnerVal >= r.startAge && curAgePartnerVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
-    const resSippPartner = isCouple ? regRows.filter((r) => r.ownerStr === 'PARTNER' && r.potLabel === 'SIPP / Private Pension' && curAgePartnerVal >= r.startAge && curAgePartnerVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
+    const resWorkplacePartner = (isCouple && partPreRet) ? regRows.filter((r) => r.ownerStr === 'PARTNER' && r.potLabel === 'Workplace Pension' && curAgePartnerVal >= r.startAge && curAgePartnerVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
+    const resSippPartner = (isCouple && partPreRet) ? regRows.filter((r) => r.ownerStr === 'PARTNER' && r.potLabel === 'SIPP / Private Pension' && curAgePartnerVal >= r.startAge && curAgePartnerVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
     const resDcPensionPartner = resWorkplacePartner + resSippPartner;
 
-    const resTotalIsaPartner = isCouple ? regRows.filter((r) => r.ownerStr === 'PARTNER' && ['Stocks & Shares ISA', 'Cash ISA', 'Lifetime ISA (LISA)'].includes(r.potLabel) && curAgePartnerVal >= r.startAge && curAgePartnerVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
-    const resTotalCashGiaPartner = isCouple ? regRows.filter((r) => r.ownerStr === 'PARTNER' && ['General Investment Account (GIA)', 'Cash Savings'].includes(r.potLabel) && curAgePartnerVal >= r.startAge && curAgePartnerVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
+    const resTotalIsaPartner = (isCouple && partPreRet) ? regRows.filter((r) => r.ownerStr === 'PARTNER' && ['Stocks & Shares ISA', 'Cash ISA', 'Lifetime ISA (LISA)'].includes(r.potLabel) && curAgePartnerVal >= r.startAge && curAgePartnerVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
+    const resTotalCashGiaPartner = (isCouple && partPreRet) ? regRows.filter((r) => r.ownerStr === 'PARTNER' && ['General Investment Account (GIA)', 'Cash Savings'].includes(r.potLabel) && curAgePartnerVal >= r.startAge && curAgePartnerVal <= r.endAge).reduce((s, r) => s + r.annualAmt, 0) : 0;
     const resTotalPartnerAnnual = resDcPensionPartner + resTotalIsaPartner + resTotalCashGiaPartner;
 
     const resHouseholdRegular = resTotalYouAnnual + resTotalPartnerAnnual;
@@ -2716,7 +2745,10 @@ export async function generateFormulaExcelWorkbook(
   wsSettings.addRow(['DC Pension Asset Growth Rate (%)', netPensionDecumRate, '% / year', 'Net Annual Decumulation Growth (Cell B12)']); // Row 12
   wsSettings.addRow(['ISA Investment Growth Rate (%)', netIsaDecumRate, '% / year', 'Net Annual Decumulation Growth (Cell B13)']); // Row 13
   wsSettings.addRow(['Cash & Savings Growth Rate (%)', netCashDecumRate, '% / year', 'Net Cash Interest Rate (Cell B14)']); // Row 14
-  wsSettings.addRow(['State Pension Triple Lock Growth (%)', 0.025, '% / year', 'Annual State Pension Index (Cell B15)']); // Row 15
+  const spGrowthRate = profile.enableTripleLock !== false
+    ? Math.max(0.025, (profile.expectedInflationRate ?? 2.5) / 100)
+    : (profile.expectedInflationRate ?? 2.5) / 100;
+  wsSettings.addRow(['State Pension Triple Lock Growth (%)', spGrowthRate, '% / year', 'Annual State Pension Index (Cell B15)']); // Row 15
 
   for (let r = 11; r <= 15; r++) {
     wsSettings.getCell(`B${r}`).numFmt = '0.00%';

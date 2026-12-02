@@ -220,4 +220,77 @@ describe('excelFormulaExporter - comprehensive formula regression suite', () => 
     expect(wsAnnuity.getRow(5).getCell('B').value).toBe('Age 65 Tranche');
     expect(wsAnnuity.getRow(5).getCell('M').value).toBe('Purchased / Active');
   });
+
+  it('gates Contributions at retirement age, respects triple-lock/inflation on Settings!B15, and exports mortgage lump-sum overpayments', async () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 52,
+      targetRetirementAge: 55,
+      isCouplePlanning: true,
+      partnerCurrentAge: 50,
+      partnerTargetRetirementAge: 54,
+      expectedInflationRate: 3.2,
+      enableTripleLock: true,
+      mortgage: {
+        enabled: true,
+        propertyName: 'Family Home',
+        currentBalance: 120000,
+        interestRatePercent: 4.5,
+        remainingTermYears: 10,
+        deductFromRetirementIncome: true,
+        payoffAtRetirement: true,
+        lumpSumOverpayments: [
+          { id: 'ov1', name: 'Bonus Overpay', age: 53, amount: 15000, enabled: true },
+        ],
+      },
+      partnerPots: {
+        ...DEFAULT_PARTNER_POTS,
+        sippMonthlyContribution: 500,
+        stocksAndSharesIsaMonthlyContribution: 300,
+      },
+    };
+    const pots = {
+      ...DEFAULT_POTS,
+      sippMonthlyContribution: 1000,
+      stocksAndSharesIsaMonthlyContribution: 500,
+    };
+
+    const { wb } = await buildWorkbook(profile, pots);
+
+    // 1. Settings!B15 reflects max(2.5%, expectedInflationRate) when enableTripleLock is true
+    const wsSettings = wb.getWorksheet('Settings')!;
+    expect(wsSettings.getCell('B15').value).toBeCloseTo(0.032, 6);
+
+    // 2. Contributions stops regular contributions at targetRetirementAge (B < 'Inputs & Setup'!$B$6)
+    const wsContrib = wb.getWorksheet('Contributions')!;
+    const preRetRow = wsContrib.getRow(15); // Primary age 52 (pre-retirement: £1k/mo net = £15k/yr grossed-up SIPP)
+    expect((preRetRow.getCell('F').value as any).result).toBe(15000);
+
+    const retRow = wsContrib.getRow(15 + (55 - 52)); // Primary age 55 (row 18)
+    const priSippCell = retRow.getCell('F').value as any;
+    expect(String(priSippCell.formula)).toContain("<'Inputs & Setup'!$B$6");
+    expect(priSippCell.result ?? 0).toBe(0);
+
+    const partRetRow = wsContrib.getRow(15 + (54 - 50)); // Partner age 54 (row 19)
+    const partSippCell = partRetRow.getCell('Q').value as any;
+    expect(String(partSippCell.formula)).toContain("<'Inputs & Setup'!$C$6");
+    expect(partSippCell.result ?? 0).toBe(0);
+
+    // 3. Income Requirements includes lumpSumOverpayments and payoffAtRetirement
+    const wsInc = wb.getWorksheet('Income Requirements')!;
+    const rowLabels: string[] = [];
+    for (let r = 24; r <= 30; r++) {
+      const val = wsInc.getRow(r).getCell('A').value;
+      if (val) rowLabels.push(String(val));
+    }
+    expect(rowLabels.some((l) => l.includes('Overpayment: Bonus Overpay'))).toBe(true);
+    expect(rowLabels.some((l) => l.includes('Payoff at Retirement'))).toBe(true);
+
+    // 4. Settings!B15 uses plain expectedInflationRate when enableTripleLock is false
+    const { wb: wbNoTriple } = await buildWorkbook(
+      { ...profile, enableTripleLock: false, expectedInflationRate: 2.0 },
+      pots
+    );
+    expect(wbNoTriple.getWorksheet('Settings')!.getCell('B15').value).toBeCloseTo(0.02, 6);
+  });
 });

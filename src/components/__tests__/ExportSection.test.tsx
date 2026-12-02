@@ -265,5 +265,50 @@ describe('ExportSection', () => {
     expect(allPdfText).toContain('Dynamic Spending Guardrails Active');
     expect(allPdfText).toContain('Partial Retirement');
     expect(allPdfText).toContain('Rem. LSA: £0');
+    // Phase 3 regression checks: exact two-pass footers (no stale Page X of Y mismatch) & dynamic MC runs
+    expect(allPdfText).toContain('Page 1 of 5 • RetireFree UK Confidential Guidance Model');
+    expect(allPdfText).toContain('(25 Runs)');
+    expect(allPdfText).not.toContain('(500 Runs)');
+  });
+
+  it('displays £0/yr State Pension and dynamic NMPA access age in Section 2 when configured', async () => {
+    pdfTextCalls.length = 0;
+    pdfSaveMock.mockClear();
+
+    const customProfile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 45,
+      dateOfBirth: '1981-06-15',
+      targetRetirementAge: 60,
+      includeStatePension: true,
+      statePensionAmountAnnual: 0,
+      fullStatePensionAmount: 12548,
+      pensionAccessAge: undefined,
+      monteCarloParams: { ...DEFAULT_PROFILE.monteCarloParams!, numSimulations: 15 },
+    };
+    const projs = generateProjections(customProfile, DEFAULT_POTS);
+
+    render(
+      <ExportSection
+        profile={customProfile}
+        pots={DEFAULT_POTS}
+        projections={projs}
+        planName="Zero SP Plan"
+        scenarios={mockScenarios}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Export PDF Report/i }));
+    await waitFor(() => {
+      expect(pdfSaveMock).toHaveBeenCalledTimes(1);
+    }, { timeout: 15000 });
+
+    const allPdfText = pdfTextCalls.join('\n');
+    expect(allPdfText).toContain('State Pension: Included (£0/yr');
+    expect(allPdfText).toContain('Pension Access Age: 57');
+    expect(allPdfText).toContain('(15 Runs)');
+    const pageMatches = allPdfText.match(/Page \d+ of \d+/g) || [];
+    expect(pageMatches.length).toBe(5);
+    pageMatches.forEach((m) => expect(m).toMatch(/^Page [1-5] of 5$/));
   });
 });

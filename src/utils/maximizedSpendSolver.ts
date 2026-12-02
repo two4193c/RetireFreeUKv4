@@ -298,12 +298,15 @@ export function createCandidateProfile(
   const isReinvestExcess = reinvestOpts !== undefined 
     ? Boolean(reinvestOpts.reinvestExcessDrawdown)
     : Boolean(profile.reinvestExcessDrawdown || profile.maximizedSpendConfig?.reinvestExcessDrawdown);
-  const actualSpendingTarget =
-    reinvestOpts?.actualSpendingTargetAnnual ??
-    profile.actualSpendingTargetAnnual ??
-    profile.maximizedSpendConfig?.actualSpendingTargetAnnual ??
-    profile.targetRetirementIncomeAnnual ??
-    30000;
+  // When not explicitly reinvesting excess drawdown (e.g. during Die-With-Zero binary search),
+  // actualSpendingTarget MUST equal roundedBaseline so bracket strategies don't cap spending at a stale actualSpendingTargetAnnual.
+  const actualSpendingTarget = isReinvestExcess
+    ? (reinvestOpts?.actualSpendingTargetAnnual ??
+      profile.actualSpendingTargetAnnual ??
+      profile.maximizedSpendConfig?.actualSpendingTargetAnnual ??
+      profile.targetRetirementIncomeAnnual ??
+      30000)
+    : roundedBaseline;
   const rawDest =
     reinvestOpts?.reinvestDestinationPot ||
     profile.annuityExcessReinvestOption ||
@@ -695,12 +698,18 @@ export function solveMaximizedSpend(options: SolveMaximizedSpendOptions): SolveM
   let bestProjections: YearProjection[] = [];
   let bestFinalPot = 0;
 
+  // During Die-With-Zero binary search, disable dynamicSpendingRules so Guyton-Klinger guardrails
+  // initialized on a clamped pre-NMPA ISA bridge cannot mask post-NMPA target spending jumps.
+  const searchEvalProfile: UserProfile = evalProfile.dynamicSpendingRules?.enabled
+    ? { ...evalProfile, dynamicSpendingRules: { ...evalProfile.dynamicSpendingRules, enabled: false } }
+    : evalProfile;
+
   // Binary search over 28 iterations to find maximum sustainable target income based on portfolio capacity and scope
   for (let i = 0; i < 28; i++) {
     if (low > high) break;
     const mid = Math.floor((low + high) / 2);
     const candidateProfile = createCandidateProfile(
-      evalProfile,
+      searchEvalProfile,
       mid,
       spendingPattern,
       evalPots,

@@ -858,5 +858,55 @@ describe('maximizedSpendSolver', () => {
     expect(partnerResult.evalPots.workplacePensionBalance).toBe(150000);
     expect(partnerResult.evalPots.stocksAndSharesIsaBalance).toBe(40000);
   });
+
+  it('converges realistically (no £2M divergence) on bracket strategy + dynamicSpendingRules + retireAge < NMPA', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      isCouplePlanning: true,
+      currentAge: 50,
+      dateOfBirth: '1976-01-15',
+      targetRetirementAge: 54,
+      lifeExpectancyAge: 90,
+      partnerCurrentAge: 49,
+      partnerDateOfBirth: '1977-01-15',
+      partnerTargetRetirementAge: 57,
+      drawdownStrategy: 'basic_rate_bracket',
+      partnerDrawdownStrategy: 'basic_rate_bracket',
+      actualSpendingTargetAnnual: 45000,
+      targetRetirementIncomeAnnual: 45000,
+      dynamicSpendingRules: {
+        enabled: true,
+        capitalPreservationThresholdPercent: 20,
+        capitalPreservationCutPercent: 5,
+        prosperityThresholdPercent: 20,
+        prosperityIncreasePercent: 10,
+        skipInflationOnNegativeReturn: true,
+      },
+      partnerPots: {
+        ...DEFAULT_POTS,
+        workplacePensionBalance: 0,
+        sippBalance: 140000,
+        stocksAndSharesIsaBalance: 40000,
+      },
+    };
+    const pots = {
+      ...DEFAULT_POTS,
+      workplacePensionBalance: 0,
+      sippBalance: 650000,
+      stocksAndSharesIsaBalance: 150000,
+      cashIsaBalance: 25000,
+    };
+
+    const result = solveMaximizedSpend({
+      profile,
+      pots,
+      targetEndAge: 90,
+      targetLegacyBuffer: 0,
+      spendingPattern: 'uniform',
+    });
+
+    expect(result.maxAnnualIncome).toBeGreaterThan(30000);
+    expect(result.maxAnnualIncome).toBeLessThan(200000);
+  });
 });
 

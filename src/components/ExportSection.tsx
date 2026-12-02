@@ -7,7 +7,7 @@ import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge } from '../utils/ukTaxEngine';
 import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '../utils/assetAllocation';
-import { runMonteCarloSimulation } from '../utils/monteCarloEngine';
+import { runMonteCarloAsync } from '../utils/simulationWorkerClient';
 import { runHistoricSimulation } from '../utils/historicModelingEngine';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
@@ -531,8 +531,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const accumLedgerItems = getAccumulationLedgerItems();
       const accumRowsPerPage = 38;
       const totalAccumPages = Math.ceil(accumLedgerItems.length / accumRowsPerPage) || 1;
-      const totalHistoricPages = 3;
-      const totalMortgagePages = 1;
 
       // Determine Sankey Milestones for Appendix 5
       const isCouple = Boolean(profile.isCouplePlanning);
@@ -748,11 +746,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       });
 
       const totalSankeyPages = sankeyMilestones.length;
-      const totalTimelinePages = 1;
-      const TOTAL_PAGES = 12 + totalAccumPages + totalDecumPages + totalHistoricPages + totalMortgagePages + totalSankeyPages + totalTimelinePages;
 
-      // Helper function for header bar
-      const renderPageHeader = (title: string, pageNum: number) => {
+      // Helper function for header bar (exact "Page X of Y" footers are stamped in the final two-pass loop)
+      const renderPageHeader = (title: string, _pageNum?: number) => {
         doc.setFillColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.rect(0, 0, 210, 14, 'F');
         doc.setFillColor(emeraldColor[0], emeraldColor[1], emeraldColor[2]);
@@ -766,12 +762,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFontSize(8.5);
         doc.setFont('helvetica', 'normal');
         doc.text(title, 135, 8.5);
-
-        // Page footer
-        doc.setFontSize(7.5);
-        doc.setTextColor(slateMuted[0], slateMuted[1], slateMuted[2]);
-        doc.text(`Page ${pageNum} of ${TOTAL_PAGES} • ${appName} Confidential Guidance Model`, 14, 287);
-        doc.text(`Generated: ${new Date().toLocaleDateString('en-GB')}`, 165, 287);
       };
 
       // Milestone Projections
@@ -819,14 +809,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // Yield main UI thread to update button state & render spinner
       await new Promise((r) => setTimeout(r, 0));
 
-      // Run preliminary Monte Carlo simulation for Executive Summary stochastic metrics
-      const mcNormalPrelim = runMonteCarloSimulation(profile, pots, exportTaxResult as any, {
-        numSimulations: 500,
-        accumulationVolatility: 12.0,
-        decumulationVolatility: 8.0,
+      // Run Monte Carlo simulations asynchronously via Web Worker (with main-thread fallback)
+      const pdfMcRuns = profile.monteCarloParams?.numSimulations || 500;
+      const mcBaseParams = {
+        numSimulations: pdfMcRuns,
+        accumulationVolatility: profile.monteCarloParams?.accumulationVolatility ?? 12.0,
+        decumulationVolatility: profile.monteCarloParams?.decumulationVolatility ?? 8.0,
         maxAge: horizonAge,
-        marketScenario: 'standard',
-      });
+      };
+      const [mcNormalPrelim, mcCrash] = await Promise.all([
+        runMonteCarloAsync(profile, pots, exportTaxResult as any, {
+          ...mcBaseParams,
+          marketScenario: 'standard',
+        }),
+        runMonteCarloAsync(profile, pots, exportTaxResult as any, {
+          ...mcBaseParams,
+          marketScenario: 'early_crash',
+        }),
+      ]);
       const mcNormalSuccessRate = mcNormalPrelim?.successRate ?? mcNormalPrelim?.successRateTargetAge ?? 0;
 
       // Generate dynamic auto-narrative text
@@ -1007,7 +1007,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('This comprehensive report models your entire financial trajectory from current pre-retirement accumulation', 18, covY + 13);
       doc.text('through full post-retirement decumulation. It incorporates current UK tax laws, allowances (PCLS, LSA, Personal Allowance),', 18, covY + 18);
       doc.text('State Pension rules (including Triple Lock indexing), defined benefit pensions, annuity structures, and spending phases.', 18, covY + 23);
-      doc.text('Furthermore, it includes Monte Carlo stochastic volatility analysis (500 iterations) and 50-year historic sequence stress testing.', 18, covY + 28);
+      doc.text(`Furthermore, it includes Monte Carlo stochastic volatility analysis (${pdfMcRuns} iterations) and 50-year historic sequence stress testing.`, 18, covY + 28);
 
       covY += 38;
 
@@ -1030,12 +1030,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('• UK Tax Legislation & Allowances: Projections reflect current HMRC tax rules, including Personal Allowances, PCLS limits, LSA (£268,275),', 18, covY + 22);
       doc.text('  Money Purchase Annual Allowance (MPAA), Capital Gains Tax thresholds, and April 2027 Inheritance Tax (IHT) rules regarding pension pots.', 18, covY + 26);
       doc.text('• Projections & Market Risk: Deterministic return paths assume smooth annual growth and do not account for short-term market crashes.', 18, covY + 31);
-      doc.text('  Stochastic Monte Carlo stress testing (500 iterations) and 50-year historic sequence analysis model sequence-of-returns risk.', 18, covY + 35);
+      doc.text(`  Stochastic Monte Carlo stress testing (${pdfMcRuns} iterations) and 50-year historic sequence analysis model sequence-of-returns risk.`, 18, covY + 35);
 
-      // Footer notice on cover page
-      doc.setFontSize(7.5);
-      doc.setTextColor(slateMuted[0], slateMuted[1], slateMuted[2]);
-      doc.text(`${appName} • Confidential Guidance Model • Page 1 of ${TOTAL_PAGES}`, 14, 287);
+      // Cover page footer is stamped in the final two-pass loop with exact page totals
 
       // =========================================================================
       // PAGE 2: TABLE OF CONTENTS & REPORT INDEX
@@ -1071,7 +1068,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { section: '12. Visual Diagram Models — Portfolio Allocation & Trajectories', page: 6, desc: 'Charts of initial asset distribution and multi-year portfolio wealth trajectory curves.' },
         { section: '13. Visual Diagram Models — Drawdown Income Breakdown', page: 7, desc: 'Charts of net annual drawdown income sources in both Nominal and Real Today\'s £.' },
         { section: '14. Visual Diagram Models — Deficit Risk & Legal Guidance Notice', page: 8, desc: 'Shortfall/surplus analysis and regulatory financial planning guidance disclaimers.' },
-        { section: '15. Monte Carlo Volatility & Risk Simulation Analysis', page: 9, desc: 'Stochastic sequence-of-returns stress testing (500 runs), fan bands, and survival rates.' },
+        { section: '15. Monte Carlo Volatility & Risk Simulation Analysis', page: 9, desc: `Stochastic sequence-of-returns stress testing (${pdfMcRuns} runs), fan bands, and survival rates.` },
         { section: '16. Inheritance Tax (IHT) & Estate Planning Analysis', page: 12, desc: 'Post-April 2027 pension IHT rules, main residence RNRB, gifting, and estate valuations.' },
         { section: '17. Appendix 1: Monthly Accumulation Ledger', page: 13, desc: 'Detailed schedule of all monthly contributions, employer matches, and transfers.' },
         { section: '18. Appendix 2: Full Decumulation Schedule Output', page: 13 + totalAccumPages, desc: 'Year-by-year decumulation ledger detailing pot balances, withdrawals, and tax paid.' },
@@ -1134,7 +1131,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setTextColor(22, 101, 52);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8);
-        doc.text(`Status: Deterministic Model: ON TRACK (100% Target Income Covered to Age ${horizonAge}) | Monte Carlo Standard Success: ${mcNormalSuccessRate.toFixed(1)}% (500 Runs)`, 18, y + 13);
+        doc.text(`Status: Deterministic Model: ON TRACK (100% Target Income Covered to Age ${horizonAge}) | Monte Carlo Standard Success: ${mcNormalSuccessRate.toFixed(1)}% (${pdfMcRuns} Runs)`, 18, y + 13);
 
         y += 24;
       } else {
@@ -1164,7 +1161,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8);
-        doc.text(`CRITICAL ALERT: Deterministic Shortfall at Age ${firstAge} (${firstYear}) | Monte Carlo Standard Success: ${mcNormalSuccessRate.toFixed(1)}% (500 Runs)`, 18, y + 13);
+        doc.text(`CRITICAL ALERT: Deterministic Shortfall at Age ${firstAge} (${firstYear}) | Monte Carlo Standard Success: ${mcNormalSuccessRate.toFixed(1)}% (${pdfMcRuns} Runs)`, 18, y + 13);
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8);
@@ -1504,27 +1501,34 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(51, 65, 85);
 
       // Primary Profile Column
+      const primaryProfileSpAnnual = Math.round(
+        profile.statePensionAmountAnnual ?? profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL
+      );
       doc.setFont('helvetica', 'bold');
       doc.text(`Primary Member: ${primaryName}`, 18, y + 17);
       doc.setFont('helvetica', 'normal');
       doc.text(`• Current Gross Annual Salary: £${(profile.grossAnnualSalary || 0).toLocaleString()}/yr`, 18, y + 23);
-      doc.text(`• Current Age: ${currentAge} | Pension Access Age: ${profile.pensionAccessAge || 57}`, 18, y + 29);
+      doc.text(`• Current Age: ${currentAge} | Pension Access Age: ${primaryAccessAge}`, 18, y + 29);
       const priDefYrs = profile.statePensionDeferralYears || 0;
       const priSpaEff = (profile.statePensionAge || 67) + priDefYrs;
       doc.text(`• Target Retirement Age: ${targetAge} | State Pension Age: ${priSpaEff}${priDefYrs > 0 ? ` (Deferred +${priDefYrs}y)` : ''}`, 18, y + 35);
-      doc.text(`• State Pension: ${profile.includeStatePension ? `Included (£${(profile.fullStatePensionAmount || 12548).toLocaleString()}/yr - ${priTripleLockStr}${priDefYrs > 0 ? ` +${(priDefYrs * 5.8).toFixed(1)}% deferral boost` : ''})` : 'Excluded'}`, 18, y + 41);
+      doc.text(`• State Pension: ${profile.includeStatePension ? `Included (£${primaryProfileSpAnnual.toLocaleString()}/yr - ${priTripleLockStr}${priDefYrs > 0 ? ` +${(priDefYrs * 5.8).toFixed(1)}% deferral boost` : ''})` : 'Excluded'}`, 18, y + 41);
 
       // Partner Profile Column (if couple)
       if (profile.isCouplePlanning) {
         const partDefYrs = profile.partnerStatePensionDeferralYears || 0;
         const partSpaEff = (profile.partnerStatePensionAge || 67) + partDefYrs;
+        const partnerAccessAgeResolved = getPartnerPensionAccessAge(profile);
+        const partnerProfileSpAnnual = Math.round(
+          profile.partnerStatePensionAmountAnnual ?? profile.partnerFullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL
+        );
         doc.setFont('helvetica', 'bold');
         doc.text(`Partner Member: ${partnerName}`, 108, y + 17);
         doc.setFont('helvetica', 'normal');
         doc.text(`• Gross Annual Salary: £${(profile.partnerGrossAnnualSalary || 0).toLocaleString()}/yr`, 108, y + 23);
-        doc.text(`• Current Age: ${profile.partnerCurrentAge || currentAge} | Access Age: ${profile.partnerPensionAccessAge || 57}`, 108, y + 29);
+        doc.text(`• Current Age: ${profile.partnerCurrentAge || currentAge} | Access Age: ${partnerAccessAgeResolved}`, 108, y + 29);
         doc.text(`• Target Retirement Age: ${profile.partnerTargetRetirementAge || targetAge} | State Pension Age: ${partSpaEff}${partDefYrs > 0 ? ` (Deferred +${partDefYrs}y)` : ''}`, 108, y + 35);
-        doc.text(`• State Pension: ${profile.partnerIncludeStatePension !== false ? `Included (£${(profile.partnerFullStatePensionAmount || 12548).toLocaleString()}/yr - ${partTripleLockStr}${partDefYrs > 0 ? ` +${(partDefYrs * 5.8).toFixed(1)}% deferral boost` : ''})` : 'Excluded'}`, 108, y + 41);
+        doc.text(`• State Pension: ${profile.partnerIncludeStatePension !== false ? `Included (£${partnerProfileSpAnnual.toLocaleString()}/yr - ${partTripleLockStr}${partDefYrs > 0 ? ` +${(partDefYrs * 5.8).toFixed(1)}% deferral boost` : ''})` : 'Excluded'}`, 108, y + 41);
       } else {
         doc.setFont('helvetica', 'bold');
         doc.text(`Planning Parameters:`, 108, y + 17);
@@ -5082,15 +5086,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // MONTE CARLO VOLATILITY & STRESS TEST ANALYSIS (PART 1, 2, 3)
       // =========================================================================
       const mcNormal = mcNormalPrelim;
-
-      await new Promise((r) => setTimeout(r, 0));
-      const mcCrash = runMonteCarloSimulation(profile, pots, exportTaxResult as any, {
-        numSimulations: 500,
-        accumulationVolatility: 12.0,
-        decumulationVolatility: 8.0,
-        maxAge: horizonAge,
-        marketScenario: 'early_crash',
-      });
 
       // PART 1: Standard Volatility
       doc.addPage();
