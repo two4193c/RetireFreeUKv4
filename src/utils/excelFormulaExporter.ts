@@ -2756,7 +2756,7 @@ export async function generateFormulaExcelWorkbook(
   const spGrowthRate = profile.enableTripleLock !== false
     ? Math.max(0.025, (profile.expectedInflationRate ?? 2.5) / 100)
     : (profile.expectedInflationRate ?? 2.5) / 100;
-  wsSettings.addRow(['State Pension Triple Lock Growth (%)', spGrowthRate, '% / year', 'Annual State Pension Index (Cell B15)']); // Row 15
+  wsSettings.addRow(['State Pension Double Lock Growth (%)', spGrowthRate, '% / year', 'Annual State Pension Index (Cell B15)']); // Row 15
 
   for (let r = 11; r <= 15; r++) {
     wsSettings.getCell(`B${r}`).numFmt = '0.00%';

@@ -278,7 +278,7 @@ export const MilestoneTimelineCard: React.FC<MilestoneTimelineCardProps> = ({
       icon: ShieldCheck,
       description: primaryDeferralYears > 0
         ? `Guaranteed DWP State Pension commences (deferred by ${primaryDeferralYears} yr${primaryDeferralYears > 1 ? 's' : ''} to age ${primarySpa}, with +${primaryBoostPct}% deferral boost).`
-        : `Guaranteed DWP State Pension commences (Triple-Lock indexed). Reduces reliance on private pot drawdowns.`,
+        : `Guaranteed DWP State Pension commences (Double-Lock indexed). Reduces reliance on private pot drawdowns.`,
       isEditable: true,
       minAge: 65,
       maxAge: 75,

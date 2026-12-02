@@ -118,7 +118,7 @@ export const StatePensionCard: React.FC<StatePensionCardProps> = ({ profile, onC
                     }}
                     className="w-4 h-4 text-primary-600 rounded border-slate-300 dark:border-slate-700 focus:ring-primary-500 cursor-pointer"
                   />
-                  <span>Triple Lock Indexing</span>
+                  <span>Double Lock Indexing</span>
                 </label>
                 <span className="text-[10px] font-semibold text-primary-700 dark:text-primary-300">
                   {(profile.enableTripleLock ?? true) ? 'CPI Inflation Linked' : 'Fixed Nominal £'}
@@ -490,7 +490,7 @@ export const StatePensionCard: React.FC<StatePensionCardProps> = ({ profile, onC
                       onChange={(e) => updateField('partnerEnableTripleLock', e.target.checked)}
                       className="w-4 h-4 text-indigo-600 rounded border-slate-300 dark:border-slate-700 focus:ring-indigo-500 cursor-pointer"
                     />
-                    <span>Triple Lock Indexing</span>
+                    <span>Double Lock Indexing</span>
                   </label>
                   <span className="text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
                     {(profile.partnerEnableTripleLock ?? true) ? 'CPI Inflation Linked' : 'Fixed Nominal £'}

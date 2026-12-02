@@ -66,7 +66,7 @@ export const ExpatQropsGuideCard: React.FC = () => {
           <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-cyan-200/60 dark:border-cyan-900/60 space-y-1">
             <span className="font-bold text-slate-900 dark:text-white">UK State Pension Overseas</span>
             <p className="text-[11px] text-slate-600 dark:text-slate-400">
-              UK State Pension is paid gross anywhere in the world. However, annual Triple Lock increases only apply if you reside in the UK, EEA, Gibraltar, Switzerland, or countries with a reciprocal social security agreement (e.g. USA).
+              UK State Pension is paid gross anywhere in the world. However, annual Double Lock increases only apply if you reside in the UK, EEA, Gibraltar, Switzerland, or countries with a reciprocal social security agreement (e.g. USA).
             </p>
           </div>
         </div>

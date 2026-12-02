@@ -102,7 +102,7 @@ export const FeaturesGuideCard: React.FC = () => {
                 <td className="px-4 py-3 font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-primary-500 shrink-0"/> DB & State Pensions
                 </td>
-                <td className="px-4 py-3 leading-relaxed">Supports multiple Defined Benefit pensions with spousal continuation rules, plus advanced State Pension modelling including NI qualifying years and the Triple Lock.</td>
+                <td className="px-4 py-3 leading-relaxed">Supports multiple Defined Benefit pensions with spousal continuation rules, plus advanced State Pension modelling including NI qualifying years and the Double Lock.</td>
               </tr>
               <tr className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
                 <td className="px-4 py-3 font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">

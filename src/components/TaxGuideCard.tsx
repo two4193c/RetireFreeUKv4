@@ -333,7 +333,7 @@ export const TaxGuideCard: React.FC = () => {
               <span>New State Pension (Post-April 2016)</span>
             </div>
             <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-              The full New State Pension is <strong>£221.20/week</strong> (£11,502.40/year) for 2024/25, rising to <strong>£230.25/week</strong> (£11,973/year) for 2025/26 under the Triple Lock guarantee.
+              The full New State Pension is <strong>£221.20/week</strong> (£11,502.40/year) for 2024/25, rising to <strong>£230.25/week</strong> (£11,973/year) for 2025/26 under the Double Lock guarantee.
             </p>
             <ul className="list-disc list-inside space-y-1 text-slate-600 dark:text-slate-400">
               <li>Requires <strong>35 qualifying NI years</strong> for the full amount</li>

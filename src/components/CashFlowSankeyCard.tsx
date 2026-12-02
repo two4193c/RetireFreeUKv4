@@ -1144,7 +1144,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
           nodes.push({
             id: 'pri_state_pension',
             label: `${primaryName} State Pension`,
-            sublabel: 'CPI Triple-Lock',
+            sublabel: 'CPI Double-Lock',
             amount: priStatePension,
             color: '#8b5cf6',
             category: 'source',
@@ -1290,7 +1290,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
           nodes.push({
             id: 'part_state_pension',
             label: `${partnerName} State Pension`,
-            sublabel: 'CPI Triple-Lock',
+            sublabel: 'CPI Double-Lock',
             amount: partStatePension,
             color: '#a855f7',
             category: 'source',
@@ -1764,7 +1764,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
             : activeViewMode === 'partner'
             ? `${partnerName} State Pension`
             : isCouple ? `${primaryName} State Pension` : 'UK State Pension',
-          sublabel: 'CPI Triple-Lock Guaranteed',
+          sublabel: 'CPI Double-Lock Guaranteed',
           amount: statePension,
           color: '#8b5cf6', // purple-500
           category: 'source',

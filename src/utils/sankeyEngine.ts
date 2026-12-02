@@ -971,7 +971,7 @@ export function computeCashFlowSankeyData(
         nodes.push({
           id: 'pri_state_pension',
           label: `${primaryName} State Pension`,
-          sublabel: 'CPI Triple-Lock',
+          sublabel: 'CPI Double-Lock',
           amount: priStatePension,
           color: '#8b5cf6',
           category: 'source',
@@ -1094,7 +1094,7 @@ export function computeCashFlowSankeyData(
         nodes.push({
           id: 'part_state_pension',
           label: `${partnerName} State Pension`,
-          sublabel: 'CPI Triple-Lock',
+          sublabel: 'CPI Double-Lock',
           amount: partStatePension,
           color: '#a855f7',
           category: 'source',
@@ -1542,7 +1542,7 @@ export function computeCashFlowSankeyData(
           : activeViewMode === 'partner'
             ? `${partnerName} State Pension`
             : isCouple ? `${primaryName} State Pension` : 'UK State Pension',
-        sublabel: 'CPI Triple-Lock Guaranteed',
+        sublabel: 'CPI Double-Lock Guaranteed',
         amount: statePension,
         color: '#8b5cf6',
         category: 'source',

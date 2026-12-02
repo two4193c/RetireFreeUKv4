@@ -125,7 +125,7 @@ describe('StatePensionCard', () => {
     );
   });
 
-  it('toggles Triple Lock Indexing checkbox', () => {
+  it('toggles Double Lock Indexing checkbox', () => {
     const onChange = vi.fn();
 
     render(
@@ -135,7 +135,7 @@ describe('StatePensionCard', () => {
       />
     );
 
-    const tripleLockCheckbox = screen.getByRole('checkbox', { name: /Triple Lock Indexing/i });
+    const tripleLockCheckbox = screen.getByRole('checkbox', { name: /Double Lock Indexing/i });
     fireEvent.click(tripleLockCheckbox);
 
     expect(onChange).toHaveBeenCalledWith(
@@ -270,7 +270,7 @@ describe('StatePensionCard', () => {
     expect(screen.getAllByText(/UK Minimum 10 Years Rule:/i).length).toBeGreaterThan(0);
 
     // Toggle partner triple lock (index 1 is partner)
-    const tripleLockCheckboxes = screen.getAllByRole('checkbox', { name: /Triple Lock Indexing/i });
+    const tripleLockCheckboxes = screen.getAllByRole('checkbox', { name: /Double Lock Indexing/i });
     fireEvent.click(tripleLockCheckboxes[1]);
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({

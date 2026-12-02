@@ -303,7 +303,7 @@ export function computePlanInsights(
       type: 'state_pension',
       title: `${isCouple ? `${primaryName} ` : ''}State Pension Inflection (Age ${priSpaAge})`,
       age: priSpaAge,
-      summary: `${isCouple ? `${primaryName}'s ` : ''}State Pension injects £${Math.round(priStatePension).toLocaleString()}/yr of guaranteed, triple-lock income.`,
+      summary: `${isCouple ? `${primaryName}'s ` : ''}State Pension injects £${Math.round(priStatePension).toLocaleString()}/yr of guaranteed, double-lock income.`,
       detail: `At age ${priSpaAge}, private pot withdrawal dependency drops by ${dropPct > 0 ? `${dropPct}%` : 'a substantial margin'}, dramatically reducing sequence-of-returns vulnerability for remaining retirement.`,
       badge: `+£${Math.round(priStatePension).toLocaleString()}/yr Guaranteed`,
       badgeColor: 'emerald',
@@ -320,7 +320,7 @@ export function computePlanInsights(
       type: 'state_pension',
       title: `${partnerName} State Pension Inflection (${partnerName} Age ${partSpaAge})`,
       age: primaryAgeAtPartSpa,
-      summary: `${partnerName}'s State Pension commences, injecting £${Math.round(partStatePension).toLocaleString()}/yr of guaranteed, triple-lock income into the household.`,
+      summary: `${partnerName}'s State Pension commences, injecting £${Math.round(partStatePension).toLocaleString()}/yr of guaranteed, double-lock income into the household.`,
       detail: `When ${partnerName} reaches age ${partSpaAge} (${primaryName} age ${primaryAgeAtPartSpa}), the additional guaranteed pension provides household stability and reduces reliance on private drawdown assets.`,
       badge: `+£${Math.round(partStatePension).toLocaleString()}/yr Guaranteed`,
       badgeColor: 'emerald',
@@ -522,7 +522,7 @@ export function computePlanInsights(
           status: 'already_optimised',
           observation: `Full 35 qualifying National Insurance years achieved, securing 100% of the New State Pension (£${Math.round(fullSp).toLocaleString()}/yr).`,
           actionableStep: `Maintain NI record until State Pension Age (${spaAge}).`,
-          projectedBenefit: `Guarantees £${Math.round(fullSp * (horizonAge - spaAge)).toLocaleString()} of cumulative triple-lock indexed income across retirement.`,
+          projectedBenefit: `Guarantees £${Math.round(fullSp * (horizonAge - spaAge)).toLocaleString()} of cumulative double-lock indexed income across retirement.`,
         owner: ownerPrefix === 'primary' ? 'Primary' : 'Partner',
         });
       }

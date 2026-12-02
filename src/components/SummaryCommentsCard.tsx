@@ -120,7 +120,7 @@ export const SummaryCommentsCard: React.FC<SummaryCommentsCardProps> = ({ profil
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             <strong>Lump Sum Allowance (LSA):</strong> Standard lifetime tax-free cash is capped at <strong>£268,275</strong> per person (unless holding valid HMRC protection certificates). Tax-free cash extractions exceeding available LSA are taxed as income.
             <br />
-            <strong>State Pension:</strong> Assumes annual inflation indexing under the UK Triple Lock mechanism (£11,541.40/yr full entitlement in 2026/27).
+            <strong>State Pension:</strong> Assumes annual inflation indexing under the UK Double Lock mechanism (£11,541.40/yr full entitlement in 2026/27).
           </p>
         </div>
 

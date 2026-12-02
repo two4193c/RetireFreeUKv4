@@ -621,7 +621,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           rawEvents.push({
             primaryAge: primarySpaVal,
             title: `${isCouple ? `${priName} ` : ''}State Pension Start (Age ${primarySpaVal})`,
-            subtitle: `Guaranteed DWP State Pension commencement (£${Math.round(profile.statePensionAmountAnnual ?? profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL).toLocaleString()}/yr Triple-Lock floor)`,
+            subtitle: `Guaranteed DWP State Pension commencement (£${Math.round(profile.statePensionAmountAnnual ?? profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL).toLocaleString()}/yr Double-Lock floor)`,
             phaseLabel: `State Pension Age (${primarySpaVal})`,
             priority: 6,
           });
@@ -1027,7 +1027,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(51, 65, 85);
       doc.text('This comprehensive report models your entire financial trajectory from current pre-retirement accumulation', 18, covY + 13);
       doc.text('through full post-retirement decumulation. It incorporates current UK tax laws, allowances (PCLS, LSA, Personal Allowance),', 18, covY + 18);
-      doc.text('State Pension rules (including Triple Lock indexing), defined benefit pensions, annuity structures, and spending phases.', 18, covY + 23);
+      doc.text('State Pension rules (including Double Lock indexing), defined benefit pensions, annuity structures, and spending phases.', 18, covY + 23);
       doc.text(`Furthermore, it includes Monte Carlo stochastic volatility analysis (${pdfMcRuns} iterations) and 50-year historic sequence stress testing.`, 18, covY + 28);
 
       covY += 38;
@@ -1072,7 +1072,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       const tocItems = [
         { id: 's1', section: '1. Executive Summary, Strategic Narrative & Plan Insights', desc: 'Overall feasibility verdict, strategic narrative analysis, health scorecard, and actionable tax opportunities.' },
-        { id: 's2', section: '2. Detailed Household Income & Personal Profile', desc: 'Current salaries, access ages, State Pension inclusion & Triple Lock details.' },
+        { id: 's2', section: '2. Detailed Household Income & Personal Profile', desc: 'Current salaries, access ages, State Pension inclusion & Double Lock details.' },
         { id: 's3', section: '3. Current Investment Pot Assets Breakdown', desc: 'Baseline asset breakdown across Pensions, ISAs, GIAs, and Cash Savings.' },
         { id: 's4', section: '4. Accumulation Summary & Pre-Retirement Savings Strategy', desc: 'Monthly savings rate, workplace pension employer match, and scheduled pot transfers.' },
         { id: 's4a', section: '4a. Year-by-Year Tax Relief & Allowances Breakdown', desc: 'Annual tax relief gained, savings interest tax, pension allowance, and ISA allowance.' },
@@ -1504,8 +1504,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const macroPostNet = getEffectiveDecumulationReturn(profile.postRetirementReturn ?? 4.5, profile.assetAllocationSplit, profile.investmentFees);
       const macroInf = Number(profile.expectedInflationRate || 0);
 
-      const priTripleLockStr = (profile.enableTripleLock !== false) ? 'Triple Lock Enabled' : 'CPI / Fixed Indexing';
-      const partTripleLockStr = (profile.partnerEnableTripleLock !== false) ? 'Triple Lock Enabled' : 'CPI / Fixed Indexing';
+      const priTripleLockStr = (profile.enableTripleLock !== false) ? 'Double Lock Enabled' : 'CPI / Fixed Indexing';
+      const partTripleLockStr = (profile.partnerEnableTripleLock !== false) ? 'Double Lock Enabled' : 'CPI / Fixed Indexing';
 
       doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
       doc.roundedRect(14, y, 182, 48, 3, 3, 'F');
@@ -7499,7 +7499,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           category: 'Pension',
           impact: pDefYrs > 0 
             ? `DWP State Pension commences (deferred +${pDefYrs}y, +${(pDefYrs * 5.8).toFixed(1)}% boost)`
-            : 'DWP State Pension Triple-Lock floor commences',
+            : 'DWP State Pension Double-Lock floor commences',
           owner: profile.name || 'Primary',
           level: 2,
         });
@@ -7866,7 +7866,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(5.5);
           doc.setTextColor(100, 116, 139);
-          doc.text('• Plan milestones reflect statutory UK Normal Minimum Pension Age gates, Triple-Lock State Pension commencement, and personalized decumulation transitions.', 18, tmY + 11);
+          doc.text('• Plan milestones reflect statutory UK Normal Minimum Pension Age gates, Double-Lock State Pension commencement, and personalized decumulation transitions.', 18, tmY + 11);
         }
 
       // Dynamic Two-Pass TOC Page Numbering & Footer Pass across all actual pages

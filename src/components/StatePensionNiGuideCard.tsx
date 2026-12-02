@@ -82,7 +82,7 @@ export const StatePensionNiGuideCard: React.FC = () => {
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-primary-500 shrink-0 mt-0.5" />
-                <span><strong>Triple Lock Inflation Protection:</strong> Rises annually by CPI, wage growth, or 2.5%.</span>
+                <span><strong>Double Lock Inflation Protection:</strong> Rises annually by CPI, wage growth, or 2.5%.</span>
               </li>
             </ul>
           </div>
