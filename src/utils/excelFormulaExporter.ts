@@ -2506,9 +2506,11 @@ export async function generateFormulaExcelWorkbook(
     const totalTaxablePartnerFormula = `H${rowNum} + J${rowNum} + P${rowNum}`;
 
     const paYou = `MAX(0, ${paBandRef} - MAX(0, (Q${rowNum} - ${paTaperRef})/2))`;
-      const taxPaidYouFormula = `IF(Q${rowNum}>${paYou}, MAX(0, MIN(Q${rowNum}-${paYou}, ${brBandRef}-${paYou})*0.20) + MAX(0, MIN(Q${rowNum}-${brBandRef}, ${hrBandRef}-${brBandRef}))*0.40 + MAX(0, Q${rowNum}-${hrBandRef})*0.45, 0)`;
+      const decumTaxPaidYouFormula = `IF(Q${rowNum}>${paYou}, MAX(0, MIN(Q${rowNum}-${paYou}, ${brBandRef}-${paYou})*0.20) + MAX(0, MIN(Q${rowNum}-${brBandRef}, ${hrBandRef}-${brBandRef}))*0.40 + MAX(0, Q${rowNum}-${hrBandRef})*0.45, 0)`;
+      const taxPaidYouFormula = `IF(D${rowNum}="Accumulation", ${Math.round(projections[idx]?.primaryTaxPaid ?? projections[idx]?.totalTaxPaid ?? 0)}, ${decumTaxPaidYouFormula})`;
     const paPartner = `MAX(0, ${paBandRef} - MAX(0, (R${rowNum} - ${paTaperRef})/2))`;
-      const taxPaidPartnerFormula = isCouple ? `IF(R${rowNum}>${paPartner}, MAX(0, MIN(R${rowNum}-${paPartner}, ${brBandRef}-${paPartner})*0.20) + MAX(0, MIN(R${rowNum}-${brBandRef}, ${hrBandRef}-${brBandRef}))*0.40 + MAX(0, R${rowNum}-${hrBandRef})*0.45, 0)` : '0';
+      const decumTaxPaidPartnerFormula = isCouple ? `IF(R${rowNum}>${paPartner}, MAX(0, MIN(R${rowNum}-${paPartner}, ${brBandRef}-${paPartner})*0.20) + MAX(0, MIN(R${rowNum}-${brBandRef}, ${hrBandRef}-${brBandRef}))*0.40 + MAX(0, R${rowNum}-${hrBandRef})*0.45, 0)` : '0';
+      const taxPaidPartnerFormula = isCouple ? `IF(D${rowNum}="Accumulation", ${Math.round(projections[idx]?.partnerTaxPaid ?? 0)}, ${decumTaxPaidPartnerFormula})` : '0';
 
 
     const dynamicCrystYouFormula = `MAX(0, O${rowNum} - (${prevCrystYouRef} + K${rowNum} - M${rowNum})) / 0.75`;
