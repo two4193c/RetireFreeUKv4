@@ -3287,9 +3287,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const optAvgRate = optTotalGross > 0 ? (optTotalTax / optTotalGross) * 100 : 0;
       let optPaYears = 0;
       optRetRows.forEach(r => {
+        const yrsFromNowKpi = Math.max(0, r.age - currentAge);
+        const effPaKpi = 12570 * (profile.indexTaxBands ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowKpi) : 1);
         const pGross = (r.primaryStatePensionReceived || 0) + (r.primaryDbPensionIncomeReceived || 0) + (r.primaryTaxableFixedIncomeReceived || 0) + (r.primaryAnnuityIncomeReceived || 0) + (r.primaryPensionDrawdownTaxable || 0);
         const qGross = (r.partnerStatePensionReceived || 0) + (r.partnerDbPensionIncomeReceived || 0) + (r.partnerTaxableFixedIncomeReceived || 0) + (r.partnerAnnuityIncomeReceived || 0) + (r.partnerPensionDrawdownTaxable || 0);
-        if (pGross >= 12570 || (profile.isCouplePlanning && qGross >= 12570)) optPaYears++;
+        if (pGross >= effPaKpi || (profile.isCouplePlanning && qGross >= effPaKpi)) optPaYears++;
       });
       const optPaRate = optRetRows.length > 0 ? (optPaYears / optRetRows.length) * 100 : 0;
       const optTaxSaved = Math.max(0, optTotalGross * 0.2 - optTotalTax);

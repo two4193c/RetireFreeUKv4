@@ -4,6 +4,8 @@ import { generateProjections } from '../projectionEngine';
 import { calculateUKTax } from '../ukTaxEngine';
 import { computeCashFlowSankeyData } from '../sankeyEngine';
 import { computePlanInsights } from '../planInsightsEngine';
+import { generateFormulaExcelWorkbook } from '../excelFormulaExporter';
+import ExcelJS from 'exceljs';
 import { UserProfile, InvestmentPots } from '../../types';
 
 describe('Plan 55 Anomaly Regression Fixes', () => {
@@ -143,5 +145,82 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
     expect(lsaOpp!.status).toBe('review_suggested');
     expect(lsaOpp!.observation).toContain('Full-pot 25% check');
     expect(lsaOpp!.observation).toContain('if fully crystallised');
+  });
+
+  it('4. Excel Ledger tax_free_bracket formula falls back to pension drawdown after ISA/Cash depletion', async () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 55,
+      lifeExpectancyAge: 100,
+      isCouplePlanning: true,
+      partnerCurrentAge: 50,
+      partnerTargetRetirementAge: 54,
+      drawdownStrategy: 'tax_free_bracket',
+      partnerDrawdownStrategy: 'tax_free_bracket',
+      indexTaxBands: true,
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      sippBalance: 500000,
+      stocksAndSharesIsaBalance: 100000,
+    };
+    const projs = generateProjections(profile, pots);
+    const blob = await generateFormulaExcelWorkbook(profile, pots, projs, 'Test Plan');
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await blob.arrayBuffer());
+    const ws = wb.getWorksheet('Ledger')!;
+
+    // Row 25 = Age 73 (after ISA depletion & SP start)
+    const youDrawFormula = (ws.getRow(25).getCell(15).value as any)?.formula || '';
+    const partDrawFormula = (ws.getRow(25).getCell(16).value as any)?.formula || '';
+
+    expect(youDrawFormula).toContain('/ 0.8');
+    expect(partDrawFormula).toContain('/ 0.8');
+  });
+
+  it('5. Sankey displays 100% of direct-pot-funded Life Events Capital via flow-balanced Capital Draw in split and combined modes', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 53,
+      lifeExpectancyAge: 100,
+      isCouplePlanning: true,
+      partnerCurrentAge: 50,
+      partnerTargetRetirementAge: 52,
+      adjustForInflation: false,
+    };
+    const mockYear: any = {
+      age: 60,
+      year: 2036,
+      isRetired: true,
+      inflationFactor: 1.25,
+      primaryPensionDrawdownTaxable: 50000,
+      partnerPensionDrawdownTaxable: 22479,
+      pensionDrawdownTaxable: 72479,
+      primaryPensionDrawdownTaxFree: 25000,
+      partnerPensionDrawdownTaxFree: 5233,
+      pensionDrawdownTaxFree: 30233,
+      pclsTaxFreeDrawnThisYear: 25000,
+      primaryTaxPaid: 2000,
+      partnerTaxPaid: 500,
+      totalTaxPaid: 2500,
+      netRetirementIncome: 100212,
+      lifeEventsExpense: 249773,
+      primaryLifeEventsExpense: 124886.5,
+      partnerLifeEventsExpense: 124886.5,
+      decumulationLifeEventsSummary: 'Countryside House Upsize',
+      annualIncomeExcess: 0,
+      propertyDownsizeEquityReleased: 0,
+      incomeShortfall: 0,
+    };
+
+    for (const mode of ['split', 'combined'] as const) {
+      const sankey = computeCashFlowSankeyData(profile, DEFAULT_POTS, [mockYear], 60, mode);
+      expect(sankey).not.toBeNull();
+      const leNode = sankey!.nodes.find((n) => n.id === 'life_events_expense');
+      expect(leNode).toBeDefined();
+      expect(Math.round(leNode!.amount)).toBe(249773);
+    }
   });
 });

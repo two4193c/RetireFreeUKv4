@@ -902,21 +902,41 @@ export function computeCashFlowSankeyData(
 
     if (activeViewMode === 'split' && isCouple) {
       // SPLIT RETIREMENT DECUMULATION
-      const totalGrossRetire = priGrossTotal + partGrossTotal;
-      const totalTaxPaid = priTaxPaid + partTaxPaid;
-      const totalNetRetire = priNetTotal + partNetTotal;
-
       const priMortgageShare = mortgagePaymentAnnual * 0.5;
       const partMortgageShare = mortgagePaymentAnnual * 0.5;
       const priMortgageAlloc = Math.min(priNetTotal, priMortgageShare);
       const partMortgageAlloc = Math.min(partNetTotal, partMortgageShare);
       const totalMortgageAlloc = priMortgageAlloc + partMortgageAlloc;
 
-      const priSpendable = Math.max(0, priNetTotal - priMortgageAlloc);
-      const partSpendable = Math.max(0, partNetTotal - partMortgageAlloc);
-      const totalSpendable = priSpendable + partSpendable;
+      let priSpendable = Math.max(0, priNetTotal - priMortgageAlloc);
+      let partSpendable = Math.max(0, partNetTotal - partMortgageAlloc);
+      let totalSpendable = priSpendable + partSpendable;
 
+      // If a one-off decumulation life event was funded directly from pot capital outside regular income drawdown,
+      // add a flow-balanced Capital Draw (Life Event) source so 100% of Life Events Capital is shown accurately.
       const rawLifeEventsExpense = (p.lifeEventsExpense || 0) * scale;
+      const lifeEventCapitalShortfall = Math.max(0, rawLifeEventsExpense - totalSpendable);
+      let priLifeEventCapDraw = 0;
+      let partLifeEventCapDraw = 0;
+      if (lifeEventCapitalShortfall > 0.5) {
+        const rawPriShare = (p.primaryLifeEventsExpense !== undefined && p.partnerLifeEventsExpense !== undefined && (p.primaryLifeEventsExpense + p.partnerLifeEventsExpense) > 0)
+          ? p.primaryLifeEventsExpense / (p.primaryLifeEventsExpense + p.partnerLifeEventsExpense)
+          : 0.5;
+        priLifeEventCapDraw = lifeEventCapitalShortfall * rawPriShare;
+        partLifeEventCapDraw = lifeEventCapitalShortfall * (1 - rawPriShare);
+        priSpendable += priLifeEventCapDraw;
+        partSpendable += partLifeEventCapDraw;
+        totalSpendable += lifeEventCapitalShortfall;
+      }
+
+      const effPriGrossTotal = priGrossTotal + priLifeEventCapDraw;
+      const effPartGrossTotal = partGrossTotal + partLifeEventCapDraw;
+      const effPriNetTotal = priNetTotal + priLifeEventCapDraw;
+      const effPartNetTotal = partNetTotal + partLifeEventCapDraw;
+      const totalGrossRetire = effPriGrossTotal + effPartGrossTotal;
+      const totalTaxPaid = priTaxPaid + partTaxPaid;
+      const totalNetRetire = effPriNetTotal + effPartNetTotal;
+
       const lifeEventsExpense = Math.min(totalSpendable, rawLifeEventsExpense);
       const remainingAfterLifeEvents = Math.max(0, totalSpendable - lifeEventsExpense);
 
@@ -1191,13 +1211,35 @@ export function computeCashFlowSankeyData(
           column: 0,
         });
       }
+      if (priLifeEventCapDraw > 0.5) {
+        nodes.push({
+          id: 'pri_life_event_capital',
+          label: `${primaryName} Capital Draw`,
+          sublabel: p.decumulationLifeEventsSummary || 'Direct Pot Withdrawal (Life Event)',
+          amount: priLifeEventCapDraw,
+          color: '#f59e0b',
+          category: 'source',
+          column: 0,
+        });
+      }
+      if (partLifeEventCapDraw > 0.5) {
+        nodes.push({
+          id: 'part_life_event_capital',
+          label: `${partnerName} Capital Draw`,
+          sublabel: p.decumulationLifeEventsSummary || 'Direct Pot Withdrawal (Life Event)',
+          amount: partLifeEventCapDraw,
+          color: '#fbbf24',
+          category: 'source',
+          column: 0,
+        });
+      }
 
       // Column 1: Gross Inflow Hubs
       nodes.push({
         id: 'pri_retire_hub',
         label: `${primaryName} Gross Inflows`,
         sublabel: `Total Inflows (Age ${p.age})`,
-        amount: priGrossTotal,
+        amount: effPriGrossTotal,
         color: '#3b82f6',
         category: 'hub',
         column: 1,
@@ -1213,12 +1255,13 @@ export function computeCashFlowSankeyData(
       if (priCashDrawdown > 0) links.push({ sourceId: 'pri_cash_dd', targetId: 'pri_retire_hub', amount: priCashDrawdown, color: '#f59e0b' });
       if (priLifeEventsInc > 0) links.push({ sourceId: 'pri_life_events', targetId: 'pri_retire_hub', amount: priLifeEventsInc, color: '#06b6d4' });
       if (priDownsizeInc > 0) links.push({ sourceId: 'pri_downsize', targetId: 'pri_retire_hub', amount: priDownsizeInc, color: '#d97706' });
+      if (priLifeEventCapDraw > 0.5) links.push({ sourceId: 'pri_life_event_capital', targetId: 'pri_retire_hub', amount: priLifeEventCapDraw, color: '#f59e0b' });
 
       nodes.push({
         id: 'part_retire_hub',
         label: `${partnerName} Gross Inflows`,
         sublabel: `Total Inflows (Age ${partnerAge})`,
-        amount: partGrossTotal,
+        amount: effPartGrossTotal,
         color: '#6366f1',
         category: 'hub',
         column: 1,
@@ -1234,13 +1277,14 @@ export function computeCashFlowSankeyData(
       if (partCashDrawdown > 0) links.push({ sourceId: 'part_cash_dd', targetId: 'part_retire_hub', amount: partCashDrawdown, color: '#fbbf24' });
       if (partLifeEventsInc > 0) links.push({ sourceId: 'part_life_events', targetId: 'part_retire_hub', amount: partLifeEventsInc, color: '#06b6d4' });
       if (partDownsizeInc > 0) links.push({ sourceId: 'part_downsize', targetId: 'part_retire_hub', amount: partDownsizeInc, color: '#d97706' });
+      if (partLifeEventCapDraw > 0.5) links.push({ sourceId: 'part_life_event_capital', targetId: 'part_retire_hub', amount: partLifeEventCapDraw, color: '#fbbf24' });
 
       // Column 2: Tax Deductions & Spendable Hubs
       if (priTaxPaid > 0) {
         nodes.push({
           id: 'pri_income_tax_decum',
           label: `${primaryName} HMRC Tax`,
-          sublabel: `${((priTaxPaid / Math.max(1, priGrossTotal)) * 100).toFixed(1)}% tax rate`,
+          sublabel: `${((priTaxPaid / Math.max(1, effPriGrossTotal)) * 100).toFixed(1)}% tax rate`,
           amount: priTaxPaid,
           color: '#ef4444',
           category: 'deduction',
@@ -1252,18 +1296,18 @@ export function computeCashFlowSankeyData(
         id: 'pri_net_spendable',
         label: `${primaryName} Net Spendable`,
         sublabel: 'Post-tax retirement cash',
-        amount: priNetTotal,
+        amount: effPriNetTotal,
         color: '#10b981',
         category: 'hub',
         column: 2,
       });
-      links.push({ sourceId: 'pri_retire_hub', targetId: 'pri_net_spendable', amount: priNetTotal, color: '#10b981' });
+      links.push({ sourceId: 'pri_retire_hub', targetId: 'pri_net_spendable', amount: effPriNetTotal, color: '#10b981' });
 
       if (partTaxPaid > 0) {
         nodes.push({
           id: 'part_income_tax_decum',
           label: `${partnerName} HMRC Tax`,
-          sublabel: `${((partTaxPaid / Math.max(1, partGrossTotal)) * 100).toFixed(1)}% tax rate`,
+          sublabel: `${((partTaxPaid / Math.max(1, effPartGrossTotal)) * 100).toFixed(1)}% tax rate`,
           amount: partTaxPaid,
           color: '#f43f5e',
           category: 'deduction',
@@ -1275,12 +1319,12 @@ export function computeCashFlowSankeyData(
         id: 'part_net_spendable',
         label: `${partnerName} Net Spendable`,
         sublabel: 'Post-tax retirement cash',
-        amount: partNetTotal,
+        amount: effPartNetTotal,
         color: '#06b6d4',
         category: 'hub',
         column: 2,
       });
-      links.push({ sourceId: 'part_retire_hub', targetId: 'part_net_spendable', amount: partNetTotal, color: '#06b6d4' });
+      links.push({ sourceId: 'part_retire_hub', targetId: 'part_net_spendable', amount: effPartNetTotal, color: '#06b6d4' });
 
       // Column 3: Outgoing Allocations
       if (totalMortgageAlloc > 0) {
@@ -1433,7 +1477,7 @@ export function computeCashFlowSankeyData(
       }
     }
 
-    const totalGrossRetirementInflows =
+    let totalGrossRetirementInflows =
       statePension +
       dbPension +
       annuity +
@@ -1454,11 +1498,20 @@ export function computeCashFlowSankeyData(
       ? mortgagePaymentAnnual * 0.5
       : mortgagePaymentAnnual;
     const mortgageAlloc = Math.min(netRetirementIncome, personMortgageShare);
-    const spendableAfterMortgage = Math.max(0, netRetirementIncome - mortgageAlloc);
+    let spendableAfterMortgage = Math.max(0, netRetirementIncome - mortgageAlloc);
 
     let rawLifeEventsExpense = (p.lifeEventsExpense || 0) * scale;
     if (activeViewMode === 'primary') rawLifeEventsExpense = (p.primaryLifeEventsExpense !== undefined ? p.primaryLifeEventsExpense * scale : (isCouple ? rawLifeEventsExpense * 0.5 : rawLifeEventsExpense));
     if (activeViewMode === 'partner') rawLifeEventsExpense = (p.partnerLifeEventsExpense !== undefined ? p.partnerLifeEventsExpense * scale : (isCouple ? rawLifeEventsExpense * 0.5 : 0));
+
+    // If a one-off life event was funded directly from pot capital outside regular income drawdown,
+    // add a flow-balanced Capital Pot Draw source so 100% of Life Events Capital is shown accurately.
+    const lifeEventCapitalDraw = Math.max(0, rawLifeEventsExpense - spendableAfterMortgage);
+    if (lifeEventCapitalDraw > 0.5) {
+      totalGrossRetirementInflows += lifeEventCapitalDraw;
+      netRetirementIncome += lifeEventCapitalDraw;
+      spendableAfterMortgage += lifeEventCapitalDraw;
+    }
 
     const lifeEventsExpense = Math.min(spendableAfterMortgage, rawLifeEventsExpense);
     const remainingAfterLifeEvents = Math.max(0, spendableAfterMortgage - lifeEventsExpense);
@@ -1614,6 +1667,17 @@ export function computeCashFlowSankeyData(
         column: 0,
       });
     }
+    if (lifeEventCapitalDraw > 0.5) {
+      nodes.push({
+        id: 'life_event_capital_draw',
+        label: 'Capital Pot Draw (Life Event)',
+        sublabel: p.decumulationLifeEventsSummary || 'Direct pot capital withdrawal',
+        amount: lifeEventCapitalDraw,
+        color: '#f59e0b',
+        category: 'source',
+        column: 0,
+      });
+    }
 
     // Column 1 Hub: Gross Hub
     nodes.push({
@@ -1636,6 +1700,7 @@ export function computeCashFlowSankeyData(
     if (cashDrawdown > 0) links.push({ sourceId: 'cash_drawdown', targetId: 'gross_retire_hub', amount: cashDrawdown, color: '#f59e0b' });
     if (lifeEventsInc > 0) links.push({ sourceId: 'life_events_inflow', targetId: 'gross_retire_hub', amount: lifeEventsInc, color: '#06b6d4' });
     if (downsizeInc > 0) links.push({ sourceId: 'downsize_equity', targetId: 'gross_retire_hub', amount: downsizeInc, color: '#d97706' });
+    if (lifeEventCapitalDraw > 0.5) links.push({ sourceId: 'life_event_capital_draw', targetId: 'gross_retire_hub', amount: lifeEventCapitalDraw, color: '#f59e0b' });
 
     // Column 2: Tax Deductions
     if (totalTaxPaid > 0) {

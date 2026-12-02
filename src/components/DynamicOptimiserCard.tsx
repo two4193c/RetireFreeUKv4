@@ -185,6 +185,8 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
     let paCap = 0;
 
     retRows.forEach((r) => {
+      const yrsFromNow = Math.max(0, r.age - (profile.currentAge || 30));
+      const effPA = PA * (profile.indexTaxBands ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNow) : 1);
       const pGross = (r.primaryStatePensionReceived || 0) + (r.primaryDbPensionIncomeReceived || 0) + (r.primaryTaxableFixedIncomeReceived || 0) + (r.primaryAnnuityIncomeReceived || 0) + (r.primaryPensionDrawdownTaxable || 0);
       const qGross = (r.partnerStatePensionReceived || 0) + (r.partnerDbPensionIncomeReceived || 0) + (r.partnerTaxableFixedIncomeReceived || 0) + (r.partnerAnnuityIncomeReceived || 0) + (r.partnerPensionDrawdownTaxable || 0);
 
@@ -193,17 +195,17 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
         const qTotal = (r.partnerNetRetirementIncome ?? 0) + (r.partnerTaxPaid ?? 0);
         totalGross += pTotal + qTotal;
         totalTax += r.totalTaxPaid ?? 0;
-        if (pGross >= PA || (isCouple && qGross >= PA)) {
+        if (pGross >= effPA || (isCouple && qGross >= effPA)) {
           paCap++;
         }
       } else if (viewMode === 'primary') {
         totalGross += (r.primaryNetRetirementIncome ?? 0) + (r.primaryTaxPaid ?? 0);
         totalTax += r.primaryTaxPaid ?? 0;
-        if (pGross >= PA) paCap++;
+        if (pGross >= effPA) paCap++;
       } else if (viewMode === 'partner') {
         totalGross += (r.partnerNetRetirementIncome ?? 0) + (r.partnerTaxPaid ?? 0);
         totalTax += r.partnerTaxPaid ?? 0;
-        if (qGross >= PA) paCap++;
+        if (qGross >= effPA) paCap++;
       }
     });
 
