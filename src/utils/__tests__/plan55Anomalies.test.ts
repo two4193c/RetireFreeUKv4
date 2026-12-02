@@ -4,6 +4,7 @@ import { generateProjections } from '../projectionEngine';
 import { calculateUKTax } from '../ukTaxEngine';
 import { computeCashFlowSankeyData } from '../sankeyEngine';
 import { computePlanInsights } from '../planInsightsEngine';
+import { calculateIhtAtAge } from '../ihtCalculator';
 import { generateFormulaExcelWorkbook } from '../excelFormulaExporter';
 import ExcelJS from 'exceljs';
 import { UserProfile, InvestmentPots } from '../../types';
@@ -375,5 +376,42 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
     const ringFence = insights.opportunities.find((o) => o.id === 'early_retirement_capital_ringfence');
     expect(ringFence).toBeDefined();
     expect(ringFence!.status).toBe('already_optimised');
+  });
+
+  it('10. IHT calculator adjusts primaryResidenceValue upward for house upsize decumulation life events', () => {
+    const baseProfile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 53,
+      lifeExpectancyAge: 100,
+      expectedInflationRate: 2.5,
+      ihtSettings: {
+        primaryResidenceValue: 270000,
+        annualPropertyGrowthPercent: 3,
+        otherTaxableAssets: 50000,
+        includePensionsInEstate: true,
+        passMainResidenceToDescendants: true,
+        annualGiftingStrategy: 3000,
+      },
+      decumulationLifeEvents: [
+        {
+          id: 'evt_house_upsize',
+          name: 'Countryside House Upsize (£200k + SDLT/Fees)',
+          age: 60,
+          amount: 220000,
+          type: 'outflow',
+          inflationLinked: true,
+          enabled: true,
+        },
+      ],
+    };
+
+    const mockRow: any = { age: 80, totalPot: 1000000, pensionPot: 1000000, isaPot: 0, cashGiaPot: 0, remainingMortgageBalance: 0 };
+    const noUpsizeProfile: UserProfile = { ...baseProfile, decumulationLifeEvents: [] };
+
+    const ihtWithoutUpsize = calculateIhtAtAge(noUpsizeProfile, mockRow, 80);
+    const ihtWithUpsize = calculateIhtAtAge(baseProfile, mockRow, 80);
+
+    expect(ihtWithUpsize.grossPropertyValue).toBeGreaterThan(ihtWithoutUpsize.grossPropertyValue + 400000);
   });
 });

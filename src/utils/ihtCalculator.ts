@@ -56,14 +56,14 @@ export function calculateIhtAtAge(
   const targetAge = age;
   const yearsFromNow = Math.max(0, targetAge - currentAge);
 
-  // Property compounding, accounting for downsizing if already executed at/before targetAge
+  // Property compounding, accounting for downsizing/upsizing if already executed at/before targetAge
   const propGrowthPct = iht.annualPropertyGrowthPercent ?? 3.0;
+  const inflationPct = profile.expectedInflationRate ?? 2.5;
   const dsPlan = profile.propertyDownsizePlan;
   let grossPropertyValue: number;
   if (dsPlan?.enabled && targetAge >= (dsPlan.downsizeAge ?? Infinity)) {
     const yearsToDownsize = Math.max(0, dsPlan.downsizeAge - currentAge);
     const yearsAfterDownsize = Math.max(0, targetAge - dsPlan.downsizeAge);
-    const inflationPct = profile.expectedInflationRate ?? 2.5;
     const newHomeCostAtDownsize =
       (dsPlan.targetNewPropertyCostToday || 0) * Math.pow(1 + inflationPct / 100, yearsToDownsize);
     grossPropertyValue = Math.round(
@@ -73,6 +73,23 @@ export function calculateIhtAtAge(
     grossPropertyValue = Math.round(
       (iht.primaryResidenceValue || 0) * Math.pow(1 + propGrowthPct / 100, yearsFromNow)
     );
+  }
+
+  // Adjust property value for any enabled property upsize/downsize decumulation life events executed at/before targetAge
+  const propertyEventRegex = /\b(house|home|property|upsize|downsize|right.?size|extension|loft|annexe|flat|cottage|bungalow)\b/i;
+  for (const ev of profile.decumulationLifeEvents || []) {
+    if (ev.enabled === false || targetAge < ev.age || !propertyEventRegex.test(ev.name || '')) continue;
+    // Avoid double-counting if propertyDownsizePlan already replaced the home at the same age
+    if (dsPlan?.enabled && ev.age === dsPlan.downsizeAge && ev.type === 'inflow') continue;
+    const yrsToEvent = Math.max(0, ev.age - currentAge);
+    const yrsAfterEvent = Math.max(0, targetAge - ev.age);
+    const evAmtAtEvent = (ev.amount || 0) * (ev.inflationLinked ? Math.pow(1 + inflationPct / 100, yrsToEvent) : 1);
+    const compoundedDelta = Math.round(evAmtAtEvent * Math.pow(1 + propGrowthPct / 100, yrsAfterEvent));
+    if (ev.type === 'outflow') {
+      grossPropertyValue += compoundedDelta;
+    } else if (ev.type === 'inflow') {
+      grossPropertyValue = Math.max(0, grossPropertyValue - compoundedDelta);
+    }
   }
 
   const outstandingMortgage = Math.round(
