@@ -792,30 +792,37 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
   });
   const [isComputingRiskMetrics, setIsComputingRiskMetrics] = useState(false);
 
+  const buildCompareMcParams = (profile: UserProfile) => ({
+    ...(profile.monteCarloParams || {}),
+    numSimulations: profile.monteCarloParams?.numSimulations ?? 300,
+    accumulationVolatility: profile.monteCarloParams?.accumulationVolatility ?? 12.0,
+    decumulationVolatility: profile.monteCarloParams?.decumulationVolatility ?? 8.0,
+    maxAge: getProjectionEndAge(profile),
+    stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
+    crashStartAge: profile.monteCarloParams?.crashStartAge ?? profile.targetRetirementAge,
+    crashDurationYears: profile.monteCarloParams?.crashDurationYears ?? 2,
+    crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
+    useCashBuffer: profile.monteCarloParams?.useCashBuffer ?? false,
+    cashBufferYears: profile.monteCarloParams?.cashBufferYears ?? 2,
+  });
+
+  const buildCompareHistAlloc = (profile: UserProfile) =>
+    profile.assetAllocationSplit?.enabled
+      ? undefined
+      : { equityPercent: 75, bondPercent: 15, cashPercent: 10 };
+
   useEffect(() => {
     if (!hasWebWorker) return;
     let cancelled = false;
     setIsComputingRiskMetrics(true);
 
-    const buildMcParams = (profile: UserProfile) => ({
-      numSimulations: 300,
-      accumulationVolatility: 12.0,
-      decumulationVolatility: 8.0,
-      maxAge: getProjectionEndAge(profile),
-      stressedReturnDropPercent: 2.0,
-      crashStartAge: profile.targetRetirementAge,
-      crashDurationYears: 2,
-      crashYearDropsPercent: [30, 15],
-    });
-    const histAlloc = { equityPercent: 70, bondPercent: 20, cashPercent: 10 };
-
     Promise.all([
-      taxA ? runMonteCarloAsync(scenarioA.profile, scenarioA.pots, taxA, buildMcParams(scenarioA.profile)) : Promise.resolve(null),
-      taxB ? runMonteCarloAsync(scenarioB.profile, scenarioB.pots, taxB, buildMcParams(scenarioB.profile)) : Promise.resolve(null),
-      showScenarioC && taxC ? runMonteCarloAsync(scenarioC.profile, scenarioC.pots, taxC, buildMcParams(scenarioC.profile)) : Promise.resolve(null),
-      taxA ? runHistoricAsync(scenarioA.profile, scenarioA.pots, taxA, 95, histAlloc) : Promise.resolve(null),
-      taxB ? runHistoricAsync(scenarioB.profile, scenarioB.pots, taxB, 95, histAlloc) : Promise.resolve(null),
-      showScenarioC && taxC ? runHistoricAsync(scenarioC.profile, scenarioC.pots, taxC, 95, histAlloc) : Promise.resolve(null),
+      taxA ? runMonteCarloAsync(scenarioA.profile, scenarioA.pots, taxA, buildCompareMcParams(scenarioA.profile)) : Promise.resolve(null),
+      taxB ? runMonteCarloAsync(scenarioB.profile, scenarioB.pots, taxB, buildCompareMcParams(scenarioB.profile)) : Promise.resolve(null),
+      showScenarioC && taxC ? runMonteCarloAsync(scenarioC.profile, scenarioC.pots, taxC, buildCompareMcParams(scenarioC.profile)) : Promise.resolve(null),
+      taxA ? runHistoricAsync(scenarioA.profile, scenarioA.pots, taxA, getProjectionEndAge(scenarioA.profile), buildCompareHistAlloc(scenarioA.profile)) : Promise.resolve(null),
+      taxB ? runHistoricAsync(scenarioB.profile, scenarioB.pots, taxB, getProjectionEndAge(scenarioB.profile), buildCompareHistAlloc(scenarioB.profile)) : Promise.resolve(null),
+      showScenarioC && taxC ? runHistoricAsync(scenarioC.profile, scenarioC.pots, taxC, getProjectionEndAge(scenarioC.profile), buildCompareHistAlloc(scenarioC.profile)) : Promise.resolve(null),
     ])
       .then(([resMcA, resMcB, resMcC, resHistA, resHistB, resHistC]) => {
         if (!cancelled) {
@@ -845,77 +852,38 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
   const mcSimA = useMemo(() => {
     if (hasWebWorker) return workerRiskMetrics.mcSimA;
     if (!taxA) return null;
-    return runMonteCarloSimulation(scenarioA.profile, scenarioA.pots, taxA, {
-      numSimulations: 300,
-      accumulationVolatility: 12.0,
-      decumulationVolatility: 8.0,
-      maxAge: getProjectionEndAge(scenarioA.profile),
-      stressedReturnDropPercent: 2.0,
-      crashStartAge: scenarioA.profile.targetRetirementAge,
-      crashDurationYears: 2,
-      crashYearDropsPercent: [30, 15],
-    });
+    return runMonteCarloSimulation(scenarioA.profile, scenarioA.pots, taxA, buildCompareMcParams(scenarioA.profile));
   }, [hasWebWorker, workerRiskMetrics.mcSimA, scenarioA, taxA]);
 
   const mcSimB = useMemo(() => {
     if (hasWebWorker) return workerRiskMetrics.mcSimB;
     if (!taxB) return null;
-    return runMonteCarloSimulation(scenarioB.profile, scenarioB.pots, taxB, {
-      numSimulations: 300,
-      accumulationVolatility: 12.0,
-      decumulationVolatility: 8.0,
-      maxAge: getProjectionEndAge(scenarioB.profile),
-      stressedReturnDropPercent: 2.0,
-      crashStartAge: scenarioB.profile.targetRetirementAge,
-      crashDurationYears: 2,
-      crashYearDropsPercent: [30, 15],
-    });
+    return runMonteCarloSimulation(scenarioB.profile, scenarioB.pots, taxB, buildCompareMcParams(scenarioB.profile));
   }, [hasWebWorker, workerRiskMetrics.mcSimB, scenarioB, taxB]);
 
   const mcSimC = useMemo(() => {
     if (hasWebWorker) return showScenarioC ? workerRiskMetrics.mcSimC : null;
     if (!showScenarioC || !taxC) return null;
-    return runMonteCarloSimulation(scenarioC.profile, scenarioC.pots, taxC, {
-      numSimulations: 300,
-      accumulationVolatility: 12.0,
-      decumulationVolatility: 8.0,
-      maxAge: getProjectionEndAge(scenarioC.profile),
-      stressedReturnDropPercent: 2.0,
-      crashStartAge: scenarioC.profile.targetRetirementAge,
-      crashDurationYears: 2,
-      crashYearDropsPercent: [30, 15],
-    });
+    return runMonteCarloSimulation(scenarioC.profile, scenarioC.pots, taxC, buildCompareMcParams(scenarioC.profile));
   }, [hasWebWorker, workerRiskMetrics.mcSimC, showScenarioC, scenarioC, taxC]);
 
   // Historic 75-Year Sequence Simulations
   const historicA = useMemo(() => {
     if (hasWebWorker) return workerRiskMetrics.historicA;
     if (!taxA) return null;
-    return runHistoricSimulation(scenarioA.profile, scenarioA.pots, taxA, 95, {
-      equityPercent: 70,
-      bondPercent: 20,
-      cashPercent: 10,
-    });
+    return runHistoricSimulation(scenarioA.profile, scenarioA.pots, taxA, getProjectionEndAge(scenarioA.profile), buildCompareHistAlloc(scenarioA.profile));
   }, [hasWebWorker, workerRiskMetrics.historicA, scenarioA, taxA]);
 
   const historicB = useMemo(() => {
     if (hasWebWorker) return workerRiskMetrics.historicB;
     if (!taxB) return null;
-    return runHistoricSimulation(scenarioB.profile, scenarioB.pots, taxB, 95, {
-      equityPercent: 70,
-      bondPercent: 20,
-      cashPercent: 10,
-    });
+    return runHistoricSimulation(scenarioB.profile, scenarioB.pots, taxB, getProjectionEndAge(scenarioB.profile), buildCompareHistAlloc(scenarioB.profile));
   }, [hasWebWorker, workerRiskMetrics.historicB, scenarioB, taxB]);
 
   const historicC = useMemo(() => {
     if (hasWebWorker) return showScenarioC ? workerRiskMetrics.historicC : null;
     if (!showScenarioC || !taxC) return null;
-    return runHistoricSimulation(scenarioC.profile, scenarioC.pots, taxC, 95, {
-      equityPercent: 70,
-      bondPercent: 20,
-      cashPercent: 10,
-    });
+    return runHistoricSimulation(scenarioC.profile, scenarioC.pots, taxC, getProjectionEndAge(scenarioC.profile), buildCompareHistAlloc(scenarioC.profile));
   }, [hasWebWorker, workerRiskMetrics.historicC, showScenarioC, scenarioC, taxC]);
 
   // 4-Dimensional Radar Scores (0 to 100)

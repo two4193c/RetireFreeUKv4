@@ -822,10 +822,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // Run Monte Carlo simulations asynchronously via Web Worker (with main-thread fallback)
       const pdfMcRuns = profile.monteCarloParams?.numSimulations || 500;
       const mcBaseParams = {
+        ...(profile.monteCarloParams || {}),
         numSimulations: pdfMcRuns,
         accumulationVolatility: profile.monteCarloParams?.accumulationVolatility ?? 12.0,
         decumulationVolatility: profile.monteCarloParams?.decumulationVolatility ?? 8.0,
         maxAge: horizonAge,
+        useCashBuffer: profile.monteCarloParams?.useCashBuffer ?? false,
+        cashBufferYears: profile.monteCarloParams?.cashBufferYears ?? 2,
+        crashStartAge: profile.monteCarloParams?.crashStartAge ?? profile.targetRetirementAge,
+        crashDurationYears: profile.monteCarloParams?.crashDurationYears ?? 2,
+        crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
+        stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
       };
       const [mcNormalPrelim, mcCrash] = await Promise.all([
         runMonteCarloAsync(profile, pots, exportTaxResult as any, {
