@@ -330,4 +330,50 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
       expect(m.title).toMatch(/\b20\d{2}\b/);
     }
   });
+
+  it('9. Plan Insights marks Sequence-of-Returns Ring-Fence as already_optimised when pre-event Cash PCLS tranche is configured', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 53,
+      lifeExpectancyAge: 100,
+      pensionAccessAge: 57,
+      targetRetirementIncomeAnnual: 40000,
+      crystallisationTranches: [
+        {
+          id: 'tranche_house_ringfence',
+          name: 'House PCLS Ring-Fence (Age 57 -> Cash)',
+          owner: 'primary',
+          age: 57,
+          amount: 750000,
+          pclsPercent: 25,
+          targetPot: 'cash_savings',
+          enabled: true,
+        },
+      ],
+      decumulationLifeEvents: [
+        {
+          id: 'evt_house',
+          name: 'Countryside House Upsize',
+          age: 60,
+          amount: 220000,
+          type: 'outflow',
+          inflationLinked: true,
+          enabled: true,
+        },
+      ],
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      sippBalance: 700000,
+      stocksAndSharesIsaBalance: 200000,
+    };
+    const tax = calculateUKTax(profile, pots);
+    const projs = generateProjections(profile, pots);
+    const insights = computePlanInsights(profile, pots, projs, tax);
+
+    const ringFence = insights.opportunities.find((o) => o.id === 'early_retirement_capital_ringfence');
+    expect(ringFence).toBeDefined();
+    expect(ringFence!.status).toBe('already_optimised');
+  });
 });

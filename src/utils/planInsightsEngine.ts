@@ -904,14 +904,33 @@ export function computePlanInsights(
     const primaryEvent = earlyMajorOutflows.sort((a, b) => (b.amount || 0) - (a.amount || 0))[0];
     const ringFenceStart = Math.max(profile.currentAge || 50, primaryEvent.age - 5);
     const ringFenceEnd = Math.max(ringFenceStart, primaryEvent.age - 3);
+    const hasCashPclsRingFence = (profile.crystallisationTranches || []).some(
+      (t) =>
+        t.enabled !== false &&
+        t.age >= Math.max(priAccessAge, ringFenceStart) &&
+        t.age < primaryEvent.age &&
+        ['cash', 'cash_savings', 'cash_isa'].includes(t.targetPot || '')
+    );
+    const hasGiltRingFence = Boolean(
+      profile.giltLadderConfig?.enabled &&
+      (profile.giltLadderConfig.endAge || 0) >= primaryEvent.age
+    );
+    const isRingFenced = hasCashPclsRingFence || hasGiltRingFence;
+
     opportunities.push({
       id: 'early_retirement_capital_ringfence',
       category: 'Decumulation & SWR',
-      title: `Sequence-of-Returns Ring-Fence for Age ${primaryEvent.age} Capital Outflow`,
-      impactLevel: 'High Impact',
-      status: 'review_suggested',
-      observation: `Planned £${Math.round(primaryEvent.amount).toLocaleString()} outflow ("${primaryEvent.name}") at Age ${primaryEvent.age} falls within the early-retirement sequence-risk window (retiring at Age ${targetAge}).`,
-      actionableStep: `Ring-fence the £${Math.round(primaryEvent.amount).toLocaleString()} capital fund into a short-dated UK Gilt ladder or cash/money-market buffer 3–5 years prior (Ages ${ringFenceStart}–${ringFenceEnd}) rather than keeping 100% exposed to equity volatility until purchase.`,
+      title: isRingFenced
+        ? `Sequence-of-Returns Ring-Fence Active for Age ${primaryEvent.age} Capital Outflow`
+        : `Sequence-of-Returns Ring-Fence for Age ${primaryEvent.age} Capital Outflow`,
+      impactLevel: isRingFenced ? 'Strategic Value' : 'High Impact',
+      status: isRingFenced ? 'already_optimised' : 'review_suggested',
+      observation: isRingFenced
+        ? `Your £${Math.round(primaryEvent.amount).toLocaleString()} outflow ("${primaryEvent.name}") at Age ${primaryEvent.age} is ring-fenced ahead of time via ${hasGiltRingFence ? 'a UK Gilt ladder' : 'a pre-event Cash PCLS tranche'}, shielding it from equity crash risk.`
+        : `Planned £${Math.round(primaryEvent.amount).toLocaleString()} outflow ("${primaryEvent.name}") at Age ${primaryEvent.age} falls within the early-retirement sequence-risk window (retiring at Age ${targetAge}).`,
+      actionableStep: isRingFenced
+        ? `Maintain the ring-fenced cash/gilt buffer until the Age ${primaryEvent.age} purchase completes.`
+        : `Ring-fence the £${Math.round(primaryEvent.amount).toLocaleString()} capital fund into a short-dated UK Gilt ladder or cash/money-market buffer 3–5 years prior (Ages ${ringFenceStart}–${ringFenceEnd}) rather than keeping 100% exposed to equity volatility until purchase.`,
       projectedBenefit: `Protects major planned capital spending from forced equity sales during an early-retirement market crash.`,
       owner: 'Household',
     });
