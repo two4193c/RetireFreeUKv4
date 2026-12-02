@@ -62,7 +62,7 @@ export function solveContributionIncrease(
 
   const primaryLe = profile.lifeExpectancyAge || 90;
   const partnerAgeDiff = (profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge;
-  const partnerLePrimaryAge = (profile.partnerLifeExpectancyAge || 95) - partnerAgeDiff;
+  const partnerLePrimaryAge = (profile.partnerLifeExpectancyAge ?? profile.lifeExpectancyAge ?? 95) - partnerAgeDiff;
   const maxPlanAge = profile.isCouplePlanning ? Math.max(primaryLe, partnerLePrimaryAge) : primaryLe;
 
   const baseRetiredYears = baseProjections.filter((p) => p.isRetired && p.age <= maxPlanAge);

@@ -785,7 +785,7 @@ function parseAnnuityTypeConfig(type?: string) {
     }
 
     // Partner Mortality Inheritance
-    if (profile.isCouplePlanning && !partnerDead && partnerAge >= (profile.partnerLifeExpectancyAge ?? 95)) {
+    if (profile.isCouplePlanning && !partnerDead && partnerAge >= (profile.partnerLifeExpectancyAge ?? profile.lifeExpectancyAge ?? 95)) {
       partnerDead = true;
       partIsaSubscribedThisYear = 0;
       partnerLisaContribsThisYear = 0;

@@ -3631,8 +3631,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         let isaDrawdown = (r.primaryIsaDrawdown || 0) + (r.partnerIsaDrawdown || 0);
         let cashWithdrawal = (r.primaryCashDrawdown || 0) + (r.partnerCashDrawdown || 0) + (r.primaryTaxFreeFixedIncomeReceived || 0) + (r.partnerTaxFreeFixedIncomeReceived || 0) + (r.primaryGiltLadderIncomeReceived || 0) + (r.partnerGiltLadderIncomeReceived || 0);
         let pensionTaxFree = (r.primaryPensionDrawdownTaxFree || 0) + (r.partnerPensionDrawdownTaxFree || 0);
-        let paCap = profile.isCouplePlanning ? PA * 2 : PA;
-        let basicCap = profile.isCouplePlanning ? BASIC_CEIL * 2 : BASIC_CEIL;
+        const yrsFromNowS = Math.max(0, r.age - currentAge);
+        const bandIndexMultS = profile.indexTaxBands
+          ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowS)
+          : 1;
+        let paCap = (profile.isCouplePlanning ? PA * 2 : PA) * bandIndexMultS;
+        let basicCap = (profile.isCouplePlanning ? BASIC_CEIL * 2 : BASIC_CEIL) * bandIndexMultS;
         let taxableRemaining = (r.primaryDbPensionIncomeReceived || 0) + (r.partnerDbPensionIncomeReceived || 0) + (r.primaryTaxableFixedIncomeReceived || 0) + (r.partnerTaxableFixedIncomeReceived || 0) + (r.primaryAnnuityIncomeReceived || 0) + (r.partnerAnnuityIncomeReceived || 0) + (r.primaryPensionDrawdownTaxable || 0) + (r.partnerPensionDrawdownTaxable || 0);
         
         let paAlloc = Math.min(sp + taxableRemaining, paCap);

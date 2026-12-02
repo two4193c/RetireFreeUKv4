@@ -700,7 +700,7 @@ export function computePlanInsights(
       title: 'Lump Sum Allowance (£268,275 LSA Cap) Headroom Review',
       impactLevel: 'Medium Impact',
       status: 'review_suggested',
-      observation: `Projected pots (£${Math.round(priPensionAtTake).toLocaleString()}): £${priRawPcls.toLocaleString()} PCLS${priDbNote} = £${priTotalRawTaxFree.toLocaleString()} tax-free, exceeding £${priMaxPcls.lsaLimit.toLocaleString()} LSA by £${priExcess.toLocaleString()}.`,
+      observation: `Full-pot 25% check (£${Math.round(priPensionAtTake).toLocaleString()}): £${priRawPcls.toLocaleString()} max PCLS${priDbNote} = £${priTotalRawTaxFree.toLocaleString()}, exceeding £${priMaxPcls.lsaLimit.toLocaleString()} LSA by £${priExcess.toLocaleString()} if fully crystallised.`,
       actionableStep: `Check if you hold historic transitional protection (Enhanced, Fixed, or Individual Protection) or consider redirecting future surplus savings into ISAs.`,
       projectedBenefit: `Prevents excess pension lump sum withdrawals above your LSA from being taxed at marginal income tax rates (up to 40%–45%).`,
         owner: 'Primary',

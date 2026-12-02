@@ -916,14 +916,18 @@ export function computeCashFlowSankeyData(
       const partSpendable = Math.max(0, partNetTotal - partMortgageAlloc);
       const totalSpendable = priSpendable + partSpendable;
 
-      const annualExcess = ((p.annualIncomeExcess || 0) + (p.propertyDownsizeEquityReleased || 0)) * scale + priPclsReinvested + partPclsReinvested;
-      const reinvestSurplus = Math.min(totalSpendable, annualExcess);
+      const rawLifeEventsExpense = (p.lifeEventsExpense || 0) * scale;
+      const lifeEventsExpense = Math.min(totalSpendable, rawLifeEventsExpense);
+      const remainingAfterLifeEvents = Math.max(0, totalSpendable - lifeEventsExpense);
+
+      // PCLS routed to cash/ISA that is immediately consumed by same-year life events capital outflow is not net reinvested
+      const netPclsReinvested = Math.max(0, (priPclsReinvested + partPclsReinvested) - lifeEventsExpense);
+      const annualExcess = ((p.annualIncomeExcess || 0) + (p.propertyDownsizeEquityReleased || 0)) * scale + netPclsReinvested;
+      const reinvestSurplus = Math.min(remainingAfterLifeEvents, annualExcess);
       const priReinvest = totalSpendable > 0 ? (priSpendable / totalSpendable) * reinvestSurplus : 0;
       const partReinvest = totalSpendable > 0 ? (partSpendable / totalSpendable) * reinvestSurplus : 0;
 
-      const rawLifeEventsExpense = (p.lifeEventsExpense || 0) * scale;
-      const lifeEventsExpense = Math.min(Math.max(0, totalSpendable - reinvestSurplus), rawLifeEventsExpense);
-      const availableLiving = Math.max(0, totalSpendable - reinvestSurplus - lifeEventsExpense);
+      const availableLiving = Math.max(0, remainingAfterLifeEvents - reinvestSurplus);
       const rawPriLifeExp = (p.primaryLifeEventsExpense !== undefined && p.partnerLifeEventsExpense !== undefined)
         ? (p.primaryLifeEventsExpense * scale)
         : (totalSpendable > 0 ? (priSpendable / totalSpendable) * lifeEventsExpense : 0);
@@ -1452,22 +1456,25 @@ export function computeCashFlowSankeyData(
     const mortgageAlloc = Math.min(netRetirementIncome, personMortgageShare);
     const spendableAfterMortgage = Math.max(0, netRetirementIncome - mortgageAlloc);
 
+    let rawLifeEventsExpense = (p.lifeEventsExpense || 0) * scale;
+    if (activeViewMode === 'primary') rawLifeEventsExpense = (p.primaryLifeEventsExpense !== undefined ? p.primaryLifeEventsExpense * scale : (isCouple ? rawLifeEventsExpense * 0.5 : rawLifeEventsExpense));
+    if (activeViewMode === 'partner') rawLifeEventsExpense = (p.partnerLifeEventsExpense !== undefined ? p.partnerLifeEventsExpense * scale : (isCouple ? rawLifeEventsExpense * 0.5 : 0));
+
+    const lifeEventsExpense = Math.min(spendableAfterMortgage, rawLifeEventsExpense);
+    const remainingAfterLifeEvents = Math.max(0, spendableAfterMortgage - lifeEventsExpense);
+
     const pclsReinvestForView = activeViewMode === 'primary'
       ? priPclsReinvested
       : activeViewMode === 'partner'
         ? partPclsReinvested
         : (priPclsReinvested + partPclsReinvested);
+    const netPclsReinvestForView = Math.max(0, pclsReinvestForView - lifeEventsExpense);
     const baseExcessOnly = (p.annualIncomeExcess || 0) * scale;
     const annualExcess = (activeViewMode === 'combined'
       ? baseExcessOnly
-      : (isCouple ? (baseExcessOnly * 0.5) : baseExcessOnly)) + downsizeInc + pclsReinvestForView;
-    const reinvestSurplus = Math.min(spendableAfterMortgage, annualExcess);
-    let rawLifeEventsExpense = (p.lifeEventsExpense || 0) * scale;
-    if (activeViewMode === 'primary') rawLifeEventsExpense = (p.primaryLifeEventsExpense !== undefined ? p.primaryLifeEventsExpense * scale : (isCouple ? rawLifeEventsExpense * 0.5 : rawLifeEventsExpense));
-    if (activeViewMode === 'partner') rawLifeEventsExpense = (p.partnerLifeEventsExpense !== undefined ? p.partnerLifeEventsExpense * scale : (isCouple ? rawLifeEventsExpense * 0.5 : 0));
-
-    const lifeEventsExpense = Math.min(Math.max(0, spendableAfterMortgage - reinvestSurplus), rawLifeEventsExpense);
-    const availableForLiving = Math.max(0, spendableAfterMortgage - reinvestSurplus - lifeEventsExpense);
+      : (isCouple ? (baseExcessOnly * 0.5) : baseExcessOnly)) + downsizeInc + netPclsReinvestForView;
+    const reinvestSurplus = Math.min(remainingAfterLifeEvents, annualExcess);
+    const availableForLiving = Math.max(0, remainingAfterLifeEvents - reinvestSurplus);
 
     const essentialLiving = Math.min(availableForLiving, inflatedEssentialTarget);
     const discretionaryLiving = Math.max(0, availableForLiving - essentialLiving);

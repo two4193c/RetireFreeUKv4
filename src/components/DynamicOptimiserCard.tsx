@@ -216,6 +216,12 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
 
   const streamData = useMemo(() =>
     retRows.map((r) => {
+      const yrsFromNow = Math.max(0, r.age - (profile.currentAge || 30));
+      const bandIndexMult = profile.indexTaxBands
+        ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNow)
+        : 1;
+      const effPA = PA * bandIndexMult;
+      const effBasicCeil = BASIC_CEIL * bandIndexMult;
       let sp = 0, taxableRemaining = 0, paCap = 0, basicCap = 0;
       let isaDrawdown = 0, cashWithdrawal = 0, pensionTaxFree = 0;
       if (viewMode === 'combined') {
@@ -223,24 +229,24 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
         isaDrawdown = r.isaDrawdown || 0;
         cashWithdrawal = (r.cashDrawdown || 0) + (r.taxFreeFixedIncomeReceived || 0) + (r.giltLadderIncomeReceived || 0);
         pensionTaxFree = r.pensionDrawdownTaxFree || 0;
-        paCap = isCouple ? PA * 2 : PA;
-        basicCap = isCouple ? BASIC_CEIL * 2 : BASIC_CEIL;
+        paCap = isCouple ? effPA * 2 : effPA;
+        basicCap = isCouple ? effBasicCeil * 2 : effBasicCeil;
         taxableRemaining = (r.dbPensionIncomeReceived || 0) + (r.taxableFixedIncomeReceived || 0) + (r.annuityIncomeReceived || 0) + (r.pensionDrawdownTaxable || 0);
       } else if (viewMode === 'primary') {
         sp = r.primaryStatePensionReceived || 0;
         isaDrawdown = r.primaryIsaDrawdown || 0;
         cashWithdrawal = (r.primaryCashDrawdown || 0) + (r.primaryTaxFreeFixedIncomeReceived || 0) + (r.primaryGiltLadderIncomeReceived || 0);
         pensionTaxFree = r.primaryPensionDrawdownTaxFree || 0;
-        paCap = PA;
-        basicCap = BASIC_CEIL;
+        paCap = effPA;
+        basicCap = effBasicCeil;
         taxableRemaining = (r.primaryDbPensionIncomeReceived || 0) + (r.primaryTaxableFixedIncomeReceived || 0) + (r.primaryAnnuityIncomeReceived || 0) + (r.primaryPensionDrawdownTaxable || 0);
       } else if (viewMode === 'partner') {
         sp = r.partnerStatePensionReceived || 0;
         isaDrawdown = r.partnerIsaDrawdown || 0;
         cashWithdrawal = (r.partnerCashDrawdown || 0) + (r.partnerTaxFreeFixedIncomeReceived || 0) + (r.partnerGiltLadderIncomeReceived || 0);
         pensionTaxFree = r.partnerPensionDrawdownTaxFree || 0;
-        paCap = PA;
-        basicCap = BASIC_CEIL;
+        paCap = effPA;
+        basicCap = effBasicCeil;
         taxableRemaining = (r.partnerDbPensionIncomeReceived || 0) + (r.partnerTaxableFixedIncomeReceived || 0) + (r.partnerAnnuityIncomeReceived || 0) + (r.partnerPensionDrawdownTaxable || 0);
       }
       
@@ -325,16 +331,26 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
 
   const matrixRows = useMemo(() =>
     retRows.map((r) => {
+      const yrsFromNow = Math.max(0, r.age - (profile.currentAge || 30));
+      const bandIndexMult = profile.indexTaxBands
+        ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNow)
+        : 1;
+      const effPA = PA * bandIndexMult;
+      const effBasicCeil = BASIC_CEIL * bandIndexMult;
+      const effTrapStart = 100000 * bandIndexMult;
+      const effTrapEnd = 125140 * bandIndexMult;
+      const effTrapSpan = 25140 * bandIndexMult;
+
       const pGross =
         (r.primaryStatePensionReceived || 0) +
         (r.primaryDbPensionIncomeReceived || 0) +
         (r.primaryTaxableFixedIncomeReceived || 0) +
         (r.primaryAnnuityIncomeReceived || 0) +
         (r.primaryPensionDrawdownTaxable || 0);
-      const pPA = Math.min(pGross, PA);
-      const pBasic = clamp(pGross - PA, 0, BASIC_CEIL - PA);
-      const pHigher = Math.max(0, pGross - BASIC_CEIL);
-      const p60Trap = pGross > 100000 && pGross < 125140 ? Math.min(pGross - 100000, 25140) : 0;
+      const pPA = Math.min(pGross, effPA);
+      const pBasic = clamp(pGross - effPA, 0, effBasicCeil - effPA);
+      const pHigher = Math.max(0, pGross - effBasicCeil);
+      const p60Trap = pGross > effTrapStart && pGross < effTrapEnd ? Math.min(pGross - effTrapStart, effTrapSpan) : 0;
 
       const qGross =
         (r.partnerStatePensionReceived || 0) +
@@ -342,10 +358,10 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
         (r.partnerTaxableFixedIncomeReceived || 0) +
         (r.partnerAnnuityIncomeReceived || 0) +
         (r.partnerPensionDrawdownTaxable || 0);
-      const qPA = isCouple ? Math.min(qGross, PA) : null;
-      const qBasic = isCouple ? clamp(qGross - PA, 0, BASIC_CEIL - PA) : null;
-      const qHigher = isCouple ? Math.max(0, qGross - BASIC_CEIL) : null;
-      const q60Trap = isCouple && qGross > 100000 && qGross < 125140 ? Math.min(qGross - 100000, 25140) : null;
+      const qPA = isCouple ? Math.min(qGross, effPA) : null;
+      const qBasic = isCouple ? clamp(qGross - effPA, 0, effBasicCeil - effPA) : null;
+      const qHigher = isCouple ? Math.max(0, qGross - effBasicCeil) : null;
+      const q60Trap = isCouple && qGross > effTrapStart && qGross < effTrapEnd ? Math.min(qGross - effTrapStart, effTrapSpan) : null;
 
       return {
         age: r.age,

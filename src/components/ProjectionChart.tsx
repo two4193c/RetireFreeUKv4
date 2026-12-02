@@ -187,7 +187,7 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
 
   // Shortfall & Plan Failure analysis
   const primaryLe = profile.lifeExpectancyAge || 90;
-  const partnerLePrimaryAge = (profile.partnerLifeExpectancyAge || 95) - partnerAgeDiff;
+  const partnerLePrimaryAge = (profile.partnerLifeExpectancyAge ?? profile.lifeExpectancyAge ?? 95) - partnerAgeDiff;
   const maxPlanAge = profile.isCouplePlanning ? Math.max(primaryLe, partnerLePrimaryAge) : primaryLe;
 
   const retirementProjections = projections.filter((p) => p.isRetired && p.age <= maxPlanAge);

@@ -1,0 +1,147 @@
+import { describe, it, expect } from 'vitest';
+import { DEFAULT_PROFILE, DEFAULT_POTS } from '../defaultData';
+import { generateProjections } from '../projectionEngine';
+import { calculateUKTax } from '../ukTaxEngine';
+import { computeCashFlowSankeyData } from '../sankeyEngine';
+import { computePlanInsights } from '../planInsightsEngine';
+import { UserProfile, InvestmentPots } from '../../types';
+
+describe('Plan 55 Anomaly Regression Fixes', () => {
+  it('1. Partner stays alive and receives State Pension past age 95 when lifeExpectancyAge is 100 and partnerLifeExpectancyAge is omitted', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 60,
+      lifeExpectancyAge: 100,
+      isCouplePlanning: true,
+      partnerCurrentAge: 50,
+      partnerTargetRetirementAge: 59,
+      partnerLifeExpectancyAge: undefined,
+      includeStatePension: true,
+      partnerIncludeStatePension: true,
+      statePensionAge: 67,
+      partnerStatePensionAge: 67,
+      targetRetirementIncomeAnnual: 55000,
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      workplacePensionBalance: 250000,
+      sippBalance: 250000,
+      stocksAndSharesIsaBalance: 150000,
+      partnerWorkplacePensionBalance: 150000,
+      partnerStocksAndSharesIsaBalance: 100000,
+    };
+    const projs = generateProjections(profile, pots);
+
+    const age95 = projs.find((p) => p.age === 95);
+    const age96 = projs.find((p) => p.age === 96);
+    const age99 = projs.find((p) => p.age === 99);
+
+    expect(age95).toBeDefined();
+    expect(age96).toBeDefined();
+    expect(age99).toBeDefined();
+
+    // Partner is 1 year younger (partnerAge = 95 at primaryAge = 96), must NOT die at 95 when lifeExpectancyAge is 100
+    expect(age96!.partnerStatePensionReceived || 0).toBeGreaterThan(0);
+    expect(age96!.partnerStatePensionReceived || 0).toBeGreaterThanOrEqual(age95!.partnerStatePensionReceived || 0);
+    expect(age99!.partnerStatePensionReceived || 0).toBeGreaterThan(0);
+  });
+
+  it('2. Sankey prioritizes Life Events Capital (£220k) ahead of PCLS Re-invested Drawdown in both split and combined modes', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 60,
+      lifeExpectancyAge: 100,
+      isCouplePlanning: true,
+      partnerCurrentAge: 50,
+      partnerTargetRetirementAge: 59,
+      lumpSumTargetPot: 'cash',
+      adjustForInflation: false,
+      targetRetirementIncomeAnnual: 55000,
+    };
+
+    const mockProjectionYear: any = {
+      age: 60,
+      year: 2036,
+      isRetired: true,
+      inflationFactor: 1.25,
+      primaryStatePensionReceived: 0,
+      partnerStatePensionReceived: 0,
+      primaryDbPensionIncomeReceived: 12000,
+      partnerDbPensionIncomeReceived: 0,
+      dbPensionIncomeReceived: 12000,
+      primaryAnnuityIncomeReceived: 0,
+      partnerAnnuityIncomeReceived: 0,
+      primaryGiltLadderIncomeReceived: 0,
+      partnerGiltLadderIncomeReceived: 0,
+      primaryTaxableFixedIncomeReceived: 0,
+      partnerTaxableFixedIncomeReceived: 0,
+      primaryTaxFreeFixedIncomeReceived: 0,
+      partnerTaxFreeFixedIncomeReceived: 6000,
+      taxFreeFixedIncomeReceived: 6000,
+      primaryPensionDrawdownTaxable: 25000,
+      partnerPensionDrawdownTaxable: 15000,
+      pensionDrawdownTaxable: 40000,
+      primaryPensionDrawdownTaxFree: 187500,
+      partnerPensionDrawdownTaxFree: 0,
+      pensionDrawdownTaxFree: 187500,
+      pclsTaxFreeDrawnThisYear: 187500,
+      primaryCrystallisedThisYear: 750000,
+      partnerCrystallisedThisYear: 0,
+      primaryIsaDrawdown: 35000,
+      partnerIsaDrawdown: 15000,
+      isaDrawdown: 50000,
+      primaryCashDrawdown: 10000,
+      partnerCashDrawdown: 5000,
+      cashDrawdown: 15000,
+      primaryTaxPaid: 4500,
+      partnerTaxPaid: 500,
+      totalTaxPaid: 5000,
+      netRetirementIncome: 305500,
+      lifeEventsExpense: 220000,
+      primaryLifeEventsExpense: 110000,
+      partnerLifeEventsExpense: 110000,
+      decumulationLifeEventsSummary: 'Countryside House Upsize',
+      annualIncomeExcess: 15000,
+      propertyDownsizeEquityReleased: 0,
+      incomeShortfall: 0,
+    };
+
+    for (const viewMode of ['split', 'combined'] as const) {
+      const sankey = computeCashFlowSankeyData(profile, DEFAULT_POTS, [mockProjectionYear], 60, viewMode);
+      expect(sankey).not.toBeNull();
+      const leNode = sankey!.nodes.find((n) => n.id === 'life_events_expense');
+      const riNode = sankey!.nodes.find((n) => n.id === 'reinvested_surplus');
+
+      expect(leNode).toBeDefined();
+      expect(Math.round(leNode!.amount)).toBe(220000);
+      // PCLS (£187.5k) was consumed by the £220k house upsize, so reinvested drawdown should only reflect genuine annualIncomeExcess (£15k)
+      expect(Math.round(riNode?.amount || 0)).toBe(15000);
+    }
+  });
+
+  it('3. Section 4 LSA warning clearly states full-pot 25% check when projected pot exceeds LSA', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 55,
+      targetRetirementAge: 60,
+      lifeExpectancyAge: 95,
+      expectedReturnRate: 6,
+      pclsLumpSumPercent: 25,
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      sippBalance: 1000000,
+    };
+    const tax = calculateUKTax(profile, pots);
+    const projs = generateProjections(profile, pots);
+    const insights = computePlanInsights(profile, pots, projs, tax);
+    const lsaOpp = insights.opportunities.find((o) => o.id === 'lsa_cap_monitoring_primary');
+
+    expect(lsaOpp).toBeDefined();
+    expect(lsaOpp!.status).toBe('review_suggested');
+    expect(lsaOpp!.observation).toContain('Full-pot 25% check');
+    expect(lsaOpp!.observation).toContain('if fully crystallised');
+  });
+});
