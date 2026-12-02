@@ -5940,9 +5940,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { label: 'Unused Pension Wealth (Post-April 2027)', a80: iht80.pen, a90: iht90.pen, a100: iht100.pen },
         { label: 'Non-Pension Financial Assets (ISA/Cash)', a80: iht80.nonPen, a90: iht90.nonPen, a100: iht100.nonPen },
         { label: 'Gross Estate Valuation (Incl. Other Assets)', a80: iht80.grossEstate, a90: iht90.grossEstate, a100: iht100.grossEstate },
-        { label: iht80.isSpouse ? 'Taxable Estate (1st Death — Spousal Exempt)' : 'Net Taxable Estate Before Allowances', a80: iht80.netGross, a90: iht90.netGross, a100: iht100.netGross },
+        { label: iht80.isSpouse ? 'Taxable Estate (1st Death, Spousal)' : 'Net Taxable Estate Before Allowances', a80: iht80.netGross, a90: iht90.netGross, a100: iht100.netGross },
         { label: 'Total Available Allowances (NRB + RNRB)', a80: iht80.totAllow, a90: iht90.totAllow, a100: iht100.totAllow },
-        { label: iht80.isSpouse ? 'Estimated 40% IHT (1st Death — Spousal Exempt)' : 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
+        { label: iht80.isSpouse ? 'Est. 40% IHT (1st Death, Spousal)' : 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
         { label: 'Net Wealth Inherited by Heirs', a80: iht80.netPassed, a90: iht90.netPassed, a100: iht100.netPassed, isNet: true },
       ];
 
@@ -5980,11 +5980,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'italic');
         doc.setFontSize(7.2);
         doc.setTextColor(100, 116, 139);
-        doc.text(
+        const spouseNoteLines = doc.splitTextToSize(
           `* Spousal exemption applies on 1st death (£0 IHT). Estimated 2nd-death 40% IHT (passing to descendants): £${Math.round(iht80.secondDeathIht).toLocaleString()} (Age 80) | £${Math.round(iht90.secondDeathIht).toLocaleString()} (Age 90) | £${Math.round(iht100.secondDeathIht).toLocaleString()} (Age 100).`,
-          14,
-          mc3Y
+          182
         );
+        doc.text(spouseNoteLines, 14, mc3Y);
       }
 
       // =========================================================================

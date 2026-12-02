@@ -689,7 +689,7 @@ export function computePlanInsights(
   
   const priTotalRawTaxFree = Math.round(priRawPcls + (priMaxPcls.dbLumpSum || 0));
   const priDbNote = priMaxPcls.dbLumpSum > 0
-    ? ` (plus £${Math.round(priMaxPcls.dbLumpSum).toLocaleString()} DB lump sum = £${priTotalRawTaxFree.toLocaleString()} total)`
+    ? ` + £${Math.round(priMaxPcls.dbLumpSum).toLocaleString()} DB lump sum`
     : '';
 
   if (priMaxPcls.isCappedByLsa) {
@@ -700,7 +700,7 @@ export function computePlanInsights(
       title: 'Lump Sum Allowance (£268,275 LSA Cap) Headroom Review',
       impactLevel: 'Medium Impact',
       status: 'review_suggested',
-      observation: `Projected pension pots (£${Math.round(priPensionAtTake).toLocaleString()}) produce a ${profile.pclsLumpSumPercent ?? 25}% tax-free cash entitlement of £${priRawPcls.toLocaleString()}${priDbNote}, which exceeds your LSA allowance of £${priMaxPcls.lsaLimit.toLocaleString()} by £${priExcess.toLocaleString()}.`,
+      observation: `Projected pots (£${Math.round(priPensionAtTake).toLocaleString()}): £${priRawPcls.toLocaleString()} PCLS${priDbNote} = £${priTotalRawTaxFree.toLocaleString()} tax-free, exceeding £${priMaxPcls.lsaLimit.toLocaleString()} LSA by £${priExcess.toLocaleString()}.`,
       actionableStep: `Check if you hold historic transitional protection (Enhanced, Fixed, or Individual Protection) or consider redirecting future surplus savings into ISAs.`,
       projectedBenefit: `Prevents excess pension lump sum withdrawals above your LSA from being taxed at marginal income tax rates (up to 40%–45%).`,
         owner: 'Primary',
