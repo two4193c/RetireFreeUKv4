@@ -7,8 +7,7 @@ import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge } from '../utils/ukTaxEngine';
 import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '../utils/assetAllocation';
-import { runMonteCarloAsync } from '../utils/simulationWorkerClient';
-import { runHistoricSimulation } from '../utils/historicModelingEngine';
+import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
 import { calculateIhtAtAge } from '../utils/ihtCalculator';
@@ -6130,7 +6129,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // APPENDIX 3: HISTORIC MARKET PERFORMANCE SIMULATION (75 START YEARS)
       // =========================================================================
       await new Promise((r) => setTimeout(r, 0));
-      const historicSim = runHistoricSimulation(profile, pots, exportTaxResult as any);
+      const historicSim = await runHistoricAsync(profile, pots, exportTaxResult as any, horizonAge);
 
       // Part 1: Summary & Charts
       doc.addPage();

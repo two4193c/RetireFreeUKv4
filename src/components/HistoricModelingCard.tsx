@@ -65,13 +65,41 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
   const isStudioMode = appMode === 'studio';
   const minHorizonAge = Math.max(profile.currentAge + 1, profile.targetRetirementAge || 55);
 
-  // Asset Allocation State (default 75% equity, 15% bond, 10% cash)
-  const [allocation, setAllocation] = useState<AssetAllocation>({
-    equityPercent: 75,
-    bondPercent: 15,
-    cashPercent: 10,
-  });
+  // Asset Allocation State: defaults to profile's configured split (matching PDF & projection engine)
+  // until the user explicitly drags a slider to test a custom flat allocation override.
+  const getDefaultAllocation = (): AssetAllocation => {
+    if (profile.assetAllocationSplit?.enabled && profile.assetAllocationSplit.decumulation) {
+      const dec = profile.assetAllocationSplit.decumulation;
+      return {
+        equityPercent: dec.equity ?? 60,
+        bondPercent: dec.bond ?? 30,
+        cashPercent: dec.cash ?? 10,
+      };
+    }
+    return { equityPercent: 75, bondPercent: 15, cashPercent: 10 };
+  };
+
+  const [useCustomAllocation, setUseCustomAllocation] = useState<boolean>(false);
+  const [allocation, setAllocation] = useState<AssetAllocation>(getDefaultAllocation);
   const [debouncedAllocation, setDebouncedAllocation] = useState<AssetAllocation>(allocation);
+
+  // Keep displayed sliders synced with plan's allocation split when switching plans (if not manually overridden)
+  React.useEffect(() => {
+    if (!useCustomAllocation && profile.assetAllocationSplit?.enabled && profile.assetAllocationSplit.decumulation) {
+      const dec = profile.assetAllocationSplit.decumulation;
+      setAllocation({
+        equityPercent: dec.equity ?? 60,
+        bondPercent: dec.bond ?? 30,
+        cashPercent: dec.cash ?? 10,
+      });
+    }
+  }, [
+    useCustomAllocation,
+    profile.assetAllocationSplit?.enabled,
+    profile.assetAllocationSplit?.decumulation?.equity,
+    profile.assetAllocationSplit?.decumulation?.bond,
+    profile.assetAllocationSplit?.decumulation?.cash,
+  ]);
 
   React.useEffect(() => {
     const timer = setTimeout(() => {
@@ -79,6 +107,12 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
     }, 150);
     return () => clearTimeout(timer);
   }, [allocation]);
+
+  // Pass undefined when using the plan's built-in 2-phase assetAllocationSplit so accumulation/decumulation phases match the PDF 100%
+  const effectiveAllocation =
+    !useCustomAllocation && profile.assetAllocationSplit?.enabled
+      ? undefined
+      : debouncedAllocation;
 
   const projectionEndAge = getProjectionEndAge(profile);
   const [maxAge, setMaxAge] = useState<number>(() =>
@@ -129,7 +163,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
   // Run the 75-year historic simulation (off-thread via Web Worker in browsers; sync in test/SSR)
   const hasWebWorker = typeof window !== 'undefined' && typeof Worker !== 'undefined';
   const [workerSimSummary, setWorkerSimSummary] = useState<HistoricSimulationSummary | null>(() =>
-    hasWebWorker ? null : runHistoricSimulation(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence)
+    hasWebWorker ? null : runHistoricSimulation(profile, pots, taxResult, maxAge, effectiveAllocation, reverseSequence)
   );
   const [isWorkerRunning, setIsWorkerRunning] = useState(false);
 
@@ -137,7 +171,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
     if (!hasWebWorker) return;
     let cancelled = false;
     setIsWorkerRunning(true);
-    runHistoricAsync(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence)
+    runHistoricAsync(profile, pots, taxResult, maxAge, effectiveAllocation, reverseSequence)
       .then((res) => {
         if (!cancelled) setWorkerSimSummary(res);
       })
@@ -150,14 +184,14 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [hasWebWorker, profile, pots, taxResult, debouncedAllocation, maxAge, reverseSequence]);
+  }, [hasWebWorker, profile, pots, taxResult, effectiveAllocation, maxAge, reverseSequence]);
 
   const simSummary = useMemo(() => {
     if (!hasWebWorker) {
-      return runHistoricSimulation(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence);
+      return runHistoricSimulation(profile, pots, taxResult, maxAge, effectiveAllocation, reverseSequence);
     }
-    return workerSimSummary || runHistoricSimulation(profile, pots, taxResult, maxAge, debouncedAllocation, reverseSequence);
-  }, [hasWebWorker, workerSimSummary, profile, pots, taxResult, debouncedAllocation, maxAge, reverseSequence]);
+    return workerSimSummary || runHistoricSimulation(profile, pots, taxResult, maxAge, effectiveAllocation, reverseSequence);
+  }, [hasWebWorker, workerSimSummary, profile, pots, taxResult, effectiveAllocation, maxAge, reverseSequence]);
 
   // Set default selected start year once computed
   React.useEffect(() => {
@@ -192,6 +226,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
       newBond = Math.round(remaining * 0.6);
       newCash = remaining - newBond;
     }
+    setUseCustomAllocation(true);
     setAllocation({ equityPercent: newEq, bondPercent: newBond, cashPercent: newCash });
   };
 
@@ -208,6 +243,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
       newEq = Math.round(remaining * 0.8);
       newCash = remaining - newEq;
     }
+    setUseCustomAllocation(true);
     setAllocation({ equityPercent: newEq, bondPercent: newBd, cashPercent: newCash });
   };
 
@@ -224,6 +260,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
       newEq = Math.round(remaining * 0.8);
       newBd = remaining - newEq;
     }
+    setUseCustomAllocation(true);
     setAllocation({ equityPercent: newEq, bondPercent: newBd, cashPercent: newCs });
   };
 
