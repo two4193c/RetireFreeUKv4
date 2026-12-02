@@ -5,6 +5,7 @@ import { calculateUKTax } from '../ukTaxEngine';
 import { computeCashFlowSankeyData } from '../sankeyEngine';
 import { computePlanInsights } from '../planInsightsEngine';
 import { calculateIhtAtAge } from '../ihtCalculator';
+import { calculateCashBufferRequiredDetails } from '../monteCarloEngine';
 import { generateFormulaExcelWorkbook } from '../excelFormulaExporter';
 import ExcelJS from 'exceljs';
 import { UserProfile, InvestmentPots } from '../../types';
@@ -413,5 +414,32 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
     const ihtWithUpsize = calculateIhtAtAge(baseProfile, mockRow, 80);
 
     expect(ihtWithUpsize.grossPropertyValue).toBeGreaterThan(ihtWithoutUpsize.grossPropertyValue + 400000);
+  });
+
+  it('11. Monte Carlo Cash Buffer counts both Primary and Partner Cash ISA balances alongside Cash Savings', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 55,
+      targetRetirementAge: 55,
+      lifeExpectancyAge: 90,
+      isCouplePlanning: true,
+      partnerCurrentAge: 54,
+      partnerTargetRetirementAge: 54,
+      targetRetirementIncomeAnnual: 40000,
+      partnerPots: {
+        ...DEFAULT_POTS,
+        cashIsaBalance: 30000,
+        cashSavingsBalance: 10000,
+      },
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      cashIsaBalance: 40000,
+      cashSavingsBalance: 15000,
+    };
+
+    const summary = calculateCashBufferRequiredDetails(profile, pots, 55, 2);
+    expect(summary.existingCashAvailable).toBe(95000);
+    expect(summary.isFullyCovered).toBe(true);
   });
 });

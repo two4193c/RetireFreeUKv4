@@ -1186,24 +1186,32 @@ function parseAnnuityTypeConfig(type?: string) {
       const useCashBuf = customParams?.useCashBuffer ?? false;
       const cashBufYears = Math.max(1, customParams?.cashBufferYears ?? crashDuration);
 
-      // If Cash Buffer strategy is enabled, ensure required buffer is ring-fenced in cash at crash start age
+      // If Cash Buffer strategy is enabled, ensure required buffer is ring-fenced across Cash Savings + Cash ISA at crash start age
       if (useCashBuf && marketScenario === 'early_crash' && age === crashStartAge) {
         const bufSummary = calculateCashBufferRequiredDetails(profile, cleanPots, crashStartAge, cashBufYears);
         const neededBuffer = bufSummary.totalNetCashBufferRequired;
-        if (cashGiaPot < neededBuffer) {
-          let shortfall = neededBuffer - cashGiaPot;
-          
-          // Draw from ISA first (tax free)
-          if (isaPot > 0 && shortfall > 0) {
-            const priRatio = primaryIsaPot / isaPot;
-            const isaDraw = Math.min(isaPot, shortfall);
-            const priIsaDraw = isaDraw * priRatio;
-            const partIsaDraw = isaDraw - priIsaDraw;
-            
-            deductProRata('isa', isaDraw);
-            addProRata('cashGia', priIsaDraw, false, 'cash_savings');
-            addProRata('cashGia', partIsaDraw, true, 'cash_savings');
-            shortfall -= isaDraw;
+        const cashBufferHoldings = primaryCashSavingsPot + partnerCashSavingsPot + primaryCashIsaPot + partnerCashIsaPot;
+        if (cashBufferHoldings < neededBuffer) {
+          let shortfall = neededBuffer - cashBufferHoldings;
+
+          // Draw from S&S ISA first (tax-free) while keeping existing Cash ISA intact inside its tax-free wrapper
+          const totalSsIsa = primarySsIsaPot + partnerSsIsaPot;
+          if (totalSsIsa > 0 && shortfall > 0) {
+            const ssIsaDraw = Math.min(totalSsIsa, shortfall);
+            const priDraw = ssIsaDraw * (primarySsIsaPot / totalSsIsa);
+            const partDraw = ssIsaDraw - priDraw;
+            if (priDraw > 0) {
+              primarySsIsaPot -= priDraw;
+              addProRata('cashGia', priDraw, false, 'cash_savings');
+            }
+            if (partDraw > 0) {
+              partnerSsIsaPot -= partDraw;
+              addProRata('cashGia', partDraw, true, 'cash_savings');
+            }
+            primaryIsaPot = primarySsIsaPot + primaryCashIsaPot;
+            partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot;
+            isaPot = primaryIsaPot + partnerIsaPot;
+            shortfall -= ssIsaDraw;
           }
           
           // Draw remaining from Pension (approximate 15% effective tax)
