@@ -1658,11 +1658,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.rect(14, p2Y, 182, 4.8, 'F');
         }
         doc.setTextColor(51, 65, 85);
-        const nameTxt = item.name.length > 28 ? item.name.substring(0, 26) + '...' : item.name;
+        const nameTxt = item.name.length > 38 ? item.name.substring(0, 36) + '..' : item.name;
         doc.setFont('helvetica', 'bold');
         doc.text(nameTxt, 16, p2Y + 3.5);
         doc.setFont('helvetica', 'normal');
-        doc.text(item.ownerName || '', 68, p2Y + 3.5);
+        doc.text(item.ownerName || '', 69, p2Y + 3.5);
         doc.text(item.category || '', 90, p2Y + 3.5);
         let flowText = formatPotNamePDF(item.targetPot);
         if (item.sourcePot && item.category === 'Pot Transfer') {
@@ -3073,7 +3073,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           activePhasedTranches.forEach((t, idx) => {
             if (idx % 2 === 1) {
               doc.setFillColor(241, 245, 249);
-              doc.rect(18, curY, 174, 4.8, 'F');
+              doc.rect(18, curY, 174, 5.4, 'F');
             }
             const trAge = t.age;
             const trYear = curYear + Math.max(0, trAge - memberCurAge);
@@ -3090,20 +3090,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             totalDrawdown += ddPot;
 
             const tName = t.name || `Tranche #${idx + 1}`;
-            doc.text(tName.length > 18 ? tName.substring(0, 17) + '..' : tName, 21, curY + 3.4);
-            doc.text(`Age ${trAge} (${trYear})`, 52, curY + 3.4);
-            doc.text(`£${Math.round(grossAmt).toLocaleString()}`, 78, curY + 3.4);
+            doc.text(tName.length > 21 ? tName.substring(0, 19) + '..' : tName, 21, curY + 3.7);
+            doc.text(`Age ${trAge} (${trYear})`, 53, curY + 3.7);
+            doc.text(`£${Math.round(grossAmt).toLocaleString()}`, 78, curY + 3.7);
 
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(16, 185, 129); // Emerald for tax-free cash
-            doc.text(`£${Math.round(pclsCash).toLocaleString()} (${pclsPctVal}%)`, 106, curY + 3.4);
+            doc.text(`£${Math.round(pclsCash).toLocaleString()} (${pclsPctVal}%)`, 106, curY + 3.7);
 
             doc.setFont('helvetica', 'normal');
             doc.setTextColor(51, 65, 85);
-            doc.text(`£${Math.round(ddPot).toLocaleString()}`, 136, curY + 3.4);
-            doc.text(destLabel.length > 18 ? destLabel.substring(0, 17) + '..' : destLabel, 164, curY + 3.4);
+            doc.text(`£${Math.round(ddPot).toLocaleString()}`, 136, curY + 3.7);
+            doc.text(destLabel.length > 18 ? destLabel.substring(0, 17) + '..' : destLabel, 164, curY + 3.7);
 
-            curY += 4.8;
+            curY += 5.4;
           });
 
           // Summary Metrics Strip
