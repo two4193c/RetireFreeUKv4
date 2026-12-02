@@ -270,6 +270,9 @@ export function computePlanInsights(
   // 6. KEY STRATEGIC MILESTONES & INFLECTION POINTS
   // ---------------------------------------------------------------------------
   const milestones: PlanMilestoneInsight[] = [];
+  const baseCalendarYear = new Date().getFullYear();
+  const yearAtPrimaryAge = (a: number) => baseCalendarYear + Math.round(a - currentAge);
+  const ageYearLabel = (a: number) => `Age ${a} (${yearAtPrimaryAge(a)})`;
 
   // Milestone A: Early Retirement Bridge (if targetAge < State Pension Age)
   if (targetAge < priSpaAge) {
@@ -277,13 +280,45 @@ export function computePlanInsights(
     const bridgeSpending = bridgeYears * targetIncome;
     milestones.push({
       type: 'bridge',
-      title: `Early Retirement Bridge Phase (${bridgeYears} Years)`,
+      title: `Early Retirement Bridge Phase (${bridgeYears} Years, ${ageYearLabel(targetAge)}–${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}))`,
       age: targetAge,
-      summary: `Ages ${targetAge} to ${priSpaAge}: Private bridge required before State Pension commences.`,
+      summary: `Ages ${targetAge} (${yearAtPrimaryAge(targetAge)}) to ${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}): Private bridge required before State Pension commences.`,
       detail: `Your plan requires an estimated private capital bridge of £${Math.round(bridgeSpending).toLocaleString()} across ${bridgeYears} years. Utilizing Tax-Free Cash (PCLS) and ISAs during this bridge shields withdrawals from higher-rate tax brackets.`,
       badge: `${bridgeYears}-Year Bridge`,
       badgeColor: 'indigo',
     });
+
+    // Sub-Milestone A1: Early Retirement ISA Bridge Phase (Pre-NMPA: Retirement Age -> Pension Access Age)
+    const isaBridgeEnd = Math.min(priAccessAge, priSpaAge);
+    const isaBridgeYears = Math.max(0, isaBridgeEnd - targetAge);
+    if (isaBridgeYears > 0) {
+      const isaBridgeSpend = isaBridgeYears * targetIncome;
+      milestones.push({
+        type: 'bridge',
+        title: `Early Retirement ISA Bridge Phase (${isaBridgeYears} ${isaBridgeYears === 1 ? 'Year' : 'Years'}, ${ageYearLabel(targetAge)}–${isaBridgeEnd} (${yearAtPrimaryAge(isaBridgeEnd)}))`,
+        age: targetAge,
+        summary: `Ages ${targetAge} (${yearAtPrimaryAge(targetAge)}) to ${isaBridgeEnd} (${yearAtPrimaryAge(isaBridgeEnd)}): Tax-free ISA & Cash bridge before private pensions unlock at Age ${priAccessAge} (${yearAtPrimaryAge(priAccessAge)}).`,
+        detail: `Requires ~£${Math.round(isaBridgeSpend).toLocaleString()} from ISAs, Cash, and LISA/GIA buffers because DC pensions remain locked until NMPA Age ${priAccessAge} (${yearAtPrimaryAge(priAccessAge)}).`,
+        badge: `${isaBridgeYears}-Yr ISA Bridge`,
+        badgeColor: 'indigo',
+      });
+    }
+
+    // Sub-Milestone A2: Early Retirement SIPP Bridge Phase (NMPA -> State Pension Age)
+    const sippBridgeStart = Math.max(targetAge, priAccessAge);
+    const sippBridgeYears = Math.max(0, priSpaAge - sippBridgeStart);
+    if (sippBridgeYears > 0) {
+      const sippBridgeSpend = sippBridgeYears * targetIncome;
+      milestones.push({
+        type: 'bridge',
+        title: `Early Retirement SIPP Bridge Phase (${sippBridgeYears} ${sippBridgeYears === 1 ? 'Year' : 'Years'}, ${ageYearLabel(sippBridgeStart)}–${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}))`,
+        age: sippBridgeStart,
+        summary: `Ages ${sippBridgeStart} (${yearAtPrimaryAge(sippBridgeStart)}) to ${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}): Private SIPP/DC & ISA bridge before State Pension starts at Age ${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}).`,
+        detail: `Requires ~£${Math.round(sippBridgeSpend).toLocaleString()} across ${sippBridgeYears} years; utilizes unused 0% Personal Allowances & 20% Basic Rate bands before State Pension fills them.`,
+        badge: `${sippBridgeYears}-Yr SIPP Bridge`,
+        badgeColor: 'indigo',
+      });
+    }
   }
 
   // Milestone B: State Pension Commencement & Drawdown Drop
@@ -301,10 +336,10 @@ export function computePlanInsights(
 
     milestones.push({
       type: 'state_pension',
-      title: `${isCouple ? `${primaryName} ` : ''}State Pension Inflection (Age ${priSpaAge})`,
+      title: `${isCouple ? `${primaryName} ` : ''}State Pension Inflection (${ageYearLabel(priSpaAge)})`,
       age: priSpaAge,
-      summary: `${isCouple ? `${primaryName}'s ` : ''}State Pension injects £${Math.round(priStatePension).toLocaleString()}/yr of guaranteed, double-lock income.`,
-      detail: `At age ${priSpaAge}, private pot withdrawal dependency drops by ${dropPct > 0 ? `${dropPct}%` : 'a substantial margin'}, dramatically reducing sequence-of-returns vulnerability for remaining retirement.`,
+      summary: `${isCouple ? `${primaryName}'s ` : ''}State Pension injects £${Math.round(priStatePension).toLocaleString()}/yr of guaranteed, double-lock income from ${yearAtPrimaryAge(priSpaAge)}.`,
+      detail: `At ${ageYearLabel(priSpaAge)}, private pot withdrawal dependency drops by ${dropPct > 0 ? `${dropPct}%` : 'a substantial margin'}, dramatically reducing sequence-of-returns vulnerability for remaining retirement.`,
       badge: `+£${Math.round(priStatePension).toLocaleString()}/yr Guaranteed`,
       badgeColor: 'emerald',
     });
@@ -315,13 +350,14 @@ export function computePlanInsights(
     const partSpaAge = (profile.partnerStatePensionAge || 67) + partDefYears;
     const partnerAgeDiff = (profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge;
     const primaryAgeAtPartSpa = partSpaAge - partnerAgeDiff;
+    const partSpaYear = yearAtPrimaryAge(primaryAgeAtPartSpa);
 
     milestones.push({
       type: 'state_pension',
-      title: `${partnerName} State Pension Inflection (${partnerName} Age ${partSpaAge})`,
+      title: `${partnerName} State Pension Inflection (${partnerName} Age ${partSpaAge} / ${partSpaYear})`,
       age: primaryAgeAtPartSpa,
-      summary: `${partnerName}'s State Pension commences, injecting £${Math.round(partStatePension).toLocaleString()}/yr of guaranteed, double-lock income into the household.`,
-      detail: `When ${partnerName} reaches age ${partSpaAge} (${primaryName} age ${primaryAgeAtPartSpa}), the additional guaranteed pension provides household stability and reduces reliance on private drawdown assets.`,
+      summary: `${partnerName}'s State Pension commences in ${partSpaYear}, injecting £${Math.round(partStatePension).toLocaleString()}/yr of guaranteed, double-lock income into the household.`,
+      detail: `When ${partnerName} reaches age ${partSpaAge} (${primaryName} age ${primaryAgeAtPartSpa}, ${partSpaYear}), the additional guaranteed pension provides household stability and reduces reliance on private drawdown assets.`,
       badge: `+£${Math.round(partStatePension).toLocaleString()}/yr Guaranteed`,
       badgeColor: 'emerald',
     });
@@ -335,9 +371,9 @@ export function computePlanInsights(
     if (isPayoffAtRetirement) {
       milestones.push({
         type: 'mortgage_clearance',
-        title: `Mortgage Lump Sum Clearance at Retirement (Age ${targetAge})`,
+        title: `Mortgage Lump Sum Clearance at Retirement (${ageYearLabel(targetAge)})`,
         age: targetAge,
-        summary: `Mortgage debt cleared at retirement using ${profile.mortgage.payoffSourcePot ? profile.mortgage.payoffSourcePot.replace(/_/g, ' ') : 'pension lump sum'}.`,
+        summary: `Mortgage debt cleared at ${ageYearLabel(targetAge)} using ${profile.mortgage.payoffSourcePot ? profile.mortgage.payoffSourcePot.replace(/_/g, ' ') : 'pension lump sum'}.`,
         detail: `Clearing the outstanding balance eliminates monthly debt service from retirement expenditure, lowering annual required income.`,
         badge: 'Debt-Free at Retirement',
         badgeColor: 'amber',
@@ -345,20 +381,20 @@ export function computePlanInsights(
     } else if (clearanceAge <= targetAge) {
       milestones.push({
         type: 'mortgage_clearance',
-        title: `Mortgage Freedom Achieved (Age ${clearanceAge})`,
+        title: `Mortgage Freedom Achieved (${ageYearLabel(clearanceAge)})`,
         age: clearanceAge,
-        summary: `Mortgage scheduled to be fully repaid ${targetAge - clearanceAge} years before target retirement.`,
-        detail: `Monthly mortgage repayments cease at age ${clearanceAge}, unlocking surplus cash flow to supercharge pension and ISA accumulation in the final years before retirement.`,
+        summary: `Mortgage scheduled to be fully repaid in ${yearAtPrimaryAge(clearanceAge)} (${targetAge - clearanceAge} years before target retirement).`,
+        detail: `Monthly mortgage repayments cease at ${ageYearLabel(clearanceAge)}, unlocking surplus cash flow to supercharge pension and ISA accumulation in the final years before retirement.`,
         badge: `Mortgage-Free @ ${clearanceAge}`,
         badgeColor: 'amber',
       });
     } else {
       milestones.push({
         type: 'mortgage_clearance',
-        title: `Mortgage Extends into Retirement (Until Age ${clearanceAge})`,
+        title: `Mortgage Extends into Retirement (Until ${ageYearLabel(clearanceAge)})`,
         age: targetAge,
-        summary: `Mortgage continues for ${clearanceAge - targetAge} years into retirement until age ${clearanceAge}.`,
-        detail: `Ongoing monthly mortgage repayments are factored into your decumulation expenditure until the loan amortizes in full at age ${clearanceAge}.`,
+        summary: `Mortgage continues from ${ageYearLabel(targetAge)} for ${clearanceAge - targetAge} years into retirement until ${ageYearLabel(clearanceAge)}.`,
+        detail: `Ongoing monthly mortgage repayments are factored into your decumulation expenditure until the loan amortizes in full at ${ageYearLabel(clearanceAge)}.`,
         badge: `${clearanceAge - targetAge} Yrs in Retirement`,
         badgeColor: 'amber',
       });
@@ -369,21 +405,24 @@ export function computePlanInsights(
   const tranches = profile.crystallisationTranches || [];
   const activeTranches = tranches.filter((t) => t.enabled);
   if (activeTranches.length > 0) {
+    const firstTrancheAge = activeTranches[0]?.age || targetAge;
+    const lastTrancheAge = activeTranches[activeTranches.length - 1]?.age || 75;
     milestones.push({
       type: 'crystallisation',
-      title: `Phased Crystallisation Schedule (${activeTranches.length} Tranches)`,
-      age: activeTranches[0]?.age || targetAge,
-      summary: `Tax-free cash (PCLS) accessed systematically in ${activeTranches.length} planned tranches between ages ${activeTranches[0]?.age || targetAge} and ${activeTranches[activeTranches.length - 1]?.age || 75}.`,
+      title: `Phased Crystallisation Schedule (${activeTranches.length} Tranches, ${ageYearLabel(firstTrancheAge)})`,
+      age: firstTrancheAge,
+      summary: `Tax-free cash (PCLS) accessed systematically in ${activeTranches.length} planned tranches between ${ageYearLabel(firstTrancheAge)} and ${ageYearLabel(lastTrancheAge)}.`,
       detail: `Phasing crystallisation retains uncrystallised pension assets within tax-sheltered investment growth, taking PCLS only when needed to fund expenditure or fill ISA wrappers.`,
       badge: `${activeTranches.length} Active Tranches`,
       badgeColor: 'purple',
     });
   } else {
+    const stdPclsAge = Math.max(priAccessAge, targetAge);
     milestones.push({
       type: 'crystallisation',
-      title: `Standard Tax-Free Lump Sum (PCLS) Access (Age ${Math.max(priAccessAge, targetAge)})`,
-      age: Math.max(priAccessAge, targetAge),
-      summary: `25% Tax-Free Cash accessed under Lump Sum Allowance (LSA £268,275 cap).`,
+      title: `Standard Tax-Free Lump Sum (PCLS) Access (${ageYearLabel(stdPclsAge)})`,
+      age: stdPclsAge,
+      summary: `25% Tax-Free Cash accessed from ${ageYearLabel(stdPclsAge)} under Lump Sum Allowance (LSA £268,275 cap).`,
       detail: `Extracted tax-free cash can be directed to Stocks & Shares ISA, Cash Reserves, or clearing liabilities to establish a robust multi-pot decumulation buffer.`,
       badge: 'LSA Compliant',
       badgeColor: 'purple',
@@ -395,9 +434,9 @@ export function computePlanInsights(
   if (spendingPhasesConfig?.enabled) {
     milestones.push({
       type: 'spending_phases',
-      title: `Dynamic Spending Phases Active`,
+      title: `Dynamic Spending Phases Active (${ageYearLabel(targetAge)})`,
       age: targetAge,
-      summary: `Expenditure adjusts dynamically across active, moderate, and mature retirement stages.`,
+      summary: `From ${ageYearLabel(targetAge)}, expenditure adjusts dynamically across active, moderate, and mature retirement stages.`,
       detail: `Aligns portfolio decumulation with real-world retirement spending behavior, allowing higher lifestyle spend in early active retirement while protecting long-term capital for late-life care.`,
       badge: 'Spending Smile Active',
       badgeColor: 'blue',
