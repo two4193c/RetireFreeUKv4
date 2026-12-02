@@ -2378,6 +2378,7 @@ export async function generateFormulaExcelWorkbook(
     'Cash & GIA Balance PARTNER (£)',
     'Total Portfolio Wealth PARTNER (£)',
     'Household Total Wealth (£)',
+    'Reinvested Surplus (£)',
   ];
 
   wsSched.addRow(headers); // Row 2
@@ -2666,6 +2667,7 @@ export async function generateFormulaExcelWorkbook(
       { formula: cashBalPartnerFormula, result: proj ? (proj.partnerCashGiaPot ?? 0) : initCashPartner },
       { formula: totalWealthPartnerFormula, result: proj ? (proj.partnerTotalPot ?? 0) : (initPensionPartner + initIsaPartner + initCashPartner) },
       { formula: householdWealthFormula, result: proj ? proj.totalPot : (initPensionYou + initIsaYou + initCashYou + initPensionPartner + initIsaPartner + initCashPartner) },
+      { formula: effectiveReinvestExcess ? investableSurplusTotal : '0', result: proj?.annualIncomeExcess ?? 0 },
     ]);
 
     const row = wsSched.getRow(rowNum);

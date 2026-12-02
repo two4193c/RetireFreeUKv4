@@ -27,20 +27,24 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
       const totalPortfolio = p.totalPot || 0;
 
       // Use totalWithdrawalAmount (the authoritative engine-computed drawdown figure),
-      // falling back to the sum of individual drawdown components
-      const totalDrawdown = p.totalWithdrawalAmount > 0
+      // excluding one-off PCLS lump sums and reinvested excess surplus so EWR tracks recurring lifestyle demand
+      const grossDrawdown = p.totalWithdrawalAmount > 0
         ? p.totalWithdrawalAmount
         : (p.pensionDrawdown || 0) + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
+      const recurringDrawdown = Math.max(
+        0,
+        grossDrawdown - (p.pclsTaxFreeDrawnThisYear || 0) - (p.annualIncomeExcess || 0)
+      );
 
-      const startingPortfolio = totalPortfolio + totalDrawdown;
-      const effectiveSwr = startingPortfolio > 0 ? Math.min(30, Math.max(0, (totalDrawdown / startingPortfolio) * 100)) : 0;
+      const startingPortfolio = totalPortfolio + grossDrawdown;
+      const effectiveSwr = startingPortfolio > 0 ? Math.min(30, Math.max(0, (recurringDrawdown / startingPortfolio) * 100)) : 0;
 
       return {
         age: p.age,
         year: p.year,
         effectiveSwr: Number(effectiveSwr.toFixed(2)),
         totalPortfolio: Math.round(totalPortfolio),
-        totalDrawdown: Math.round(totalDrawdown),
+        totalDrawdown: Math.round(recurringDrawdown),
       };
     });
 

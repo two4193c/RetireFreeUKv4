@@ -92,8 +92,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         'Net Retirement Income (£)',
         'Target Requirement (£)',
         'Shortfall Deficit (£)',
-        'Annual Surplus (£)',
-        'Cumulative Surplus (£)',
+        'Reinvested Surplus (£)',
+        'Cumulative Reinvested Surplus (£)',
       ];
 
       const rows = (projections || []).map((p) => [
@@ -2117,13 +2117,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(13, 148, 136);
-        doc.text(`• Max Tax-Free Cash: £${Math.round(primaryMaxPcls.maxTaxFreeCash).toLocaleString()}`, 21, subY + 16.5);
+        const priHasDbLump = (primaryMaxPcls.dbLumpSum || 0) > 0;
+        const priMaxCashLabel = priHasDbLump
+          ? `• Max DC PCLS: £${Math.round(primaryMaxPcls.maxDcPcls).toLocaleString()} (+ £${Math.round(primaryMaxPcls.dbLumpSum / 1000)}k DB)`
+          : `• Max Tax-Free Cash: £${Math.round(primaryMaxPcls.maxTaxFreeCash).toLocaleString()}`;
+        doc.text(priMaxCashLabel, 21, subY + 16.5);
 
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(71, 85, 105);
-        const priLsaCapText = primaryMaxPcls.isCappedByLsa
-          ? `• LSA: Capped at £${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k`
-          : `• LSA Cap: £${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k (Uncapped)`;
+        const priLsaCapText = priHasDbLump
+          ? (primaryMaxPcls.isCappedByLsa
+              ? `• DC LSA Cap: £${(primaryMaxPcls.remainingLsaForDc / 1000).toFixed(1)}k (£${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k - £${Math.round(primaryMaxPcls.dbLumpSum / 1000)}k DB)`
+              : `• DC LSA Headroom: £${(primaryMaxPcls.remainingLsaForDc / 1000).toFixed(1)}k (£${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k - £${Math.round(primaryMaxPcls.dbLumpSum / 1000)}k DB)`)
+          : (primaryMaxPcls.isCappedByLsa
+              ? `• LSA: Capped at £${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k`
+              : `• LSA Cap: £${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k (Uncapped)`);
         doc.text(priLsaCapText, 21, subY + 20.5);
 
         // Partner Column Box
@@ -3784,19 +3792,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const swrRetiredYears = (projections || []).filter((p) => p.isRetired);
       const swrChartData = swrRetiredYears.map((p) => {
         const totalPortfolio = p.totalPot || 0;
-        const totalDrawdown = p.totalWithdrawalAmount > 0
+        const grossDrawdown = p.totalWithdrawalAmount > 0
           ? p.totalWithdrawalAmount
           : (p.pensionDrawdown || 0) + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
-        const startingPortfolio = totalPortfolio + totalDrawdown;
+        // Exclude one-off PCLS lump sums and reinvested excess surplus so EWR measures recurring lifestyle demand
+        const recurringDrawdown = Math.max(
+          0,
+          grossDrawdown - (p.pclsTaxFreeDrawnThisYear || 0) - (p.annualIncomeExcess || 0)
+        );
+        const startingPortfolio = totalPortfolio + grossDrawdown;
         const effectiveSwr = startingPortfolio > 0
-          ? Math.min(30, Math.max(0, (totalDrawdown / startingPortfolio) * 100))
+          ? Math.min(30, Math.max(0, (recurringDrawdown / startingPortfolio) * 100))
           : 0;
         return {
           age: p.age,
           year: p.year,
           effectiveSwr: Number(effectiveSwr.toFixed(2)),
           totalPortfolio: Math.round(totalPortfolio),
-          totalDrawdown: Math.round(totalDrawdown),
+          totalDrawdown: Math.round(recurringDrawdown),
         };
       });
 
@@ -3816,7 +3829,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
-      doc.text('Tracks annual portfolio drawdown demand as a % of starting wealth across all retirement years, overlaid against UK safe benchmarks.', 14, p3Y + 4.5);
+      doc.text('Tracks recurring lifestyle drawdown as a % of starting wealth (excl. one-off PCLS & reinvested surplus) vs. UK safe benchmarks.', 14, p3Y + 4.5);
 
       p3Y += 7.5;
 

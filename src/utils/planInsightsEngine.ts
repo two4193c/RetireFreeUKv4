@@ -694,14 +694,17 @@ export function computePlanInsights(
 
   if (priMaxPcls.isCappedByLsa) {
     const priExcess = Math.max(0, priTotalRawTaxFree - priMaxPcls.lsaLimit);
+    const priDcHeadroomNote = (priMaxPcls.dbLumpSum || 0) > 0
+      ? `Remaining DC LSA headroom: £${Math.round(priMaxPcls.remainingLsaForDc).toLocaleString()} (£${priMaxPcls.lsaLimit.toLocaleString()} - £${Math.round(priMaxPcls.dbLumpSum).toLocaleString()} DB). `
+      : '';
     opportunities.push({
       id: 'lsa_cap_monitoring_primary',
       category: 'Tax Efficiency',
       title: 'Lump Sum Allowance (£268,275 LSA Cap) Headroom Review',
       impactLevel: 'Medium Impact',
       status: 'review_suggested',
-      observation: `Full-pot 25% check (£${Math.round(priPensionAtTake).toLocaleString()}): £${priRawPcls.toLocaleString()} max PCLS${priDbNote} = £${priTotalRawTaxFree.toLocaleString()}, exceeding £${priMaxPcls.lsaLimit.toLocaleString()} LSA by £${priExcess.toLocaleString()} if fully crystallised.`,
-      actionableStep: `Check if you hold historic transitional protection (Enhanced, Fixed, or Individual Protection) or consider redirecting future surplus savings into ISAs.`,
+      observation: `${priDcHeadroomNote}Full-pot 25% check (£${Math.round(priPensionAtTake).toLocaleString()}): £${priRawPcls.toLocaleString()} max PCLS${priDbNote} = £${priTotalRawTaxFree.toLocaleString()}, exceeding £${priMaxPcls.lsaLimit.toLocaleString()} LSA by £${priExcess.toLocaleString()} if fully crystallised.`,
+      actionableStep: `Check for transitional LSA protection (Enhanced, Fixed, or Individual Protection) or consider redirecting future surplus savings into ISAs.`,
       projectedBenefit: `Prevents excess pension lump sum withdrawals above your LSA from being taxed at marginal income tax rates (up to 40%–45%).`,
         owner: 'Primary',
     });
@@ -739,7 +742,7 @@ export function computePlanInsights(
         impactLevel: 'Medium Impact',
         status: 'review_suggested',
         observation: `Partner's projected pension pots (£${Math.round(partPensionAtTake).toLocaleString()}) produce a ${profile.partnerPclsLumpSumPercent ?? 25}% tax-free cash entitlement of £${partRawPcls.toLocaleString()}${partDbNote}, which exceeds their LSA allowance of £${partMaxPcls.lsaLimit.toLocaleString()} by £${partExcess.toLocaleString()}.`,
-        actionableStep: `Check if the partner holds historic transitional protection or consider redirecting their surplus savings into ISAs.`,
+        actionableStep: `Check for partner transitional LSA protection or consider redirecting their surplus savings into ISAs.`,
         projectedBenefit: `Prevents partner's excess pension lump sum withdrawals above their LSA from being taxed at marginal income tax rates (up to 40%–45%).`,
         owner: 'Partner',
       });
