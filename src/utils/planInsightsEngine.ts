@@ -687,26 +687,33 @@ export function computePlanInsights(
   const priMaxPcls = calculateMaxPcls(priPensionAtTake, profile);
   const priRawPcls = Math.round(priPensionAtTake * (profile.pclsLumpSumPercent !== undefined ? profile.pclsLumpSumPercent / 100 : 0.25));
   
+  const priTotalRawTaxFree = Math.round(priRawPcls + (priMaxPcls.dbLumpSum || 0));
+  const priDbNote = priMaxPcls.dbLumpSum > 0
+    ? ` (plus £${Math.round(priMaxPcls.dbLumpSum).toLocaleString()} DB lump sum = £${priTotalRawTaxFree.toLocaleString()} total)`
+    : '';
+
   if (priMaxPcls.isCappedByLsa) {
+    const priExcess = Math.max(0, priTotalRawTaxFree - priMaxPcls.lsaLimit);
     opportunities.push({
       id: 'lsa_cap_monitoring_primary',
       category: 'Tax Efficiency',
       title: 'Lump Sum Allowance (£268,275 LSA Cap) Headroom Review',
       impactLevel: 'Medium Impact',
       status: 'review_suggested',
-      observation: `Projected pension pots (£${Math.round(priPensionAtTake).toLocaleString()}) produce a ${profile.pclsLumpSumPercent ?? 25}% tax-free cash entitlement of £${priRawPcls.toLocaleString()}, which exceeds your LSA allowance of £${priMaxPcls.lsaLimit.toLocaleString()} by £${(priRawPcls - priMaxPcls.lsaLimit).toLocaleString()}.`,
+      observation: `Projected pension pots (£${Math.round(priPensionAtTake).toLocaleString()}) produce a ${profile.pclsLumpSumPercent ?? 25}% tax-free cash entitlement of £${priRawPcls.toLocaleString()}${priDbNote}, which exceeds your LSA allowance of £${priMaxPcls.lsaLimit.toLocaleString()} by £${priExcess.toLocaleString()}.`,
       actionableStep: `Check if you hold historic transitional protection (Enhanced, Fixed, or Individual Protection) or consider redirecting future surplus savings into ISAs.`,
       projectedBenefit: `Prevents excess pension lump sum withdrawals above your LSA from being taxed at marginal income tax rates (up to 40%–45%).`,
         owner: 'Primary',
     });
   } else {
+    const priHeadroom = Math.max(0, priMaxPcls.lsaLimit - priTotalRawTaxFree);
     opportunities.push({
       id: 'lsa_cap_monitoring_primary',
       category: 'Tax Efficiency',
       title: 'Lump Sum Allowance (£268,275 LSA Cap) Headroom Review',
       impactLevel: 'Strategic Value',
       status: 'already_optimised',
-      observation: `Projected pension pots (£${Math.round(priPensionAtTake).toLocaleString()}) produce a tax-free cash entitlement of £${priRawPcls.toLocaleString()}, leaving £${(priMaxPcls.lsaLimit - priRawPcls).toLocaleString()} of Lump Sum Allowance headroom.`,
+      observation: `Projected pension pots (£${Math.round(priPensionAtTake).toLocaleString()}) produce a tax-free cash entitlement of £${priRawPcls.toLocaleString()}${priDbNote}, leaving £${priHeadroom.toLocaleString()} of Lump Sum Allowance headroom.`,
       actionableStep: `Your projected pension size remains securely below the LSA threshold. No immediate action required.`,
       projectedBenefit: `Ensures all available tax-free cash can be withdrawn without incurring marginal tax penalties.`,
         owner: 'Primary',
@@ -718,27 +725,33 @@ export function computePlanInsights(
     const partPensionAtTake = getProjectedPensionAtTakeAge(profile, pots, partTakeAge, true);
     const partMaxPcls = calculatePartnerMaxPcls(partPensionAtTake, profile);
     const partRawPcls = Math.round(partPensionAtTake * (profile.partnerPclsLumpSumPercent !== undefined ? profile.partnerPclsLumpSumPercent / 100 : 0.25));
+    const partTotalRawTaxFree = Math.round(partRawPcls + (partMaxPcls.dbLumpSum || 0));
+    const partDbNote = partMaxPcls.dbLumpSum > 0
+      ? ` (plus £${Math.round(partMaxPcls.dbLumpSum).toLocaleString()} DB lump sum = £${partTotalRawTaxFree.toLocaleString()} total)`
+      : '';
     
     if (partMaxPcls.isCappedByLsa) {
+      const partExcess = Math.max(0, partTotalRawTaxFree - partMaxPcls.lsaLimit);
       opportunities.push({
         id: 'lsa_cap_monitoring_partner',
         category: 'Tax Efficiency',
         title: 'Partner Lump Sum Allowance (£268,275 LSA Cap) Headroom Review',
         impactLevel: 'Medium Impact',
         status: 'review_suggested',
-        observation: `Partner's projected pension pots (£${Math.round(partPensionAtTake).toLocaleString()}) produce a ${profile.partnerPclsLumpSumPercent ?? 25}% tax-free cash entitlement of £${partRawPcls.toLocaleString()}, which exceeds their LSA allowance of £${partMaxPcls.lsaLimit.toLocaleString()} by £${(partRawPcls - partMaxPcls.lsaLimit).toLocaleString()}.`,
+        observation: `Partner's projected pension pots (£${Math.round(partPensionAtTake).toLocaleString()}) produce a ${profile.partnerPclsLumpSumPercent ?? 25}% tax-free cash entitlement of £${partRawPcls.toLocaleString()}${partDbNote}, which exceeds their LSA allowance of £${partMaxPcls.lsaLimit.toLocaleString()} by £${partExcess.toLocaleString()}.`,
         actionableStep: `Check if the partner holds historic transitional protection or consider redirecting their surplus savings into ISAs.`,
         projectedBenefit: `Prevents partner's excess pension lump sum withdrawals above their LSA from being taxed at marginal income tax rates (up to 40%–45%).`,
         owner: 'Partner',
       });
     } else {
+      const partHeadroom = Math.max(0, partMaxPcls.lsaLimit - partTotalRawTaxFree);
       opportunities.push({
         id: 'lsa_cap_monitoring_partner',
         category: 'Tax Efficiency',
         title: 'Partner Lump Sum Allowance (£268,275 LSA Cap) Headroom Review',
         impactLevel: 'Strategic Value',
         status: 'already_optimised',
-        observation: `Partner's projected pension pots (£${Math.round(partPensionAtTake).toLocaleString()}) produce a tax-free cash entitlement of £${partRawPcls.toLocaleString()}, leaving £${(partMaxPcls.lsaLimit - partRawPcls).toLocaleString()} of Lump Sum Allowance headroom.`,
+        observation: `Partner's projected pension pots (£${Math.round(partPensionAtTake).toLocaleString()}) produce a tax-free cash entitlement of £${partRawPcls.toLocaleString()}${partDbNote}, leaving £${partHeadroom.toLocaleString()} of Lump Sum Allowance headroom.`,
         actionableStep: `Partner's projected pension size remains securely below the LSA threshold. No immediate action required.`,
         projectedBenefit: `Ensures all available tax-free cash can be withdrawn without incurring marginal tax penalties.`,
         owner: 'Partner',
@@ -773,12 +786,17 @@ export function computePlanInsights(
       const maxIncome = Math.round(maxSpendResult.maxAnnualIncome);
       const extraAnnual = Math.round(maxSpendResult.extraAnnualSpend);
       const boostPct = Math.round(maxSpendResult.boostPercentage);
-      const extraLifetime = Math.round(maxSpendResult.extraLifetimeSpend);
+      const retirementYearsEst = Math.max(1, horizonAge - (profile.targetRetirementAge || 60));
+      const extraLifetime = Math.round(
+        maxSpendResult.extraLifetimeSpend > 0
+          ? maxSpendResult.extraLifetimeSpend
+          : extraAnnual * retirementYearsEst
+      );
 
       if (extraAnnual > 500) {
         let actionableText = '';
         if (isProportional) {
-          actionableText = `The Max Spend Solver calculated that you can safely scale up your planned spending phases by +${boostPct}%, unlocking up to +£${extraLifetime.toLocaleString()} in extra lifetime spending, or retire earlier.`;
+          actionableText = `The Max Spend Solver calculated that you can safely scale up your planned spending phases by +${boostPct}% (+£${extraAnnual.toLocaleString()}/yr, unlocking up to +£${extraLifetime.toLocaleString()} in extra lifetime spending), or retire earlier.`;
         } else {
           actionableText = `The Max Spend Solver calculated that you can safely increase baseline spending from £${Math.round(targetIncome).toLocaleString()}/yr to £${maxIncome.toLocaleString()}/yr (+£${extraAnnual.toLocaleString()}/yr, a +${boostPct}% boost), or retire earlier.`;
         }

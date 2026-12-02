@@ -756,12 +756,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         doc.setTextColor(255, 255, 255);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9);
-        doc.text(`${appName} • ${reportFullTitle}`, 14, 8.5);
-
         doc.setFontSize(8.5);
+        const leftHeaderRaw = `${appName} • ${reportFullTitle}`;
+        const leftHeader = leftHeaderRaw.length > 58 ? `${leftHeaderRaw.slice(0, 56)}...` : leftHeaderRaw;
+        doc.text(leftHeader, 14, 8.5);
+
+        doc.setFontSize(title.length > 44 ? 7.2 : 8);
         doc.setFont('helvetica', 'normal');
-        doc.text(title, 135, 8.5);
+        const rightTitle = title.length > 54 ? `${title.slice(0, 52)}...` : title;
+        doc.text(rightTitle, 196, 8.5, { align: 'right' });
+      };
+
+      // Two-pass TOC page registry (exact actual page numbers stamped onto Page 2 at the end)
+      const tocPageMap: Record<string, number> = {};
+      const recordTocPage = (id: string) => {
+        if (tocPageMap[id] === undefined) {
+          tocPageMap[id] = doc.getNumberOfPages();
+        }
       };
 
       // Milestone Projections
@@ -1050,34 +1061,35 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       tocY += 8;
 
       const tocItems = [
-        { section: '1. Executive Summary, Strategic Narrative & Plan Insights', page: 3, desc: 'Overall feasibility verdict, strategic narrative analysis, health scorecard, and actionable tax opportunities.' },
-        { section: '2. Detailed Household Income & Personal Profile', page: 3, desc: 'Current salaries, access ages, State Pension inclusion & Triple Lock details.' },
-        { section: '3. Current Investment Pot Assets Breakdown', page: 3, desc: 'Baseline asset breakdown across Pensions, ISAs, GIAs, and Cash Savings.' },
-        { section: '4. Accumulation Summary & Pre-Retirement Savings Strategy', page: 4, desc: 'Monthly savings rate, workplace pension employer match, and scheduled pot transfers.' },
-        { section: '4a. Year-by-Year Tax Relief & Allowances Breakdown', page: 4, desc: 'Annual tax relief gained, savings interest tax, pension allowance, and ISA allowance.' },
-        { section: '5. Projected Assets Breakdown at Target Retirement Age', page: 4, desc: `Projected capital balances at target retirement age (Age ${targetAge}).` },
-        { section: '6. Projected Assets Breakdown at Private Pension Access Age', page: 4, desc: `Capital balances at private pension access age (Age ${primaryAccessAge}).` },
-        { section: '6a. Potential Tax-Free Lump Sum (PCLS & LSA Allowance) Analysis', page: 4, desc: 'Tax-free cash entitlement (PCLS), LSA allowance caps, and lump sum extraction strategy.' },
-        { section: '7. Projected Assets Breakdown at State Pension Access Age', page: 4, desc: `Capital balances at state pension access age (Age ${primarySpaAge}).` },
-        { section: '8. Investment Growth, Platform/Adviser Fees & Macro Assumptions', page: 4, desc: 'Pre and post-retirement returns, CPI inflation, platform & adviser fee drag model and pot-level fee breakdown.' },
-        { section: '9. Spending Phase Profile & Target Income Amounts', page: 5, desc: 'Age-based spending requirements (Go-Go, Slow-Go, No-Go) and monthly targets.' },
-        { section: '10. Retirement Income Product Structure & Drawdown Strategy', page: 5, desc: 'Flexi-access drawdown, lifetime annuities, PCLS tax-free cash & destination strategy.' },
-        { section: '10a. Dynamic Optimiser & Multi-Variable Tax Matrix', page: 5, desc: 'Tax-smoothing engine, 0% PA capture, 20% basic rate smoothing, and spousal equalisation.' },
-        { section: '10b. Effective Withdrawal Rate Trajectory Chart (SWR %)', page: 5, desc: 'Year-by-year effective SWR % overlay, Bengen 3.5% UK benchmark, 5% danger threshold & peak rate analysis.' },
-        { section: '11. Key Milestone Schedule, Gilt Ladder & Annuity Details', page: 5, desc: 'Milestone timeline table, State Pension execution, UK Gilt Ladder portfolio details & Annuity purchase rates.' },
-        { section: '12. Visual Diagram Models — Portfolio Allocation & Trajectories', page: 6, desc: 'Charts of initial asset distribution and multi-year portfolio wealth trajectory curves.' },
-        { section: '13. Visual Diagram Models — Drawdown Income Breakdown', page: 7, desc: 'Charts of net annual drawdown income sources in both Nominal and Real Today\'s £.' },
-        { section: '14. Visual Diagram Models — Deficit Risk & Legal Guidance Notice', page: 8, desc: 'Shortfall/surplus analysis and regulatory financial planning guidance disclaimers.' },
-        { section: '15. Monte Carlo Volatility & Risk Simulation Analysis', page: 9, desc: `Stochastic sequence-of-returns stress testing (${pdfMcRuns} runs), fan bands, and survival rates.` },
-        { section: '16. Inheritance Tax (IHT) & Estate Planning Analysis', page: 12, desc: 'Post-April 2027 pension IHT rules, main residence RNRB, gifting, and estate valuations.' },
-        { section: '17. Appendix 1: Monthly Accumulation Ledger', page: 13, desc: 'Detailed schedule of all monthly contributions, employer matches, and transfers.' },
-        { section: '18. Appendix 2: Full Decumulation Schedule Output', page: 13 + totalAccumPages, desc: 'Year-by-year decumulation ledger detailing pot balances, withdrawals, and tax paid.' },
-        { section: '19. Appendix 3: Historic Market Performance Simulation', page: 13 + totalAccumPages + totalDecumPages, desc: '75-sequence market stress test, sequence distribution bar chart & 75 start year matrix.' },
-        { section: '20. Appendix 4: Mortgage Payoff Projection & Debt Amortization', page: 15 + totalAccumPages + totalDecumPages, desc: 'Mortgage balance amortization chart, overpayment savings & milestone debt balances.' },
-        { section: '21. Appendix 5: Cash Flow Sankey Waterfall Diagrams', page: 16 + totalAccumPages + totalDecumPages, desc: 'Detailed Sankey cash flow models across accumulation, retirement, pension access & state pension ages.' },
-        { section: '22. Appendix 6: Visual Milestone Timeline & Lifecycle Roadmap', page: 16 + totalAccumPages + totalDecumPages + totalSankeyPages, desc: 'Chronological life roadmap, key financial milestones (Retirement, State Pension, NMPA, Downsizing), and phase analysis.' },
+        { id: 's1', section: '1. Executive Summary, Strategic Narrative & Plan Insights', desc: 'Overall feasibility verdict, strategic narrative analysis, health scorecard, and actionable tax opportunities.' },
+        { id: 's2', section: '2. Detailed Household Income & Personal Profile', desc: 'Current salaries, access ages, State Pension inclusion & Triple Lock details.' },
+        { id: 's3', section: '3. Current Investment Pot Assets Breakdown', desc: 'Baseline asset breakdown across Pensions, ISAs, GIAs, and Cash Savings.' },
+        { id: 's4', section: '4. Accumulation Summary & Pre-Retirement Savings Strategy', desc: 'Monthly savings rate, workplace pension employer match, and scheduled pot transfers.' },
+        { id: 's4a', section: '4a. Year-by-Year Tax Relief & Allowances Breakdown', desc: 'Annual tax relief gained, savings interest tax, pension allowance, and ISA allowance.' },
+        { id: 's5', section: '5. Projected Assets Breakdown at Target Retirement Age', desc: `Projected capital balances at target retirement age (Age ${targetAge}).` },
+        { id: 's6', section: '6. Projected Assets Breakdown at Private Pension Access Age', desc: `Capital balances at private pension access age (Age ${primaryAccessAge}).` },
+        { id: 's6a', section: '6a. Potential Tax-Free Lump Sum (PCLS & LSA Allowance) Analysis', desc: 'Tax-free cash entitlement (PCLS), LSA allowance caps, and lump sum extraction strategy.' },
+        { id: 's7', section: '7. Projected Assets Breakdown at State Pension Access Age', desc: `Capital balances at state pension access age (Age ${primarySpaAge}).` },
+        { id: 's8', section: '8. Investment Growth, Platform/Adviser Fees & Macro Assumptions', desc: 'Pre and post-retirement returns, CPI inflation, platform & adviser fee drag model and pot-level fee breakdown.' },
+        { id: 's9', section: '9. Spending Phase Profile & Target Income Amounts', desc: 'Age-based spending requirements (Go-Go, Slow-Go, No-Go) and monthly targets.' },
+        { id: 's10', section: '10. Retirement Income Product Structure & Drawdown Strategy', desc: 'Flexi-access drawdown, lifetime annuities, PCLS tax-free cash & destination strategy.' },
+        { id: 's10a', section: '10a. Dynamic Optimiser & Multi-Variable Tax Matrix', desc: 'Tax-smoothing engine, 0% PA capture, 20% basic rate smoothing, and spousal equalisation.' },
+        { id: 's10b', section: '10b. Effective Withdrawal Rate Trajectory Chart (SWR %)', desc: 'Year-by-year effective SWR % overlay, Bengen 3.5% UK benchmark, 5% danger threshold & peak rate analysis.' },
+        { id: 's11', section: '11. Key Milestone Schedule, Gilt Ladder & Annuity Details', desc: 'Milestone timeline table, State Pension execution, UK Gilt Ladder portfolio details & Annuity purchase rates.' },
+        { id: 's12', section: '12. Visual Diagram Models — Portfolio Allocation & Trajectories', desc: 'Charts of initial asset distribution and multi-year portfolio wealth trajectory curves.' },
+        { id: 's13', section: '13. Visual Diagram Models — Drawdown Income Breakdown', desc: 'Charts of net annual drawdown income sources in both Nominal and Real Today\'s £.' },
+        { id: 's14', section: '14. Visual Diagram Models — Deficit Risk & Legal Guidance Notice', desc: 'Shortfall/surplus analysis and regulatory financial planning guidance disclaimers.' },
+        { id: 's15', section: '15. Monte Carlo Volatility & Risk Simulation Analysis', desc: `Stochastic sequence-of-returns stress testing (${pdfMcRuns} runs), fan bands, and survival rates.` },
+        { id: 's16', section: '16. Inheritance Tax (IHT) & Estate Planning Analysis', desc: 'Post-April 2027 pension IHT rules, main residence RNRB, gifting, and estate valuations.' },
+        { id: 's17', section: '17. Appendix 1: Monthly Accumulation Ledger', desc: 'Detailed schedule of all monthly contributions, employer matches, and transfers.' },
+        { id: 's18', section: '18. Appendix 2: Full Decumulation Schedule Output', desc: 'Year-by-year decumulation ledger detailing pot balances, withdrawals, and tax paid.' },
+        { id: 's19', section: '19. Appendix 3: Historic Market Performance Simulation', desc: '75-sequence market stress test, sequence distribution bar chart & 75 start year matrix.' },
+        { id: 's20', section: '20. Appendix 4: Mortgage Payoff Projection & Debt Amortization', desc: 'Mortgage balance amortization chart, overpayment savings & milestone debt balances.' },
+        { id: 's21', section: '21. Appendix 5: Cash Flow Sankey Waterfall Diagrams', desc: 'Detailed Sankey cash flow models across accumulation, retirement, pension access & state pension ages.' },
+        { id: 's22', section: '22. Appendix 6: Visual Milestone Timeline & Lifecycle Roadmap', desc: 'Chronological life roadmap, key financial milestones (Retirement, State Pension, NMPA, Downsizing), and phase analysis.' },
       ];
 
+      const tocRowPositions: Array<{ id: string; y: number }> = [];
       tocItems.forEach((item, idx) => {
         if (idx % 2 === 1) {
           doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
@@ -1088,9 +1100,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.8);
         doc.text(item.section, 18, tocY + 3.6);
-
-        doc.setTextColor(16, 185, 129);
-        doc.text(`Page ${item.page}`, 172, tocY + 3.6);
+        tocRowPositions.push({ id: item.id, y: tocY + 3.6 });
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(6.5);
@@ -1104,6 +1114,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // PAGE 3: EXECUTIVE SUMMARY, HOUSEHOLD PROFILE & CURRENT ASSETS
       // =========================================================================
       doc.addPage();
+      recordTocPage('s1');
       let curPageNum = 3;
       renderPageHeader('Executive Summary & Current Assets', curPageNum);
 
@@ -1494,6 +1505,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
+      recordTocPage('s2');
       doc.text('2. Detailed Household Income & Personal Profile', 18, y + 8);
 
       doc.setFont('helvetica', 'normal');
@@ -1544,6 +1556,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
+      recordTocPage('s3');
       doc.text('3. Current Investment Pot Assets Breakdown', 14, y);
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'italic');
@@ -1605,6 +1618,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
+      recordTocPage('s4');
       doc.text('4. Accumulation Summary & Pre-Retirement Savings Strategy', 14, p2Y);
 
       p2Y += 5;
@@ -1672,6 +1686,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
+      recordTocPage('s4a');
       doc.text('4a. Year-by-Year Tax Relief & Allowances Breakdown', 14, p2Y);
       p2Y += 5;
 
@@ -1849,6 +1864,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           renderPageHeader('Projected Asset Breakdowns at Key Milestones', curPageNum);
           tableY = 24;
         }
+        recordTocPage(`s${sectionNum}`);
 
         const isAdjusted = profile.adjustForInflation !== false;
         const snapAge = snapshot?.age || profile.targetRetirementAge;
@@ -2063,6 +2079,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(146, 64, 14);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8.5);
+      recordTocPage('s6a');
       doc.text('6a. Potential Tax-Free Lump Sum (PCLS & LSA Allowance) Analysis', 18, p2Y + 5);
 
       if (isCoupleForPcls) {
@@ -2182,6 +2199,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9.5);
+      recordTocPage('s8');
       doc.text(`8. Investment Returns & Macroeconomic Growth Assumptions${profile.assetAllocationSplit?.enabled ? ' (Asset Allocation Split)' : ''}`, 18, p2Y + 6.5);
 
       doc.setFont('helvetica', 'normal');
@@ -2307,6 +2325,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       const retPoint = feeTrajectory.find((t) => t.age === targetAge) || feeTrajectory[0];
       const endPoint = feeTrajectory[feeTrajectory.length - 1] || retPoint;
+      const cumulativeFeesPaid = feeTrajectory.reduce((sum, t) => sum + t.annualFee, 0);
 
       const terminalGross = endPoint?.grossPot || 0;
       const terminalNet = endPoint?.netPot || 0;
@@ -2425,7 +2444,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.2);
       doc.setTextColor(100, 116, 139);
-      doc.text(`  Projected Compounded Growth Drag over ${yearsDrag} Years: ~£${estimatedCompoundedDragPounds.toLocaleString()} in reduced terminal wealth.`, 18, fBoxY + 7);
+      doc.text(`  Cumulative Fees Paid over Plan: £${cumulativeFeesPaid.toLocaleString()} | Est. Compounded Growth Drag (${yearsDrag}y): ~£${estimatedCompoundedDragPounds.toLocaleString()}.`, 18, fBoxY + 7);
 
       // =========================================================================
       // VECTOR CHART: COMPOUNDED WEALTH TRAJECTORY (GROSS VS NET OF FEES)
@@ -2444,10 +2463,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       // Mini KPI badges strip inside chart
       const cKpiW = 56;
+      const terminalKpi = terminalDragPounds > 0
+        ? { label: 'Terminal Wealth Drag', val: `-£${Math.round(terminalDragPounds).toLocaleString()} (-${terminalDragPct.toFixed(1)}%)`, col: [79, 70, 229] }
+        : { label: 'Cumulative Fees Paid', val: `£${Math.round(cumulativeFeesPaid).toLocaleString()}`, col: [79, 70, 229] };
       const chartKpis = [
         { label: 'Initial Annual Drag', val: `£${totalAnnualFeeDragPounds.toLocaleString()}/yr`, col: [225, 29, 72] },
         { label: `Retirement Gap (Age ${targetAge})`, val: `-£${Math.round(retirementDragPounds).toLocaleString()} (-${retirementDragPct.toFixed(1)}%)`, col: [217, 119, 6] },
-        { label: 'Terminal Wealth Drag', val: `-£${Math.round(terminalDragPounds).toLocaleString()} (-${terminalDragPct.toFixed(1)}%)`, col: [79, 70, 229] },
+        terminalKpi,
       ];
 
       chartKpis.forEach((kp, i) => {
@@ -2505,13 +2527,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         return cBottom - pct * cHeight;
       };
 
-      // X-Axis Milestone Ticks
+      // X-Axis Milestone Ticks (with collision guard so close ages don't overlap)
       const fMilestones = [minAge, profile.pensionAccessAge || 57, targetAge, profile.statePensionAge || 67, 75, maxAge];
       const uniqueFMilestones = Array.from(new Set(fMilestones)).filter((a) => a >= minAge && a <= maxAge).sort((a, b) => a - b);
+      let lastFeeLabelX = -999;
       uniqueFMilestones.forEach((mAge) => {
         const tx = getTrajectoryX(mAge);
         doc.line(tx, cBottom, tx, cBottom + 1.8);
-        doc.text(`Age ${mAge}`, tx - 4.5, cBottom + 4.5);
+        if (tx - lastFeeLabelX >= 14 || mAge === maxAge) {
+          doc.text(`Age ${mAge}`, tx - 4.5, cBottom + 4.5);
+          lastFeeLabelX = tx;
+        }
       });
 
       // Vertical dashed line for Retirement Age
@@ -2625,6 +2651,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
+      recordTocPage('s9');
       doc.text('9. Spending Phase Profile & Target Income Amounts', 14, p3Y);
 
       p3Y += 5;
@@ -2877,6 +2904,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
+      recordTocPage('s10');
       doc.text('10. Retirement Income Product Structure & Drawdown Strategy (Per Person)', 14, p3Y);
       p3Y += 5;
 
@@ -3275,6 +3303,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
+      recordTocPage('s10a');
       doc.text('10a. Dynamic Optimiser — Multi-Variable Tax Matrix & Cockpit', 14, p3Y);
 
       doc.setFont('helvetica', 'normal');
@@ -3527,9 +3556,27 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         }
 
         const grossD = aRow.totalWithdrawalAmount || 0;
-        const paD = Math.min(grossD, 12570);
-        const basicD = Math.min(Math.max(0, grossD - 12570), 50270 - 12570);
-        const highD = Math.max(0, grossD - 50270);
+        const taxableIncomeD =
+          (aRow.primaryStatePensionReceived || 0) +
+          (aRow.partnerStatePensionReceived || 0) +
+          (aRow.primaryDbPensionIncomeReceived || 0) +
+          (aRow.partnerDbPensionIncomeReceived || 0) +
+          (aRow.primaryTaxableFixedIncomeReceived || 0) +
+          (aRow.partnerTaxableFixedIncomeReceived || 0) +
+          (aRow.primaryAnnuityIncomeReceived || 0) +
+          (aRow.partnerAnnuityIncomeReceived || 0) +
+          (aRow.primaryPensionDrawdownTaxable || 0) +
+          (aRow.partnerPensionDrawdownTaxable || 0);
+        const yrsFromNowD = Math.max(0, aRow.age - currentAge);
+        const bandIndexMult = profile.indexTaxBands
+          ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowD)
+          : 1;
+        const coupleMult = profile.isCouplePlanning ? 2 : 1;
+        const effPaCap = 12570 * bandIndexMult * coupleMult;
+        const effBasicCeil = 50270 * bandIndexMult * coupleMult;
+        const paD = Math.min(taxableIncomeD, effPaCap);
+        const basicD = Math.min(Math.max(0, taxableIncomeD - effPaCap), effBasicCeil - effPaCap);
+        const highD = Math.max(0, taxableIncomeD - effBasicCeil);
         const taxPaidD = aRow.totalTaxPaid || 0;
 
         doc.setFont('helvetica', 'bold');
@@ -3693,7 +3740,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7);
       doc.setTextColor(5, 150, 105);
-      doc.text('✓ Multi-Band Drawdown Smoothing & Tax Trap Shielding Active', 18, p3Y + 3.5);
+      doc.text('[OK] Multi-Band Drawdown Smoothing & Tax Trap Shielding Active', 18, p3Y + 3.5);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.2);
@@ -3743,6 +3790,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
+      recordTocPage('s10b');
       doc.text('10b. Effective Withdrawal Rate Trajectory Chart (Year-by-Year SWR % Overlay)', 14, p3Y);
 
       doc.setFont('helvetica', 'normal');
@@ -3787,8 +3835,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text(`${swrYMax.toFixed(1)}%`, 16, topY + 1);
 
       // 2.8% UK FIRE Benchmark (Indigo dashed)
-      if (2.8 <= swrYMax) {
-        const y28 = getSwrY(2.8);
+      const y28Val = 2.8 <= swrYMax ? getSwrY(2.8) : null;
+      const y35Val = 3.5 <= swrYMax ? getSwrY(3.5) : null;
+      const swrLabelsTight = y28Val !== null && y35Val !== null && Math.abs(y28Val - y35Val) < 3.5;
+
+      if (y28Val !== null) {
+        const y28 = y28Val;
         doc.setDrawColor(99, 102, 241);
         doc.setLineWidth(0.25);
         for (let dx = chartLeft; dx < chartRight; dx += 4) {
@@ -3796,13 +3848,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         }
         doc.setTextColor(99, 102, 241);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6);
-        doc.text('2.8% UK FIRE', 16, y28 + 1);
+        doc.setFontSize(5.5);
+        doc.text('2.8% UK FIRE', 16, swrLabelsTight ? y28 + 2.6 : y28 + 1);
       }
 
       // 3.5% UK Standard Safe Rate (Emerald dashed)
-      if (3.5 <= swrYMax) {
-        const y35 = getSwrY(3.5);
+      if (y35Val !== null) {
+        const y35 = y35Val;
         doc.setDrawColor(16, 185, 129);
         doc.setLineWidth(0.35);
         for (let dx = chartLeft; dx < chartRight; dx += 4) {
@@ -3810,8 +3862,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         }
         doc.setTextColor(16, 185, 129);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6);
-        doc.text('3.5% UK SWR', 16, y35 + 1);
+        doc.setFontSize(5.5);
+        doc.text('3.5% UK SWR', 16, swrLabelsTight ? y35 - 0.6 : y35 + 1);
       }
 
       // 5.0% Danger Zone (Rose dashed)
@@ -3934,10 +3986,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(7.5);
       doc.setTextColor(vText[0], vText[1], vText[2]);
       const verdictTitle = isPeakSafe
-        ? `✓ SWR Resilient: Peak withdrawal rate is ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
+        ? `[OK] SWR Resilient: Peak withdrawal rate is ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
         : isPeakModerate
-        ? `⚠ Moderate Peak SWR: Peak withdrawal rate reaches ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
-        : `⚠ Elevated Sequence Risk: Peak withdrawal rate exceeds 5.0% (${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age})`;
+        ? `[!] Moderate Peak SWR: Peak withdrawal rate reaches ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
+        : `[!] Elevated Sequence Risk: Peak withdrawal rate exceeds 5.0% (${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age})`;
       doc.text(verdictTitle, 18, p3Y + 3.8);
 
       doc.setFont('helvetica', 'normal');
@@ -3963,6 +4015,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
+      recordTocPage('s11');
       doc.text('11. Key Milestone Schedule', 14, p3Y);
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'italic');
@@ -4457,6 +4510,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const retInflFact = Math.pow(1 + (profile.expectedInflationRate ?? 2.5) / 100, retOffset);
       const retScale = (isAdjustedDiagram && retInflFact > 0) ? (1 / retInflFact) : 1;
 
+      recordTocPage('s12');
       doc.text(`Diagram 1: Portfolio Asset Distribution at Retirement Start (Age ${targetAge})${isAdjustedDiagram ? " (Real Terms - Today's £)" : " (Nominal £)"}`, 18, p4Y + 8);
 
       const totalPotRet = (retirementYear.totalPot || 1) * retScale;
@@ -4535,13 +4589,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(fmtVal, 16, stepY + 1.5);
       });
 
-      // X-Axis Milestone Ticks
-      const milestoneAges = [currentAge, profile.pensionAccessAge || 57, targetAge, profile.statePensionAge || 67, 75, horizonAge];
+      // X-Axis Milestone Ticks (sorted + collision guard)
+      const milestoneAges = Array.from(new Set([currentAge, profile.pensionAccessAge || 57, targetAge, profile.statePensionAge || 67, 75, horizonAge])).sort((a, b) => a - b);
+      let lastDiag2LabelX = -999;
       milestoneAges.forEach((mAge) => {
         const pct = Math.max(0, Math.min(1, (mAge - currentAge) / (horizonAge - currentAge || 1)));
         const tickX = 32 + pct * 154;
         doc.line(tickX, graphBoxY + 66, tickX, graphBoxY + 68);
-        doc.text(`Age ${mAge}`, tickX - 5, graphBoxY + 72);
+        if (tickX - lastDiag2LabelX >= 14 || mAge === horizonAge) {
+          doc.text(`Age ${mAge}`, tickX - 5, graphBoxY + 72);
+          lastDiag2LabelX = tickX;
+        }
       });
 
       // Plot Actual Step-by-Step Trajectory Curves from projections array
@@ -4646,6 +4704,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
+      recordTocPage('s13');
       doc.text('Diagram 3: Annual Net Retirement Drawdown Income & Source Breakdown (Nominal £)', 18, p5Y + 8);
 
       const d3BoxY = p5Y + 14;
@@ -4972,6 +5031,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
+      recordTocPage('s14');
       doc.text('Diagram 5: Annual Shortfall & Surplus Deficit Risk Analysis', 18, p6Y + 8);
 
       const d5BoxY = p6Y + 14;
@@ -5096,6 +5156,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
+      recordTocPage('s15');
       doc.text('Monte Carlo Volatility & Risk Simulation (Standard Market Conditions)', 14, mcY);
 
       mcY += 5;
@@ -5165,14 +5226,18 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(fmtVal, 16, stepY + 1.5);
       });
 
-      // X-Axis Milestone Ticks
+      // X-Axis Milestone Ticks (with collision guard)
       const mcMilestoneAges = [currentAge, profile.pensionAccessAge || 57, targetAge, 65, 75, horizonAge];
       const mcUniqueMilestones = Array.from(new Set(mcMilestoneAges)).sort((a, b) => a - b);
+      let lastMc1LabelX = -999;
       mcUniqueMilestones.forEach((mAge) => {
         const pct = Math.max(0, Math.min(1, (mAge - currentAge) / (horizonAge - currentAge || 1)));
         const tickX = 32 + pct * 154;
         doc.line(tickX, mcChartY + 49, tickX, mcChartY + 51);
-        doc.text(`Age ${mAge}`, tickX - 5, mcChartY + 54.5);
+        if (tickX - lastMc1LabelX >= 14 || mAge === horizonAge) {
+          doc.text(`Age ${mAge}`, tickX - 5, mcChartY + 54.5);
+          lastMc1LabelX = tickX;
+        }
       });
 
       // Draw Trajectory Curves
@@ -5307,12 +5372,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(fmtVal, 16, stepY + 1.5);
       });
 
-      // X-Axis Milestone Ticks
+      // X-Axis Milestone Ticks (with collision guard)
+      let lastMed1LabelX = -999;
       mcUniqueMilestones.forEach((mAge) => {
         const pct = Math.max(0, Math.min(1, (mAge - currentAge) / (horizonAge - currentAge || 1)));
         const tickX = 32 + pct * 154;
         doc.line(tickX, medChartY + 40, tickX, medChartY + 42);
-        doc.text(`Age ${mAge}`, tickX - 5, medChartY + 45);
+        if (tickX - lastMed1LabelX >= 14 || mAge === horizonAge) {
+          doc.text(`Age ${mAge}`, tickX - 5, medChartY + 45);
+          lastMed1LabelX = tickX;
+        }
       });
 
       // Draw Trajectory Curves for Median Pot Assets
@@ -5411,11 +5480,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       curPageNum++;
       renderPageHeader('Monte Carlo Volatility & Risk Simulation (Part 2)', curPageNum);
 
+      const crashDropsArr = profile.monteCarloParams?.crashYearDropsPercent;
+      const crashDropLabel = Array.isArray(crashDropsArr) && crashDropsArr.length > 0
+        ? crashDropsArr.map((d) => `-${Math.abs(d)}%`).join(' / ')
+        : '-20%';
       let mc2Y = 24;
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
-      doc.text('Sequence of Returns Stress Test (-20% Market Crash in Early Retirement)', 14, mc2Y);
+      doc.text(`Sequence of Returns Stress Test (${crashDropLabel} Market Crash in Early Retirement)`, 14, mc2Y);
 
       mc2Y += 5;
       // Key Metrics Box Crash
@@ -5464,7 +5537,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
       doc.setTextColor(153, 27, 27);
-      doc.text('Early Retirement Market Crash Stress Test Trajectory Bands (-20% Drop)', 18, mc2ChartY + 5.5);
+      doc.text(`Early Retirement Market Crash Stress Test Trajectory Bands (${crashDropLabel} Drop)`, 18, mc2ChartY + 5.5);
 
       const allCrashAgesData = mcCrash.agePercentiles || [];
       const crashMaxVal = Math.max(1, ...allCrashAgesData.map(p => p.p90TotalPot || p.p50TotalPot || 0));
@@ -5484,12 +5557,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(fmtVal, 16, stepY + 1.5);
       });
 
-      // X-Axis Milestone Ticks
+      // X-Axis Milestone Ticks (with collision guard)
+      let lastMc2LabelX = -999;
       mcUniqueMilestones.forEach((mAge) => {
         const pct = Math.max(0, Math.min(1, (mAge - currentAge) / (horizonAge - currentAge || 1)));
         const tickX = 32 + pct * 154;
         doc.line(tickX, mc2ChartY + 49, tickX, mc2ChartY + 51);
-        doc.text(`Age ${mAge}`, tickX - 5, mc2ChartY + 54.5);
+        if (tickX - lastMc2LabelX >= 14 || mAge === horizonAge) {
+          doc.text(`Age ${mAge}`, tickX - 5, mc2ChartY + 54.5);
+          lastMc2LabelX = tickX;
+        }
       });
 
       // Shaded Crash Window Band at Retirement Start (Ages targetAge to targetAge + 2)
@@ -5505,7 +5582,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.rect(xStart, mc2ChartY + 11, Math.max(6, xEnd - xStart), 38, 'F');
           doc.setFontSize(6);
           doc.setTextColor(185, 28, 28);
-          doc.text('Crash Window (-20%)', xStart + 1, mc2ChartY + 15);
+          doc.text(`Crash Window (${crashDropLabel})`, xStart + 1, mc2ChartY + 15);
         }
 
         const drawCrashLine = (getPVal: (p: any) => number, colorRgb: [number, number, number], lineW: number) => {
@@ -5624,12 +5701,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(fmtVal, 16, stepY + 1.5);
       });
 
-      // X-Axis Milestone Ticks
+      // X-Axis Milestone Ticks (with collision guard)
+      let lastMed2LabelX = -999;
       mcUniqueMilestones.forEach((mAge) => {
         const pct = Math.max(0, Math.min(1, (mAge - currentAge) / (horizonAge - currentAge || 1)));
         const tickX = 32 + pct * 154;
         doc.line(tickX, medChart2Y + 40, tickX, medChart2Y + 42);
-        doc.text(`Age ${mAge}`, tickX - 5, medChart2Y + 45);
+        if (tickX - lastMed2LabelX >= 14 || mAge === horizonAge) {
+          doc.text(`Age ${mAge}`, tickX - 5, medChart2Y + 45);
+          lastMed2LabelX = tickX;
+        }
       });
 
       // Draw Trajectory Curves
@@ -5762,6 +5843,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
+      recordTocPage('s16');
       doc.text('Inheritance Tax (IHT) & Estate Planning Analysis', 14, mc3Y);
 
       mc3Y += 5;
@@ -5828,14 +5910,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const calcIhtForAge = (ageVal: number) => {
         const pObj = projections.find((p) => p.age === ageVal) || projections[projections.length - 1];
         const res = calculateIhtAtAge(profile, pObj, ageVal);
+        const secondDeathRes = res.isSpouseTransfer
+          ? calculateIhtAtAge(
+              { ...profile, ihtSettings: { ...ihtSettings, nonPensionBeneficiary: 'descendants' } },
+              pObj,
+              ageVal
+            )
+          : null;
         return {
           prop: res.propertyValue,
           nonPen: res.grossNonPensionWealth,
           pen: res.pensionWealth,
+          grossEstate: res.grossEstateValuation,
           netGross: res.netTaxableEstateBeforeAllowances,
           totAllow: res.totalAllowances,
           ihtTax: res.netIhtLiability,
           netPassed: res.netPassedToHeirs,
+          isSpouse: res.isSpouseTransfer,
+          secondDeathIht: secondDeathRes?.netIhtLiability ?? 0,
         };
       };
 
@@ -5847,9 +5939,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { label: 'Primary Residence Valuation', a80: iht80.prop, a90: iht90.prop, a100: iht100.prop },
         { label: 'Unused Pension Wealth (Post-April 2027)', a80: iht80.pen, a90: iht90.pen, a100: iht100.pen },
         { label: 'Non-Pension Financial Assets (ISA/Cash)', a80: iht80.nonPen, a90: iht90.nonPen, a100: iht100.nonPen },
-        { label: 'Gross Taxable Estate Valuation', a80: iht80.netGross, a90: iht90.netGross, a100: iht100.netGross },
+        { label: 'Gross Estate Valuation (Incl. Other Assets)', a80: iht80.grossEstate, a90: iht90.grossEstate, a100: iht100.grossEstate },
+        { label: iht80.isSpouse ? 'Taxable Estate (1st Death — Spousal Exempt)' : 'Net Taxable Estate Before Allowances', a80: iht80.netGross, a90: iht90.netGross, a100: iht100.netGross },
         { label: 'Total Available Allowances (NRB + RNRB)', a80: iht80.totAllow, a90: iht90.totAllow, a100: iht100.totAllow },
-        { label: 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
+        { label: iht80.isSpouse ? 'Estimated 40% IHT (1st Death — Spousal Exempt)' : 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
         { label: 'Net Wealth Inherited by Heirs', a80: iht80.netPassed, a90: iht90.netPassed, a100: iht100.netPassed, isNet: true },
       ];
 
@@ -5882,12 +5975,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         mc3Y += row.isNet || row.isTax ? 5.5 : 5;
       });
 
+      if (iht80.isSpouse) {
+        mc3Y += 4;
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(7.2);
+        doc.setTextColor(100, 116, 139);
+        doc.text(
+          `* Spousal exemption applies on 1st death (£0 IHT). Estimated 2nd-death 40% IHT (passing to descendants): £${Math.round(iht80.secondDeathIht).toLocaleString()} (Age 80) | £${Math.round(iht90.secondDeathIht).toLocaleString()} (Age 90) | £${Math.round(iht100.secondDeathIht).toLocaleString()} (Age 100).`,
+          14,
+          mc3Y
+        );
+      }
+
       // =========================================================================
       // APPENDIX 1: ACCUMULATION LEDGER (CONTRIBUTIONS & POT TRANSFERS BY DATE)
       // =========================================================================
       for (let pIdx = 0; pIdx < totalAccumPages; pIdx++) {
         doc.addPage();
         curPageNum++;
+        recordTocPage('s17');
         renderPageHeader(totalAccumPages > 1 ? `Appendix 1 — Accumulation Ledger (Part ${pIdx + 1} of ${totalAccumPages})` : 'Appendix 1 — Accumulation Ledger', curPageNum);
 
         let appY = 24;
@@ -5954,6 +6060,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       for (let pIdx = 0; pIdx < totalDecumPages; pIdx++) {
         doc.addPage();
         curPageNum++;
+        recordTocPage('s18');
         renderPageHeader(`Appendix 2 — Full Decumulation Schedule Output (Part ${pIdx + 1} of ${totalDecumPages})`, curPageNum);
 
         let appY = 24;
@@ -6041,6 +6148,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9.5);
+      recordTocPage('s19');
       doc.text('75 Sequence Start Years Historical Stress Test (1950 - 2024 Real Data)', 18, hY + 6);
 
       doc.setFont('helvetica', 'normal');
@@ -6396,6 +6504,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9.5);
+      recordTocPage('s20');
       doc.text(`Mortgage & Property Debt Overview — ${mPropName}`, 18, mY + 6.5);
 
       doc.setFont('helvetica', 'normal');
@@ -6735,6 +6844,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       sankeyMilestones.forEach((mItem, mIdx) => {
         doc.addPage();
         curPageNum++;
+        recordTocPage('s21');
         renderPageHeader(
           totalSankeyPages > 1
             ? `Appendix 5 — Cash Flow Sankey (Part ${mIdx + 1} of ${totalSankeyPages})`
@@ -6752,8 +6862,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(10.5);
-        doc.text(mItem.title, 18, skY + 7);
+        doc.setFontSize(mItem.title.length > 52 ? 8.5 : 10);
+        const cleanSankeyTitle = mItem.title.length > 62 ? `${mItem.title.slice(0, 60)}...` : mItem.title;
+        doc.text(cleanSankeyTitle, 18, skY + 7);
 
         // Phase badge
         doc.setFillColor(241, 245, 249);
@@ -6762,13 +6873,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.roundedRect(144, skY + 3.5, 48, 5.5, 2, 2, 'D');
         doc.setTextColor(15, 118, 110);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.5);
-        doc.text(mItem.phaseLabel, 146, skY + 7.2);
+        doc.setFontSize(6.2);
+        const cleanPhaseLabel = mItem.phaseLabel.length > 32 ? `${mItem.phaseLabel.slice(0, 30)}...` : mItem.phaseLabel;
+        doc.text(cleanPhaseLabel, 146, skY + 7.2);
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7.5);
+        doc.setFontSize(7.2);
         doc.setTextColor(100, 116, 139);
-        doc.text(mItem.subtitle, 18, skY + 14);
+        const cleanSankeySub = mItem.subtitle.length > 112 ? `${mItem.subtitle.slice(0, 110)}...` : mItem.subtitle;
+        doc.text(cleanSankeySub, 18, skY + 14);
 
         skY += 22;
 
@@ -7100,7 +7213,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10.5);
-        doc.text('Appendix 6 — Visual Milestone Timeline & Lifecycle Roadmap', 18, tmY + 7);
+        recordTocPage('s22');
+      doc.text('Appendix 6 — Visual Milestone Timeline & Lifecycle Roadmap', 18, tmY + 7);
 
         // Phase badge
         doc.setFillColor(238, 242, 255);
@@ -7520,17 +7634,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         tmY += tBoxH + 4;
 
-        // 4 Retirement Phase Cards
+        // 4 Retirement Phase Cards (dynamically synced with user's configured spending phases)
         const phaseBoxW = 43.5;
         const phaseBoxH = 17;
-        const p2End = Math.min(maxLifeAge, Math.max(targetRetireAgeVal, 72));
-        const p3End = Math.min(maxLifeAge, Math.max(p2End, 82));
+        const customPhases = profile.spendingPhases?.enabled && Array.isArray(profile.spendingPhases.customRanges) && profile.spendingPhases.customRanges.length >= 2
+          ? profile.spendingPhases.customRanges
+          : null;
+        const goGoEndResolved = customPhases
+          ? (customPhases[1]?.endAge ?? customPhases[0]?.endAge ?? 72)
+          : (profile.spendingPhases?.goGoEndAge ?? 72);
+        const slowGoEndResolved = customPhases
+          ? (customPhases[2]?.endAge ?? Math.max(goGoEndResolved + 10, 82))
+          : (profile.spendingPhases?.slowGoEndAge ?? 82);
+        const p2End = Math.min(maxLifeAge, Math.max(targetRetireAgeVal, goGoEndResolved));
+        const p3End = Math.min(maxLifeAge, Math.max(p2End, slowGoEndResolved));
 
         const timelinePdfPhases = [
-          { title: 'Accumulation Phase', span: `Ages ${minAgeSpan}–${targetRetireAgeVal}`, desc: 'Active savings, pension tax relief & compound growth', color: [2, 132, 199] },
+          { title: 'Accumulation Phase', span: `Ages ${currentAge}–${targetRetireAgeVal}`, desc: 'Active savings, pension tax relief & compound growth', color: [2, 132, 199] },
           { title: 'Go-Go Active Phase', span: `Ages ${targetRetireAgeVal}–${p2End}`, desc: 'Peak travel, hobbies, bucket list & higher spending', color: [16, 185, 129] },
-          { title: 'Slow-Go Leisure', span: `Ages ${p2End}–${p3End}`, desc: 'Moderate local living, reduced travel & lower spend', color: [245, 158, 11] },
-          { title: 'No-Go Elder Care', span: `Ages ${p3End}–${maxLifeAge}`, desc: 'Health, comfort, estate preservation & IHT planning', color: [168, 85, 247] },
+          { title: 'Slow-Go Leisure', span: `Ages ${Math.min(maxLifeAge, p2End + 1)}–${p3End}`, desc: 'Moderate local living, reduced travel & lower spend', color: [245, 158, 11] },
+          { title: 'No-Go Elder Care', span: `Ages ${Math.min(maxLifeAge, p3End + 1)}–${maxLifeAge}`, desc: 'Health, comfort, estate preservation & IHT planning', color: [168, 85, 247] },
         ];
 
         timelinePdfPhases.forEach((ph, pIdx) => {
@@ -7631,8 +7754,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.text('• Plan milestones reflect statutory UK Normal Minimum Pension Age gates, Triple-Lock State Pension commencement, and personalized decumulation transitions.', 18, tmY + 11);
         }
 
-      // Dynamic Two-Pass Page Numbering & Footer Pass across all actual pages
+      // Dynamic Two-Pass TOC Page Numbering & Footer Pass across all actual pages
       const finalTotalPages = doc.getNumberOfPages();
+      if (finalTotalPages >= 2) {
+        doc.setPage(2);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.8);
+        doc.setTextColor(16, 185, 129);
+        tocRowPositions.forEach((row) => {
+          const actualPage = tocPageMap[row.id];
+          if (actualPage) {
+            doc.text(`Page ${actualPage}`, 192, row.y, { align: 'right' });
+          }
+        });
+      }
       for (let p = 1; p <= finalTotalPages; p++) {
         doc.setPage(p);
         doc.setFillColor(255, 255, 255);
