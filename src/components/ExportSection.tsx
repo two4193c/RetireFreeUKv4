@@ -3377,7 +3377,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
       recordTocPage('s10a');
-      doc.text('10a. Dynamic Optimiser — Multi-Variable Tax Matrix & Cockpit', 14, p3Y);
+      doc.text('10a. Dynamic Optimiser — Multi-Variable Tax Matrix & Cockpit (Nominal £)', 14, p3Y);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
@@ -4101,7 +4101,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
       recordTocPage('s11');
-      doc.text('11. Key Milestone Schedule', 14, p3Y);
+      doc.text('11. Key Milestone Schedule (Nominal £)', 14, p3Y);
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'italic');
       doc.setTextColor(100, 116, 139);
@@ -4651,7 +4651,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
-      doc.text('Diagram 2: Projected Portfolio Wealth & Individual Pot Trajectory Curves', 14, p4Y);
+      doc.text('Diagram 2: Projected Portfolio Wealth & Individual Pot Trajectory Curves (Nominal £)', 14, p4Y);
 
       const graphBoxY = p4Y + 4;
       doc.setFillColor(248, 250, 252);
@@ -5242,7 +5242,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
       recordTocPage('s15');
-      doc.text('Monte Carlo Volatility & Risk Simulation (Standard Market Conditions)', 14, mcY);
+      doc.text('Monte Carlo Volatility & Risk Simulation (Standard Market Conditions, Nominal £)', 14, mcY);
 
       mcY += 5;
       // Key Metrics Box
@@ -5573,7 +5573,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
-      doc.text(`Sequence of Returns Stress Test (${crashDropLabel} Market Crash in Early Retirement)`, 14, mc2Y);
+      doc.text(`Sequence of Returns Stress Test (${crashDropLabel} Market Crash in Early Retirement, Nominal £)`, 14, mc2Y);
 
       mc2Y += 5;
       // Key Metrics Box Crash
@@ -5904,7 +5904,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
-      doc.text(`Stressed Market Model (-${stressDragPct.toFixed(1)}% Growth Drag) & Scenario Comparison`, 14, mc3Y);
+      doc.text(`Stressed Market Model (-${stressDragPct.toFixed(1)}% Growth Drag) & Scenario Comparison (Nominal £)`, 14, mc3Y);
 
       mc3Y += 4.5;
       // 3-Row Monte Carlo Scenario Comparison Table
@@ -5970,7 +5970,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
       recordTocPage('s16');
-      doc.text('Inheritance Tax (IHT) & Estate Planning Analysis', 14, mc3Y);
+      doc.text('Inheritance Tax (IHT) & Estate Planning Analysis (Nominal £)', 14, mc3Y);
 
       mc3Y += 5;
       const ihtSettings = profile.ihtSettings || {
@@ -5982,11 +5982,34 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         annualGiftingStrategy: 3000,
       };
 
+      // Build Property Upsize / Downsize summary for Section 16 transparency
+      const propAdjParts: string[] = [];
+      const dsPlanIht = profile.propertyDownsizePlan;
+      if (dsPlanIht?.enabled) {
+        propAdjParts.push(
+          `Right-Size @ Age ${dsPlanIht.downsizeAge}: New Home £${Math.round(dsPlanIht.targetNewPropertyCostToday || 0).toLocaleString()} (Today's £, ${dsPlanIht.sellingCostsPercent ?? 1.5}% selling fee${dsPlanIht.stampDutySecondHomeSurcharge ? ', +5% SDLT' : ''})`
+        );
+      }
+      const propEventRegex = /\b(house|home|property|upsize|downsize|right.?size|extension|loft|annexe|flat|cottage|bungalow)\b/i;
+      const ihtInfPct = profile.expectedInflationRate ?? 2.5;
+      for (const ev of profile.decumulationLifeEvents || []) {
+        if (ev.enabled === false || !propEventRegex.test(ev.name || '')) continue;
+        if (dsPlanIht?.enabled && ev.age === dsPlanIht.downsizeAge && ev.type === 'income') continue;
+        const yrsToEv = Math.max(0, ev.age - (profile.currentAge || 35));
+        const nomAtEv = Math.round((ev.amount || 0) * (ev.inflationLinked ? Math.pow(1 + ihtInfPct / 100, yrsToEv) : 1));
+        const sign = ev.type === 'expense' ? '+' : '-';
+        const cpiNote = ev.inflationLinked ? ` -> ${sign}£${nomAtEv.toLocaleString()} nom. at Age ${ev.age}` : '';
+        propAdjParts.push(`${ev.type === 'expense' ? 'Upsize' : 'Downsize'} @ Age ${ev.age}: ${sign}£${Math.round(ev.amount || 0).toLocaleString()} (Today's £${cpiNote})`);
+      }
+      const propAdjSummary = propAdjParts.length > 0
+        ? propAdjParts.join(' | ')
+        : `None (Compounds at ${ihtSettings.annualPropertyGrowthPercent ?? 3.0}% p.a.)`;
+
       // IHT Parameters Callout Box
       doc.setFillColor(248, 250, 252);
-      doc.roundedRect(14, mc3Y, 182, 20, 3, 3, 'F');
+      doc.roundedRect(14, mc3Y, 182, 25.5, 3, 3, 'F');
       doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(14, mc3Y, 182, 20, 3, 3, 'D');
+      doc.roundedRect(14, mc3Y, 182, 25.5, 3, 3, 'D');
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
@@ -6014,7 +6037,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         : (profile.isCouplePlanning ? '£650k NRB (RNRB N/A)' : '£325k NRB (RNRB N/A)');
       doc.text(baseAllowances, 156, mc3Y + 12);
 
-      mc3Y += 23;
+      doc.setFont('helvetica', 'bold');
+      doc.text('Property Upsize / Downsize:', 18, mc3Y + 18.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.text(propAdjSummary.length > 92 ? propAdjSummary.substring(0, 89) + '...' : propAdjSummary, 58, mc3Y + 18.5);
+
+      mc3Y += 28.5;
 
       // Milestone Estate Table Header (Ages 80, 90, 100)
       doc.setFillColor(30, 41, 59);
@@ -6061,6 +6090,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const iht90 = calcIhtForAge(90);
       const iht100 = calcIhtForAge(100);
 
+      const ihtInfRateDec = (profile.expectedInflationRate ?? 2.5) / 100;
+      const deflateIht = (nomVal: number, milestoneAge: number) =>
+        Math.round(nomVal / Math.pow(1 + ihtInfRateDec, Math.max(0, milestoneAge - (profile.currentAge || 35))));
+
       const ihtTableRows = [
         { label: 'Primary Residence Valuation', a80: iht80.prop, a90: iht90.prop, a100: iht100.prop },
         { label: 'Unused Pension Wealth (Post-April 2027)', a80: iht80.pen, a90: iht90.pen, a100: iht100.pen },
@@ -6069,7 +6102,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { label: iht80.isSpouse ? 'Taxable Estate (1st Death, Spousal)' : 'Net Taxable Estate Before Allowances', a80: iht80.netGross, a90: iht90.netGross, a100: iht100.netGross },
         { label: 'Total Available Allowances (NRB + RNRB)', a80: iht80.totAllow, a90: iht90.totAllow, a100: iht100.totAllow },
         { label: iht80.isSpouse ? 'Est. 40% IHT (1st Death, Spousal)' : 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
-        { label: 'Net Wealth Inherited by Heirs', a80: iht80.netPassed, a90: iht90.netPassed, a100: iht100.netPassed, isNet: true },
+        { label: 'Net Wealth Inherited by Heirs (Nominal £)', a80: iht80.netPassed, a90: iht90.netPassed, a100: iht100.netPassed, isNet: true },
+        { label: "Net Wealth Inherited (Today's £ Real)", a80: deflateIht(iht80.netPassed, 80), a90: deflateIht(iht90.netPassed, 90), a100: deflateIht(iht100.netPassed, 100) },
       ];
 
       ihtTableRows.forEach((row, rIdx) => {
@@ -6107,7 +6141,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFontSize(7.2);
         doc.setTextColor(100, 116, 139);
         const spouseNoteLines = doc.splitTextToSize(
-          `* Spousal exemption applies on 1st death (£0 IHT). Estimated 2nd-death 40% IHT (passing to descendants): £${Math.round(iht80.secondDeathIht).toLocaleString()} (Age 80) | £${Math.round(iht90.secondDeathIht).toLocaleString()} (Age 90) | £${Math.round(iht100.secondDeathIht).toLocaleString()} (Age 100).`,
+          `* Spousal exemption applies on 1st death (£0 IHT). Estimated 2nd-death 40% IHT (passing to descendants, Nominal £): £${Math.round(iht80.secondDeathIht).toLocaleString()} (Age 80) | £${Math.round(iht90.secondDeathIht).toLocaleString()} (Age 90) | £${Math.round(iht100.secondDeathIht).toLocaleString()} (Age 100). Today's £ equivalent: £${deflateIht(iht80.secondDeathIht, 80).toLocaleString()} | £${deflateIht(iht90.secondDeathIht, 90).toLocaleString()} | £${deflateIht(iht100.secondDeathIht, 100).toLocaleString()}.`,
           182
         );
         doc.text(spouseNoteLines, 14, mc3Y);
@@ -6219,6 +6253,35 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           appY += 5.5;
         });
+
+        if (pIdx === totalDecumPages - 1 && projections && projections.length > 0) {
+          const lastP = projections[projections.length - 1];
+          const cpiRate = (profile.expectedInflationRate ?? 2.5) / 100;
+          const yrsToEnd = Math.max(0, lastP.age - (profile.currentAge || 35));
+          const defl = Math.pow(1 + cpiRate, yrsToEnd);
+          const realEndPot = Math.round((lastP.totalPot || 0) / defl);
+          const nomEndDraw = (lastP.pensionDrawdown || 0) + (lastP.isaDrawdown || 0) + (lastP.cashDrawdown || 0);
+          const realEndDraw = Math.round(nomEndDraw / defl);
+          const realEndNet = Math.round((lastP.netRetirementIncome || 0) / defl);
+
+          appY += 4;
+          doc.setFillColor(241, 245, 249);
+          doc.roundedRect(14, appY, 182, 13, 2, 2, 'F');
+          doc.setDrawColor(203, 213, 225);
+          doc.roundedRect(14, appY, 182, 13, 2, 2, 'D');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7);
+          doc.setTextColor(30, 41, 59);
+          doc.text(`Purchasing-Power Context — Age ${lastP.age} (${lastP.year}) in Today's £ (@ ${(cpiRate * 100).toFixed(1)}% p.a. CPI over ${yrsToEnd} yrs):`, 17, appY + 4.8);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.8);
+          doc.setTextColor(51, 65, 85);
+          doc.text(
+            `Total Pot: £${Math.round(lastP.totalPot || 0).toLocaleString()} Nominal = £${realEndPot.toLocaleString()} Today's £  |  Drawdown: £${Math.round(nomEndDraw).toLocaleString()} Nominal = £${realEndDraw.toLocaleString()} Today's £  |  Net Income: £${Math.round(lastP.netRetirementIncome || 0).toLocaleString()} Nominal = £${realEndNet.toLocaleString()} Today's £`,
+            17,
+            appY + 9.8
+          );
+        }
       }
 
       // =========================================================================
@@ -6228,7 +6291,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.addPage();
         curPageNum++;
         recordTocPage('s18');
-        renderPageHeader(`Appendix 2 — Full Decumulation Schedule Output (Part ${pIdx + 1} of ${totalDecumPages})`, curPageNum);
+        renderPageHeader(`Appendix 2 — Full Decumulation Schedule Output (Nominal £, Part ${pIdx + 1} of ${totalDecumPages})`, curPageNum);
 
         let appY = 24;
 
@@ -6291,6 +6354,35 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           appY += 5.5;
         });
+
+        if (pIdx === totalDecumPages - 1 && projections && projections.length > 0) {
+          const lastP = projections[projections.length - 1];
+          const cpiRate = (profile.expectedInflationRate ?? 2.5) / 100;
+          const yrsToEnd = Math.max(0, lastP.age - (profile.currentAge || 35));
+          const defl = Math.pow(1 + cpiRate, yrsToEnd);
+          const realEndPot = Math.round((lastP.totalPot || 0) / defl);
+          const nomEndDraw = (lastP.pensionDrawdown || 0) + (lastP.isaDrawdown || 0) + (lastP.cashDrawdown || 0);
+          const realEndDraw = Math.round(nomEndDraw / defl);
+          const realEndNet = Math.round((lastP.netRetirementIncome || 0) / defl);
+
+          appY += 4;
+          doc.setFillColor(241, 245, 249);
+          doc.roundedRect(14, appY, 182, 13, 2, 2, 'F');
+          doc.setDrawColor(203, 213, 225);
+          doc.roundedRect(14, appY, 182, 13, 2, 2, 'D');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7);
+          doc.setTextColor(30, 41, 59);
+          doc.text(`Purchasing-Power Context — Age ${lastP.age} (${lastP.year}) in Today's £ (@ ${(cpiRate * 100).toFixed(1)}% p.a. CPI over ${yrsToEnd} yrs):`, 17, appY + 4.8);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.8);
+          doc.setTextColor(51, 65, 85);
+          doc.text(
+            `Total Pot: £${Math.round(lastP.totalPot || 0).toLocaleString()} Nominal = £${realEndPot.toLocaleString()} Today's £  |  Drawdown: £${Math.round(nomEndDraw).toLocaleString()} Nominal = £${realEndDraw.toLocaleString()} Today's £  |  Net Income: £${Math.round(lastP.netRetirementIncome || 0).toLocaleString()} Nominal = £${realEndNet.toLocaleString()} Today's £`,
+            17,
+            appY + 9.8
+          );
+        }
       }
 
       // =========================================================================
@@ -7409,6 +7501,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           label: string;
           shortLabel: string;
           age: number;
+          displayAge?: number;
           year: number;
           color: [number, number, number];
           category: string;
@@ -7486,6 +7579,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             label: `${profile.partnerName || 'Partner'} Pension Access`,
             shortLabel: 'Partner NMPA',
             age: pAgeAtPartNmpa,
+            displayAge: partNmpa,
             year: baseYear + (pAgeAtPartNmpa - curAge),
             color: [52, 211, 153],
             category: 'Pension',
@@ -7517,6 +7611,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               label: `${profile.partnerName || 'Partner'} Target Retirement`,
               shortLabel: 'Partner Retire',
               age: pAgeAtPartRet,
+              displayAge: profile.partnerTargetRetirementAge,
               year: baseYear + (pAgeAtPartRet - curAge),
               color: [168, 85, 247],
               category: 'Core',
@@ -7570,6 +7665,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             label: `${profile.partnerName || 'Partner'} State Pension`,
             shortLabel: partDefYrs > 0 ? `Part. SP (+${(partDefYrs * 5.8).toFixed(1)}%)` : 'Partner State Pen.',
             age: pAgeAtPartSpa,
+            displayAge: partSpa,
             year: baseYear + (pAgeAtPartSpa - curAge),
             color: [129, 140, 248],
             category: 'Pension',
@@ -7610,6 +7706,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             label: `${profile.partnerName || 'Partner'} UK Gilt Ladder Purchase`,
             shortLabel: 'Partner Gilt',
             age: pAgeAtPartGilt,
+            displayAge: partGPurchaseAge,
             year: baseYear + (pAgeAtPartGilt - curAge),
             color: [5, 150, 105],
             category: 'Pension',
@@ -7628,6 +7725,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             label: `${db.name || 'DB Pension'} Start`,
             shortLabel: db.name && db.name.length > 14 ? db.name.substring(0, 12) + '..' : (db.name || 'DB Pension'),
             age: pAgeAtDb,
+            displayAge: db.startAge,
             year: baseYear + (pAgeAtDb - curAge),
             color: [37, 99, 235],
             category: 'Pension',
@@ -7673,6 +7771,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             label: `${profile.partnerName || 'Partner'} Annuity Purchase`,
             shortLabel: 'Partner Annuity',
             age: pAgeAtPartAnn,
+            displayAge: partAnnPurchaseAge,
             year: baseYear + (pAgeAtPartAnn - curAge),
             color: [217, 119, 6],
             category: 'Pension',
@@ -7691,6 +7790,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             label: `${isPart ? `${profile.partnerName || 'Partner'}: ` : ''}${ev.name}`,
             shortLabel: ev.name.length > 15 ? ev.name.substring(0, 13) + '..' : ev.name,
             age: pAgeAtEv,
+            displayAge: ev.age,
             year: baseYear + (pAgeAtEv - curAge),
             color: ev.type === 'income' ? [16, 185, 129] : [236, 72, 153],
             category: 'Life Event',
@@ -7794,7 +7894,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFontSize(4.2);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(100, 116, 139);
-          doc.text(`Age ${m.age}`, mX - 6.5, cardY + 5);
+          doc.text(`Age ${m.displayAge ?? m.age}`, mX - 6.5, cardY + 5);
 
           // Node circle on axis
           doc.setFillColor(m.color[0], m.color[1], m.color[2]);
@@ -7894,7 +7994,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.text(m.category, 68, tmY + 3.8);
 
           doc.setFont('helvetica', 'bold');
-          doc.text(`Age ${m.age} (${m.year})`, 92, tmY + 3.8);
+          doc.text(`Age ${m.displayAge ?? m.age} (${m.year})`, 92, tmY + 3.8);
 
           doc.setFont('helvetica', 'normal');
           doc.text(m.owner, 122, tmY + 3.8);
