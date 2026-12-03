@@ -1028,7 +1028,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('This comprehensive report models your entire financial trajectory from current pre-retirement accumulation', 18, covY + 13);
       doc.text('through full post-retirement decumulation. It incorporates current UK tax laws, allowances (PCLS, LSA, Personal Allowance),', 18, covY + 18);
       doc.text('State Pension rules (including Double Lock indexing), defined benefit pensions, annuity structures, and spending phases.', 18, covY + 23);
-      doc.text(`Furthermore, it includes Monte Carlo stochastic volatility analysis (${pdfMcRuns} iterations) and 50-year historic sequence stress testing.`, 18, covY + 28);
+      doc.text(`Furthermore, it includes Monte Carlo stochastic volatility analysis (${pdfMcRuns} iterations) and 75-year (1950–2024) historic sequence stress testing.`, 18, covY + 28);
 
       covY += 38;
 
@@ -1051,7 +1051,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('• UK Tax Legislation & Allowances: Projections reflect current HMRC tax rules, including Personal Allowances, PCLS limits, LSA (£268,275),', 18, covY + 22);
       doc.text('  Money Purchase Annual Allowance (MPAA), Capital Gains Tax thresholds, and April 2027 Inheritance Tax (IHT) rules regarding pension pots.', 18, covY + 26);
       doc.text('• Projections & Market Risk: Deterministic return paths assume smooth annual growth and do not account for short-term market crashes.', 18, covY + 31);
-      doc.text(`  Stochastic Monte Carlo stress testing (${pdfMcRuns} iterations) and 50-year historic sequence analysis model sequence-of-returns risk.`, 18, covY + 35);
+      doc.text(`  Stochastic Monte Carlo stress testing (${pdfMcRuns} iterations) and 75-year (1950–2024) historic sequence analysis model sequence-of-returns risk.`, 18, covY + 35);
 
       // Cover page footer is stamped in the final two-pass loop with exact page totals
 
@@ -1070,11 +1070,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       tocY += 8;
 
+      const hasActiveMortgageForPdf = Boolean(profile.mortgage?.enabled && (profile.mortgage.currentBalance || 0) > 0);
       const tocItems = [
         { id: 's1', section: '1. Executive Summary, Strategic Narrative & Plan Insights', desc: 'Overall feasibility verdict, strategic narrative analysis, health scorecard, and actionable tax opportunities.' },
         { id: 's2', section: '2. Detailed Household Income & Personal Profile', desc: 'Current salaries, access ages, State Pension inclusion & Double Lock details.' },
         { id: 's3', section: '3. Current Investment Pot Assets Breakdown', desc: 'Baseline asset breakdown across Pensions, ISAs, GIAs, and Cash Savings.' },
-        { id: 's4', section: '4. Accumulation Summary & Pre-Retirement Savings Strategy', desc: 'Monthly savings rate, workplace pension employer match, and scheduled pot transfers.' },
+        { id: 's4', section: '4. Accumulation Summary & Pre-Retirement Savings Strategy', desc: 'Summary of monthly savings, lump sums, and pot transfers (full schedule in Appendix 1).' },
         { id: 's4a', section: '4a. Year-by-Year Tax Relief & Allowances Breakdown', desc: 'Annual tax relief gained, savings interest tax, pension allowance, and ISA allowance.' },
         { id: 's5', section: '5. Projected Assets Breakdown at Target Retirement Age', desc: `Projected capital balances at target retirement age (Age ${targetAge}).` },
         { id: 's6', section: '6. Projected Assets Breakdown at Private Pension Access Age', desc: `Capital balances at private pension access age (Age ${primaryAccessAge}).` },
@@ -1094,9 +1095,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { id: 's17', section: '17. Appendix 1: Monthly Accumulation Ledger', desc: 'Detailed schedule of all monthly contributions, employer matches, and transfers.' },
         { id: 's18', section: '18. Appendix 2: Full Decumulation Schedule Output', desc: 'Year-by-year decumulation ledger detailing pot balances, withdrawals, and tax paid.' },
         { id: 's19', section: '19. Appendix 3: Historic Market Performance Simulation', desc: '75-sequence market stress test, sequence distribution bar chart & 75 start year matrix.' },
-        { id: 's20', section: '20. Appendix 4: Mortgage Payoff Projection & Debt Amortization', desc: 'Mortgage balance amortization chart, overpayment savings & milestone debt balances.' },
-        { id: 's21', section: '21. Appendix 5: Cash Flow Sankey Waterfall Diagrams', desc: 'Detailed Sankey cash flow models across accumulation, retirement, pension access & state pension ages.' },
-        { id: 's22', section: '22. Appendix 6: Visual Milestone Timeline & Lifecycle Roadmap', desc: 'Chronological life roadmap, key financial milestones (Retirement, State Pension, NMPA, Downsizing), and phase analysis.' },
+        ...(hasActiveMortgageForPdf
+          ? [{ id: 's20', section: '20. Appendix 4: Mortgage Payoff Projection & Debt Amortization', desc: 'Mortgage balance amortization chart, overpayment savings & milestone debt balances.' }]
+          : []),
+        { id: 's21', section: `${hasActiveMortgageForPdf ? '21' : '20'}. Appendix 5: Cash Flow Sankey Waterfall Diagrams`, desc: 'Detailed Sankey cash flow models across accumulation, retirement, pension access & state pension ages.' },
+        { id: 's22', section: `${hasActiveMortgageForPdf ? '22' : '21'}. Appendix 6: Visual Milestone Timeline & Lifecycle Roadmap`, desc: 'Chronological life roadmap, key financial milestones (Retirement, State Pension, NMPA, Downsizing), and phase analysis.' },
       ];
 
       const tocRowPositions: Array<{ id: string; y: number }> = [];
@@ -1151,8 +1154,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         doc.setTextColor(22, 101, 52);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8);
-        doc.text(`Status: Deterministic Model: ON TRACK (100% Target Income Covered to Age ${horizonAge}) | Monte Carlo Standard Success: ${mcNormalSuccessRate.toFixed(1)}% (${pdfMcRuns} Runs)`, 18, y + 13);
+        doc.setFontSize(7.5);
+        const mortgageNote = !hasActiveMortgageForPdf ? ' | Mortgage Debt: £0 (Cleared)' : '';
+        doc.text(`Status: Deterministic: ON TRACK (100% Income Covered to Age ${horizonAge}) | MC: ${mcNormalSuccessRate.toFixed(1)}% (${pdfMcRuns} Runs)${mortgageNote}`, 18, y + 13);
 
         y += 24;
       } else {
@@ -1601,7 +1605,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(51, 65, 85);
       doc.setFontSize(8);
 
-      potRowsPrelim.forEach((row, idx) => {
+      potRowsPrelim.filter((row) => Math.round(row.primary) > 0 || Math.round(row.partner) > 0).forEach((row, idx) => {
         const rowTotal = row.primary + row.partner;
 
         if (idx % 2 === 1) {
@@ -1636,71 +1640,68 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       let p2Y = 24;
 
-      // SECTION 4: ACCUMULATION SUMMARY & PRE-RETIREMENT SAVINGS STRATEGY
+      // SECTION 4: ACCUMULATION SUMMARY & PRE-RETIREMENT SAVINGS STRATEGY (CONCISE SUMMARY; FULL LEDGER IN APPENDIX 1)
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
       recordTocPage('s4');
       doc.text('4. Accumulation Summary & Pre-Retirement Savings Strategy', 14, p2Y);
 
-      p2Y += 5;
+      p2Y += 4.5;
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7);
+      doc.setTextColor(100, 116, 139);
+      doc.text('High-level summary of accumulation flows (full item-by-item schedule is in Appendix 1).', 14, p2Y);
+      p2Y += 3.5;
 
       const groupedItemsList = getGroupedAccumulationItems();
+      const catSummaryOrder = [
+        { cat: 'Starting Balance', label: 'Starting Balances (Baseline Assets)' },
+        { cat: 'Monthly Savings', label: 'Regular Monthly Savings & Contributions' },
+        { cat: 'One-off Lump Sum', label: 'Scheduled One-Off Lump Sums (e.g. SAYE)' },
+        { cat: 'Pot Transfer', label: 'Scheduled Pot Transfers & Spousal Gifts' },
+        { cat: 'DB Lump Sum', label: 'Defined Benefit Tax-Free Lump Sums' },
+      ];
+      const summaryRows = catSummaryOrder
+        .map((c) => {
+          const matching = groupedItemsList.filter((i) => i.category === c.cat);
+          if (matching.length === 0) return null;
+          const isMo = c.cat === 'Monthly Savings';
+          const totalVal = matching.reduce((s, i) => s + (isMo ? (i.monthlyAmt || 0) : (i.grossAnnual || 0)), 0);
+          return {
+            label: c.label,
+            count: matching.length,
+            amountStr: isMo ? `£${Math.round(totalVal).toLocaleString()}/mo` : `£${Math.round(totalVal).toLocaleString()}`,
+          };
+        })
+        .filter((r): r is { label: string; count: number; amountStr: string } => r !== null);
 
-      // Grouped Accumulation Table Header
       doc.setFillColor(30, 41, 59);
       doc.rect(14, p2Y, 182, 5.5, 'F');
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'bold');
-      doc.text('Strategy / Event Name', 16, p2Y + 3.8);
-      doc.text('Member', 68, p2Y + 3.8);
-      doc.text('Category', 89, p2Y + 3.8);
-      doc.text('Target Pot', 112, p2Y + 3.8);
-      doc.text('Schedule / Period', 143, p2Y + 3.8);
-      doc.text('Amount (£)', 194, p2Y + 3.8, { align: 'right' });
-
+      doc.text('Accumulation Category', 16, p2Y + 3.8);
+      doc.text('Active Items', 120, p2Y + 3.8);
+      doc.text('Combined Amount', 194, p2Y + 3.8, { align: 'right' });
       p2Y += 5.5;
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.0);
 
-      const compactPotPDF = (p?: string) => formatPotNamePDF(p)
-        .replace('Cash Savings', 'Cash')
-        .replace('Workplace Pension', 'WP')
-        .replace('Partner ', 'P.');
-
-      groupedItemsList.forEach((item, idx) => {
+      doc.setFontSize(7);
+      summaryRows.forEach((sr, idx) => {
         if (idx % 2 === 1) {
           doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
-          doc.rect(14, p2Y, 182, 4.8, 'F');
+          doc.rect(14, p2Y, 182, 5.2, 'F');
         }
-        doc.setTextColor(51, 65, 85);
-        const nameTxt = item.name.length > 36 ? item.name.substring(0, 34) + '..' : item.name;
         doc.setFont('helvetica', 'bold');
-        doc.text(nameTxt, 16, p2Y + 3.5);
+        doc.setTextColor(51, 65, 85);
+        doc.text(sr.label, 16, p2Y + 3.7);
         doc.setFont('helvetica', 'normal');
-        doc.text(item.ownerName || '', 68, p2Y + 3.5);
-        const catTxt = (item.category || '').length > 14 ? (item.category || '').substring(0, 12) + '..' : (item.category || '');
-        doc.text(catTxt, 89, p2Y + 3.5);
-        let flowText = compactPotPDF(item.targetPot);
-        if (item.sourcePot && item.category === 'Pot Transfer') {
-          flowText = `${compactPotPDF(item.sourcePot)} -> ${flowText}`;
-        }
-        if (flowText.length > 19) flowText = flowText.substring(0, 17) + '..';
-        doc.text(flowText, 112, p2Y + 3.5);
-        const schedTxt = (item.scheduleDisplay || '').replace(/^Tax Year\s+/i, '');
-        const schedSafe = schedTxt.length > 20 ? schedTxt.substring(0, 18) + '..' : schedTxt;
-        doc.text(schedSafe, 143, p2Y + 3.5);
-
-        const amtText = item.isMonthly && item.monthlyAmt !== undefined
-          ? `£${Math.round(item.monthlyAmt).toLocaleString()}/mo`
-          : `£${Math.round(item.grossAnnual).toLocaleString()}`;
+        doc.setTextColor(100, 116, 139);
+        doc.text(`${sr.count} ${sr.count === 1 ? 'item' : 'items'}`, 120, p2Y + 3.7);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(13, 148, 136);
-        doc.text(amtText, 194, p2Y + 3.5, { align: 'right' });
-        doc.setFont('helvetica', 'normal');
-
-        p2Y += 4.8;
+        doc.text(sr.amountStr, 194, p2Y + 3.7, { align: 'right' });
+        p2Y += 5.2;
       });
 
       p2Y += 6;
@@ -2004,7 +2005,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         let totPri = 0;
         let totPart = 0;
 
-        potRows.forEach((row, idx) => {
+        potRows.filter((row) => Math.round(row.primary) > 0 || Math.round(row.partner) > 0 || Math.round(row.total) > 0).forEach((row, idx) => {
           totPri += row.primary;
           totPart += row.partner;
           if (idx % 2 === 1) {
@@ -2832,11 +2833,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const partCurAgeVal = profile.partnerCurrentAge ?? currentAge;
 
         activeDecumEvents.forEach((ev, idx) => {
-          if (idx % 2 === 1) {
-            doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
-            doc.rect(14, p3Y, 182, 5.5, 'F');
-          }
-
           const isPartner = ev.owner === 'partner';
           const memberLabel = isPartner ? (partnerName || 'Partner') : primaryName;
           const evYear = isPartner
@@ -2854,29 +2850,40 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const basePotLabel = potNameMap[ev.targetPot || 'cash_savings'] || 'Cash';
           const potLabel = (!isIncome && ev.allowWaterfall) ? `${basePotLabel} (Waterfall)` : basePotLabel;
 
-          doc.text(ev.name.length > 28 ? ev.name.substring(0, 26) + '...' : ev.name, 18, p3Y + 4);
-          doc.text(memberLabel.length > 12 ? memberLabel.substring(0, 11) + '.' : memberLabel, 68, p3Y + 4);
-          doc.text(`Age ${ev.age} (${evYear})`, 92, p3Y + 4);
+          const evNameLines = doc.splitTextToSize(ev.name || '', 48);
+          const rowH = Math.max(5.5, evNameLines.length * 3.4 + 2.2);
+
+          if (idx % 2 === 1) {
+            doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+            doc.rect(14, p3Y, 182, rowH, 'F');
+          }
+
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(51, 65, 85);
+          doc.setFontSize(7.5);
+          doc.text(evNameLines, 18, p3Y + 3.8);
+          doc.text(memberLabel.length > 14 ? memberLabel.substring(0, 12) + '.' : memberLabel, 68, p3Y + 3.8);
+          doc.text(`Age ${ev.age} (${evYear})`, 92, p3Y + 3.8);
 
           if (isIncome) {
             doc.setTextColor(16, 185, 129);
             doc.setFont('helvetica', 'bold');
-            doc.text('+Inflow', 118, p3Y + 4);
-            doc.text(`+£${Math.round(ev.amount || 0).toLocaleString()}`, 140, p3Y + 4);
+            doc.text('+Inflow', 118, p3Y + 3.8);
+            doc.text(`+£${Math.round(ev.amount || 0).toLocaleString()}`, 140, p3Y + 3.8);
           } else {
             doc.setTextColor(225, 29, 72);
             doc.setFont('helvetica', 'bold');
-            doc.text('-Expense', 118, p3Y + 4);
-            doc.text(`-£${Math.round(ev.amount || 0).toLocaleString()}`, 140, p3Y + 4);
+            doc.text('-Expense', 118, p3Y + 3.8);
+            doc.text(`-£${Math.round(ev.amount || 0).toLocaleString()}`, 140, p3Y + 3.8);
           }
 
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(51, 65, 85);
           if (potLabel.length > 16) doc.setFontSize(6.5);
-          doc.text(potLabel, 165, p3Y + 4);
+          doc.text(potLabel, 165, p3Y + 3.8);
           if (potLabel.length > 16) doc.setFontSize(7.5);
 
-          p3Y += 5.5;
+          p3Y += rowH;
         });
 
         p3Y += 6;
@@ -3007,7 +3014,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         if (isPhased) {
           mCardHeight += 8; // Explanatory note
           mCardHeight += 5.5; // Table header
-          mCardHeight += activePhasedTranches.length * 5; // Table rows
+          doc.setFontSize(6.2);
+          const phasedRowsH = activePhasedTranches.reduce((sum, t, idx) => {
+            const tName = t.name || `Tranche #${idx + 1}`;
+            const destLbl = formatDestPotLabel(t.targetPot, t.splits);
+            const nLines = doc.splitTextToSize(tName, 30).length;
+            const dLines = doc.splitTextToSize(destLbl, 26).length;
+            return sum + Math.max(5.4, Math.max(nLines, dLines) * 3.0 + 2.2);
+          }, 0);
+          mCardHeight += phasedRowsH; // Dynamic table rows
           mCardHeight += 9.5; // Summary KPI strip
         } else {
           mCardHeight += 10; // Upfront or UFPLS detailed bullets
@@ -3116,10 +3131,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           let remLsaRunning = Math.max(0, lsaLimitVal - memberDbLumpSumForTable);
 
           activePhasedTranches.forEach((t, idx) => {
-            if (idx % 2 === 1) {
-              doc.setFillColor(241, 245, 249);
-              doc.rect(18, curY, 174, 5.4, 'F');
-            }
             const trAge = t.age;
             const trYear = curYear + Math.max(0, trAge - memberCurAge);
             const grossAmt = t.amount || 0;
@@ -3135,7 +3146,18 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             totalDrawdown += ddPot;
 
             const tName = t.name || `Tranche #${idx + 1}`;
-            doc.text(tName.length > 21 ? tName.substring(0, 19) + '..' : tName, 21, curY + 3.7);
+            const tNameLines = doc.splitTextToSize(tName, 30);
+            const destLines = doc.splitTextToSize(destLabel, 26);
+            const trRowH = Math.max(5.4, Math.max(tNameLines.length, destLines.length) * 3.0 + 2.2);
+            if (idx % 2 === 1) {
+              doc.setFillColor(241, 245, 249);
+              doc.rect(18, curY, 174, trRowH, 'F');
+            }
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(51, 65, 85);
+            doc.setFontSize(6.2);
+            doc.text(tNameLines, 21, curY + 3.4);
+            doc.setFontSize(6.8);
             doc.text(`Age ${trAge} (${trYear})`, 53, curY + 3.7);
             doc.text(`£${Math.round(grossAmt).toLocaleString()}`, 78, curY + 3.7);
 
@@ -3146,9 +3168,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             doc.setFont('helvetica', 'normal');
             doc.setTextColor(51, 65, 85);
             doc.text(`£${Math.round(ddPot).toLocaleString()}`, 136, curY + 3.7);
-            doc.text(destLabel.length > 18 ? destLabel.substring(0, 17) + '..' : destLabel, 164, curY + 3.7);
+            doc.setFontSize(6.2);
+            doc.text(destLines, 164, curY + 3.4);
+            doc.setFontSize(6.8);
 
-            curY += 5.4;
+            curY += trRowH;
           });
 
           // Summary Metrics Strip
@@ -3392,7 +3416,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { label: 'Avg Effective Tax Rate', val: `${optAvgRate.toFixed(1)}%`, sub: 'across retirement', color: [14, 165, 233] },
         { label: 'PA Capture Rate', val: `${optPaRate.toFixed(1)}%`, sub: '£12,570 utilized', color: [16, 185, 129] },
         { label: profile.isCouplePlanning ? 'Couple Income Balance' : 'Tax Bracket Smoothing', val: profile.isCouplePlanning ? `±${(optCoupleBalance ?? 0).toFixed(1)}%` : 'Optimized', sub: profile.isCouplePlanning ? 'deviation from 50/50' : '40% cliff bypass', color: [139, 92, 246] },
-        { label: 'MC Success Rate (1k)', val: `${optMcSuccess}%`, sub: 'solvency probability', color: [99, 102, 241] },
+        { label: `MC Success Rate (${pdfMcRuns})`, val: `${optMcSuccess}%`, sub: 'solvency probability', color: [99, 102, 241] },
       ];
 
       const kpiPillW = 34.8;
@@ -3457,7 +3481,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       const radarItems = [
         { label: 'Tax Efficiency', score: taxEffScore, desc: 'Minimizes higher rate leakage' },
-        { label: 'Longevity Safety', score: longevityScore, desc: '1,000-sim Monte Carlo survival' },
+        { label: 'Longevity Safety', score: longevityScore, desc: `${pdfMcRuns.toLocaleString()}-sim Monte Carlo survival` },
         { label: 'IHT Preservation', score: ihtScore, desc: 'Estate value vs Nil-Rate Band' },
         { label: 'Volatility Resilience', score: volScore, desc: 'Safety margin vs 3.5% UK SWR' },
         { label: 'Guaranteed Floor', score: floorScore, desc: 'State Pension & Annuity coverage' },
@@ -5150,8 +5174,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.line(32, d5BoxY + 44, 186, d5BoxY + 44);
       doc.text('-£10,000', 16, d5BoxY + 45.5);
 
-      // EXPLICIT X-AXIS AGE SCALES
-      const xAges = [60, 65, 70, 75, 80, 85, 90];
+      // EXPLICIT X-AXIS AGE SCALES (full projection horizon, e.g. 60..100)
+      const diag5EndAge = (projections && projections.length > 0) ? projections[projections.length - 1].age : horizonAge;
+      const diag5StartAge = Math.min(60, Math.max(targetAge, 55));
+      const xAges = Array.from({ length: 7 }, (_, i) =>
+        Math.round(diag5StartAge + ((diag5EndAge - diag5StartAge) * i) / 6)
+      );
       doc.setFontSize(6.5);
       doc.setTextColor(100, 116, 139);
       xAges.forEach((a, idx) => {
@@ -6219,28 +6247,38 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const pageAccumItems = accumLedgerItems.slice(pIdx * accumRowsPerPage, (pIdx + 1) * accumRowsPerPage);
 
         pageAccumItems.forEach((item, idx) => {
-          if (idx % 2 === 1) {
-            doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
-            doc.rect(14, appY, 182, 5.5, 'F');
-          }
-
-          doc.setTextColor(51, 65, 85);
-          doc.text(item.dateDisplay || '', 16, appY + 4);
-
-          const nameText = item.name.length > 28 ? item.name.substring(0, 26) + '...' : item.name;
-          doc.setFont('helvetica', 'bold');
-          doc.text(nameText, 52, appY + 4);
-          doc.setFont('helvetica', 'normal');
-
-          doc.text(item.ownerName || '', 100, appY + 4);
-          doc.text(item.category || '', 122, appY + 4);
-
           let flowText = formatPotNamePDF(item.targetPot);
           if (item.sourcePot && item.category === 'Pot Transfer') {
             flowText = `${formatPotNamePDF(item.sourcePot)} -> ${flowText}`;
           }
-          if (flowText.length > 26) flowText = flowText.substring(0, 24) + '...';
-          doc.text(flowText, 142, appY + 4);
+          const nameLines = doc.splitTextToSize(item.name || '', 46);
+          const flowLines = doc.splitTextToSize(flowText, 31);
+          const accRowH = Math.max(5.5, Math.max(nameLines.length, flowLines.length) * 3.1 + 2.2);
+
+          if (appY + accRowH > 274) {
+            doc.addPage();
+            curPageNum++;
+            renderPageHeader('Appendix 1 — Accumulation Ledger (Cont.)', curPageNum);
+            appY = 24;
+          }
+
+          if (idx % 2 === 1) {
+            doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+            doc.rect(14, appY, 182, accRowH, 'F');
+          }
+
+          doc.setTextColor(51, 65, 85);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.3);
+          doc.text(item.dateDisplay || '', 16, appY + 3.7);
+
+          doc.setFont('helvetica', 'bold');
+          doc.text(nameLines, 52, appY + 3.7);
+          doc.setFont('helvetica', 'normal');
+
+          doc.text(item.ownerName || '', 100, appY + 3.7);
+          doc.text(item.category || '', 122, appY + 3.7);
+          doc.text(flowLines, 142, appY + 3.7);
 
           const amtText = item.isMonthly && item.monthlyAmt !== undefined
             ? `£${Math.round(item.monthlyAmt).toLocaleString()}/mo`
@@ -6248,10 +6286,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(13, 148, 136);
-          doc.text(amtText, 175, appY + 4);
+          doc.text(amtText, 175, appY + 3.7);
           doc.setFont('helvetica', 'normal');
 
-          appY += 5.5;
+          appY += accRowH;
         });
 
         if (pIdx === totalDecumPages - 1 && projections && projections.length > 0) {
@@ -6630,8 +6668,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       renderMatrixTable(chunk2);
 
       // =========================================================================
-      // APPENDIX 4: MORTGAGE PAYOFF PROJECTION & DEBT AMORTIZATION
+      // APPENDIX 4: MORTGAGE PAYOFF PROJECTION & DEBT AMORTIZATION (ONLY WHEN ACTIVE)
       // =========================================================================
+      if (hasActiveMortgageForPdf) {
       doc.addPage();
       curPageNum++;
       renderPageHeader('Appendix 4 — Mortgage Payoff & Debt Amortization', curPageNum);
@@ -7100,6 +7139,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.5);
       }
+      } // end if (hasActiveMortgageForPdf)
 
       // =========================================================================
       // APPENDIX 5: CASH FLOW SANKEY WATERFALL DIAGRAMS
@@ -7370,37 +7410,42 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             doc.roundedRect(nx, ny, nw, nh, 1, 1, 'FD');
 
             const displayAmount = `£${Math.round(pos.node.amount).toLocaleString()}`;
-            const labelText = pos.node.label.length > 22 ? `${pos.node.label.substring(0, 20)}..` : pos.node.label;
+            const labelLines = doc.splitTextToSize(pos.node.label, 36);
 
             // Text Labels per column
             if (pos.node.column === 0) {
               const labelX = nx + nw + 2;
               const labelY = ny + Math.max(3, nh / 2);
 
-              doc.setFontSize(5.5);
+              doc.setFontSize(5.0);
               doc.setFont('helvetica', 'bold');
               doc.setTextColor(15, 23, 42);
-              doc.text(labelText, labelX, labelY - 1);
+              doc.text(labelLines.slice(0, 2), labelX, labelY - (labelLines.length > 1 ? 2.5 : 1));
 
-              doc.setFontSize(4.8);
+              doc.setFontSize(4.7);
               doc.setFont('helvetica', 'normal');
               doc.setTextColor(71, 85, 105);
-              doc.text(displayAmount, labelX, labelY + 2.5);
+              doc.text(displayAmount, labelX, labelY + (labelLines.length > 1 ? 3.5 : 2.5));
             } else if (pos.node.column === 1) {
-              doc.setFontSize(5.5);
+              doc.setFontSize(5.2);
               doc.setFont('helvetica', 'bold');
               doc.setTextColor(15, 23, 42);
-              doc.text(labelText, nx + nw / 2, ny - 2, { align: 'center' });
+              doc.text(pos.node.label, nx + nw / 2, ny - 2, { align: 'center' });
 
+              // High-contrast dark value on crisp white pill centered on hub (or below if short)
               if (nh >= 12) {
-                doc.setTextColor(255, 255, 255);
-                doc.setFontSize(5);
+                const pillW = Math.max(14, displayAmount.length * 1.45 + 3);
+                const pillY = ny + nh / 2 - 2.3;
+                doc.setFillColor(255, 255, 255);
+                doc.roundedRect(nx + nw / 2 - pillW / 2, pillY, pillW, 4.6, 1, 1, 'F');
+                doc.setTextColor(15, 23, 42);
+                doc.setFontSize(4.8);
                 doc.setFont('helvetica', 'bold');
-                doc.text(displayAmount, nx + nw / 2, ny + nh / 2 + 1, { align: 'center' });
+                doc.text(displayAmount, nx + nw / 2, pillY + 3.2, { align: 'center' });
               } else {
-                doc.setTextColor(71, 85, 105);
-                doc.setFontSize(5);
-                doc.setFont('helvetica', 'normal');
+                doc.setTextColor(51, 65, 85);
+                doc.setFontSize(4.8);
+                doc.setFont('helvetica', 'bold');
                 doc.text(displayAmount, nx + nw / 2, ny + nh + 3, { align: 'center' });
               }
             } else if (pos.node.column === 2) {
@@ -7408,28 +7453,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               const labelY = ny + Math.max(3, nh / 2);
               const isTax = pos.node.category === 'deduction';
 
-              doc.setFontSize(5.5);
+              doc.setFontSize(5.0);
               doc.setFont('helvetica', 'bold');
               doc.setTextColor(isTax ? 220 : 15, isTax ? 38 : 23, isTax ? 38 : 42);
-              doc.text(labelText, labelX, labelY - 1);
+              doc.text(labelLines.slice(0, 2), labelX, labelY - (labelLines.length > 1 ? 2.5 : 1));
 
-              doc.setFontSize(4.8);
+              doc.setFontSize(4.7);
               doc.setFont('helvetica', 'normal');
               doc.setTextColor(isTax ? 185 : 71, isTax ? 28 : 85, isTax ? 28 : 105);
-              doc.text(displayAmount, labelX, labelY + 2.5);
+              doc.text(displayAmount, labelX, labelY + (labelLines.length > 1 ? 3.5 : 2.5));
             } else if (pos.node.column === 3) {
               const labelX = nx - 2;
               const labelY = ny + Math.max(3, nh / 2);
 
-              doc.setFontSize(5.5);
+              doc.setFontSize(5.0);
               doc.setFont('helvetica', 'bold');
               doc.setTextColor(15, 23, 42);
-              doc.text(labelText, labelX, labelY - 1, { align: 'right' });
+              doc.text(labelLines.slice(0, 2), labelX, labelY - (labelLines.length > 1 ? 2.5 : 1), { align: 'right' });
 
-              doc.setFontSize(4.8);
+              doc.setFontSize(4.7);
               doc.setFont('helvetica', 'normal');
               doc.setTextColor(71, 85, 105);
-              doc.text(displayAmount, labelX, labelY + 2.5, { align: 'right' });
+              doc.text(displayAmount, labelX, labelY + (labelLines.length > 1 ? 3.5 : 2.5), { align: 'right' });
             }
           });
         }
@@ -7512,7 +7557,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         const curAge = profile.currentAge || 40;
         const maxLifeAge = Math.max(getProjectionEndAge(profile), profile.lifeExpectancyAge || 0);
-        const minAgeSpan = Math.min(curAge, 35);
+        const minAgeSpan = Math.max(18, curAge - 2);
         const totalSpanYears = Math.max(1, maxLifeAge - minAgeSpan);
         const baseYear = new Date().getFullYear();
 
@@ -7816,11 +7861,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         // Sort milestones
         pdfMilestones.sort((a, b) => a.age - b.age);
 
-        // Assign non-colliding vertical level heights (0..4)
+        // Assign non-colliding levels alternating above (even: 0, 2, 4) and below (odd: 1, 3) the axis
         const lastPdfAgeByLvl = [-100, -100, -100, -100, -100];
-        pdfMilestones.forEach(m => {
-          let bestLvl = 0;
-          for (let l = 0; l < 5; l++) {
+        pdfMilestones.forEach((m, mIdx) => {
+          const preferOdd = mIdx % 2 === 1;
+          const levelOrder = preferOdd ? [1, 3, 0, 2, 4] : [0, 2, 4, 1, 3];
+          let bestLvl = levelOrder[0];
+          for (const l of levelOrder) {
             if (m.age - lastPdfAgeByLvl[l] >= 6) {
               bestLvl = l;
               break;
@@ -7834,17 +7881,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const tBoxX = 14;
         const tBoxY = tmY;
         const tBoxW = 182;
-        const tBoxH = 68;
+        const tBoxH = 72;
 
         doc.setFillColor(248, 250, 252);
         doc.roundedRect(tBoxX, tBoxY, tBoxW, tBoxH, 3, 3, 'F');
         doc.setDrawColor(226, 232, 240);
         doc.roundedRect(tBoxX, tBoxY, tBoxW, tBoxH, 3, 3, 'D');
 
-        // Timeline axis line
-        const axisLineY = tBoxY + 48;
-        const axisStart = tBoxX + 10;
-        const axisEnd = tBoxX + tBoxW - 10;
+        // Timeline axis line centered vertically so badges stagger above and below
+        const axisLineY = tBoxY + 38;
+        const axisStart = tBoxX + 12;
+        const axisEnd = tBoxX + tBoxW - 12;
         const axisLen = axisEnd - axisStart;
 
         doc.setDrawColor(99, 102, 241);
@@ -7856,23 +7903,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         for (let a = Math.ceil(minAgeSpan / 10) * 10; a <= maxLifeAge; a += 10) {
           const tX = axisStart + ((a - minAgeSpan) / totalSpanYears) * axisLen;
           doc.setDrawColor(203, 213, 225);
-          doc.line(tX, tBoxY + 6, tX, axisLineY + 6);
+          doc.line(tX, tBoxY + 6, tX, tBoxY + tBoxH - 4);
           doc.setFontSize(5.5);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(148, 163, 184);
-          doc.text(`Age ${a}`, tX, axisLineY + 9, { align: 'center' });
+          doc.text(`Age ${a}`, tX, tBoxY + 4.5, { align: 'center' });
         }
 
-        // Render each milestone pin
+        // Render each milestone pin staggered above/below
         pdfMilestones.forEach(m => {
           const mX = axisStart + ((m.age - minAgeSpan) / totalSpanYears) * axisLen;
-          const stemH = 7 + m.level * 6.5;
-          const cardY = axisLineY - stemH - 6.5;
+          const isBelow = m.level % 2 === 1;
+          const tier = Math.floor(m.level / 2);
+          const stemH = 5.5 + tier * 7.5;
+          const cardY = isBelow ? axisLineY + stemH : axisLineY - stemH - 6;
 
           // Stalk
           doc.setDrawColor(m.color[0], m.color[1], m.color[2]);
           doc.setLineWidth(0.5);
-          doc.line(mX, axisLineY, mX, cardY + 5.5);
+          doc.line(mX, axisLineY, mX, isBelow ? cardY : cardY + 6);
           doc.setLineWidth(0.2);
 
           // Card Tag
@@ -7968,7 +8017,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         tmY += 6.5;
 
         pdfMilestones.forEach((m, mIdx) => {
-          if (tmY > 272) {
+          const labelLines = doc.splitTextToSize(m.label || '', 47);
+          const impactLines = doc.splitTextToSize(m.impact || '', 48);
+          const rowH = Math.max(5.5, Math.max(labelLines.length, impactLines.length) * 3.0 + 2.2);
+
+          if (tmY + rowH > 274) {
             doc.addPage();
             curPageNum++;
             renderPageHeader('Appendix 6: Lifecycle Timeline (Cont.)', curPageNum);
@@ -7976,17 +8029,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           }
           if (mIdx % 2 === 1) {
             doc.setFillColor(248, 250, 252);
-            doc.rect(14, tmY, 182, 5.5, 'F');
+            doc.rect(14, tmY, 182, rowH, 'F');
           }
 
           // Bullet dot
           doc.setFillColor(m.color[0], m.color[1], m.color[2]);
           doc.circle(16.5, tmY + 2.8, 1, 'F');
 
-          doc.setFontSize(6);
+          doc.setFontSize(5.8);
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(30, 41, 59);
-          doc.text(m.label.length > 28 ? m.label.substring(0, 26) + '..' : m.label, 19, tmY + 3.8);
+          doc.text(labelLines, 19, tmY + 3.6);
 
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(5.5);
@@ -8001,9 +8054,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           doc.setFontSize(5);
           doc.setTextColor(15, 118, 110);
-          doc.text(m.impact.length > 34 ? m.impact.substring(0, 32) + '..' : m.impact, 145, tmY + 3.8);
+          doc.text(impactLines, 145, tmY + 3.6);
 
-          tmY += 5.5;
+          tmY += rowH;
         });
 
         // Strategic Lifecycle Observations Box
