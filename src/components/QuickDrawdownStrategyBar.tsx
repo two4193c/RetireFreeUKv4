@@ -1547,8 +1547,7 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
                     enabled: true,
                     primaryPhases: [
                       ...(retAge < accessAge ? [{ id: 'dp_pri_bridge', startAge: retAge, endAge: accessAge - 1, strategy: 'isa_first' as DrawdownStrategy, enabled: true }] : []),
-                      { id: 'dp_pri_main', startAge: Math.max(retAge, accessAge), endAge: 74, strategy: 'basic_rate_bracket' as DrawdownStrategy, enabled: true },
-                      { id: 'dp_pri_late', startAge: 75, endAge: 100, strategy: 'tax_free_bracket' as DrawdownStrategy, enabled: true },
+                      { id: 'dp_pri_main', startAge: Math.max(retAge, accessAge), endAge: 100, strategy: 'basic_rate_bracket' as DrawdownStrategy, enabled: true },
                     ],
                     partnerPhases: profile.isCouplePlanning
                       ? [
