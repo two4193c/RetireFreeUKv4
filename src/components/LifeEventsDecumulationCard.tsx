@@ -129,6 +129,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
     const primaryAgeToLookup = isPartner ? (targetAge - partnerAgeDiff) : targetAge;
 
     const projRow = projections?.find((p) => p.age === primaryAgeToLookup);
+    const prevRow = projections?.find((p) => p.age === primaryAgeToLookup - 1);
 
     let projectedBalance = currentBalance;
     let allLiquidProjected = allLiquidCurrent;
@@ -140,17 +141,48 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
       let projSipp = isPartner ? (projRow.partnerPensionPot ?? 0) : (projRow.primaryPensionPot ?? (projRow.pensionPot ?? 0));
       let projGia = isPartner ? (projRow.partnerGiaPot ?? 0) : (projRow.primaryGiaPot ?? (projRow.giaPot ?? 0));
 
-      // If editing an existing event, add back the event's amount so the pot isn't seen as depleted by the event being edited
+      const coupleAllLiquid = isCouple
+        ? (projRow.primaryCashSavingsPot ?? 0) +
+          (projRow.partnerCashSavingsPot ?? 0) +
+          (projRow.primaryStocksAndSharesIsaPot ?? 0) +
+          (projRow.partnerStocksAndSharesIsaPot ?? 0) +
+          (projRow.primaryCashIsaPot ?? 0) +
+          (projRow.partnerCashIsaPot ?? 0) +
+          (projRow.primaryGiaPot ?? 0) +
+          (projRow.partnerGiaPot ?? 0)
+        : (projCash + projSsIsa + projCashIsa + projGia);
+
+      let totalLiquidAtAge = coupleAllLiquid;
+
+      // If editing an existing expense/outflow event, add back the event's amount (or use pre-event opening balance)
+      // so the pot isn't seen as depleted by the very event being edited
       if (editingEventId) {
         const existingEvt = (profile.decumulationLifeEvents || []).find((e) => e.id === editingEventId);
-        if (existingEvt && existingEvt.enabled && existingEvt.type === 'expense' && existingEvt.age === targetAge) {
+        if (existingEvt && existingEvt.enabled && existingEvt.type !== 'income' && existingEvt.age === targetAge) {
           const addBack = Number(existingEvt.amount) || 0;
           const evtPot = existingEvt.targetPot || 'cash_savings';
-          if (evtPot === 'cash_savings') projCash += addBack;
+          if (evtPot === 'cash_savings') projCash = Math.max(projCash + addBack, prevRow ? (isPartner ? (prevRow.partnerCashSavingsPot ?? 0) : (prevRow.primaryCashSavingsPot ?? prevRow.cashSavingsPot ?? 0)) : 0);
           else if (evtPot === 'stocks_and_shares_isa') projSsIsa += addBack;
           else if (evtPot === 'cash_isa') projCashIsa += addBack;
           else if (evtPot === 'sipp') projSipp += addBack;
           else if (evtPot === 'gia') projGia += addBack;
+
+          const prevLiquid = prevRow
+            ? (isCouple
+                ? (prevRow.primaryCashSavingsPot ?? 0) +
+                  (prevRow.partnerCashSavingsPot ?? 0) +
+                  (prevRow.primaryStocksAndSharesIsaPot ?? 0) +
+                  (prevRow.partnerStocksAndSharesIsaPot ?? 0) +
+                  (prevRow.primaryCashIsaPot ?? 0) +
+                  (prevRow.partnerCashIsaPot ?? 0) +
+                  (prevRow.primaryGiaPot ?? 0) +
+                  (prevRow.partnerGiaPot ?? 0)
+                : ((prevRow.primaryCashSavingsPot ?? prevRow.cashSavingsPot ?? 0) +
+                   (prevRow.primaryStocksAndSharesIsaPot ?? prevRow.stocksAndSharesIsaPot ?? 0) +
+                   (prevRow.primaryCashIsaPot ?? prevRow.cashIsaPot ?? 0) +
+                   (prevRow.primaryGiaPot ?? prevRow.giaPot ?? 0)))
+            : 0;
+          totalLiquidAtAge = Math.max(coupleAllLiquid + addBack, prevLiquid);
         }
       }
 
@@ -160,7 +192,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
       else if (targetPot === 'sipp') projectedBalance = projSipp;
       else if (targetPot === 'gia') projectedBalance = projGia;
 
-      allLiquidProjected = projCash + projSsIsa + projCashIsa + projGia;
+      allLiquidProjected = totalLiquidAtAge;
     }
 
     const effectiveAvailable = Math.max(0, Math.round(projectedBalance));
