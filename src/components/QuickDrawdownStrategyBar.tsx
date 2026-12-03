@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { UserProfile, InvestmentPots, DrawdownStrategy, PlannerScenario, AppMode } from '../types';
+import { UserProfile, InvestmentPots, DrawdownStrategy, DrawdownPhaseRule, PlannerScenario, AppMode } from '../types';
 import { calculateUKTax } from '../utils/ukTaxEngine';
 import { generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
 import { solveMaximizedSpend, disableMaximizedSpend } from '../utils/maximizedSpendSolver';
@@ -20,6 +20,8 @@ import {
   Copy,
   X,
   Check,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 
 interface QuickDrawdownStrategyBarProps {
@@ -1488,6 +1490,173 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
           </div>
         );
       })()}
+      {/* Age-Phased Drawdown Schedule (Per-Person Strategy Transitions by Age) */}
+      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(profile.drawdownPhases?.enabled)}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  const existing = profile.drawdownPhases;
+                  const retAge = profile.targetRetirementAge || 55;
+                  const partRetAge = profile.partnerTargetRetirementAge || retAge;
+                  const partSpa = profile.partnerStatePensionAge || 67;
+                  onChangeProfile({
+                    ...profile,
+                    drawdownPhases: {
+                      enabled,
+                      primaryPhases: existing?.primaryPhases?.length
+                        ? existing.primaryPhases
+                        : [{ id: `dp_pri_${Date.now()}`, startAge: retAge, endAge: 100, strategy: profile.drawdownStrategy || 'isa_first', enabled: true }],
+                      partnerPhases: profile.isCouplePlanning
+                        ? (existing?.partnerPhases?.length
+                            ? existing.partnerPhases
+                            : [
+                                { id: `dp_part_1_${Date.now()}`, startAge: partRetAge, endAge: Math.max(partRetAge, partSpa - 1), strategy: profile.partnerDrawdownStrategy || 'tax_free_bracket', enabled: true },
+                                { id: `dp_part_2_${Date.now()}`, startAge: partSpa, endAge: 100, strategy: 'basic_rate_bracket', enabled: true },
+                              ])
+                        : existing?.partnerPhases,
+                    },
+                  });
+                }}
+                className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500"
+              />
+              <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
+                Age-Phased Drawdown Strategies
+              </span>
+            </label>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+              Switch drawdown strategy by age (e.g. step up Partner to 20% Basic Rate once State Pension starts)
+            </span>
+          </div>
+
+          {profile.drawdownPhases?.enabled && (
+            <button
+              type="button"
+              onClick={() => {
+                const retAge = profile.targetRetirementAge || 55;
+                const accessAge = profile.pensionAccessAge || 57;
+                const partRetAge = profile.partnerTargetRetirementAge || retAge;
+                const partSpa = profile.partnerStatePensionAge || 67;
+                onChangeProfile({
+                  ...profile,
+                  drawdownPhases: {
+                    enabled: true,
+                    primaryPhases: [
+                      ...(retAge < accessAge ? [{ id: 'dp_pri_bridge', startAge: retAge, endAge: accessAge - 1, strategy: 'isa_first' as DrawdownStrategy, enabled: true }] : []),
+                      { id: 'dp_pri_main', startAge: Math.max(retAge, accessAge), endAge: 74, strategy: 'basic_rate_bracket' as DrawdownStrategy, enabled: true },
+                      { id: 'dp_pri_late', startAge: 75, endAge: 100, strategy: 'tax_free_bracket' as DrawdownStrategy, enabled: true },
+                    ],
+                    partnerPhases: profile.isCouplePlanning
+                      ? [
+                          { id: 'dp_part_pa', startAge: partRetAge, endAge: Math.max(partRetAge, partSpa - 1), strategy: 'tax_free_bracket' as DrawdownStrategy, enabled: true },
+                          { id: 'dp_part_br', startAge: partSpa, endAge: 79, strategy: 'basic_rate_bracket' as DrawdownStrategy, enabled: true },
+                          { id: 'dp_part_late', startAge: 80, endAge: 100, strategy: 'isa_first' as DrawdownStrategy, enabled: true },
+                        ]
+                      : undefined,
+                  },
+                });
+              }}
+              className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold cursor-pointer"
+            >
+              Apply Anti-IHT SPA Step-Up Preset
+            </button>
+          )}
+        </div>
+
+        {profile.drawdownPhases?.enabled && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
+            {(['primary', ...(profile.isCouplePlanning ? ['partner'] : [])] as const).map((owner) => {
+              const isPart = owner === 'partner';
+              const phases: DrawdownPhaseRule[] = (isPart ? profile.drawdownPhases?.partnerPhases : profile.drawdownPhases?.primaryPhases) || [];
+              const updatePhases = (next: DrawdownPhaseRule[]) => {
+                onChangeProfile({
+                  ...profile,
+                  drawdownPhases: {
+                    enabled: true,
+                    primaryPhases: isPart ? (profile.drawdownPhases?.primaryPhases || []) : next,
+                    partnerPhases: isPart ? next : profile.drawdownPhases?.partnerPhases,
+                  },
+                });
+              };
+              return (
+                <div key={owner} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
+                      {isPart ? (profile.partnerName || 'Partner') : (profile.name || 'Primary')} Phases
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updatePhases([...phases, { id: `dp_${owner}_${Date.now()}`, startAge: 67, endAge: 100, strategy: 'basic_rate_bracket', enabled: true }])}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> Add Phase
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {phases.map((ph, pIdx) => (
+                      <div key={ph.id} className="flex items-center gap-1.5 text-[11px]">
+                        <input
+                          type="number"
+                          value={ph.startAge}
+                          onChange={(e) => {
+                            const next = [...phases];
+                            next[pIdx] = { ...ph, startAge: Number(e.target.value) || 50 };
+                            updatePhases(next);
+                          }}
+                          className="w-14 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                          aria-label="Phase start age"
+                        />
+                        <span className="text-slate-400">–</span>
+                        <input
+                          type="number"
+                          value={ph.endAge}
+                          onChange={(e) => {
+                            const next = [...phases];
+                            next[pIdx] = { ...ph, endAge: Number(e.target.value) || 100 };
+                            updatePhases(next);
+                          }}
+                          className="w-14 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                          aria-label="Phase end age"
+                        />
+                        <select
+                          value={ph.strategy}
+                          onChange={(e) => {
+                            const next = [...phases];
+                            next[pIdx] = { ...ph, strategy: e.target.value as DrawdownStrategy };
+                            updatePhases(next);
+                          }}
+                          className="flex-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                          aria-label="Phase drawdown strategy"
+                        >
+                          <option value="isa_first">ISA First</option>
+                          <option value="cash_first">Cash First</option>
+                          <option value="tax_free_bracket">0% Personal Allowance</option>
+                          <option value="basic_rate_bracket">20% Basic Rate Band</option>
+                          <option value="higher_rate_bracket">40% Higher Rate Band</option>
+                          <option value="pension_first">Pension First</option>
+                          <option value="pro_rata">Pro-Rata</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => updatePhases(phases.filter((_, i) => i !== pIdx))}
+                          className="p-1 text-slate-400 hover:text-rose-500 cursor-pointer"
+                          aria-label="Remove phase"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

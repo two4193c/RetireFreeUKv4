@@ -13,6 +13,7 @@ import {
   getPartnerPensionAccessAge,
   getEffectiveTaxBandFreezeMode,
   DEFAULT_TAX_BAND_UNFREEZE_YEAR,
+  getDrawdownStrategyForAge,
 } from './ukTaxEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 
@@ -2476,8 +2477,10 @@ export async function generateFormulaExcelWorkbook(
     const spentLumpSumYouFormula = `SUMIFS('Tax Free Lump Sums'!$M$4:$M$25, 'Tax Free Lump Sums'!$A$4:$A$25, "YOU", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum})`;
     const spentLumpSumPartnerFormula = isCouple ? `SUMIFS('Tax Free Lump Sums'!$M$4:$M$25, 'Tax Free Lump Sums'!$A$4:$A$25, "PARTNER", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum})` : '0';
 
-    const strategy = profile.drawdownStrategy || 'isa_first';
-    const partnerStrategy = profile.partnerDrawdownStrategy || strategy;
+    const ageYouVal = (profile.currentAge || 50) + idx;
+    const agePartnerVal = isCouple ? ((profile.partnerCurrentAge || 50) + idx) : 0;
+    const strategy = getDrawdownStrategyForAge(profile, ageYouVal, false);
+    const partnerStrategy = getDrawdownStrategyForAge(profile, agePartnerVal, true);
     const freezeMode = getEffectiveTaxBandFreezeMode(profile);
     const unfreezeYr = profile.taxBandUnfreezeYear ?? DEFAULT_TAX_BAND_UNFREEZE_YEAR;
     const bandIdxMult = freezeMode === 'frozen'
@@ -2652,8 +2655,6 @@ export async function generateFormulaExcelWorkbook(
     const householdWealthFormula = `AC${rowNum} + AI${rowNum}`;
 
     const proj = projections[idx];
-    const ageYouVal = (profile.currentAge || 50) + idx;
-    const agePartnerVal = isCouple ? ((profile.partnerCurrentAge || 50) + idx) : 0;
     const retAgeYouVal = profile.targetRetirementAge || 55;
     const retAgePartnerVal = profile.partnerTargetRetirementAge || retAgeYouVal;
     const statusCached = isCouple

@@ -2963,7 +2963,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         return 'S&S ISA (Tax-Free)';
       };
 
-      const priHierarchy = profile.drawdownStrategy === 'tax_optimizer'
+      const formatDrawdownPhaseSuffix = (isPartner: boolean) => {
+        if (!profile.drawdownPhases?.enabled) return '';
+        const rules = (isPartner ? profile.drawdownPhases.partnerPhases : profile.drawdownPhases.primaryPhases) || [];
+        const activeRules = rules.filter((r) => r.enabled !== false);
+        if (activeRules.length === 0) return '';
+        return ` | Age Phases: ${activeRules.map((r) => `Ages ${r.startAge}-${r.endAge}: ${r.strategy.replace(/_/g, ' ').toUpperCase()}`).join('; ')}`;
+      };
+      const priHierarchy = (profile.drawdownStrategy === 'tax_optimizer'
         ? 'TAX OPTIMIZER (Dynamic solver: 0% PA & 20% band smoothing, ISA shielding, spousal equalization)'
         : profile.drawdownStrategy === 'basic_rate_bracket'
         ? 'BASIC RATE BRACKET (Target £50,270 ceiling minus taxable fixed income)'
@@ -2971,9 +2978,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         ? 'PERSONAL ALLOWANCE BRACKET (Target £12,570 ceiling minus taxable fixed income)'
         : profile.drawdownStrategy === 'higher_rate_bracket'
         ? 'HIGHER RATE BRACKET (Target £125,140 ceiling minus taxable fixed income)'
-        : (profile.drawdownStrategy || 'pro_rata').replace(/_/g, ' ').toUpperCase();
+        : (profile.drawdownStrategy || 'pro_rata').replace(/_/g, ' ').toUpperCase()) + formatDrawdownPhaseSuffix(false);
 
-      const partHierarchy = (profile.partnerDrawdownStrategy || profile.drawdownStrategy) === 'tax_optimizer'
+      const partHierarchy = ((profile.partnerDrawdownStrategy || profile.drawdownStrategy) === 'tax_optimizer'
         ? 'TAX OPTIMIZER (Dynamic solver: 0% PA & 20% band smoothing, ISA shielding, spousal equalization)'
         : (profile.partnerDrawdownStrategy || profile.drawdownStrategy) === 'basic_rate_bracket'
         ? 'BASIC RATE BRACKET (Target £50,270 ceiling minus taxable fixed income)'
@@ -2981,7 +2988,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         ? 'PERSONAL ALLOWANCE BRACKET (Target £12,570 ceiling minus taxable fixed income)'
         : (profile.partnerDrawdownStrategy || profile.drawdownStrategy) === 'higher_rate_bracket'
         ? 'HIGHER RATE BRACKET (Target £125,140 ceiling minus taxable fixed income)'
-        : (profile.partnerDrawdownStrategy || profile.drawdownStrategy || 'pro_rata').replace(/_/g, ' ').toUpperCase();
+        : (profile.partnerDrawdownStrategy || profile.drawdownStrategy || 'pro_rata').replace(/_/g, ' ').toUpperCase()) + formatDrawdownPhaseSuffix(true);
 
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
@@ -6051,9 +6058,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         if (dsPlanIht?.enabled && ev.age === dsPlanIht.downsizeAge && ev.type === 'income') continue;
         const yrsToEv = Math.max(0, ev.age - (profile.currentAge || 35));
         const nomAtEv = Math.round((ev.amount || 0) * (ev.inflationLinked ? Math.pow(1 + ihtInfPct / 100, yrsToEv) : 1));
-        const sign = ev.type === 'expense' ? '+' : '-';
+        const isPropUpsize = (ev.type as string) === 'expense' || (ev.type as string) === 'outflow';
+        const sign = isPropUpsize ? '+' : '-';
         const cpiNote = ev.inflationLinked ? ` -> ${sign}£${nomAtEv.toLocaleString()} nom. at Age ${ev.age}` : '';
-        propAdjParts.push(`${ev.type === 'expense' ? 'Upsize' : 'Downsize'} @ Age ${ev.age}: ${sign}£${Math.round(ev.amount || 0).toLocaleString()} (Today's £${cpiNote})`);
+        propAdjParts.push(`${isPropUpsize ? 'Upsize' : 'Downsize'} @ Age ${ev.age}: ${sign}£${Math.round(ev.amount || 0).toLocaleString()} (Today's £${cpiNote})`);
       }
       const propAdjSummary = propAdjParts.length > 0
         ? propAdjParts.join(' | ')

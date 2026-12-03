@@ -1,4 +1,4 @@
-import { UserProfile, InvestmentPots, TaxCalculationResult, LumpSumTargetPot, LumpSumSplit, YearProjection } from '../types';
+import { UserProfile, InvestmentPots, TaxCalculationResult, LumpSumTargetPot, LumpSumSplit, YearProjection, DrawdownStrategy } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 import { parseTransferYear, parseTransferTaxYear } from './potTransferUtils';
 import {
@@ -520,6 +520,27 @@ export function buildLsaAudit(
       remainingUnusedHeadroom: Math.max(0, partAvailableDcCap - partScheduledDcPcls),
     },
   };
+}
+
+/**
+ * Resolves the active DrawdownStrategy for a member at a specific age,
+ * honoring age-phased drawdown rules when enabled and falling back to base strategy.
+ */
+export function getDrawdownStrategyForAge(
+  profile: Pick<UserProfile, 'drawdownStrategy' | 'partnerDrawdownStrategy' | 'drawdownPhases'>,
+  age: number,
+  isPartner: boolean = false
+): DrawdownStrategy {
+  if (profile.drawdownPhases?.enabled) {
+    const phases = isPartner
+      ? (profile.drawdownPhases.partnerPhases || [])
+      : (profile.drawdownPhases.primaryPhases || []);
+    const match = phases.find((p) => p.enabled !== false && age >= p.startAge && age <= p.endAge);
+    if (match) return match.strategy;
+  }
+  return isPartner
+    ? (profile.partnerDrawdownStrategy || profile.drawdownStrategy || 'isa_first')
+    : (profile.drawdownStrategy || 'isa_first');
 }
 
 export function getPartnerPensionAccessAge(profile: UserProfile): number {

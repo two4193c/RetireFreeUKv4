@@ -85,9 +85,10 @@ export function calculateIhtAtAge(
     const yrsAfterEvent = Math.max(0, targetAge - ev.age);
     const evAmtAtEvent = (ev.amount || 0) * (ev.inflationLinked ? Math.pow(1 + inflationPct / 100, yrsToEvent) : 1);
     const compoundedDelta = Math.round(evAmtAtEvent * Math.pow(1 + propGrowthPct / 100, yrsAfterEvent));
-    if (ev.type === 'expense') {
+    const isExpenseEvent = (ev.type as string) === 'expense' || (ev.type as string) === 'outflow';
+    if (isExpenseEvent) {
       grossPropertyValue += compoundedDelta;
-    } else if (ev.type === 'income') {
+    } else if ((ev.type as string) === 'income' || (ev.type as string) === 'inflow') {
       grossPropertyValue = Math.max(0, grossPropertyValue - compoundedDelta);
     }
   }

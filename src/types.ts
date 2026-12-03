@@ -341,6 +341,21 @@ export type DrawdownStrategy =
   | 'annuity'
   | 'hybrid_annuity';
 
+export interface DrawdownPhaseRule {
+  id: string;
+  startAge: number;
+  endAge: number;
+  strategy: DrawdownStrategy;
+  label?: string;
+  enabled?: boolean;
+}
+
+export interface DrawdownPhasesConfig {
+  enabled: boolean;
+  primaryPhases: DrawdownPhaseRule[];
+  partnerPhases?: DrawdownPhaseRule[];
+}
+
 export interface CustomTaxBandOverrides {
   enabled: boolean;
   personalAllowance: number; // default 12570
@@ -537,6 +552,7 @@ export interface UserProfile {
   dynamicSpendingRules?: DynamicSpendingRules;
   drawdownStrategy: DrawdownStrategy;
   partnerDrawdownStrategy?: DrawdownStrategy;
+  drawdownPhases?: DrawdownPhasesConfig;
   incomeProductOption: IncomeProductOption; // 'flexi_drawdown' | 'annuity' | 'hybrid'
   annuityAllocationPercent: number; // % of pension pot used to buy annuity (e.g. 50% or 100%)
   annuityPurchaseAge?: number; // Target age to purchase annuity (defaults to targetRetirementAge or pensionAccessAge)

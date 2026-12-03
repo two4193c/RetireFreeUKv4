@@ -13,6 +13,7 @@ import {
   getPartnerLsaLimit,
   getLsaLimit,
   computeIncomeTaxOnAmount,
+  getDrawdownStrategyForAge,
   getTaxBandInflationMultiplier,
   getEffectiveTaxBandFreezeMode,
   computeDecumulationMarriageAllowanceCredit,
@@ -2792,7 +2793,7 @@ function parseAnnuityTypeConfig(type?: string) {
         };
 
         if (partnerRemNeed > 0) {
-          const partStrat = profile.partnerDrawdownStrategy || profile.drawdownStrategy || 'isa_first';
+          const partStrat = getDrawdownStrategyForAge(profile, partnerAge, true);
           if (partStrat === 'pension_first') {
             partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerPension(partnerRemNeed));
             partnerRemNeed = Math.max(0, partnerRemNeed - drawPartnerIsa(partnerRemNeed));
@@ -3066,7 +3067,7 @@ function parseAnnuityTypeConfig(type?: string) {
         incomeIncreaseFactor = Math.pow(1 + customRate, yearOffset);
       }
 
-      const activeStrategy = profile.drawdownStrategy || 'isa_first';
+      const activeStrategy = getDrawdownStrategyForAge(profile, age, false);
       const isBracketStrategy = ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(activeStrategy);
       const effectiveReinvestExcess = isReinvestExcess || isBracketStrategy;
 
@@ -3672,8 +3673,8 @@ function parseAnnuityTypeConfig(type?: string) {
         return netAchieved;
       };
 
-      const primaryStrategy = profile.drawdownStrategy || 'isa_first';
-      const partnerStrategy = profile.isCouplePlanning ? (profile.partnerDrawdownStrategy || primaryStrategy) : primaryStrategy;
+      const primaryStrategy = getDrawdownStrategyForAge(profile, age, false);
+      const partnerStrategy = profile.isCouplePlanning ? getDrawdownStrategyForAge(profile, partnerAge, true) : primaryStrategy;
 
       const priAvailTotal = getAccessibleIsaNet('primary') + primaryCashGiaPot + getAccessiblePensionPot('primary');
       const partAvailTotal = profile.isCouplePlanning && !partnerDead
