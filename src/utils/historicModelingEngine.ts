@@ -190,8 +190,17 @@ export function runHistoricModelingSimulation(
     let partnerUncrystallisedPot = profile.isCouplePlanning ? (partnerPots.workplacePensionBalance + partnerPots.sippBalance) : 0;
     let partnerCrystallisedPot = 0;
     let partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
-    let primaryIsaPot = cleanPots.stocksAndSharesIsaBalance + cleanPots.cashIsaBalance + cleanPots.lisaBalance;
-    let partnerIsaPot = profile.isCouplePlanning ? (partnerPots.stocksAndSharesIsaBalance + partnerPots.cashIsaBalance + partnerPots.lisaBalance) : 0;
+    let primarySsIsaPot = cleanPots.stocksAndSharesIsaBalance + cleanPots.lisaBalance;
+    let primaryCashIsaPot = cleanPots.cashIsaBalance;
+    let primaryIsaPot = primarySsIsaPot + primaryCashIsaPot;
+    let partnerSsIsaPot = profile.isCouplePlanning ? (partnerPots.stocksAndSharesIsaBalance + partnerPots.lisaBalance) : 0;
+    let partnerCashIsaPot = profile.isCouplePlanning ? partnerPots.cashIsaBalance : 0;
+    let partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot;
+    const syncIsaAggregates = () => {
+      primaryIsaPot = primarySsIsaPot + primaryCashIsaPot;
+      partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot;
+      isaPot = primaryIsaPot + partnerIsaPot;
+    };
     let primaryCashGiaPot = cleanPots.giaBalance + cleanPots.cashSavingsBalance;
     let partnerCashGiaPot = profile.isCouplePlanning ? (partnerPots.giaBalance + partnerPots.cashSavingsBalance) : 0;
 
@@ -346,9 +355,15 @@ export function runHistoricModelingSimulation(
           }
         } else if (potType === 'isa') {
           const priRatio = primaryIsaPot / (isaPot || 1);
-          primaryIsaPot = Math.max(0, primaryIsaPot - amount * priRatio);
-          partnerIsaPot = Math.max(0, partnerIsaPot - amount * (1 - priRatio));
-          isaPot = primaryIsaPot + partnerIsaPot;
+          const priAmt = amount * priRatio;
+          const partAmt = amount * (1 - priRatio);
+          const priCashDraw = Math.min(primaryCashIsaPot, priAmt);
+          primaryCashIsaPot = Math.max(0, primaryCashIsaPot - priCashDraw);
+          primarySsIsaPot = Math.max(0, primarySsIsaPot - Math.max(0, priAmt - priCashDraw));
+          const partCashDraw = Math.min(partnerCashIsaPot, partAmt);
+          partnerCashIsaPot = Math.max(0, partnerCashIsaPot - partCashDraw);
+          partnerSsIsaPot = Math.max(0, partnerSsIsaPot - Math.max(0, partAmt - partCashDraw));
+          syncIsaAggregates();
         } else if (potType === 'cashGia') {
           const priRatio = primaryCashGiaPot / (cashGiaPot || 1);
           primaryCashGiaPot = Math.max(0, primaryCashGiaPot - amount * priRatio);
@@ -379,16 +394,23 @@ export function runHistoricModelingSimulation(
           }
           pensionPot = primaryPensionPot + partnerPensionPot;
         } else if (potType === 'isa') {
-          if (owner === 'primary') primaryIsaPot = Math.max(0, primaryIsaPot - amount);
-          else partnerIsaPot = Math.max(0, partnerIsaPot - amount);
-          isaPot = primaryIsaPot + partnerIsaPot;
+          if (owner === 'primary') {
+            const cashDraw = Math.min(primaryCashIsaPot, amount);
+            primaryCashIsaPot = Math.max(0, primaryCashIsaPot - cashDraw);
+            primarySsIsaPot = Math.max(0, primarySsIsaPot - Math.max(0, amount - cashDraw));
+          } else {
+            const cashDraw = Math.min(partnerCashIsaPot, amount);
+            partnerCashIsaPot = Math.max(0, partnerCashIsaPot - cashDraw);
+            partnerSsIsaPot = Math.max(0, partnerSsIsaPot - Math.max(0, amount - cashDraw));
+          }
+          syncIsaAggregates();
         } else if (potType === 'cashGia') {
           if (owner === 'primary') primaryCashGiaPot = Math.max(0, primaryCashGiaPot - amount);
           else partnerCashGiaPot = Math.max(0, partnerCashGiaPot - amount);
           cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
         }
       };
-      const addProRata = (potType: 'pension' | 'isa' | 'cashGia', amount: number, isPartner = false) => {
+      const addProRata = (potType: 'pension' | 'isa' | 'cashGia', amount: number, isPartner = false, isaSubType: 'ss_isa' | 'cash_isa' = 'ss_isa') => {
         if (amount <= 0) return;
         if (potType === 'pension') {
           if (isPartner) {
@@ -400,8 +422,12 @@ export function runHistoricModelingSimulation(
           }
           pensionPot = primaryPensionPot + partnerPensionPot;
         } else if (potType === 'isa') {
-          if (isPartner) partnerIsaPot += amount; else primaryIsaPot += amount;
-          isaPot = primaryIsaPot + partnerIsaPot;
+          if (isaSubType === 'cash_isa') {
+            if (isPartner) partnerCashIsaPot += amount; else primaryCashIsaPot += amount;
+          } else {
+            if (isPartner) partnerSsIsaPot += amount; else primarySsIsaPot += amount;
+          }
+          syncIsaAggregates();
         } else if (potType === 'cashGia') {
           if (isPartner) partnerCashGiaPot += amount; else primaryCashGiaPot += amount;
           cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
@@ -412,7 +438,8 @@ export function runHistoricModelingSimulation(
         isPartner: boolean,
         isLisa: boolean = false,
         ownerAgeOverride?: number,
-        bonusAllowed: boolean = true
+        bonusAllowed: boolean = true,
+        isaSubType: 'ss_isa' | 'cash_isa' = 'ss_isa'
       ) => {
         if (amount <= 0) return;
         const evalAge = ownerAgeOverride ?? (isPartner ? partnerAge : age);
@@ -425,7 +452,7 @@ export function runHistoricModelingSimulation(
           const overflow = Math.max(0, amount - toLisa);
           const bonus = (bonusAllowed && evalAge < 50 && toLisa > 0) ? toLisa * 0.25 : 0;
           if (toLisa > 0) {
-            addProRata('isa', toLisa + bonus, isPartner);
+            addProRata('isa', toLisa + bonus, isPartner, 'ss_isa');
             if (isPartner) {
               partnerIsaSubscribedThisYear += toLisa;
               partnerLisaSubscribedThisYear += toLisa;
@@ -441,7 +468,7 @@ export function runHistoricModelingSimulation(
           const toIsa = Math.min(amount, remIsa);
           const overflow = Math.max(0, amount - toIsa);
           if (toIsa > 0) {
-            addProRata('isa', toIsa, isPartner);
+            addProRata('isa', toIsa, isPartner, isaSubType);
             if (isPartner) partnerIsaSubscribedThisYear += toIsa;
             else primaryIsaSubscribedThisYear += toIsa;
           }
@@ -468,7 +495,7 @@ export function runHistoricModelingSimulation(
         else primarySippNoEarningsNetUsedThisYear += eligibleNet;
         return rawAmount + eligibleNet * 0.25;
       };
-      const growPots = (pensionReturn: number, isaReturn: number, cashGiaReturn: number) => {
+      const growPots = (pensionReturn: number, isaReturn: number, cashGiaReturn: number, cashIsaReturn: number = cashGiaReturn) => {
         primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot * (1 + pensionReturn));
         primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot * (1 + pensionReturn));
         primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
@@ -476,9 +503,11 @@ export function runHistoricModelingSimulation(
         partnerCrystallisedPot = Math.max(0, partnerCrystallisedPot * (1 + pensionReturn));
         partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
         pensionPot = primaryPensionPot + partnerPensionPot;
-        primaryIsaPot = Math.max(0, primaryIsaPot * (1 + isaReturn));
-        partnerIsaPot = Math.max(0, partnerIsaPot * (1 + isaReturn));
-        isaPot = primaryIsaPot + partnerIsaPot;
+        primarySsIsaPot = Math.max(0, primarySsIsaPot * (1 + isaReturn));
+        primaryCashIsaPot = Math.max(0, primaryCashIsaPot * (1 + cashIsaReturn));
+        partnerSsIsaPot = Math.max(0, partnerSsIsaPot * (1 + isaReturn));
+        partnerCashIsaPot = Math.max(0, partnerCashIsaPot * (1 + cashIsaReturn));
+        syncIsaAggregates();
         primaryCashGiaPot = Math.max(0, primaryCashGiaPot * (1 + cashGiaReturn));
         partnerCashGiaPot = Math.max(0, partnerCashGiaPot * (1 + cashGiaReturn));
         cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
@@ -510,13 +539,15 @@ export function runHistoricModelingSimulation(
         sippBalance: cleanPots.sippBalance,
       }) / 100;
       const isaFeePercent = getPotFeePercent(fees, 'primary', 'stocksAndSharesIsa') / 100;
+      const cashIsaFeePercent = getPotFeePercent(fees, 'primary', 'cashIsa') / 100;
       const giaFeePercent = getPotFeePercent(fees, 'primary', 'gia') / 100;
 
-      // Pot-specific returns: Pensions & ISAs follow blended return; Cash/GIA leans higher cash/bond weighting
+      // Pot-specific returns: Pensions & S&S ISAs follow blended return; Cash ISA tracks historical Cash return; Cash/GIA leans defensive
       const cashGiaGrossReturnRate = 0.5 * (hData.cashReturn / 100) + 0.3 * (hData.bondReturn / 100) + 0.2 * (hData.equityReturn / 100);
 
       const pensionReturnRate = blendedGrossReturnRate - pensionFeePercent;
       const isaReturnRate = blendedGrossReturnRate - isaFeePercent;
+      const cashIsaReturnRate = (hData.cashReturn / 100) - cashIsaFeePercent;
       const cashGiaReturnRate = cashGiaGrossReturnRate - giaFeePercent;
 
       // Keep a blendedReturnRate for snapshot reporting (gross, for display purposes)
@@ -560,7 +591,7 @@ export function runHistoricModelingSimulation(
           if (db.targetPot === 'spend_clear_debt') {
             spentOrDebtThisYear += lump;
           } else if (db.targetPot === 'stocks_and_shares_isa' || db.targetPot === 'cash_isa') {
-            depositToIsaWithCap(lump, isPartner, false);
+            depositToIsaWithCap(lump, isPartner, false, undefined, true, db.targetPot === 'cash_isa' ? 'cash_isa' : 'ss_isa');
           } else if (db.targetPot === 'lisa') {
             depositToIsaWithCap(lump, isPartner, true, evalAge, true);
           } else {
@@ -600,7 +631,8 @@ export function runHistoricModelingSimulation(
           primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
           primaryCumulativeTaxFreeDrawn += pclsAmount;
           const alloc = allocateLumpSumToPots(pclsAmount, tranche.targetPot || profile.lumpSumTargetPot, tranche.splits || profile.lumpSumSplits);
-          depositToIsaWithCap(alloc.toIsa, false, false);
+          const trancheIsaSubType: 'ss_isa' | 'cash_isa' = (tranche.targetPot || profile.lumpSumTargetPot) === 'cash_isa' ? 'cash_isa' : 'ss_isa';
+          depositToIsaWithCap(alloc.toIsa, false, false, undefined, true, trancheIsaSubType);
           addProRata('cashGia', alloc.toCashGia, false);
           spentOrDebtThisYear += alloc.spentOrDebt;
         }
@@ -807,7 +839,15 @@ export function runHistoricModelingSimulation(
                 partnerUncrystallisedPot -= uncrystMoved;
                 partnerPensionPot = partnerCrystallisedPot + partnerUncrystallisedPot;
               } else if (srcIsIsa) {
-                partnerIsaPot = Math.max(0, partnerIsaPot - actualTransfer);
+                if (transfer.sourcePot === 'cash_isa') {
+                  const fromCash = Math.min(partnerCashIsaPot, actualTransfer);
+                  partnerCashIsaPot = Math.max(0, partnerCashIsaPot - fromCash);
+                  partnerSsIsaPot = Math.max(0, partnerSsIsaPot - Math.max(0, actualTransfer - fromCash));
+                } else {
+                  const fromSs = Math.min(partnerSsIsaPot, actualTransfer);
+                  partnerSsIsaPot = Math.max(0, partnerSsIsaPot - fromSs);
+                  partnerCashIsaPot = Math.max(0, partnerCashIsaPot - Math.max(0, actualTransfer - fromSs));
+                }
               } else if (srcIsGiaCash) {
                 partnerCashGiaPot = Math.max(0, partnerCashGiaPot - actualTransfer);
               }
@@ -819,13 +859,21 @@ export function runHistoricModelingSimulation(
                 primaryUncrystallisedPot -= uncrystMoved;
                 primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot;
               } else if (srcIsIsa) {
-                primaryIsaPot = Math.max(0, primaryIsaPot - actualTransfer);
+                if (transfer.sourcePot === 'cash_isa') {
+                  const fromCash = Math.min(primaryCashIsaPot, actualTransfer);
+                  primaryCashIsaPot = Math.max(0, primaryCashIsaPot - fromCash);
+                  primarySsIsaPot = Math.max(0, primarySsIsaPot - Math.max(0, actualTransfer - fromCash));
+                } else {
+                  const fromSs = Math.min(primarySsIsaPot, actualTransfer);
+                  primarySsIsaPot = Math.max(0, primarySsIsaPot - fromSs);
+                  primaryCashIsaPot = Math.max(0, primaryCashIsaPot - Math.max(0, actualTransfer - fromSs));
+                }
               } else if (srcIsGiaCash) {
                 primaryCashGiaPot = Math.max(0, primaryCashGiaPot - actualTransfer);
               }
             }
             pensionPot = primaryPensionPot + partnerPensionPot;
-            isaPot = primaryIsaPot + partnerIsaPot;
+            syncIsaAggregates();
             cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
 
             if (dstIsPension) {
@@ -860,7 +908,7 @@ export function runHistoricModelingSimulation(
                 if (isDstPartner) partnerLisaSubscribedThisYear += eligibleForBonus;
                 else primaryLisaSubscribedThisYear += eligibleForBonus;
               }
-              addProRata("isa", addedIsa, isDstPartner);
+              addProRata("isa", addedIsa, isDstPartner, transfer.destinationPot === 'cash_isa' ? 'cash_isa' : 'ss_isa');
             } else if (dstIsGiaCash) {
               addProRata("cashGia", actualTransfer, isDstPartner);
             }
@@ -1237,13 +1285,21 @@ export function runHistoricModelingSimulation(
           partnerCashGiaContrib = partnerTaxThisYr.regularCashGiaContributionsAnnual ?? partnerTaxThisYr.totalCashGiaContributionsAnnual ?? 0;
         }
 
-        growPots(pensionReturnRate, isaReturnRate, cashGiaReturnRate);
+        growPots(pensionReturnRate, isaReturnRate, cashGiaReturnRate, cashIsaReturnRate);
         addProRata('pension', primaryPensionContrib * (1 + pensionReturnRate / 2), false);
-        addProRata('isa', primaryIsaContrib * (1 + isaReturnRate / 2), false);
+        const priRegCashIsa = primaryTaxThisYr?.regularCashIsaContributionsAnnual ?? 0;
+        const priRegSsIsa = Math.max(0, primaryIsaContrib - priRegCashIsa);
+        if (priRegSsIsa > 0) addProRata('isa', priRegSsIsa * (1 + isaReturnRate / 2), false, 'ss_isa');
+        if (priRegCashIsa > 0) addProRata('isa', priRegCashIsa * (1 + cashIsaReturnRate / 2), false, 'cash_isa');
         addProRata('cashGia', primaryCashGiaContrib * (1 + cashGiaReturnRate / 2), false);
 
         if (partnerPensionContrib > 0) addProRata('pension', partnerPensionContrib * (1 + pensionReturnRate / 2), true);
-        if (partnerIsaContrib > 0) addProRata('isa', partnerIsaContrib * (1 + isaReturnRate / 2), true);
+        if (partnerIsaContrib > 0) {
+          const partRegCashIsa = partnerTaxThisYr?.regularCashIsaContributionsAnnual ?? 0;
+          const partRegSsIsa = Math.max(0, partnerIsaContrib - partRegCashIsa);
+          if (partRegSsIsa > 0) addProRata('isa', partRegSsIsa * (1 + isaReturnRate / 2), true, 'ss_isa');
+          if (partRegCashIsa > 0) addProRata('isa', partRegCashIsa * (1 + cashIsaReturnRate / 2), true, 'cash_isa');
+        }
         if (partnerCashGiaContrib > 0) addProRata('cashGia', partnerCashGiaContrib * (1 + cashGiaReturnRate / 2), true);
 
         // Credit any pre-retirement maturing gilt ladder payouts to cash/GIA
@@ -1334,7 +1390,7 @@ export function runHistoricModelingSimulation(
       } else {
         // DECUMULATION PHASE (For Primary; partner might still be working)
         // 1. Apply investment growth BEFORE withdrawals (consistent with projectionEngine & monteCarloEngine)
-        growPots(pensionReturnRate, isaReturnRate, cashGiaReturnRate);
+        growPots(pensionReturnRate, isaReturnRate, cashGiaReturnRate, cashIsaReturnRate);
 
         // Add working partner's flat-nominal regular contributions (half-year growth)
         if (profile.isCouplePlanning && !partnerDead && partnerTaxThisYr) {
@@ -1342,7 +1398,12 @@ export function runHistoricModelingSimulation(
           const partnerWorkingIsaContrib = partnerRegularIsaAnnual + partnerRegularLisaBonus;
           const partnerWorkingCashGiaContrib = partnerTaxThisYr.regularCashGiaContributionsAnnual ?? partnerTaxThisYr.totalCashGiaContributionsAnnual ?? 0;
           if (partnerWorkingPensionContrib > 0) addProRata('pension', partnerWorkingPensionContrib * (1 + pensionReturnRate / 2), true);
-          if (partnerWorkingIsaContrib > 0) addProRata('isa', partnerWorkingIsaContrib * (1 + isaReturnRate / 2), true);
+          if (partnerWorkingIsaContrib > 0) {
+            const partWorkCashIsa = partnerTaxThisYr.regularCashIsaContributionsAnnual ?? 0;
+            const partWorkSsIsa = Math.max(0, partnerWorkingIsaContrib - partWorkCashIsa);
+            if (partWorkSsIsa > 0) addProRata('isa', partWorkSsIsa * (1 + isaReturnRate / 2), true, 'ss_isa');
+            if (partWorkCashIsa > 0) addProRata('isa', partWorkCashIsa * (1 + cashIsaReturnRate / 2), true, 'cash_isa');
+          }
           if (partnerWorkingCashGiaContrib > 0) addProRata('cashGia', partnerWorkingCashGiaContrib * (1 + cashGiaReturnRate / 2), true);
         }
 
@@ -1941,13 +2002,15 @@ export function runHistoricModelingSimulation(
         partnerUncrystallisedPot = 0;
         partnerCrystallisedPot = 0;
         
-        primaryIsaPot += partnerIsaPot;
-        partnerIsaPot = 0;
+        primarySsIsaPot += partnerSsIsaPot;
+        primaryCashIsaPot += partnerCashIsaPot;
+        partnerSsIsaPot = 0;
+        partnerCashIsaPot = 0;
         primaryCashGiaPot += partnerCashGiaPot;
         partnerCashGiaPot = 0;
 
         pensionPot = primaryPensionPot + partnerPensionPot;
-        isaPot = primaryIsaPot + partnerIsaPot;
+        syncIsaAggregates();
         cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
       }
 
