@@ -146,6 +146,29 @@ export function getEssentialFloorForAge(profile: UserProfile, age: number): numb
 }
 
 /**
+ * Returns the nominal protected Cash Savings reserve floor for a given age.
+ * Unlike income phases, returns 0 when no configured age range covers `age`.
+ */
+export function getProtectedCashBufferForAge(
+  profile: UserProfile,
+  age: number,
+  inflationFactor: number = 1
+): number {
+  const cfg = profile.protectedCashBuffer;
+  if (!cfg?.enabled || !cfg.ranges || cfg.ranges.length === 0) {
+    return 0;
+  }
+  const sorted = [...cfg.ranges].sort((a, b) => a.startAge - b.startAge);
+  const match = sorted.find(
+    (r) => age >= r.startAge && (r.endAge === undefined || r.endAge === null || r.endAge <= 0 || age <= r.endAge)
+  );
+  if (!match || !(match.amount > 0)) {
+    return 0;
+  }
+  return match.inflationLinked !== false ? match.amount * inflationFactor : match.amount;
+}
+
+/**
  * Single source of truth for the plan's projection end age (Projection Horizon).
  * Priority: Projection Horizon → Maximised Spend end age → life expectancy → 95. Clamped to [currentAge+1, 100].
  */
@@ -430,6 +453,37 @@ function parseAnnuityTypeConfig(type?: string) {
 
   const activeAnnuityStreams: ActiveAnnuityStream[] = [];
   const mortgageSchedule = computeMortgageSchedule(profile, effectiveMaxAge);
+  let currentProtectedCashBuffer = 0;
+
+  const getHouseholdCashBufferFloors = (): { priFloor: number; partFloor: number } => {
+    if (currentProtectedCashBuffer <= 0) return { priFloor: 0, partFloor: 0 };
+    const coupleActive = Boolean(profile.isCouplePlanning && !partnerDead);
+    const totalCash = primaryCashSavingsPot + (coupleActive ? partnerCashSavingsPot : 0);
+    if (totalCash <= currentProtectedCashBuffer) {
+      return {
+        priFloor: primaryCashSavingsPot,
+        partFloor: coupleActive ? partnerCashSavingsPot : 0,
+      };
+    }
+    if (!coupleActive || partnerCashSavingsPot <= 0) {
+      return { priFloor: Math.min(primaryCashSavingsPot, currentProtectedCashBuffer), partFloor: 0 };
+    }
+    if (primaryCashSavingsPot <= 0) {
+      return { priFloor: 0, partFloor: Math.min(partnerCashSavingsPot, currentProtectedCashBuffer) };
+    }
+    const priShare = currentProtectedCashBuffer * (primaryCashSavingsPot / totalCash);
+    const priFloor = Math.min(primaryCashSavingsPot, priShare);
+    const partFloor = Math.min(partnerCashSavingsPot, Math.max(0, currentProtectedCashBuffer - priFloor));
+    return { priFloor, partFloor };
+  };
+
+  const getSpendableCashGiaPot = (owner: 'primary' | 'partner'): number => {
+    const { priFloor, partFloor } = getHouseholdCashBufferFloors();
+    if (owner === 'primary') {
+      return Math.max(0, primaryCashSavingsPot - priFloor) + primaryGiaPot;
+    }
+    return Math.max(0, partnerCashSavingsPot - partFloor) + partnerGiaPot;
+  };
 
   const deductHouseholdPotForLiability = (
     amountToDeduct: number,
@@ -440,13 +494,16 @@ function parseAnnuityTypeConfig(type?: string) {
     let rem = amountToDeduct;
     if (rem <= 0) return;
 
-    const takeCashSavings = () => {
+    const takeCashSavings = (respectBuffer: boolean = true) => {
       if (rem <= 0) return;
-      const dPri = Math.min(primaryCashSavingsPot, rem);
+      const { priFloor, partFloor } = respectBuffer ? getHouseholdCashBufferFloors() : { priFloor: 0, partFloor: 0 };
+      const priAvailCash = Math.max(0, primaryCashSavingsPot - priFloor);
+      const dPri = Math.min(priAvailCash, rem);
       primaryCashSavingsPot -= dPri;
       rem -= dPri;
       if (rem > 0 && profile.isCouplePlanning && !partnerDead) {
-        const dPart = Math.min(partnerCashSavingsPot, rem);
+        const partAvailCash = Math.max(0, partnerCashSavingsPot - partFloor);
+        const dPart = Math.min(partAvailCash, rem);
         partnerCashSavingsPot -= dPart;
         rem -= dPart;
       }
@@ -557,6 +614,10 @@ function parseAnnuityTypeConfig(type?: string) {
     if (rem > 0 && (allowPriPensionFallback || allowPartPensionFallback)) {
       takePension(allowPriPensionFallback, allowPartPensionFallback);
     }
+    if (rem > 0 && currentProtectedCashBuffer > 0 && preferredSource !== 'custom') {
+      // Last-resort dip into protected Cash Savings buffer after ISAs and fallback pension are exhausted
+      takeCashSavings(false);
+    }
 
     primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
     partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
@@ -578,6 +639,7 @@ function parseAnnuityTypeConfig(type?: string) {
       : 0;
     const yearOffset = age - safeCurrentAge;
     const inflationFactor = Math.pow(1 + inflation, yearOffset);
+    currentProtectedCashBuffer = getProtectedCashBufferForAge(profile, age, inflationFactor);
     const calendarYear = baseCalendarYear + yearOffset;
     currentBandInflMult = getTaxBandInflationMultiplier(profile, calendarYear, inflationFactor, baseCalendarYear);
     const isRetired = age >= safeTargetRetirementAge;
@@ -2194,13 +2256,17 @@ function parseAnnuityTypeConfig(type?: string) {
                 decumulationEventSummaries.push(`-£${Math.round(eventAmount / (adjustInflationPref ? inflationFactor : 1)).toLocaleString()} ${event.name}`);
 
                 let remainingToDeduct = eventAmount;
-                const deductFromPrimaryCash = (amt: number) => {
-                  const drawn = Math.min(primaryCashSavingsPot, amt);
+                const deductFromPrimaryCash = (amt: number, respectBuffer: boolean = true) => {
+                  const { priFloor } = respectBuffer ? getHouseholdCashBufferFloors() : { priFloor: 0 };
+                  const avail = Math.max(0, primaryCashSavingsPot - priFloor);
+                  const drawn = Math.min(avail, amt);
                   primaryCashSavingsPot -= drawn;
                   return amt - drawn;
                 };
-                const deductFromPartnerCash = (amt: number) => {
-                  const drawn = Math.min(partnerCashSavingsPot, amt);
+                const deductFromPartnerCash = (amt: number, respectBuffer: boolean = true) => {
+                  const { partFloor } = respectBuffer ? getHouseholdCashBufferFloors() : { partFloor: 0 };
+                  const avail = Math.max(0, partnerCashSavingsPot - partFloor);
+                  const drawn = Math.min(avail, amt);
                   partnerCashSavingsPot -= drawn;
                   return amt - drawn;
                 };
@@ -2284,6 +2350,12 @@ function parseAnnuityTypeConfig(type?: string) {
                   if (remainingToDeduct > 0 && profile.isCouplePlanning && !partnerDead) remainingToDeduct = deductFromPartnerGia(remainingToDeduct);
                   if (remainingToDeduct > 0) remainingToDeduct = deductFromPrimaryIsa(remainingToDeduct);
                   if (remainingToDeduct > 0 && profile.isCouplePlanning && !partnerDead) remainingToDeduct = deductFromPartnerIsa(remainingToDeduct);
+                  if (remainingToDeduct > 0 && currentProtectedCashBuffer > 0) {
+                    remainingToDeduct = deductFromPrimaryCash(remainingToDeduct, false);
+                    if (remainingToDeduct > 0 && profile.isCouplePlanning && !partnerDead) {
+                      remainingToDeduct = deductFromPartnerCash(remainingToDeduct, false);
+                    }
+                  }
                 }
               }
 
@@ -3173,7 +3245,7 @@ function parseAnnuityTypeConfig(type?: string) {
         primaryGuaranteedIncome = primaryTaxableGuaranteed;
       }
 
-      const executeDeduct = (potType: 'pension' | 'isa' | 'cashGia', amount: number, owner: 'primary' | 'partner'): number => {
+      const executeDeduct = (potType: 'pension' | 'isa' | 'cashGia', amount: number, owner: 'primary' | 'partner', allowDipProtectedBuffer: boolean = false): number => {
         if (amount <= 0) return 0;
         if (potType === 'pension') {
           if (owner === 'primary') {
@@ -3289,10 +3361,12 @@ function parseAnnuityTypeConfig(type?: string) {
           isaPot = primaryIsaPot + partnerIsaPot;
           return actualNetDrawn;
         } else {
+          const { priFloor, partFloor } = allowDipProtectedBuffer ? { priFloor: 0, partFloor: 0 } : getHouseholdCashBufferFloors();
           if (owner === 'primary') {
             let remaining = amount;
-            if (primaryCashSavingsPot > 0) {
-              const d = Math.min(primaryCashSavingsPot, remaining);
+            const availCash = Math.max(0, primaryCashSavingsPot - priFloor);
+            if (availCash > 0) {
+              const d = Math.min(availCash, remaining);
               primaryCashSavingsPot -= d;
               remaining -= d;
             }
@@ -3311,8 +3385,9 @@ function parseAnnuityTypeConfig(type?: string) {
             return drawn;
           } else {
             let remaining = amount;
-            if (partnerCashSavingsPot > 0) {
-              const d = Math.min(partnerCashSavingsPot, remaining);
+            const availCash = Math.max(0, partnerCashSavingsPot - partFloor);
+            if (availCash > 0) {
+              const d = Math.min(availCash, remaining);
               partnerCashSavingsPot -= d;
               remaining -= d;
             }
@@ -3411,7 +3486,7 @@ function parseAnnuityTypeConfig(type?: string) {
         const isPrimary = owner === 'primary';
         const pPot = getAccessiblePensionPot(owner);
         const iPot = getAccessibleIsaNet(owner);
-        const cPot = isPrimary ? primaryCashGiaPot : partnerCashGiaPot;
+        const cPot = getSpendableCashGiaPot(owner);
         const ownerEvalAge = isPrimary ? age : partnerAge;
         const ownerHasNmpa = isPrimary ? hasPriAcc : hasPartAcc;
         const canDrawPension = pPot > 0;
@@ -3464,7 +3539,7 @@ function parseAnnuityTypeConfig(type?: string) {
             executePensionDeductInStrategy(optRes.primaryGrossPensionDraw);
           }
           if (optRes.cashGiaDrawdown > 0 && remaining > 0) {
-            const draw = Math.min(isPrimary ? primaryCashGiaPot : partnerCashGiaPot, Math.min(optRes.cashGiaDrawdown, remaining));
+            const draw = Math.min(getSpendableCashGiaPot(owner), Math.min(optRes.cashGiaDrawdown, remaining));
             const netDrawn = executeDeduct('cashGia', draw, owner);
             remaining = Math.max(0, remaining - netDrawn);
             netAchieved += netDrawn;
@@ -3475,7 +3550,7 @@ function parseAnnuityTypeConfig(type?: string) {
             netAchieved += netDrawn;
           }
           if (remaining > 0) {
-            if ((isPrimary ? primaryCashGiaPot : partnerCashGiaPot) > 0) {
+            if (getSpendableCashGiaPot(owner) > 0) {
               const netDrawn = executeDeduct('cashGia', remaining, owner);
               remaining = Math.max(0, remaining - netDrawn);
               netAchieved += netDrawn;
@@ -3503,7 +3578,7 @@ function parseAnnuityTypeConfig(type?: string) {
               const netDrawn = executeDeduct('isa', remaining, owner);
               remaining = Math.max(0, remaining - netDrawn);
               netAchieved += netDrawn;
-            } else if (potType === 'cashGia' && (isPrimary ? primaryCashGiaPot : partnerCashGiaPot) > 0) {
+            } else if (potType === 'cashGia' && getSpendableCashGiaPot(owner) > 0) {
               const netDrawn = executeDeduct('cashGia', remaining, owner);
               remaining = Math.max(0, remaining - netDrawn);
               netAchieved += netDrawn;
@@ -3831,6 +3906,17 @@ function parseAnnuityTypeConfig(type?: string) {
           if (partAvailPenFallback > 0 && fallbackRemaining > 0) {
             const grossNeeded = getGrossPensionNeededForNetForOwner(fallbackRemaining, partAvailPenFallback, 'partner');
             const netDrawn = executePensionDeduct(grossNeeded, 'partner');
+            fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+          }
+        }
+        // Last-resort dip into Protected Cash Buffer only after ISAs, GIA, and Pensions are exhausted
+        if (fallbackRemaining > 0 && currentProtectedCashBuffer > 0) {
+          if (primaryCashSavingsPot > 0 && fallbackRemaining > 0) {
+            const netDrawn = executeDeduct('cashGia', fallbackRemaining, 'primary', true);
+            fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+          }
+          if (profile.isCouplePlanning && !partnerDead && partnerCashSavingsPot > 0 && fallbackRemaining > 0) {
+            const netDrawn = executeDeduct('cashGia', fallbackRemaining, 'partner', true);
             fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
           }
         }

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { UserProfile, LsaProtectionType, IncomeProductOption, AnnuityType, AnnuityDurationOption, AnnuityTranche, InvestmentPots, YearProjection, LumpSumSplit, PlannerScenario, DrawdownStrategy, AppMode, CrystallisationMode, CrystallisationTranche } from '../types';
+import { UserProfile, LsaProtectionType, IncomeProductOption, AnnuityType, AnnuityDurationOption, AnnuityTranche, InvestmentPots, YearProjection, LumpSumSplit, PlannerScenario, DrawdownStrategy, AppMode, CrystallisationMode, CrystallisationTranche, ProtectedCashBufferRange } from '../types';
 import { AnnuityPclsTaxAdviceCard } from './AnnuityPclsTaxAdviceCard';
 import { QuickDrawdownStrategyBar } from './QuickDrawdownStrategyBar';
 import { CrystallisationTrancheManager } from './CrystallisationTrancheManager';
@@ -1592,6 +1592,193 @@ export const DrawdownPlanner: React.FC<DrawdownPlannerProps> = ({
               );
             })}
           </div>
+        </div>
+
+        {/* Protected Cash Buffer (Age Ranges) */}
+        <div className="p-5 bg-slate-50/80 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                Protected Cash Buffer (Age Ranges)
+              </span>
+              <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800">
+                Ring-Fenced Reserve
+              </span>
+            </div>
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={Boolean(profile.protectedCashBuffer?.enabled)}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  const existingRanges = profile.protectedCashBuffer?.ranges || [];
+                  const defaultStart = Math.max(profile.currentAge || 50, (profile.targetRetirementAge || 60));
+                  const ranges: ProtectedCashBufferRange[] = existingRanges.length > 0
+                    ? existingRanges
+                    : [{
+                        id: `cash_buf_${Date.now()}`,
+                        name: 'Liquid Cash Reserve',
+                        startAge: defaultStart,
+                        endAge: undefined,
+                        amount: 30000,
+                        inflationLinked: true,
+                      }];
+                  onChange({
+                    ...profile,
+                    protectedCashBuffer: { enabled, ranges },
+                  });
+                }}
+                className="accent-emerald-600 w-4 h-4 rounded"
+              />
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                {profile.protectedCashBuffer?.enabled ? 'Enabled' : 'Disabled'}
+              </span>
+            </label>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            Hold a minimum Cash Savings reserve outside normal drawdown and life-event waterfall order. The engine draws GIA and ISAs first, dipping into this Cash Savings floor only as a last resort before recording a shortfall. Ages outside any range have a £0 floor.
+          </p>
+
+          {profile.protectedCashBuffer?.enabled && (
+            <div className="space-y-3">
+              {(profile.protectedCashBuffer.ranges || []).map((range, idx) => {
+                const ranges = profile.protectedCashBuffer?.ranges || [];
+                const updateRange = (updates: Partial<ProtectedCashBufferRange>) => {
+                  const next = ranges
+                    .map((r) => (r.id === range.id ? { ...r, ...updates } : r))
+                    .sort((a, b) => a.startAge - b.startAge);
+                  onChange({
+                    ...profile,
+                    protectedCashBuffer: { enabled: true, ranges: next },
+                  });
+                };
+                const removeRange = () => {
+                  const next = ranges.filter((r) => r.id !== range.id);
+                  onChange({
+                    ...profile,
+                    protectedCashBuffer: { enabled: next.length > 0, ranges: next },
+                  });
+                };
+
+                return (
+                  <div
+                    key={range.id}
+                    className="p-3.5 bg-white dark:bg-slate-900/70 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        aria-label={`Buffer range ${idx + 1} name`}
+                        value={range.name}
+                        onChange={(e) => updateRange({ name: e.target.value })}
+                        placeholder="Phase / Reserve Name"
+                        className="text-xs font-bold text-slate-800 dark:text-slate-100 bg-transparent border-b border-transparent focus:border-emerald-500 focus:outline-none px-1 py-0.5 min-w-[160px]"
+                      />
+                      <div className="flex items-center gap-3">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={range.inflationLinked !== false}
+                            onChange={(e) => updateRange({ inflationLinked: e.target.checked })}
+                            className="accent-emerald-600 w-3.5 h-3.5"
+                          />
+                          <span>CPI Linked</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={removeRange}
+                          aria-label={`Remove buffer range ${range.name || idx + 1}`}
+                          className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                          From Age
+                        </label>
+                        <input
+                          type="number"
+                          aria-label={`Buffer range ${idx + 1} start age`}
+                          min={profile.currentAge || 18}
+                          max={100}
+                          value={range.startAge}
+                          onChange={(e) => updateRange({ startAge: Math.max(18, Math.min(100, Number(e.target.value) || 18)) })}
+                          className="w-full px-2.5 py-1.5 text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                          To Age (blank = ongoing)
+                        </label>
+                        <input
+                          type="number"
+                          aria-label={`Buffer range ${idx + 1} end age`}
+                          min={range.startAge}
+                          max={100}
+                          placeholder="Ongoing"
+                          value={range.endAge ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            updateRange({ endAge: raw === '' ? undefined : Math.max(range.startAge, Math.min(100, Number(raw) || range.startAge)) });
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                          Protected Cash Reserve (£)
+                        </label>
+                        <input
+                          type="number"
+                          aria-label={`Buffer range ${idx + 1} amount`}
+                          min={0}
+                          step={1000}
+                          value={range.amount}
+                          onChange={(e) => updateRange({ amount: Math.max(0, Number(e.target.value) || 0) })}
+                          className="w-full px-2.5 py-1.5 text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-emerald-700 dark:text-emerald-300"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const existing = profile.protectedCashBuffer?.ranges || [];
+                  const last = existing[existing.length - 1];
+                  const nextStart = last
+                    ? Math.min(100, (last.endAge ?? last.startAge) + 1)
+                    : (profile.targetRetirementAge || 60);
+                  const nextRange: ProtectedCashBufferRange = {
+                    id: `cash_buf_${Date.now()}`,
+                    name: `Cash Reserve ${existing.length + 1}`,
+                    startAge: nextStart,
+                    endAge: undefined,
+                    amount: last?.amount ?? 30000,
+                    inflationLinked: true,
+                  };
+                  onChange({
+                    ...profile,
+                    protectedCashBuffer: {
+                      enabled: true,
+                      ranges: [...existing, nextRange].sort((a, b) => a.startAge - b.startAge),
+                    },
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Cash Buffer Age Range</span>
+              </button>
+            </div>
+          )}
         </div>
 
       </div>

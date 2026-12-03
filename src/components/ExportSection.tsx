@@ -1268,9 +1268,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       // Executive Health Verdict Callout Box
       doc.setFillColor(248, 250, 252);
-      doc.roundedRect(14, y, 182, 22, 2.5, 2.5, 'F');
+      doc.roundedRect(14, y, 182, 24, 2.5, 2.5, 'F');
       doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(14, y, 182, 22, 2.5, 2.5, 'D');
+      doc.roundedRect(14, y, 182, 24, 2.5, 2.5, 'D');
 
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'bold');
@@ -1281,9 +1281,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(6.8);
       doc.setTextColor(51, 65, 85);
       const execSummaryLines = doc.splitTextToSize(planInsights.executiveSummary, 174);
-      doc.text(execSummaryLines.slice(0, 3), 18, y + 10);
+      doc.text(execSummaryLines.slice(0, 4), 18, y + 9.5);
 
-      y += 26;
+      y += 27.5;
 
       // 1. Plan Health Scorecard (5 KPI Tiles)
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
@@ -1301,14 +1301,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           sub: (() => {
             if (!planInsights.scorecard.isFullyFunded) return `${planInsights.scorecard.runwayYears} yrs runway`;
             const endAge = getProjectionEndAge(profile);
+            const terminalAge = projections[projections.length - 1]?.age || endAge;
             const nomBal = planInsights.scorecard.finalPotBalance || 0;
             if (profile.adjustForInflation !== false) {
-              const yrs = Math.max(0, endAge - (profile.currentAge || 50));
+              const yrs = Math.max(0, terminalAge - (profile.currentAge || 50));
               const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
               const realBal = Math.round(nomBal / Math.pow(1 + infRate, yrs));
               return `+£${realBal.toLocaleString()} (Today's £)`;
             }
-            return `+£${nomBal.toLocaleString()} at ${endAge} (Nom.)`;
+            return `+£${nomBal.toLocaleString()} at ${terminalAge} (Nom.)`;
           })(),
           color: planInsights.scorecard.isFullyFunded ? [16, 185, 129] : [225, 29, 72],
         },
@@ -2850,7 +2851,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             sipp: 'SIPP',
             gia: 'GIA',
           };
-          const potLabel = potNameMap[ev.targetPot || 'cash_savings'] || 'Cash';
+          const basePotLabel = potNameMap[ev.targetPot || 'cash_savings'] || 'Cash';
+          const potLabel = (!isIncome && ev.allowWaterfall) ? `${basePotLabel} (Waterfall)` : basePotLabel;
 
           doc.text(ev.name.length > 28 ? ev.name.substring(0, 26) + '...' : ev.name, 18, p3Y + 4);
           doc.text(memberLabel.length > 12 ? memberLabel.substring(0, 11) + '.' : memberLabel, 68, p3Y + 4);
@@ -2870,7 +2872,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(51, 65, 85);
+          if (potLabel.length > 16) doc.setFontSize(6.5);
           doc.text(potLabel, 165, p3Y + 4);
+          if (potLabel.length > 16) doc.setFontSize(7.5);
 
           p3Y += 5.5;
         });

@@ -269,6 +269,20 @@ export interface SpendingPhasesConfig {
   customRanges?: SpendingAgeRange[];
 }
 
+export interface ProtectedCashBufferRange {
+  id: string;
+  name: string;
+  startAge: number;
+  endAge?: number; // undefined or null for ongoing (e.g. 85+)
+  amount: number; // £ reserve in Cash Savings (today's money if inflationLinked !== false)
+  inflationLinked?: boolean;
+}
+
+export interface ProtectedCashBufferConfig {
+  enabled: boolean;
+  ranges: ProtectedCashBufferRange[];
+}
+
 export type CoupleMaxSpendScope = 'couple' | 'primary' | 'partner';
 
 export interface MaximizedSpendConfig {
@@ -533,6 +547,7 @@ export interface UserProfile {
   annuityTranches?: AnnuityTranche[]; // Multiple annuity purchases at different ages
   annuityExcessReinvestOption?: ExcessReinvestOption; // 'none' | 'cash' | 'isa' | 'stocks_and_shares_isa' | 'cash_isa' | 'cash_savings' | 'gia'
   reinvestDestinationPot?: 'isa' | 'gia' | 'cash';
+  protectedCashBuffer?: ProtectedCashBufferConfig;
 
   // Partner Income Product & Annuity Options
   partnerIncomeProductOption?: IncomeProductOption;

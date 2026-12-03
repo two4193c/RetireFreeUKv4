@@ -139,6 +139,10 @@ export function computePlanInsights(
 
   const lastProj = projections[projections.length - 1];
   const finalPotBalance = lastProj ? Math.round(lastProj.totalPot) : 0;
+  const terminalAge = lastProj?.age || horizonAge;
+  const terminalYears = Math.max(0, terminalAge - currentAge);
+  const terminalInfRate = (profile.expectedInflationRate ?? 2.5) / 100;
+  const finalPotRealBalance = Math.round(finalPotBalance / Math.pow(1 + terminalInfRate, terminalYears));
   const runwayYears = isFullyFunded
     ? Math.max(0, horizonAge - currentAge)
     : Math.max(0, (depletionAge || targetAge) - currentAge);
@@ -849,7 +853,7 @@ export function computePlanInsights(
           title: 'Surplus Capital Optimization & Maximized Spend Solver',
           impactLevel: 'Strategic Value',
           status: 'recommended',
-          observation: `Your portfolio maintains full solvency with a projected surplus of £${finalPotBalance.toLocaleString()} remaining at Age ${horizonAge}. Initial SWR is conservative (${initialSwr.toFixed(1)}%).`,
+          observation: `Your portfolio maintains full solvency with a projected surplus of £${finalPotBalance.toLocaleString()} (Nominal £) remaining at Age ${terminalAge}. Initial SWR is conservative (${initialSwr.toFixed(1)}%).`,
           actionableStep: actionableText,
           projectedBenefit: `Safely unlocks up to +£${extraLifetime.toLocaleString()} in extra lifetime lifestyle spending during retirement without running out of capital.`,
         owner: 'Household',
@@ -874,7 +878,7 @@ export function computePlanInsights(
         title: 'Surplus Capital Optimization & Maximized Spend Solver',
         impactLevel: 'Strategic Value',
         status: 'recommended',
-        observation: `Your portfolio maintains full solvency with a projected surplus of £${finalPotBalance.toLocaleString()} remaining at Age ${horizonAge}. Initial SWR is conservative (${initialSwr.toFixed(1)}%).`,
+        observation: `Your portfolio maintains full solvency with a projected surplus of £${finalPotBalance.toLocaleString()} (Nominal £) remaining at Age ${terminalAge}. Initial SWR is conservative (${initialSwr.toFixed(1)}%).`,
         actionableStep: `Use the 'Maximize Sustainable Spend' modal to calculate your exact personalized maximum spending capacity.`,
         projectedBenefit: `Safely unlocks maximum lifestyle spending in your active retirement years without risk of running out of capital.`,
         owner: 'Household',
@@ -952,7 +956,7 @@ export function computePlanInsights(
       impactLevel: highTerminalPot ? 'High Impact' : 'Strategic Value',
       status: 'review_suggested',
       observation: highTerminalPot
-        ? `Under April 2027 UK pension IHT rules, preserving £${Math.round(finalPotBalance).toLocaleString()} in unspent pensions/investments to Age ${horizonAge} exposes your estate to significant 40% IHT (and RNRB tapering above £2M).`
+        ? `Under April 2027 UK pension IHT rules, preserving £${Math.round(finalPotBalance).toLocaleString()} in unspent pensions/investments to Age ${terminalAge} exposes your estate to significant 40% IHT (and RNRB tapering above £2M).`
         : `Under Autumn 2024 UK Budget legislation, unspent defined contribution pensions enter the scope of Inheritance Tax (IHT) from April 2027.`,
       actionableStep: highTerminalPot
         ? `Rather than hoarding unspent pensions to Age ${horizonAge}, consider accelerating drawdowns within ${isCouple ? "both spouses'" : 'your'} 20% basic rate band during your 60s and 70s — either to fund higher lifestyle spending or to make regular, IHT-exempt gifts out of surplus income.`
@@ -967,7 +971,8 @@ export function computePlanInsights(
   // ---------------------------------------------------------------------------
   let executiveSummary = '';
   if (isFullyFunded) {
-    executiveSummary = `Your retirement plan is in a strong, sustainable position. Based on a target retirement age of ${targetAge} and a desired net income of £${targetIncome.toLocaleString()}/yr, your portfolio supports full expenditure through age ${horizonAge} with a projected terminal surplus of £${finalPotBalance.toLocaleString()}. Your initial Safe Withdrawal Rate of ${initialSwr.toFixed(1)}% and guaranteed floor coverage of ${guaranteedFloorCoveragePct}% provide robust protection against market sequence risk.`;
+    const realSuffix = profile.adjustForInflation !== false ? `, £${finalPotRealBalance.toLocaleString()} in Today's £` : '';
+    executiveSummary = `Your retirement plan is in a strong, sustainable position. Based on a target retirement age of ${targetAge} and a desired net income of £${targetIncome.toLocaleString()}/yr, your portfolio supports full expenditure through age ${horizonAge} with a projected terminal surplus of £${finalPotBalance.toLocaleString()} (Nominal £ at Age ${terminalAge}${realSuffix}). Your initial Safe Withdrawal Rate of ${initialSwr.toFixed(1)}% and guaranteed floor coverage of ${guaranteedFloorCoveragePct}% provide robust protection against market sequence risk.`;
   } else {
     executiveSummary = `Your retirement plan projects a capital shortfall starting at age ${depletionAge || targetAge} (${Math.max(0, (depletionAge || targetAge) - targetAge)} years post-retirement). While early retirement is funded, maintaining your net target of £${targetIncome.toLocaleString()}/yr requires strategic adjustments. Implementing salary sacrifice optimizations, spousal allowance equalisation, or adjusting spending phases can close this deficit and secure lifetime solvency.`;
   }
