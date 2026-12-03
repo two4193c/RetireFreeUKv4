@@ -319,7 +319,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
       setModalError('Please enter an amount greater than £0.');
       return;
     }
-    if (editItem.type === 'expense') {
+    if (editItem.type !== 'income') {
       const bal = getPotBalanceInfo(editItem.owner || 'primary', editItem.targetPot || 'cash_savings', editItem.age, isAdding ? undefined : editItem.id);
       if (editItem.amount > bal.effectiveAvailable) {
         if (!editItem.allowWaterfall) {
@@ -730,7 +730,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
                   <button
                     type="button"
                     onClick={() => {
-                      setEditItem({ ...event });
+                      setEditItem({ ...event, type: event.type === 'income' ? 'income' : 'expense' });
                       setIsAdding(false);
                       setModalError(null);
                     }}
@@ -763,7 +763,8 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
           isAdding ? undefined : editItem.id
         );
 
-        const isExceeding = editItem.type === 'expense' && editItem.amount > balanceInfo.effectiveAvailable;
+        const isExpense = editItem.type !== 'income';
+        const isExceeding = isExpense && editItem.amount > balanceInfo.effectiveAvailable;
         const shortfall = isExceeding ? Math.max(0, editItem.amount - balanceInfo.effectiveAvailable) : 0;
         const canWaterfallCover = balanceInfo.allLiquidEffective >= editItem.amount;
 
@@ -782,7 +783,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
         const isSaveDisabled =
           !editItem.name.trim() ||
           editItem.amount <= 0 ||
-          (editItem.type === 'expense' && (
+          (isExpense && (
             (balanceInfo.effectiveAvailable === 0 && !editItem.allowWaterfall) ||
             (isExceeding && (!editItem.allowWaterfall || !canWaterfallCover))
           ));
@@ -961,14 +962,14 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
                 </div>
 
                 {/* Status Messages */}
-                {editItem.type === 'expense' ? (
+                {editItem.type !== 'income' ? (
                   <div className="mt-3 space-y-2">
                     {balanceInfo.effectiveAvailable === 0 ? (
                       <div className="space-y-2">
                         <div className="flex items-start gap-2 text-xs font-medium text-rose-700 dark:text-rose-300">
                           <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                           <div>
-                            <strong>Pot Empty:</strong> {balanceInfo.potLabel} has £0 available at Age {editItem.age}. An expense cannot be drawn from an empty pot.
+                            <strong>Pot Empty:</strong> {balanceInfo.potLabel} has £0 available at Age {editItem.age}. An expense cannot be drawn from an empty pot unless waterfall overflow is enabled.
                           </div>
                         </div>
                         {otherPotSuggestion && (
@@ -1009,35 +1010,6 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
                             </button>
                           )}
                         </div>
-
-                        {/* Waterfall Fallback Option */}
-                        <div className="pt-2 border-t border-rose-200 dark:border-rose-900/60 mt-2">
-                          <label className="flex items-start gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(editItem.allowWaterfall)}
-                              onChange={(e) => setEditItem({ ...editItem, allowWaterfall: e.target.checked })}
-                              className="rounded text-purple-600 focus:ring-purple-500 w-4 h-4 mt-0.5 cursor-pointer"
-                            />
-                            <span>
-                              Allow drawing remaining shortfall (£{shortfall.toLocaleString()}) from other liquid pots (Waterfall)
-                            </span>
-                          </label>
-
-                          {editItem.allowWaterfall && (
-                            <div className="mt-1.5 pl-6 text-[11px] leading-relaxed">
-                              {canWaterfallCover ? (
-                                <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
-                                  ✓ Total liquid wealth (£{balanceInfo.allLiquidEffective.toLocaleString()}) is sufficient. £{balanceInfo.effectiveAvailable.toLocaleString()} will come from {balanceInfo.potLabel}, and £{shortfall.toLocaleString()} will overflow to other liquid pots.
-                                </span>
-                              ) : (
-                                <span className="text-rose-700 dark:text-rose-300 font-semibold">
-                                  ✗ Insufficient liquid assets: Across all liquid pots combined (£{balanceInfo.allLiquidEffective.toLocaleString()}), there is still a £{(editItem.amount - balanceInfo.allLiquidEffective).toLocaleString()} deficit.
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </div>
                       </div>
                     ) : (
                       <div className="flex items-start gap-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">
@@ -1047,6 +1019,37 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
                         </div>
                       </div>
                     )}
+
+                    {/* Waterfall Fallback Option (always visible for expenses) */}
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700/60 mt-2">
+                      <label className="flex items-start gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(editItem.allowWaterfall)}
+                          onChange={(e) => setEditItem({ ...editItem, allowWaterfall: e.target.checked })}
+                          className="rounded text-purple-600 focus:ring-purple-500 w-4 h-4 mt-0.5 cursor-pointer"
+                        />
+                        <span>
+                          {isExceeding
+                            ? `Allow drawing remaining shortfall (£${shortfall.toLocaleString()}) from other liquid pots (Waterfall)`
+                            : 'Allow drawing from other liquid pots if this pot runs short (Waterfall)'}
+                        </span>
+                      </label>
+
+                      {editItem.allowWaterfall && (
+                        <div className="mt-1.5 pl-6 text-[11px] leading-relaxed">
+                          {canWaterfallCover ? (
+                            <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
+                              ✓ Total liquid wealth (£{balanceInfo.allLiquidEffective.toLocaleString()}) is sufficient{isExceeding ? `: £${balanceInfo.effectiveAvailable.toLocaleString()} will come from ${balanceInfo.potLabel}, and £${shortfall.toLocaleString()} will overflow to other liquid pots.` : '.'}
+                            </span>
+                          ) : (
+                            <span className="text-rose-700 dark:text-rose-300 font-semibold">
+                              ✗ Insufficient liquid assets: Across all liquid pots combined (£{balanceInfo.allLiquidEffective.toLocaleString()}), there is still a £{(editItem.amount - balanceInfo.allLiquidEffective).toLocaleString()} deficit.
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <div className="mt-2.5 flex items-start gap-2 text-xs font-medium text-blue-800 dark:text-blue-300">
