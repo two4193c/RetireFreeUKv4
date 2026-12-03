@@ -1298,7 +1298,18 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         {
           label: 'Portfolio Runway',
           val: planInsights.scorecard.isFullyFunded ? `Age ${getProjectionEndAge(profile)}+` : `Age ${planInsights.scorecard.depletionAge}`,
-          sub: planInsights.scorecard.isFullyFunded ? `+£${(planInsights.scorecard.finalPotBalance || 0).toLocaleString()} at ${getProjectionEndAge(profile)}` : `${planInsights.scorecard.runwayYears} yrs runway`,
+          sub: (() => {
+            if (!planInsights.scorecard.isFullyFunded) return `${planInsights.scorecard.runwayYears} yrs runway`;
+            const endAge = getProjectionEndAge(profile);
+            const nomBal = planInsights.scorecard.finalPotBalance || 0;
+            if (profile.adjustForInflation !== false) {
+              const yrs = Math.max(0, endAge - (profile.currentAge || 50));
+              const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
+              const realBal = Math.round(nomBal / Math.pow(1 + infRate, yrs));
+              return `+£${realBal.toLocaleString()} (Today's £)`;
+            }
+            return `+£${nomBal.toLocaleString()} at ${endAge} (Nom.)`;
+          })(),
           color: planInsights.scorecard.isFullyFunded ? [16, 185, 129] : [225, 29, 72],
         },
         {
@@ -1643,14 +1654,19 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.text('Strategy / Event Name', 16, p2Y + 3.8);
       doc.text('Member', 68, p2Y + 3.8);
-      doc.text('Category', 90, p2Y + 3.8);
-      doc.text('Target Pot', 114, p2Y + 3.8);
-      doc.text('Schedule / Period', 144, p2Y + 3.8);
+      doc.text('Category', 89, p2Y + 3.8);
+      doc.text('Target Pot', 112, p2Y + 3.8);
+      doc.text('Schedule / Period', 143, p2Y + 3.8);
       doc.text('Amount (£)', 194, p2Y + 3.8, { align: 'right' });
 
       p2Y += 5.5;
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.5);
+      doc.setFontSize(6.0);
+
+      const compactPotPDF = (p?: string) => formatPotNamePDF(p)
+        .replace('Cash Savings', 'Cash')
+        .replace('Workplace Pension', 'WP')
+        .replace('Partner ', 'P.');
 
       groupedItemsList.forEach((item, idx) => {
         if (idx % 2 === 1) {
@@ -1658,21 +1674,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.rect(14, p2Y, 182, 4.8, 'F');
         }
         doc.setTextColor(51, 65, 85);
-        const nameTxt = item.name.length > 38 ? item.name.substring(0, 36) + '..' : item.name;
+        const nameTxt = item.name.length > 36 ? item.name.substring(0, 34) + '..' : item.name;
         doc.setFont('helvetica', 'bold');
         doc.text(nameTxt, 16, p2Y + 3.5);
         doc.setFont('helvetica', 'normal');
-        doc.text(item.ownerName || '', 69, p2Y + 3.5);
-        doc.text(item.category || '', 90, p2Y + 3.5);
-        let flowText = formatPotNamePDF(item.targetPot);
+        doc.text(item.ownerName || '', 68, p2Y + 3.5);
+        const catTxt = (item.category || '').length > 14 ? (item.category || '').substring(0, 12) + '..' : (item.category || '');
+        doc.text(catTxt, 89, p2Y + 3.5);
+        let flowText = compactPotPDF(item.targetPot);
         if (item.sourcePot && item.category === 'Pot Transfer') {
-          flowText = `${formatPotNamePDF(item.sourcePot)} -> ${flowText}`;
+          flowText = `${compactPotPDF(item.sourcePot)} -> ${flowText}`;
         }
-        if (flowText.length > 20) flowText = flowText.substring(0, 18) + '...';
-        doc.text(flowText, 114, p2Y + 3.5);
+        if (flowText.length > 19) flowText = flowText.substring(0, 17) + '..';
+        doc.text(flowText, 112, p2Y + 3.5);
         const schedTxt = (item.scheduleDisplay || '').replace(/^Tax Year\s+/i, '');
-        const schedSafe = schedTxt.length > 22 ? schedTxt.substring(0, 20) + '..' : schedTxt;
-        doc.text(schedSafe, 144, p2Y + 3.5);
+        const schedSafe = schedTxt.length > 20 ? schedTxt.substring(0, 18) + '..' : schedTxt;
+        doc.text(schedSafe, 143, p2Y + 3.5);
 
         const amtText = item.isMonthly && item.monthlyAmt !== undefined
           ? `£${Math.round(item.monthlyAmt).toLocaleString()}/mo`
@@ -2010,7 +2027,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(profile.isCouplePlanning ? `£${Math.round(totPart).toLocaleString()}` : '—', 125, tableY + 3.8);
         doc.text(`£${Math.round((snapshot.totalPot || 0) * snapScale).toLocaleString()}`, 160, tableY + 3.8);
 
-        return tableY + 8;
+        return tableY + 11;
       };
 
       // SECTION 5: PROJECTED INVESTMENT POT ASSETS BREAKDOWN AT TARGET RETIREMENT AGE
@@ -2473,7 +2490,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // =========================================================================
       // VECTOR CHART: COMPOUNDED WEALTH TRAJECTORY (GROSS VS NET OF FEES)
       // =========================================================================
-      const fChartY = p2Y + feeTableBoxH + 4;
+      let fChartY = p2Y + feeTableBoxH + 4;
+      if (fChartY + feeChartH > 275) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Investment Returns, Fees & Macro Assumptions', curPageNum);
+        fChartY = 24;
+      }
       doc.setFillColor(248, 250, 252);
       doc.roundedRect(14, fChartY, 182, feeChartH, 2.5, 2.5, 'F');
       doc.setDrawColor(226, 232, 240);
@@ -2483,7 +2506,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8.5);
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
-      doc.text('Visual Model: Compounded Wealth Trajectory (Gross 0.00% Baseline vs Net of All Fees)', 18, fChartY + 5.5);
+      doc.text('Visual Model: Compounded Wealth Trajectory (Gross 0.00% Baseline vs Net of All Fees)', 18, fChartY + 6);
 
       // Mini KPI badges strip inside chart
       const cKpiW = 56;
@@ -2659,8 +2682,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(225, 29, 72);
       doc.text('Compounded Fee Drag Area', 161, lgY + 2.2);
 
-      // Advance p2Y by the total section height
-      p2Y += totalSection8aH;
+      // Advance p2Y past the fee chart
+      p2Y = fChartY + feeChartH;
 
       // =========================================================================
       // PAGE 5: SPENDING PHASES, RETIREMENT INCOME PRODUCTS & MILESTONES
@@ -3119,19 +3142,19 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setDrawColor(203, 213, 225);
           doc.roundedRect(18, curY, 174, 7.5, 1.5, 1.5, 'D');
 
-          doc.setFontSize(6.5);
+          doc.setFontSize(5.8);
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(15, 23, 42);
 
-          doc.text(`Total Cryst.: £${Math.round(totalGross).toLocaleString()}`, 21, curY + 4.8);
+          doc.text(`Total Cryst.: £${Math.round(totalGross).toLocaleString()}`, 20, curY + 4.8);
           doc.setTextColor(5, 150, 105);
-          doc.text(`Total PCLS: £${Math.round(totalPcls).toLocaleString()}`, 56, curY + 4.8);
+          doc.text(`Total PCLS: £${Math.round(totalPcls).toLocaleString()}`, 54, curY + 4.8);
           doc.setTextColor(79, 70, 229);
-          doc.text(`In Drawdown: £${Math.round(totalDrawdown).toLocaleString()}`, 90, curY + 4.8);
+          doc.text(`In Drawdown: £${Math.round(totalDrawdown).toLocaleString()}`, 88, curY + 4.8);
           doc.setTextColor(51, 65, 85);
-          doc.text(`Uncrystallised: £${Math.round(uncrystPot).toLocaleString()}`, 126, curY + 4.8);
+          doc.text(`Uncrystallised: £${Math.round(uncrystPot).toLocaleString()}`, 124, curY + 4.8);
           doc.setTextColor(180, 83, 9);
-          doc.text(`Rem. LSA: £${Math.round(remLsa).toLocaleString()}`, 162, curY + 4.8);
+          doc.text(`Rem. LSA: £${Math.round(remLsa).toLocaleString()}`, 160, curY + 4.8);
 
           curY += 8.5;
         } else if (crystMode === 'upfront' || (!crystMode && takeLumpSumAtStart)) {
