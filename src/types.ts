@@ -725,6 +725,7 @@ export interface IhtEstateSettings {
   includePensionsInEstate: boolean; // Post-April 2027 UK Budget rule (default: true)
   passMainResidenceToDescendants: boolean; // Claim RNRB (£175k / £350k) toggle (default: true)
   annualGiftingStrategy: number; // Annual tax-free gifting e.g. £3,000/yr
+  annualGiftingEnabled?: boolean; // Explicit toggle to apply annualGiftingStrategy in IHT calculation
 
   // Non-Pension Estate & Death Benefits Enhancements
   nonPensionBeneficiary?: 'spouse' | 'descendants' | 'mixed';

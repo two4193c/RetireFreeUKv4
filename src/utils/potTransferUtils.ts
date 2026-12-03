@@ -86,6 +86,23 @@ export function parseTransferYear(
 }
 
 /**
+ * Returns the UK tax-year start year (6 April – 5 April) for a scheduled transfer.
+ * Dates between 1 Jan and 5 April belong to the previous tax year (e.g. 1 Mar 2027 -> 2026 for 2026/27).
+ */
+export function parseTransferTaxYear(
+  transferDate?: string,
+  transferAge?: number,
+  baseAge?: number,
+  now = new Date()
+): number {
+  const parsed = parseTransferTarget(transferDate, transferAge, baseAge, now);
+  if (parsed.targetMonth < 4 || (parsed.targetMonth === 4 && parsed.targetDay < 6)) {
+    return parsed.targetYear - 1;
+  }
+  return parsed.targetYear;
+}
+
+/**
  * Normalizes any valid user input date into a clean ISO YYYY-MM-DD string.
  */
 export function normalizeTransferDate(dateStr?: string, now = new Date()): string | undefined {

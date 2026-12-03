@@ -5,7 +5,7 @@ import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, DEFAULT_MORTGAGE, DEFAULT_INVESTMEN
 import { calculateGiltLadder } from '../utils/giltLadderEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X } from 'lucide-react';
-import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getTaxBandInflationMultiplier } from '../utils/ukTaxEngine';
+import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getTaxBandInflationMultiplier, buildLsaAudit } from '../utils/ukTaxEngine';
 import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '../utils/assetAllocation';
 import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
@@ -1098,8 +1098,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         ...(hasActiveMortgageForPdf
           ? [{ id: 's20', section: '20. Appendix 4: Mortgage Payoff Projection & Debt Amortization', desc: 'Mortgage balance amortization chart, overpayment savings & milestone debt balances.' }]
           : []),
-        { id: 's21', section: `${hasActiveMortgageForPdf ? '21' : '20'}. Appendix 5: Cash Flow Sankey Waterfall Diagrams`, desc: 'Detailed Sankey cash flow models across accumulation, retirement, pension access & state pension ages.' },
-        { id: 's22', section: `${hasActiveMortgageForPdf ? '22' : '21'}. Appendix 6: Visual Milestone Timeline & Lifecycle Roadmap`, desc: 'Chronological life roadmap, key financial milestones (Retirement, State Pension, NMPA, Downsizing), and phase analysis.' },
+        { id: 's21', section: `${hasActiveMortgageForPdf ? '21' : '20'}. Appendix ${hasActiveMortgageForPdf ? 5 : 4}: Cash Flow Sankey Waterfall Diagrams`, desc: 'Detailed Sankey cash flow models across accumulation, retirement, pension access & state pension ages.' },
+        { id: 's22', section: `${hasActiveMortgageForPdf ? '22' : '21'}. Appendix ${hasActiveMortgageForPdf ? 6 : 5}: Visual Milestone Timeline & Lifecycle Roadmap`, desc: 'Chronological life roadmap, key financial milestones (Retirement, State Pension, NMPA, Downsizing), and phase analysis.' },
       ];
 
       const tocRowPositions: Array<{ id: string; y: number }> = [];
@@ -1596,9 +1596,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(8.5);
       doc.setFont('helvetica', 'bold');
       doc.text('Asset Class / Account Type', 18, y + 4.5);
-      doc.text('Primary Balance (£)', 85, y + 4.5);
-      doc.text('Partner Balance (£)', 125, y + 4.5);
-      doc.text('Combined Total (£)', 160, y + 4.5);
+      doc.text('Primary Balance (£)', 114, y + 4.5, { align: 'right' });
+      doc.text('Partner Balance (£)', 154, y + 4.5, { align: 'right' });
+      doc.text('Combined Total (£)', 192, y + 4.5, { align: 'right' });
 
       y += 6.5;
       doc.setFont('helvetica', 'normal');
@@ -1613,9 +1613,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.rect(14, y, 182, 5.5, 'F');
         }
         doc.text(row.name, 18, y + 4);
-        doc.text(`£${(row.primary || 0).toLocaleString()}`, 85, y + 4);
-        doc.text(profile.isCouplePlanning ? `£${(row.partner || 0).toLocaleString()}` : '—', 125, y + 4);
-        doc.text(`£${(rowTotal || 0).toLocaleString()}`, 160, y + 4);
+        doc.text(`£${(row.primary || 0).toLocaleString()}`, 114, y + 4, { align: 'right' });
+        doc.text(profile.isCouplePlanning ? `£${(row.partner || 0).toLocaleString()}` : '—', 154, y + 4, { align: 'right' });
+        doc.text(`£${(rowTotal || 0).toLocaleString()}`, 192, y + 4, { align: 'right' });
         y += 5.5;
       });
 
@@ -1625,9 +1625,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.text('TOTAL CURRENT ASSETS', 18, y + 4.5);
-      doc.text(`£${(totalCurrentPrimary || 0).toLocaleString()}`, 85, y + 4.5);
-      doc.text(profile.isCouplePlanning ? `£${(totalCurrentPartner || 0).toLocaleString()}` : '—', 125, y + 4.5);
-      doc.text(`£${(totalCurrentPrimary + totalCurrentPartner || 0).toLocaleString()}`, 160, y + 4.5);
+      doc.text(`£${(totalCurrentPrimary || 0).toLocaleString()}`, 114, y + 4.5, { align: 'right' });
+      doc.text(profile.isCouplePlanning ? `£${(totalCurrentPartner || 0).toLocaleString()}` : '—', 154, y + 4.5, { align: 'right' });
+      doc.text(`£${(totalCurrentPrimary + totalCurrentPartner || 0).toLocaleString()}`, 192, y + 4.5, { align: 'right' });
 
       y += 10;
 
@@ -1785,8 +1785,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             : ((pTaxYr.totalPensionTaxRelief || 0) + (profile.isCouplePlanning ? (partTaxYr?.totalPensionTaxRelief || 0) : 0));
           const savingsTax = p.savingsInterestTax ?? ((pTaxYr.savingsInterestTax || 0) + (partTaxYr?.savingsInterestTax || 0));
 
-          const pensionUsed = (pTaxYr.totalPensionContributionsAnnual || 0) + (profile.isCouplePlanning ? (partTaxYr?.totalPensionContributionsAnnual || 0) : 0);
-          const pensionLimit = (pTaxYr.actualPensionAllowance || 60000) + (profile.isCouplePlanning ? (partTaxYr?.actualPensionAllowance || 60000) : 0);
+          const priPenUsed = pTaxYr.totalPensionContributionsAnnual || 0;
+          const partPenUsed = profile.isCouplePlanning ? (partTaxYr?.totalPensionContributionsAnnual || 0) : 0;
+          const pensionUsed = priPenUsed + partPenUsed;
+          const priPenLimit = pTaxYr.actualPensionAllowance || 60000;
+          const partRelievableCap = Math.max(3600, profile.partnerGrossAnnualSalary || 0);
+          const partPenLimit = profile.isCouplePlanning ? Math.min(partTaxYr?.actualPensionAllowance || 60000, partRelievableCap) : 0;
+          const pensionLimit = priPenLimit + partPenLimit;
 
           const isaUsed = (pTaxYr.totalIsaContributionsAnnual || 0) + (profile.isCouplePlanning ? (partTaxYr?.totalIsaContributionsAnnual || 0) : 0);
           const isaLimit = profile.isCouplePlanning ? 40000 : 20000;
@@ -1819,12 +1824,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           doc.setTextColor(51, 65, 85);
           doc.setFont('helvetica', 'normal');
-          const pLimStr = pensionLimit >= 10000 && pensionLimit % 1000 === 0 ? `£${(pensionLimit / 1000).toFixed(0)}k` : `£${Math.round(pensionLimit).toLocaleString()}`;
+          const pLimStr = pensionLimit >= 10000 && pensionLimit % 1000 === 0
+            ? `£${(pensionLimit / 1000).toFixed(0)}k`
+            : pensionLimit >= 10000
+              ? `£${(pensionLimit / 1000).toFixed(1)}k`
+              : `£${Math.round(pensionLimit).toLocaleString()}`;
           const pPct = pensionLimit > 0 ? Math.min(100, Math.round((pensionUsed / pensionLimit) * 100)) : 0;
           doc.text(`£${Math.round(pensionUsed).toLocaleString()} / ${pLimStr} (${pPct}%)`, 112, tY + 3.5);
 
+          const iLimLabel = profile.isCouplePlanning ? '£20k+£20k' : '£20k';
           const iPct = Math.min(100, Math.round((isaUsed / isaLimit) * 100));
-          doc.text(`£${Math.round(isaUsed).toLocaleString()} / £${(isaLimit / 1000).toFixed(0)}k (${iPct}%)`, 155, tY + 3.5);
+          doc.text(`£${Math.round(isaUsed).toLocaleString()} / ${iLimLabel} (${iPct}%)`, 155, tY + 3.5);
 
           if (isTaxTrap) {
             doc.setTextColor(180, 83, 9); // amber 60% tax trap
@@ -1915,9 +1925,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFontSize(7.5);
         doc.setFont('helvetica', 'bold');
         doc.text('Asset Class / Account Type', 18, tableY + 3.8);
-        doc.text('Primary Balance (£)', 85, tableY + 3.8);
-        doc.text('Partner Balance (£)', 125, tableY + 3.8);
-        doc.text('Combined Total (£)', 160, tableY + 3.8);
+        doc.text('Primary Balance (£)', 114, tableY + 3.8, { align: 'right' });
+        doc.text('Partner Balance (£)', 154, tableY + 3.8, { align: 'right' });
+        doc.text('Combined Total (£)', 192, tableY + 3.8, { align: 'right' });
 
         tableY += 5.5;
         doc.setFont('helvetica', 'normal');
@@ -2013,9 +2023,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             doc.rect(14, tableY, 182, 4.5, 'F');
           }
           doc.text(row.name, 18, tableY + 3.2);
-          doc.text(`£${Math.round(row.primary).toLocaleString()}`, 85, tableY + 3.2);
-          doc.text(profile.isCouplePlanning ? `£${Math.round(row.partner).toLocaleString()}` : '—', 125, tableY + 3.2);
-          doc.text(`£${Math.round(row.total).toLocaleString()}`, 160, tableY + 3.2);
+          doc.text(`£${Math.round(row.primary).toLocaleString()}`, 114, tableY + 3.2, { align: 'right' });
+          doc.text(profile.isCouplePlanning ? `£${Math.round(row.partner).toLocaleString()}` : '—', 154, tableY + 3.2, { align: 'right' });
+          doc.text(`£${Math.round(row.total).toLocaleString()}`, 192, tableY + 3.2, { align: 'right' });
           tableY += 4.5;
         });
 
@@ -2025,9 +2035,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.text('TOTAL ASSETS', 18, tableY + 3.8);
-        doc.text(`£${Math.round(totPri).toLocaleString()}`, 85, tableY + 3.8);
-        doc.text(profile.isCouplePlanning ? `£${Math.round(totPart).toLocaleString()}` : '—', 125, tableY + 3.8);
-        doc.text(`£${Math.round((snapshot.totalPot || 0) * snapScale).toLocaleString()}`, 160, tableY + 3.8);
+        doc.text(`£${Math.round(totPri).toLocaleString()}`, 114, tableY + 3.8, { align: 'right' });
+        doc.text(profile.isCouplePlanning ? `£${Math.round(totPart).toLocaleString()}` : '—', 154, tableY + 3.8, { align: 'right' });
+        doc.text(`£${Math.round((snapshot.totalPot || 0) * snapScale).toLocaleString()}`, 192, tableY + 3.8, { align: 'right' });
 
         return tableY + 11;
       };
@@ -2076,26 +2086,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         return 'UFPLS Drip-Feed';
       };
 
-      const primaryTakeAgePcls = getLumpSumTakeAge(profile);
-      const primaryTakeProj = (projections || []).find((p) => p.age === primaryTakeAgePcls);
-      const primaryPensionAtTakePcls = primaryTakeProj
-        ? (primaryTakeProj.primaryPensionPotBeforePcls ?? primaryTakeProj.primaryPensionPotBeforeAnnuity ?? primaryTakeProj.primaryPensionPot ?? getProjectedPensionAtTakeAge(profile, pots, primaryTakeAgePcls, false))
-        : getProjectedPensionAtTakeAge(profile, pots, primaryTakeAgePcls, false);
-      const primaryMaxPcls = calculateMaxPcls(primaryPensionAtTakePcls, profile);
+      const lsaAuditPdf = buildLsaAudit(profile, pots, projections || []);
+      const primaryTakeAgePcls = lsaAuditPdf.primary.takeAge;
+      const primaryPensionAtTakePcls = lsaAuditPdf.primary.pensionAtTake;
+      const primaryMaxPcls = lsaAuditPdf.primary.pcls;
       const primaryCrystMode = formatCrystModeLabel6a(profile.crystallisationMode, profile.takeLumpSumAtStart);
       const primaryDestStr = formatPclsTargetPot(profile.lumpSumTargetPot, profile.lumpSumSplits);
 
-      const partnerTakeAgePcls = isCoupleForPcls ? getPartnerLumpSumTakeAge(profile) : primaryTakeAgePcls;
+      const partnerTakeAgePcls = lsaAuditPdf.partner?.takeAge ?? primaryTakeAgePcls;
       const partnerAgeDelta = (profile.partnerCurrentAge ?? currentAge) - currentAge;
-      const partnerTakeProj = isCoupleForPcls
-        ? (projections || []).find((p) => (p.age + partnerAgeDelta) === partnerTakeAgePcls)
-        : undefined;
-      const partnerPensionAtTakePcls = isCoupleForPcls
-        ? (partnerTakeProj
-            ? (partnerTakeProj.partnerPensionPotBeforePcls ?? partnerTakeProj.partnerPensionPotBeforeAnnuity ?? partnerTakeProj.partnerPensionPot ?? getProjectedPensionAtTakeAge(profile, pots, partnerTakeAgePcls, true))
-            : getProjectedPensionAtTakeAge(profile, pots, partnerTakeAgePcls, true))
-        : 0;
-      const partnerMaxPcls = isCoupleForPcls ? calculatePartnerMaxPcls(partnerPensionAtTakePcls, profile) : { maxTaxFreeCash: 0, lsaLimit: 268275, pclsPercent: 25, isCappedByLsa: false };
+      const partnerPensionAtTakePcls = lsaAuditPdf.partner?.pensionAtTake ?? 0;
+      const partnerMaxPcls = lsaAuditPdf.partner?.pcls ?? { maxTaxFreeCash: 0, maxDcPcls: 0, dbLumpSum: 0, remainingLsaForDc: 268275, lsaLimit: 268275, pclsPercent: 25, isCappedByLsa: false };
       const partnerCrystMode = formatCrystModeLabel6a(
         profile.partnerCrystallisationMode || profile.crystallisationMode,
         profile.partnerTakeLumpSumAtStart ?? profile.takeLumpSumAtStart
@@ -2146,13 +2147,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(71, 85, 105);
+        const priUnusedSuffix = lsaAuditPdf.primary.isPhased
+          ? ` | Unused: £${(lsaAuditPdf.primary.remainingUnusedHeadroom / 1000).toFixed(1)}k`
+          : '';
         const priLsaCapText = priHasDbLump
-          ? (primaryMaxPcls.isCappedByLsa
-              ? `• DC LSA Cap: £${(primaryMaxPcls.remainingLsaForDc / 1000).toFixed(1)}k (£${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k - £${Math.round(primaryMaxPcls.dbLumpSum / 1000)}k DB)`
-              : `• DC LSA Headroom: £${(primaryMaxPcls.remainingLsaForDc / 1000).toFixed(1)}k (£${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k - £${Math.round(primaryMaxPcls.dbLumpSum / 1000)}k DB)`)
+          ? `• DC LSA Cap: £${(primaryMaxPcls.remainingLsaForDc / 1000).toFixed(1)}k (£${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k - £${Math.round(primaryMaxPcls.dbLumpSum / 1000)}k DB)${priUnusedSuffix}`
           : (primaryMaxPcls.isCappedByLsa
-              ? `• LSA: Capped at £${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k`
-              : `• LSA Cap: £${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k (Uncapped)`);
+              ? `• LSA: Capped at £${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k${priUnusedSuffix}`
+              : `• LSA Cap: £${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k (Uncapped)${priUnusedSuffix}`);
         doc.text(priLsaCapText, 21, subY + 20.5);
 
         // Partner Column Box
@@ -2220,58 +2222,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // SECTION 7: PROJECTED INVESTMENT POT ASSETS BREAKDOWN AT STATE PENSION ACCESS AGE
       p2Y = drawAssetBreakdownTable(7, `Projected Investment Pot Assets Breakdown at State Pension Access Age (Age ${primarySpaAge})`, statePensionYear, p2Y);
 
-      // SECTION 8: INVESTMENT RETURNS & MACROECONOMIC GROWTH ASSUMPTIONS
-      p2Y += 10;
-      if (p2Y > 195) {
-        doc.addPage();
-        curPageNum++;
-        renderPageHeader('Investment Returns, Fees & Macro Assumptions', curPageNum);
-        p2Y = 24;
-      }
-
-      const realPre = (macroPreNet - macroInf).toFixed(2);
-      const realPost = (macroPostNet - macroInf).toFixed(2);
-      const feeSuffixPre = profile.investmentFees?.enabled ? ` (${macroPreNet.toFixed(2)}% net)` : '';
-      const feeSuffixPost = profile.investmentFees?.enabled ? ` (${macroPostNet.toFixed(2)}% net)` : '';
-
-      doc.setFillColor(248, 250, 252);
-      doc.roundedRect(14, p2Y, 182, 23, 3, 3, 'F');
-      doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(14, p2Y, 182, 23, 3, 3, 'D');
-
-      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9.5);
-      recordTocPage('s8');
-      doc.text(`8. Investment Returns & Macroeconomic Growth Assumptions${profile.assetAllocationSplit?.enabled ? ' (Asset Allocation Split)' : ''}`, 18, p2Y + 6.5);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
-      doc.setTextColor(51, 65, 85);
-
-      doc.setFont('helvetica', 'bold');
-      doc.text('Pre-Retirement Return:', 18, p2Y + 13);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`${macroPre.toFixed(2)}%${feeSuffixPre} (+${realPre}% real)`, 56, p2Y + 13);
-
-      doc.setFont('helvetica', 'bold');
-      doc.text('Post-Retirement Return:', 18, p2Y + 18.5);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`${macroPost.toFixed(2)}%${feeSuffixPost} (+${realPost}% real)`, 56, p2Y + 18.5);
-
-      doc.setFont('helvetica', 'bold');
-      doc.text('Expected Annual Inflation:', 112, p2Y + 13);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`${macroInf}% p.a. CPI`, 154, p2Y + 13);
-
-      doc.setFont('helvetica', 'bold');
-      doc.text('Spending & Pension Indexing:', 112, p2Y + 18.5);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`CPI Indexed @ ${macroInf}%/yr`, 154, p2Y + 18.5);
-
-      p2Y += 26;
-
-      // SECTION 8a: INVESTMENT, PLATFORM & ADVISER FEES & LIFETIME FEE DRAG ANALYSIS
+      // SECTION 8 & 8a FEE CALCULATION (shared weighted TER so Section 8 & 8a reconcile)
       const feeConfig = profile.investmentFees || DEFAULT_INVESTMENT_FEES;
       const isFeeEnabled = Boolean(feeConfig.enabled);
       const isPerPotFees = Boolean(feeConfig.perPotFeesEnabled);
@@ -2331,6 +2282,61 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const totalFeeInvestedPots = feePots.reduce((sum, p) => sum + p.balance, 0);
       const totalAnnualFeeDragPounds = feePots.reduce((sum, p) => sum + p.dragPounds, 0);
       const weightedAvgFeePercent = totalFeeInvestedPots > 0 ? (totalAnnualFeeDragPounds / totalFeeInvestedPots) * 100 : (isFeeEnabled ? globalTotalFee : 0);
+
+      // SECTION 8: INVESTMENT RETURNS & MACROECONOMIC GROWTH ASSUMPTIONS
+      p2Y += 10;
+      if (p2Y > 195) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Investment Returns, Fees & Macro Assumptions', curPageNum);
+        p2Y = 24;
+      }
+
+      const effMacroPreNet = isFeeEnabled && isPerPotFees ? (macroPre - weightedAvgFeePercent) : macroPreNet;
+      const effMacroPostNet = isFeeEnabled && isPerPotFees ? (macroPost - weightedAvgFeePercent) : macroPostNet;
+      const realPre = (effMacroPreNet - macroInf).toFixed(2);
+      const realPost = (effMacroPostNet - macroInf).toFixed(2);
+      const feeSuffixPre = profile.investmentFees?.enabled ? ` (${effMacroPreNet.toFixed(2)}% net)` : '';
+      const feeSuffixPost = profile.investmentFees?.enabled ? ` (${effMacroPostNet.toFixed(2)}% net)` : '';
+
+      doc.setFillColor(248, 250, 252);
+      doc.roundedRect(14, p2Y, 182, 23, 3, 3, 'F');
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(14, p2Y, 182, 23, 3, 3, 'D');
+
+      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      recordTocPage('s8');
+      doc.text(`8. Investment Returns & Macroeconomic Growth Assumptions${profile.assetAllocationSplit?.enabled ? ' (Asset Allocation Split)' : ''}`, 18, p2Y + 6.5);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(51, 65, 85);
+
+      doc.setFont('helvetica', 'bold');
+      doc.text('Pre-Retirement Return:', 18, p2Y + 13);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`${macroPre.toFixed(2)}%${feeSuffixPre} (+${realPre}% real)`, 56, p2Y + 13);
+
+      doc.setFont('helvetica', 'bold');
+      doc.text('Post-Retirement Return:', 18, p2Y + 18.5);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`${macroPost.toFixed(2)}%${feeSuffixPost} (+${realPost}% real)`, 56, p2Y + 18.5);
+
+      doc.setFont('helvetica', 'bold');
+      doc.text('Expected Annual Inflation:', 112, p2Y + 13);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`${macroInf}% p.a. CPI`, 154, p2Y + 13);
+
+      doc.setFont('helvetica', 'bold');
+      doc.text('Spending & Pension Indexing:', 112, p2Y + 18.5);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`CPI Indexed @ ${macroInf}%/yr`, 154, p2Y + 18.5);
+
+      p2Y += 26;
+
+      // SECTION 8a: INVESTMENT, PLATFORM & ADVISER FEES & LIFETIME FEE DRAG ANALYSIS (uses feePots & weightedAvgFeePercent computed above)
 
       // Estimate 30-year compounded fee drag impact
       const rPre = (macroPre / 100);
@@ -3629,11 +3635,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(5.8);
       doc.setTextColor(71, 85, 105);
       doc.text('Age (Year)', 22, matThY + 3.5);
-      doc.text('Gross Draw', 52, matThY + 3.5);
-      doc.text('0% PA (Tax-Free)', 80, matThY + 3.5);
-      doc.text('20% Basic Rate', 112, matThY + 3.5);
-      doc.text('40% Higher Rate', 142, matThY + 3.5);
-      doc.text('Annual Tax Paid', 168, matThY + 3.5);
+      doc.text('Fixed Inc', 54, matThY + 3.5, { align: 'right' });
+      doc.text('Gross Draw', 76, matThY + 3.5, { align: 'right' });
+      doc.text('0% PA (Free)', 104, matThY + 3.5, { align: 'right' });
+      doc.text('20% Basic', 132, matThY + 3.5, { align: 'right' });
+      doc.text('40% Higher', 162, matThY + 3.5, { align: 'right' });
+      doc.text('Tax Paid', 188, matThY + 3.5, { align: 'right' });
 
       const auditAges = [
         targetAge,
@@ -3652,6 +3659,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.rect(18, rY - 0.8, 174, 5.8, 'F');
         }
 
+        const fixedIncD =
+          (aRow.primaryStatePensionReceived || 0) +
+          (aRow.partnerStatePensionReceived || 0) +
+          (aRow.primaryDbPensionIncomeReceived || 0) +
+          (aRow.partnerDbPensionIncomeReceived || 0) +
+          (aRow.primaryTaxableFixedIncomeReceived || 0) +
+          (aRow.partnerTaxableFixedIncomeReceived || 0) +
+          (aRow.primaryTaxFreeFixedIncomeReceived || 0) +
+          (aRow.partnerTaxFreeFixedIncomeReceived || 0) +
+          (aRow.primaryAnnuityIncomeReceived || 0) +
+          (aRow.partnerAnnuityIncomeReceived || 0);
         const grossD = aRow.totalWithdrawalAmount || 0;
         const taxableIncomeD =
           (aRow.primaryStatePensionReceived || 0) +
@@ -3683,20 +3701,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(5.8);
         doc.setTextColor(71, 85, 105);
-        doc.text(`£${Math.round(grossD).toLocaleString()}`, 52, rY + 3.5);
+        doc.text(`£${Math.round(fixedIncD).toLocaleString()}`, 54, rY + 3.5, { align: 'right' });
+        doc.text(`£${Math.round(grossD).toLocaleString()}`, 76, rY + 3.5, { align: 'right' });
 
         doc.setTextColor(16, 185, 129);
-        doc.text(`£${Math.round(paD).toLocaleString()}`, 80, rY + 3.5);
+        doc.text(`£${Math.round(paD).toLocaleString()}`, 104, rY + 3.5, { align: 'right' });
 
         doc.setTextColor(14, 165, 233);
-        doc.text(basicD > 0 ? `£${Math.round(basicD).toLocaleString()}` : '—', 112, rY + 3.5);
+        doc.text(basicD > 0 ? `£${Math.round(basicD).toLocaleString()}` : '—', 132, rY + 3.5, { align: 'right' });
 
         doc.setTextColor(highD > 0 ? 225 : 148, highD > 0 ? 29 : 163, highD > 0 ? 72 : 184);
-        doc.text(highD > 0 ? `£${Math.round(highD).toLocaleString()}` : '£0 (Protected)', 142, rY + 3.5);
+        doc.text(highD > 0 ? `£${Math.round(highD).toLocaleString()}` : '£0', 162, rY + 3.5, { align: 'right' });
 
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(taxPaidD > 0 ? 51 : 16, taxPaidD > 0 ? 65 : 185, taxPaidD > 0 ? 85 : 129);
-        doc.text(`£${Math.round(taxPaidD).toLocaleString()}`, 168, rY + 3.5);
+        doc.text(`£${Math.round(taxPaidD).toLocaleString()}`, 188, rY + 3.5, { align: 'right' });
       });
 
       p3Y += matBoxH + 4;
@@ -3744,9 +3763,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       });
 
       const maxStreamVal = Math.max(...streamData.map(d => d.total), 1);
-      const chartW = 174;
+      const chartW = 167;
       const chartH = 26;
-      const chartX = 18;
+      const chartX = 25;
       const chartY = p3Y + 12;
       const streamBarW = chartW / Math.max(1, streamData.length);
 
@@ -4139,11 +4158,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.text('Age (Year)', 17, p3Y + 5);
       doc.text('Phase', 40, p3Y + 5);
-      doc.text('Pension Pot', 66, p3Y + 5);
-      doc.text('ISA Pot', 94, p3Y + 5);
-      doc.text('Total Pot', 120, p3Y + 5);
-      doc.text('Annuity (£)', 146, p3Y + 5);
-      doc.text('Net Income', 172, p3Y + 5);
+      doc.text('Pension Pot', 89, p3Y + 5, { align: 'right' });
+      doc.text('ISA Pot', 115, p3Y + 5, { align: 'right' });
+      doc.text('Total Pot', 143, p3Y + 5, { align: 'right' });
+      doc.text('Annuity (£)', 167, p3Y + 5, { align: 'right' });
+      doc.text('Net Income', 193, p3Y + 5, { align: 'right' });
 
       p3Y += 7;
       doc.setFont('helvetica', 'normal');
@@ -4200,22 +4219,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         doc.text(`Age ${p.age} (${p.year})`, 17, p3Y + 4);
         doc.text(phaseLabel, 40, p3Y + 4);
-        doc.text(`£${Math.round(p.pensionPot || 0).toLocaleString()}`, 66, p3Y + 4);
-        doc.text(`£${Math.round(p.isaPot || 0).toLocaleString()}`, 94, p3Y + 4);
-        doc.text(`£${Math.round(p.totalPot || 0).toLocaleString()}`, 120, p3Y + 4);
+        doc.text(`£${Math.round(p.pensionPot || 0).toLocaleString()}`, 89, p3Y + 4, { align: 'right' });
+        doc.text(`£${Math.round(p.isaPot || 0).toLocaleString()}`, 115, p3Y + 4, { align: 'right' });
+        doc.text(`£${Math.round(p.totalPot || 0).toLocaleString()}`, 143, p3Y + 4, { align: 'right' });
 
         if (hasAnnuityIncome) {
           doc.setTextColor(109, 40, 217);
           doc.setFont('helvetica', 'bold');
-          doc.text(`£${Math.round(p.annuityIncomeReceived || 0).toLocaleString()}${isPurchaseYear ? '*' : ''}`, 146, p3Y + 4);
+          doc.text(`£${Math.round(p.annuityIncomeReceived || 0).toLocaleString()}${isPurchaseYear ? '*' : ''}`, 167, p3Y + 4, { align: 'right' });
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(51, 65, 85);
         } else {
-          doc.text(`£0`, 146, p3Y + 4);
+          doc.text(`£0`, 167, p3Y + 4, { align: 'right' });
         }
 
         doc.setFont('helvetica', 'bold');
-        doc.text(`£${Math.round(p.netRetirementIncome || 0).toLocaleString()}`, 172, p3Y + 4);
+        doc.text(`£${Math.round(p.netRetirementIncome || 0).toLocaleString()}`, 193, p3Y + 4, { align: 'right' });
         doc.setFont('helvetica', 'normal');
 
         p3Y += 6;
@@ -5588,6 +5607,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         mcY += 5;
       });
 
+      doc.setFontSize(6.3);
+      doc.setFont('helvetica', 'italic');
+      doc.setTextColor(100, 116, 139);
+      doc.text('* Note: Each asset-class P50 column is the independent median across runs, so component medians do not sum directly to Total Median Pot.', 14, mcY + 3);
+      mcY += 5;
+
       // PART 2: Early Crash Stress Test
       doc.addPage();
       curPageNum++;
@@ -6007,7 +6032,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         otherTaxableAssets: 50000,
         includePensionsInEstate: true,
         passMainResidenceToDescendants: true,
-        annualGiftingStrategy: 3000,
+        annualGiftingStrategy: 0,
+        annualGiftingEnabled: false,
       };
 
       // Build Property Upsize / Downsize summary for Section 16 transparency
@@ -6080,9 +6106,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
       doc.text('Estate Parameter / Milestone Age', 18, mc3Y + 4.5);
-      doc.text('Age 80', 85, mc3Y + 4.5);
-      doc.text('Age 90', 125, mc3Y + 4.5);
-      doc.text('Age 100 (Century)', 160, mc3Y + 4.5);
+      doc.text('Age 80', 115, mc3Y + 4.5, { align: 'right' });
+      doc.text('Age 90', 153, mc3Y + 4.5, { align: 'right' });
+      doc.text('Age 100 (Century)', 192, mc3Y + 4.5, { align: 'right' });
 
       mc3Y += 6.5;
       doc.setFont('helvetica', 'normal');
@@ -6109,6 +6135,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           totAllow: res.totalAllowances,
           ihtTax: res.netIhtLiability,
           netPassed: res.netPassedToHeirs,
+          cumGifting: res.cumulativeAnnualGifting,
           isSpouse: res.isSpouseTransfer,
           secondDeathIht: secondDeathRes?.netIhtLiability ?? 0,
         };
@@ -6127,6 +6154,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { label: 'Unused Pension Wealth (Post-April 2027)', a80: iht80.pen, a90: iht90.pen, a100: iht100.pen },
         { label: 'Non-Pension Financial Assets (ISA/Cash)', a80: iht80.nonPen, a90: iht90.nonPen, a100: iht100.nonPen },
         { label: 'Gross Estate Valuation (Incl. Other Assets)', a80: iht80.grossEstate, a90: iht90.grossEstate, a100: iht100.grossEstate },
+        ...(iht80.cumGifting > 0 || iht90.cumGifting > 0 || iht100.cumGifting > 0
+          ? [{ label: 'Less: Cumulative Annual Gifting (Exempted)', a80: -iht80.cumGifting, a90: -iht90.cumGifting, a100: -iht100.cumGifting }]
+          : []),
         { label: iht80.isSpouse ? 'Taxable Estate (1st Death, Spousal)' : 'Net Taxable Estate Before Allowances', a80: iht80.netGross, a90: iht90.netGross, a100: iht100.netGross },
         { label: 'Total Available Allowances (NRB + RNRB)', a80: iht80.totAllow, a90: iht90.totAllow, a100: iht100.totAllow },
         { label: iht80.isSpouse ? 'Est. 40% IHT (1st Death, Spousal)' : 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
@@ -6156,9 +6186,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         }
 
         doc.text(row.label, 18, mc3Y + 3.8);
-        doc.text(`£${Math.round((row.a80) || 0).toLocaleString()}`, 85, mc3Y + 3.8);
-        doc.text(`£${Math.round((row.a90) || 0).toLocaleString()}`, 125, mc3Y + 3.8);
-        doc.text(`£${Math.round((row.a100) || 0).toLocaleString()}`, 160, mc3Y + 3.8);
+        doc.text(`£${Math.round((row.a80) || 0).toLocaleString()}`, 115, mc3Y + 3.8, { align: 'right' });
+        doc.text(`£${Math.round((row.a90) || 0).toLocaleString()}`, 153, mc3Y + 3.8, { align: 'right' });
+        doc.text(`£${Math.round((row.a100) || 0).toLocaleString()}`, 192, mc3Y + 3.8, { align: 'right' });
 
         mc3Y += row.isNet || row.isTax ? 5.5 : 5;
       });
@@ -6183,7 +6213,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       );
       if (maxProjIht > 100000 && ihtSettings.includePensionsInEstate) {
         mc3Y += 2;
-        const ihtTipText = `IHT Mitigation Strategy: Rather than preserving large unspent DC pensions into the 40% post-April 2027 IHT net, consider accelerating drawdowns within ${profile.isCouplePlanning ? "both spouses'" : 'your'} 20% basic rate band during your 60s and 70s — either to fund higher lifestyle spending or to make regular, IHT-exempt gifts out of surplus income to heirs.`;
+        const ihtTipText = `IHT Mitigation Strategy & Post-Age 75 Double-Taxation: Under post-April 2027 rules, unused DC pensions fall inside the estate for 40% IHT, and if death occurs at Age 75 or older, beneficiaries also pay Income Tax at their marginal rate (20%–45%) on withdrawals — a combined effective drag of ~52%–67%. Rather than preserving large unspent DC pensions, consider accelerating drawdowns within ${profile.isCouplePlanning ? "both spouses'" : 'your'} 20% basic rate band during your 60s and 70s — either to fund higher lifestyle spending or to make regular, IHT-exempt gifts out of surplus income to heirs.`;
         const ihtTipLines = doc.splitTextToSize(ihtTipText, 174);
         const tipBoxH = ihtTipLines.length * 3.6 + 5;
         doc.setFillColor(254, 243, 199);
@@ -6237,8 +6267,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text('Event Name', 52, appY + 5);
         doc.text('Member', 100, appY + 5);
         doc.text('Category', 122, appY + 5);
-        doc.text('Flow / Destination', 145, appY + 5);
-        doc.text('Amount (£)', 175, appY + 5);
+        doc.text('Flow / Destination', 142, appY + 5);
+        doc.text('Amount (£)', 194, appY + 5, { align: 'right' });
 
         appY += 7;
         doc.setFont('helvetica', 'normal');
@@ -6251,8 +6281,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           if (item.sourcePot && item.category === 'Pot Transfer') {
             flowText = `${formatPotNamePDF(item.sourcePot)} -> ${flowText}`;
           }
-          const nameLines = doc.splitTextToSize(item.name || '', 46);
-          const flowLines = doc.splitTextToSize(flowText, 31);
+          // Measure with the exact bold/normal font sizes used during rendering to prevent column bleed
+          doc.setFontSize(6.3);
+          doc.setFont('helvetica', 'bold');
+          const nameLines = doc.splitTextToSize(item.name || '', 42);
+          doc.setFont('helvetica', 'normal');
+          const flowLines = doc.splitTextToSize(flowText, 30);
           const accRowH = Math.max(5.5, Math.max(nameLines.length, flowLines.length) * 3.1 + 2.2);
 
           if (appY + accRowH > 274) {
@@ -6286,7 +6320,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(13, 148, 136);
-          doc.text(amtText, 175, appY + 3.7);
+          doc.text(amtText, 194, appY + 3.7, { align: 'right' });
           doc.setFont('helvetica', 'normal');
 
           appY += accRowH;
@@ -6341,13 +6375,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         doc.text('Age (Year)', 16, appY + 5);
         doc.text('Phase', 35, appY + 5);
-        doc.text('Pension Pot', 52, appY + 5);
-        doc.text('ISA Pot', 74, appY + 5);
-        doc.text('Cash/GIA Pot', 94, appY + 5);
-        doc.text('Total Pot', 116, appY + 5);
-        doc.text('Fixed/Guar Inc', 138, appY + 5);
-        doc.text('Drawdown', 160, appY + 5);
-        doc.text('Net Income', 178, appY + 5);
+        doc.text('Pension Pot', 71, appY + 5, { align: 'right' });
+        doc.text('ISA Pot', 91, appY + 5, { align: 'right' });
+        doc.text('Cash/GIA Pot', 113, appY + 5, { align: 'right' });
+        doc.text('Total Pot', 135, appY + 5, { align: 'right' });
+        doc.text('Fixed/Guar Inc', 157, appY + 5, { align: 'right' });
+        doc.text('Drawdown', 175, appY + 5, { align: 'right' });
+        doc.text('Net Income', 194, appY + 5, { align: 'right' });
 
         appY += 7;
         doc.setFont('helvetica', 'normal');
@@ -6368,25 +6402,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setTextColor(51, 65, 85);
           doc.text(`Age ${p.age} (${p.year})`, 16, appY + 4);
           doc.text(p.isRetired ? 'Retire' : 'Accum', 35, appY + 4);
-          doc.text(`£${Math.round(p.pensionPot || 0).toLocaleString()}`, 52, appY + 4);
-          doc.text(`£${Math.round(p.isaPot || 0).toLocaleString()}`, 74, appY + 4);
-          doc.text(`£${Math.round(p.cashGiaPot || 0).toLocaleString()}`, 94, appY + 4);
+          doc.text(`£${Math.round(p.pensionPot || 0).toLocaleString()}`, 71, appY + 4, { align: 'right' });
+          doc.text(`£${Math.round(p.isaPot || 0).toLocaleString()}`, 91, appY + 4, { align: 'right' });
+          doc.text(`£${Math.round(p.cashGiaPot || 0).toLocaleString()}`, 113, appY + 4, { align: 'right' });
 
           doc.setFont('helvetica', 'bold');
-          doc.text(`£${Math.round(p.totalPot || 0).toLocaleString()}`, 116, appY + 4);
+          doc.text(`£${Math.round(p.totalPot || 0).toLocaleString()}`, 135, appY + 4, { align: 'right' });
           doc.setFont('helvetica', 'normal');
 
-          doc.text(`£${Math.round((fixedGuarInc) || 0).toLocaleString()}`, 138, appY + 4);
-          doc.text(`£${Math.round((drawdownVal) || 0).toLocaleString()}`, 160, appY + 4);
+          doc.text(`£${Math.round((fixedGuarInc) || 0).toLocaleString()}`, 157, appY + 4, { align: 'right' });
+          doc.text(`£${Math.round((drawdownVal) || 0).toLocaleString()}`, 175, appY + 4, { align: 'right' });
 
           if (hasShortfall) {
             doc.setTextColor(225, 29, 72); // Rose text for deficit year
             doc.setFont('helvetica', 'bold');
-            doc.text(`£${Math.round(p.netRetirementIncome || 0).toLocaleString()} !`, 178, appY + 4);
+            doc.text(`£${Math.round(p.netRetirementIncome || 0).toLocaleString()} !`, 194, appY + 4, { align: 'right' });
             doc.setFont('helvetica', 'normal');
           } else {
             doc.setFont('helvetica', 'bold');
-            doc.text(`£${Math.round(p.netRetirementIncome || 0).toLocaleString()}`, 178, appY + 4);
+            doc.text(`£${Math.round(p.netRetirementIncome || 0).toLocaleString()}`, 194, appY + 4, { align: 'right' });
             doc.setFont('helvetica', 'normal');
           }
 
@@ -7148,10 +7182,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.addPage();
         curPageNum++;
         recordTocPage('s21');
+        const sankeyBasisTag = profile.adjustForInflation !== false ? " (Today's £ Real)" : ' (Nominal £)';
         renderPageHeader(
           totalSankeyPages > 1
-            ? `Appendix 5 — Cash Flow Sankey (Part ${mIdx + 1} of ${totalSankeyPages})`
-            : 'Appendix 5 — Cash Flow Sankey Waterfall',
+            ? `Appendix ${hasActiveMortgageForPdf ? 5 : 4} — Cash Flow Sankey${sankeyBasisTag} (Part ${mIdx + 1} of ${totalSankeyPages})`
+            : `Appendix ${hasActiveMortgageForPdf ? 5 : 4} — Cash Flow Sankey Waterfall${sankeyBasisTag}`,
           curPageNum
         );
 
@@ -7410,7 +7445,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             doc.roundedRect(nx, ny, nw, nh, 1, 1, 'FD');
 
             const displayAmount = `£${Math.round(pos.node.amount).toLocaleString()}`;
-            const labelLines = doc.splitTextToSize(pos.node.label, 36);
+            doc.setFontSize(5.0);
+            doc.setFont('helvetica', 'bold');
+            const labelLines = doc.splitTextToSize(pos.node.label, 42);
 
             // Text Labels per column
             if (pos.node.column === 0) {
@@ -7508,7 +7545,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // =========================================================================
         doc.addPage();
         curPageNum++;
-        renderPageHeader('Appendix 6 — Visual Milestone Timeline & Roadmap', curPageNum);
+        renderPageHeader(`Appendix ${hasActiveMortgageForPdf ? 6 : 5} — Visual Milestone Timeline & Roadmap`, curPageNum);
 
         let tmY = 24;
 
@@ -7522,7 +7559,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10.5);
         recordTocPage('s22');
-      doc.text('Appendix 6 — Visual Milestone Timeline & Lifecycle Roadmap', 18, tmY + 7);
+      doc.text(`Appendix ${hasActiveMortgageForPdf ? 6 : 5} — Visual Milestone Timeline & Lifecycle Roadmap`, 18, tmY + 7);
 
         // Phase badge
         doc.setFillColor(238, 242, 255);
@@ -7924,26 +7961,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.line(mX, axisLineY, mX, isBelow ? cardY : cardY + 6);
           doc.setLineWidth(0.2);
 
-          // Card Tag
+          // Card Tag (widened to 28mm so 14-16 char labels render without abbreviation)
           doc.setFillColor(255, 255, 255);
-          doc.roundedRect(mX - 11, cardY, 22, 6, 1, 1, 'F');
+          doc.roundedRect(mX - 14, cardY, 28, 6, 1, 1, 'F');
           doc.setDrawColor(m.color[0], m.color[1], m.color[2]);
-          doc.roundedRect(mX - 11, cardY, 22, 6, 1, 1, 'D');
+          doc.roundedRect(mX - 14, cardY, 28, 6, 1, 1, 'D');
 
           // Colored dot
           doc.setFillColor(m.color[0], m.color[1], m.color[2]);
-          doc.circle(mX - 8.5, cardY + 3, 1, 'F');
+          doc.circle(mX - 11.5, cardY + 3, 1, 'F');
 
           // Tag Text
           doc.setFontSize(4.8);
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(30, 41, 59);
-          doc.text(m.shortLabel.length > 10 ? m.shortLabel.substring(0, 9) + '.' : m.shortLabel, mX - 6.5, cardY + 2.8);
+          doc.text(m.shortLabel.length > 16 ? m.shortLabel.substring(0, 15) + '.' : m.shortLabel, mX - 9.5, cardY + 2.8);
 
           doc.setFontSize(4.2);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(100, 116, 139);
-          doc.text(`Age ${m.displayAge ?? m.age}`, mX - 6.5, cardY + 5);
+          doc.text(`Age ${m.displayAge ?? m.age}`, mX - 9.5, cardY + 5);
 
           // Node circle on axis
           doc.setFillColor(m.color[0], m.color[1], m.color[2]);
@@ -8024,7 +8061,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           if (tmY + rowH > 274) {
             doc.addPage();
             curPageNum++;
-            renderPageHeader('Appendix 6: Lifecycle Timeline (Cont.)', curPageNum);
+            renderPageHeader(`Appendix ${hasActiveMortgageForPdf ? 6 : 5}: Lifecycle Timeline (Cont.)`, curPageNum);
             tmY = 22;
           }
           if (mIdx % 2 === 1) {

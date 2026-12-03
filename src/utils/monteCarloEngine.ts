@@ -4,7 +4,7 @@ import { parseTransferYear } from './potTransferUtils';
 import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, getTaxBandInflationMultiplier, calculateUKStampDuty } from './ukTaxEngine';
 import { getTargetIncomeForAge, getActualSpendingTargetForAge } from './projectionEngine';
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT, LISA_ANNUAL_LIMIT } from '../config/ukTaxRates';
-import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from './assetAllocation';
+import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn, getPotAssetAllocation } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
 import { buildEscalatedTaxInputs } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
@@ -1390,8 +1390,21 @@ function parseAnnuityTypeConfig(type?: string) {
           ? sampleLogNormalReturn(-crashDrop, accumulationVolatility, prng)
           : sampleLogNormalReturn(meanAccumReturn, accumulationVolatility, prng);
 
-        // Existing equity pots earn full year randomReturn; Cash ISA & Cash Savings earn cash return
-        growPots(randomReturn, randomReturn, randomReturn);
+        // Existing equity pots earn full year randomReturn; Cash ISA & Cash Savings earn cash return.
+        // During early_crash years, isolate the equity shock to each pot's equity weight (leaving bond/cash allocations unshocked).
+        const crashPotReturn = (potType: 'pension' | 'stocksAndSharesIsa' | 'gia', baseRet: number) => {
+          if (!isCrashYear || !profile.assetAllocationSplit?.enabled) return baseRet;
+          const alloc = getPotAssetAllocation(profile.assetAllocationSplit, 'primary', potType, 'accumulation');
+          const eqW = Math.max(0, Math.min(1, (alloc.equity ?? 100) / 100));
+          const bondW = Math.max(0, Math.min(1 - eqW, (alloc.bond ?? 0) / 100));
+          const cashW = Math.max(0, 1 - eqW - bondW);
+          const bondRet = (profile.assetAllocationSplit.assetClassReturns?.bondReturn ?? 4.0) / 100;
+          return eqW * baseRet + bondW * bondRet + cashW * cashReturnRate;
+        };
+        const accPenRet = crashPotReturn('pension', randomReturn);
+        const accIsaRet = crashPotReturn('stocksAndSharesIsa', randomReturn);
+        const accGiaRet = crashPotReturn('gia', randomReturn);
+        growPots(accPenRet, accIsaRet, accGiaRet);
 
         // Flat nominal ongoing monthly contributions earn half-year return
         addProRata('pension', primaryPensionContrib * (1 + randomReturn / 2), false);
@@ -1705,8 +1718,22 @@ function parseAnnuityTypeConfig(type?: string) {
         }
         simDecumReturns[sim].push(randomReturn);
 
-        // Equity pots (Pension, S&S ISA, GIA) earn randomReturn; Cash ISA & Cash Savings earn cash return (never equity crash!)
-        growPots(randomReturn, randomReturn, randomReturn);
+        // Equity pots (Pension, S&S ISA, GIA) earn randomReturn; Cash ISA & Cash Savings earn cash return (never equity crash!).
+        // During early_crash years, isolate the equity shock to each pot's equity weight (leaving bond/cash allocations unshocked).
+        const crashDecumPotReturn = (potType: 'pension' | 'stocksAndSharesIsa' | 'gia', baseRet: number) => {
+          if (!isCrashYear || !profile.assetAllocationSplit?.enabled) return baseRet;
+          const alloc = getPotAssetAllocation(profile.assetAllocationSplit, 'primary', potType, 'decumulation');
+          const eqW = Math.max(0, Math.min(1, (alloc.equity ?? 100) / 100));
+          const bondW = Math.max(0, Math.min(1 - eqW, (alloc.bond ?? 0) / 100));
+          const cashW = Math.max(0, 1 - eqW - bondW);
+          const bondRet = (profile.assetAllocationSplit.assetClassReturns?.bondReturn ?? 4.0) / 100;
+          return eqW * baseRet + bondW * bondRet + cashW * cashReturnRate;
+        };
+        growPots(
+          crashDecumPotReturn('pension', randomReturn),
+          crashDecumPotReturn('stocksAndSharesIsa', randomReturn),
+          crashDecumPotReturn('gia', randomReturn)
+        );
 
         // Working partner regular contributions added ONCE after growPots (flat nominal, half-year return — fixes CRIT-10 & CRIT-12 1.5x bug)
         if (isPartnerWorking && partnerTaxThisYr) {

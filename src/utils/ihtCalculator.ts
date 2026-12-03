@@ -151,10 +151,12 @@ export function calculateIhtAtAge(
     otherAssets +
     (iht.includePensionsInEstate ? pensionWealth : 0);
 
-  // Cumulative Annual Gifting Deduction
+  // Cumulative Annual Gifting Deduction (only applied when annual gifting is explicitly toggled on)
   const retirementAge = profile.targetRetirementAge || 60;
   const giftingYears = Math.max(0, targetAge - retirementAge);
-  const cumulativeAnnualGifting = (iht.annualGiftingStrategy || 0) * giftingYears;
+  const cumulativeAnnualGifting = iht.annualGiftingEnabled
+    ? (iht.annualGiftingStrategy || 0) * giftingYears
+    : 0;
 
   // Evaluate Potentially Exempt Transfers (PETs) under HMRC 7-Year Rule & Taper Relief
   const petGifts = iht.petGifts || [];

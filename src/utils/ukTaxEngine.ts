@@ -1,6 +1,6 @@
-import { UserProfile, InvestmentPots, TaxCalculationResult, LumpSumTargetPot, LumpSumSplit } from '../types';
+import { UserProfile, InvestmentPots, TaxCalculationResult, LumpSumTargetPot, LumpSumSplit, YearProjection } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
-import { parseTransferYear } from './potTransferUtils';
+import { parseTransferYear, parseTransferTaxYear } from './potTransferUtils';
 import {
   PERSONAL_ALLOWANCE,
   PA_TAPER_THRESHOLD,
@@ -405,6 +405,123 @@ export function calculateMaxPcls(pensionBalance: number, profile: UserProfile) {
   };
 }
 
+export interface MemberLsaAudit {
+  takeAge: number;
+  pensionAtTake: number;
+  rawPcls: number;
+  pcls: ReturnType<typeof calculateMaxPcls>;
+  availableDcCap: number;
+  isPhased: boolean;
+  scheduledDcPcls: number;
+  remainingUnusedHeadroom: number;
+}
+
+export interface HouseholdLsaAudit {
+  primary: MemberLsaAudit;
+  partner?: MemberLsaAudit;
+}
+
+/**
+ * Single source of truth for PCLS & Lump Sum Allowance (LSA) headroom across
+ * Actionable Opportunities (Page 4), Section 6a (Page 6), and Phased Tranches (Page 8).
+ */
+export function buildLsaAudit(
+  profile: UserProfile,
+  pots: InvestmentPots,
+  projections: YearProjection[] = []
+): HouseholdLsaAudit {
+  const currentAge = profile.currentAge || 35;
+  const partnerAgeDelta = (profile.partnerCurrentAge ?? currentAge) - currentAge;
+
+  const priTakeAge = getLumpSumTakeAge(profile);
+  const priTakeProj = projections.find((p) => p.age === priTakeAge);
+  const priPensionAtTake = priTakeProj
+    ? (priTakeProj.primaryPensionPotBeforePcls ??
+        priTakeProj.primaryPensionPotBeforeAnnuity ??
+        priTakeProj.primaryPensionPot ??
+        getProjectedPensionAtTakeAge(profile, pots, priTakeAge, false))
+    : getProjectedPensionAtTakeAge(profile, pots, priTakeAge, false);
+  const priPcls = calculateMaxPcls(priPensionAtTake, profile);
+  const priRawPcls = Math.round(priPensionAtTake * (priPcls.pclsPercent / 100));
+  const priAvailableDcCap = priPcls.remainingLsaForDc;
+
+  const priTranches = (profile.crystallisationTranches || []).filter(
+    (t) => t.enabled !== false && (t.owner || 'primary') !== 'partner'
+  );
+  const priIsPhased = profile.crystallisationMode === 'phased_tranches' && priTranches.length > 0;
+  let priScheduledDcPcls = priPcls.maxDcPcls;
+  if (priIsPhased) {
+    let rem = priAvailableDcCap;
+    let total = 0;
+    for (const t of priTranches) {
+      const raw = Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100));
+      const capped = Math.min(raw, rem);
+      rem = Math.max(0, rem - capped);
+      total += capped;
+    }
+    priScheduledDcPcls = total;
+  }
+
+  const primary: MemberLsaAudit = {
+    takeAge: priTakeAge,
+    pensionAtTake: priPensionAtTake,
+    rawPcls: priRawPcls,
+    pcls: priPcls,
+    availableDcCap: priAvailableDcCap,
+    isPhased: priIsPhased,
+    scheduledDcPcls: priScheduledDcPcls,
+    remainingUnusedHeadroom: Math.max(0, priAvailableDcCap - priScheduledDcPcls),
+  };
+
+  if (!profile.isCouplePlanning) {
+    return { primary };
+  }
+
+  const partTakeAge = getPartnerLumpSumTakeAge(profile);
+  const partTakeProj = projections.find((p) => p.age + partnerAgeDelta === partTakeAge);
+  const partPensionAtTake = partTakeProj
+    ? (partTakeProj.partnerPensionPotBeforePcls ??
+        partTakeProj.partnerPensionPotBeforeAnnuity ??
+        partTakeProj.partnerPensionPot ??
+        getProjectedPensionAtTakeAge(profile, pots, partTakeAge, true))
+    : getProjectedPensionAtTakeAge(profile, pots, partTakeAge, true);
+  const partPcls = calculatePartnerMaxPcls(partPensionAtTake, profile);
+  const partRawPcls = Math.round(partPensionAtTake * (partPcls.pclsPercent / 100));
+  const partAvailableDcCap = partPcls.remainingLsaForDc;
+
+  const partTranches = (profile.crystallisationTranches || []).filter(
+    (t) => t.enabled !== false && t.owner === 'partner'
+  );
+  const partMode = profile.partnerCrystallisationMode || profile.crystallisationMode;
+  const partIsPhased = partMode === 'phased_tranches' && partTranches.length > 0;
+  let partScheduledDcPcls = partPcls.maxDcPcls;
+  if (partIsPhased) {
+    let rem = partAvailableDcCap;
+    let total = 0;
+    for (const t of partTranches) {
+      const raw = Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100));
+      const capped = Math.min(raw, rem);
+      rem = Math.max(0, rem - capped);
+      total += capped;
+    }
+    partScheduledDcPcls = total;
+  }
+
+  return {
+    primary,
+    partner: {
+      takeAge: partTakeAge,
+      pensionAtTake: partPensionAtTake,
+      rawPcls: partRawPcls,
+      pcls: partPcls,
+      availableDcCap: partAvailableDcCap,
+      isPhased: partIsPhased,
+      scheduledDcPcls: partScheduledDcPcls,
+      remainingUnusedHeadroom: Math.max(0, partAvailableDcCap - partScheduledDcPcls),
+    },
+  };
+}
+
 export function getPartnerPensionAccessAge(profile: UserProfile): number {
   if (profile.partnerPensionAccessAge !== undefined && profile.partnerPensionAccessAge !== null && !isNaN(profile.partnerPensionAccessAge) && profile.partnerPensionAccessAge > 0) {
     return profile.partnerPensionAccessAge;
@@ -566,7 +683,7 @@ export function getProjectedPensionAtTakeAge(
 
       let tYear: number | undefined;
       if (t.transferDate) {
-        tYear = parseTransferYear(t.transferDate);
+        tYear = parseTransferTaxYear(t.transferDate);
       } else if (t.transferAge !== undefined && t.transferAge > 0) {
         tYear = new Date().getFullYear() + (t.transferAge - currentAge);
       }

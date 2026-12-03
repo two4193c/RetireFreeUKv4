@@ -180,12 +180,19 @@ export function computeCashFlowSankeyData(
       const partNetSpendableHubAmount = partNetTakeHome + partIsaContribs + partCashGiaContribs;
       const priOutflows = priIncomeTax + priNI + priPensionTotal + priNetSpendableHubAmount;
       const partOutflows = partIncomeTax + partNI + partPensionTotal + partNetSpendableHubAmount;
-      const priHmrcTopUp = Math.max(0, priOutflows - (priSalary + priEmprPension));
-      const partHmrcTopUp = Math.max(0, partOutflows - (partSalary + partEmprPension));
+      const priHmrcTopUp = Math.min(
+        Math.max(0, priOutflows - (priSalary + priEmprPension)),
+        (priTax.pensionBasicRateTaxRelief || 0) * accumScale || Math.max(0, priOutflows - (priSalary + priEmprPension))
+      );
+      const priSpousalContrib = Math.max(0, priOutflows - (priSalary + priEmprPension + priHmrcTopUp));
+      const partActualHmrc = (partTax?.pensionBasicRateTaxRelief || 0) * accumScale;
+      const partRawGap = Math.max(0, partOutflows - (partSalary + partEmprPension));
+      const partHmrcTopUp = partActualHmrc > 0 ? Math.min(partRawGap, partActualHmrc) : (partSalary > 0 ? partRawGap : 0);
+      const partSpousalContrib = Math.max(0, partRawGap - partHmrcTopUp);
       const priOtherDed = Math.max(0, (priSalary + priEmprPension) - priOutflows);
       const partOtherDed = Math.max(0, (partSalary + partEmprPension) - partOutflows);
-      const priGross = priSalary + priEmprPension + priHmrcTopUp;
-      const partGross = partSalary + partEmprPension + partHmrcTopUp;
+      const priGross = priSalary + priEmprPension + priHmrcTopUp + priSpousalContrib;
+      const partGross = partSalary + partEmprPension + partHmrcTopUp + partSpousalContrib;
       const totalGrossIncome = priGross + partGross;
       const totalTaxAndNI = priIncomeTax + priNI + partIncomeTax + partNI;
       const totalSavingsInvested = priPensionTotal + partPensionTotal + priIsaContribs + partIsaContribs + priCashGiaContribs + partCashGiaContribs;
@@ -272,6 +279,28 @@ export function computeCashFlowSankeyData(
           sublabel: '20% Relief at Source Top-up',
           amount: partHmrcTopUp,
           color: '#2dd4bf',
+          category: 'source',
+          column: 0,
+        });
+      }
+      if (partSpousalContrib > 0.5) {
+        nodes.push({
+          id: 'part_spousal_contrib',
+          label: `${partnerName} Spousal Contribution`,
+          sublabel: 'Household Net Cash Funding',
+          amount: partSpousalContrib,
+          color: '#60a5fa',
+          category: 'source',
+          column: 0,
+        });
+      }
+      if (priSpousalContrib > 0.5) {
+        nodes.push({
+          id: 'pri_spousal_contrib',
+          label: `${primaryName} Net Cash Top-up`,
+          sublabel: 'Household Net Cash Funding',
+          amount: priSpousalContrib,
+          color: '#60a5fa',
           category: 'source',
           column: 0,
         });
