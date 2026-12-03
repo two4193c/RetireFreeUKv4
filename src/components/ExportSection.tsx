@@ -2892,6 +2892,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         p3Y += 16;
       }
 
+      if (profile.protectedCashBuffer?.enabled && (profile.protectedCashBuffer.ranges || []).length > 0) {
+        const bufText = (profile.protectedCashBuffer.ranges || [])
+          .slice()
+          .sort((a, b) => a.startAge - b.startAge)
+          .map((r) => `${r.name || 'Reserve'} (Age ${r.startAge}${r.endAge ? `–${r.endAge}` : '+'}: £${Math.round(r.amount || 0).toLocaleString()}${r.inflationLinked !== false ? ' CPI' : ''})`)
+          .join(' | ');
+        doc.setFillColor(236, 253, 245);
+        doc.roundedRect(14, p3Y - 2, 182, 7.5, 2, 2, 'F');
+        doc.setDrawColor(167, 243, 208);
+        doc.roundedRect(14, p3Y - 2, 182, 7.5, 2, 2, 'D');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.8);
+        doc.setTextColor(6, 95, 70);
+        const fullLine = `Protected Cash Buffer Active (Outside Drawdown & Waterfall): ${bufText}`;
+        doc.text(fullLine.length > 130 ? fullLine.substring(0, 127) + '...' : fullLine, 17, p3Y + 3);
+        p3Y += 9;
+      }
+
       // SECTION 10: RETIREMENT INCOME PRODUCT STRUCTURE & DRAWDOWN STRATEGY
       const priOpt = profile.incomeProductOption || 'flexi_drawdown';
       const partOpt = profile.partnerIncomeProductOption || profile.incomeProductOption || 'flexi_drawdown';

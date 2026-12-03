@@ -80,14 +80,14 @@ export function calculateIhtAtAge(
   for (const ev of profile.decumulationLifeEvents || []) {
     if (ev.enabled === false || targetAge < ev.age || !propertyEventRegex.test(ev.name || '')) continue;
     // Avoid double-counting if propertyDownsizePlan already replaced the home at the same age
-    if (dsPlan?.enabled && ev.age === dsPlan.downsizeAge && ev.type === 'inflow') continue;
+    if (dsPlan?.enabled && ev.age === dsPlan.downsizeAge && ev.type === 'income') continue;
     const yrsToEvent = Math.max(0, ev.age - currentAge);
     const yrsAfterEvent = Math.max(0, targetAge - ev.age);
     const evAmtAtEvent = (ev.amount || 0) * (ev.inflationLinked ? Math.pow(1 + inflationPct / 100, yrsToEvent) : 1);
     const compoundedDelta = Math.round(evAmtAtEvent * Math.pow(1 + propGrowthPct / 100, yrsAfterEvent));
-    if (ev.type === 'outflow') {
+    if (ev.type === 'expense') {
       grossPropertyValue += compoundedDelta;
-    } else if (ev.type === 'inflow') {
+    } else if (ev.type === 'income') {
       grossPropertyValue = Math.max(0, grossPropertyValue - compoundedDelta);
     }
   }

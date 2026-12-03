@@ -956,10 +956,10 @@ export function computePlanInsights(
       impactLevel: highTerminalPot ? 'High Impact' : 'Strategic Value',
       status: 'review_suggested',
       observation: highTerminalPot
-        ? `Under April 2027 UK pension IHT rules, preserving £${Math.round(finalPotBalance).toLocaleString()} in unspent pensions/investments to Age ${terminalAge} exposes your estate to significant 40% IHT (and RNRB tapering above £2M).`
+        ? `Under April 2027 IHT rules, leaving £${Math.round(finalPotBalance).toLocaleString()} unspent to Age ${terminalAge} exposes your estate to 40% IHT & RNRB taper.`
         : `Under Autumn 2024 UK Budget legislation, unspent defined contribution pensions enter the scope of Inheritance Tax (IHT) from April 2027.`,
       actionableStep: highTerminalPot
-        ? `Rather than hoarding unspent pensions to Age ${horizonAge}, consider accelerating drawdowns within ${isCouple ? "both spouses'" : 'your'} 20% basic rate band during your 60s and 70s — either to fund higher lifestyle spending or to make regular, IHT-exempt gifts out of surplus income.`
+        ? `Accelerate drawdowns in ${isCouple ? "both spouses'" : 'your'} 20% band (60s–70s) to fund higher spending or exempt gifts instead of hoarding to Age ${terminalAge}.`
         : `Model your IHT exposure in the Estate Planning tab, utilizing spousal exemptions, annual £3,000 gifting allowances, and normal expenditure from income rules.`,
       projectedBenefit: `Replaces a 40% IHT charge on residual pensions with 20% basic-rate drawdown or exempt lifetime gifting.`,
       owner: 'Household',
