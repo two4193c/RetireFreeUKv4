@@ -32,6 +32,7 @@ import {
 import { UserProfile, InvestmentPots, TaxCalculationResult, YearProjection, AppMode } from '../types';
 import { runMonteCarloSimulation, MonteCarloResult } from '../utils/monteCarloEngine';
 import { getProjectionEndAge } from '../utils/projectionEngine';
+import { getTaxBandInflationMultiplier } from '../utils/ukTaxEngine';
 
 const PA = 12570;
 const BASIC_CEIL = 50270;
@@ -184,9 +185,11 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
     let totalTax = 0;
     let paCap = 0;
 
+    const baseCalYr = new Date().getFullYear();
     retRows.forEach((r) => {
       const yrsFromNow = Math.max(0, r.age - (profile.currentAge || 30));
-      const effPA = PA * (profile.indexTaxBands ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNow) : 1);
+      const inflF = Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNow);
+      const effPA = PA * getTaxBandInflationMultiplier(profile, baseCalYr + yrsFromNow, inflF, baseCalYr);
       const pGross = (r.primaryStatePensionReceived || 0) + (r.primaryDbPensionIncomeReceived || 0) + (r.primaryTaxableFixedIncomeReceived || 0) + (r.primaryAnnuityIncomeReceived || 0) + (r.primaryPensionDrawdownTaxable || 0);
       const qGross = (r.partnerStatePensionReceived || 0) + (r.partnerDbPensionIncomeReceived || 0) + (r.partnerTaxableFixedIncomeReceived || 0) + (r.partnerAnnuityIncomeReceived || 0) + (r.partnerPensionDrawdownTaxable || 0);
 
@@ -216,12 +219,12 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
     return { taxSaved, avgRate, paRate, totalGross, totalTax };
   }, [retRows, viewMode, isCouple]);
 
-  const streamData = useMemo(() =>
-    retRows.map((r) => {
+  const streamData = useMemo(() => {
+    const baseCalYr = new Date().getFullYear();
+    return retRows.map((r) => {
       const yrsFromNow = Math.max(0, r.age - (profile.currentAge || 30));
-      const bandIndexMult = profile.indexTaxBands
-        ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNow)
-        : 1;
+      const inflF = Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNow);
+      const bandIndexMult = getTaxBandInflationMultiplier(profile, baseCalYr + yrsFromNow, inflF, baseCalYr);
       const effPA = PA * bandIndexMult;
       const effBasicCeil = BASIC_CEIL * bandIndexMult;
       let sp = 0, taxableRemaining = 0, paCap = 0, basicCap = 0;
@@ -273,8 +276,8 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
         'Basic Rate (20%)': Math.round(basic),
         'Higher Rate': Math.round(higher),
       };
-    }),
-  [retRows, isCouple, viewMode, profile.currentAge, profile.partnerCurrentAge]);
+    });
+  }, [retRows, isCouple, viewMode, profile.currentAge, profile.partnerCurrentAge, profile.taxBandFreezeMode, profile.taxBandUnfreezeYear, profile.indexTaxBands, profile.expectedInflationRate]);
 
   const radarData = useMemo(() => {
     const totalGross = kpis?.totalGross ?? 0;

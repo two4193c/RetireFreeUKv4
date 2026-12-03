@@ -1,7 +1,7 @@
 import { UserProfile, InvestmentPots, TaxCalculationResult, MarketScenario, MonteCarloParams } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 import { parseTransferYear } from './potTransferUtils';
-import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, calculateUKStampDuty } from './ukTaxEngine';
+import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, getTaxBandInflationMultiplier, calculateUKStampDuty } from './ukTaxEngine';
 import { getTargetIncomeForAge, getActualSpendingTargetForAge } from './projectionEngine';
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT, LISA_ANNUAL_LIMIT } from '../config/ukTaxRates';
 import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from './assetAllocation';
@@ -166,8 +166,7 @@ export function calculateCashBufferRequiredDetails(
     const isBracketStrategy = ['tax_optimizer', 'tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(profile.drawdownStrategy || 'isa_first');
     
     if (isBracketStrategy) {
-      const indexTaxBands = profile.indexTaxBands ?? true;
-      const paMult = indexTaxBands ? inflationFactor : 1;
+      const paMult = getTaxBandInflationMultiplier(profile, currentYear + yearOffset, inflationFactor, currentYear);
       const singlePa = profile.customTaxBands?.enabled ? (profile.customTaxBands?.personalAllowance ?? 12570) : 12570;
       const paRoom = (profile.isCouplePlanning ? singlePa * 2 : singlePa) * paMult;
       const availablePA = Math.max(0, paRoom - totalGuaranteedIncome);
@@ -1804,8 +1803,8 @@ function parseAnnuityTypeConfig(type?: string) {
         // Include working partner gross taxable salary in partnerTaxableGuaranteed so decumulation tax bands don't double-use partner's PA (CRIT-12)
         const partnerTaxableGuaranteed = partnerNonSalaryTaxableGuaranteed + partnerWorkingGrossSalary;
 
-        const indexTaxBands = profile.indexTaxBands ?? true;
-        const inflMult = indexTaxBands ? inflationFactor : 1;
+        const baseCalYrMC = new Date().getFullYear();
+        const inflMult = getTaxBandInflationMultiplier(profile, baseCalYrMC + (age - safeCurrentAge), inflationFactor, baseCalYrMC);
         const isScottishTax = profile.taxRegion === 'scotland';
         const isPartnerScottishTax = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
 
@@ -2100,8 +2099,8 @@ function parseAnnuityTypeConfig(type?: string) {
             }
           } else if (activeStrategy === 'tax_optimizer' || activeStrategy === 'tax_free_bracket' || activeStrategy === 'basic_rate_bracket' || activeStrategy === 'higher_rate_bracket' || activeStrategy === 'tax_free_then_cash') {
             const isScot = isPrimary ? profile.taxRegion === 'scotland' : (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
-            const idxTaxBands = profile.indexTaxBands ?? true;
-            const bandInflMult = idxTaxBands ? inflationFactor : 1;
+            const baseCalYrMcBrk = new Date().getFullYear();
+            const bandInflMult = getTaxBandInflationMultiplier(profile, baseCalYrMcBrk + (age - safeCurrentAge), inflationFactor, baseCalYrMcBrk);
 
             const cb = profile.customTaxBands;
             const cEnabled = cb?.enabled;

@@ -29,6 +29,83 @@ import {
   STATE_PENSION_FULL_ANNUAL,
 } from '../config/ukTaxRates';
 
+export const DEFAULT_TAX_BAND_UNFREEZE_YEAR = 2031;
+
+/**
+ * Resolves the effective tax-band indexing mode, preserving backward compatibility
+ * with the legacy boolean `profile.indexTaxBands`.
+ */
+export function getEffectiveTaxBandFreezeMode(
+  profile: Pick<UserProfile, 'indexTaxBands' | 'taxBandFreezeMode'>
+): 'indexed' | 'until_year' | 'frozen' {
+  if (profile.taxBandFreezeMode) return profile.taxBandFreezeMode;
+  return profile.indexTaxBands === false ? 'frozen' : 'indexed';
+}
+
+/**
+ * Returns the cumulative inflation multiplier to apply to UK Income Tax thresholds
+ * in `calendarYear`. Under `'until_year'` (default UK current law: unfreezes April 2031),
+ * bands remain frozen at 1.0 until `unfreezeYear` and only index from `unfreezeYear` onward,
+ * permanently baking in the fiscal drag accumulated during the freeze window.
+ */
+export function getTaxBandInflationMultiplier(
+  profile: Pick<UserProfile, 'indexTaxBands' | 'taxBandFreezeMode' | 'taxBandUnfreezeYear' | 'expectedInflationRate'>,
+  calendarYear: number,
+  cumulativeInflationFactor: number,
+  baseYear: number = new Date().getFullYear(),
+  unfreezeBaselineFactor?: number
+): number {
+  const mode = getEffectiveTaxBandFreezeMode(profile);
+  if (mode === 'frozen') return 1;
+  if (mode === 'indexed') return Math.max(1, cumulativeInflationFactor);
+
+  const unfreezeYear = profile.taxBandUnfreezeYear ?? DEFAULT_TAX_BAND_UNFREEZE_YEAR;
+  if (calendarYear < unfreezeYear) return 1;
+
+  if (unfreezeBaselineFactor !== undefined && unfreezeBaselineFactor > 0) {
+    return Math.max(1, cumulativeInflationFactor / unfreezeBaselineFactor);
+  }
+  const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
+  const freezeYears = Math.max(0, unfreezeYear - baseYear);
+  const freezeFactor = Math.pow(1 + infRate, freezeYears);
+  return Math.max(1, cumulativeInflationFactor / freezeFactor);
+}
+
+/**
+ * Calculates the UK Marriage Allowance tax credit (£252 in base money, scaled by bandMult)
+ * when one partner's taxable income is below Personal Allowance and the other is strictly
+ * within the Basic Rate band.
+ */
+export function computeDecumulationMarriageAllowanceCredit(
+  primaryTaxableIncome: number,
+  partnerTaxableIncome: number,
+  bandMult: number,
+  isPrimaryScottish: boolean = false,
+  isPartnerScottish: boolean = false,
+  customTaxBands?: UserProfile['customTaxBands']
+): { primaryCredit: number; partnerCredit: number } {
+  const useOverrides = Boolean(customTaxBands?.enabled);
+  const paBase = useOverrides ? (customTaxBands?.personalAllowance ?? PERSONAL_ALLOWANCE) : PERSONAL_ALLOWANCE;
+  const pa = paBase * bandMult;
+  const priBasicTop = pa + ((isPrimaryScottish
+    ? (useOverrides ? (customTaxBands?.scotIntermediateThreshold ?? SCOT_INTERMEDIATE_THRESHOLD) : SCOT_INTERMEDIATE_THRESHOLD)
+    : (useOverrides ? (customTaxBands?.basicRateThreshold ?? RUK_BASIC_THRESHOLD) : RUK_BASIC_THRESHOLD)) * bandMult);
+  const partBasicTop = pa + ((isPartnerScottish
+    ? (useOverrides ? (customTaxBands?.scotIntermediateThreshold ?? SCOT_INTERMEDIATE_THRESHOLD) : SCOT_INTERMEDIATE_THRESHOLD)
+    : (useOverrides ? (customTaxBands?.basicRateThreshold ?? RUK_BASIC_THRESHOLD) : RUK_BASIC_THRESHOLD)) * bandMult);
+
+  const maTransfer = Math.ceil((paBase * 0.1) / 10) * 10; // £1,260 under HMRC rules
+  const maxCredit = Math.round(maTransfer * 0.2 * bandMult); // £252 in base terms
+
+  if (primaryTaxableIncome < pa && partnerTaxableIncome > pa && partnerTaxableIncome <= partBasicTop) {
+    return { primaryCredit: 0, partnerCredit: maxCredit };
+  }
+  if (partnerTaxableIncome < pa && primaryTaxableIncome > pa && primaryTaxableIncome <= priBasicTop) {
+    return { primaryCredit: maxCredit, partnerCredit: 0 };
+  }
+  return { primaryCredit: 0, partnerCredit: 0 };
+}
+
 /**
  * Lightweight, unified income tax calculation function for a given taxable gross amount.
  * Can be used by decumulation engines (e.g. projectionEngine binary search) and display components.

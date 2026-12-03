@@ -39,6 +39,7 @@ export interface TaxOptimizerAnnualInput {
   partnerCumulativeTaxFreeDrawn: number;
   pots: PotState;
   inflationFactor: number;
+  taxBandInflationFactor?: number;
   isScottishTax: boolean;
   isPartnerScottishTax: boolean;
   indexTaxBands: boolean;
@@ -177,7 +178,7 @@ export function solveTaxOptimalAnnualDrawdown(
   }
 
   // Calculate tax thresholds
-  const inflMult = indexTaxBands ? inflationFactor : 1;
+  const inflMult = input.taxBandInflationFactor ?? (indexTaxBands ? inflationFactor : 1);
   const singlePA = customTaxBands?.enabled ? (customTaxBands.personalAllowance ?? 12570) * inflMult : 12570 * inflMult;
   const basicBandWidth = customTaxBands?.enabled ? (customTaxBands.basicRateThreshold ?? RUK_BASIC_THRESHOLD) * inflMult : RUK_BASIC_THRESHOLD * inflMult;
   const higherGrossLimit = customTaxBands?.enabled ? (customTaxBands.higherRateThreshold ?? RUK_ADDITIONAL_THRESHOLD) * inflMult : RUK_ADDITIONAL_THRESHOLD * inflMult;
@@ -189,15 +190,15 @@ export function solveTaxOptimalAnnualDrawdown(
   const priHigherLimit = higherGrossLimit;
   const partHigherLimit = higherGrossLimit;
 
-  const computeIncomeTax = (grossTaxableIncome: number, inflationMult: number, isScottish: boolean): number => {
+  const computeIncomeTax = (grossTaxableIncome: number, _inflationMult: number, isScottish: boolean): number => {
     if (grossTaxableIncome <= 0) return 0;
-    if (!indexTaxBands) {
+    if (inflMult <= 1) {
       const { tax: nominalTax } = computeIncomeTaxOnAmount(grossTaxableIncome, isScottish, customTaxBands);
       return nominalTax;
     } else {
-      const baseYearGross = grossTaxableIncome / inflationMult;
+      const baseYearGross = grossTaxableIncome / inflMult;
       const { tax: nominalTax } = computeIncomeTaxOnAmount(baseYearGross, isScottish, customTaxBands);
-      return nominalTax * inflationMult;
+      return nominalTax * inflMult;
     }
   };
 

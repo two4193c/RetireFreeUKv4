@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { UserProfile, CustomTaxBandOverrides, PotReturnOverrides } from '../types';
 import { DEFAULT_CUSTOM_TAX_BANDS, DEFAULT_POT_RETURN_OVERRIDES } from '../utils/defaultData';
+import { getEffectiveTaxBandFreezeMode, DEFAULT_TAX_BAND_UNFREEZE_YEAR } from '../utils/ukTaxEngine';
 import { InvestmentFeesCard } from './InvestmentFeesCard';
 import { MacroSettingsCard } from './MacroSettingsCard';
 
@@ -110,13 +111,17 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold border ${
-                (profile.indexTaxBands ?? true)
+                getEffectiveTaxBandFreezeMode(profile) === 'indexed'
                   ? 'bg-primary-50 dark:bg-primary-950/60 text-primary-800 dark:text-primary-300 border-primary-200 dark:border-primary-800'
                   : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
               }`}
             >
               <Receipt className="w-3.5 h-3.5" />
-              {(profile.indexTaxBands ?? true) ? 'Tax Bands: Indexed' : 'Tax Bands: Frozen'}
+              {getEffectiveTaxBandFreezeMode(profile) === 'indexed'
+                ? 'Tax Bands: Indexed'
+                : getEffectiveTaxBandFreezeMode(profile) === 'until_year'
+                ? `Tax Bands: Frozen until ${profile.taxBandUnfreezeYear ?? DEFAULT_TAX_BAND_UNFREEZE_YEAR}`
+                : 'Tax Bands: Frozen'}
             </span>
 
             <span
@@ -156,38 +161,111 @@ export const AdvancedSettingsCard: React.FC<AdvancedSettingsCardProps> = ({ prof
                     Tax Bands & Allowance Inflation Indexing
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {(profile.indexTaxBands ?? true)
+                    {getEffectiveTaxBandFreezeMode(profile) === 'indexed'
                       ? 'Personal allowance & tax thresholds expand each year with CPI inflation'
-                      : 'Tax bands & allowances remain frozen in nominal terms (simulating fiscal drag)'}
+                      : getEffectiveTaxBandFreezeMode(profile) === 'until_year'
+                      ? `Thresholds frozen in nominal £ until April ${profile.taxBandUnfreezeYear ?? DEFAULT_TAX_BAND_UNFREEZE_YEAR} (UK current law), then CPI-indexed`
+                      : 'Tax bands & allowances remain frozen in nominal terms (simulating permanent fiscal drag)'}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 shrink-0 self-start sm:self-auto">
+              <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900 p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 shrink-0 self-start sm:self-auto">
                 <button
                   type="button"
-                  onClick={() => onChange({ indexTaxBands: true })}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-                    (profile.indexTaxBands ?? true)
+                  onClick={() => onChange({ taxBandFreezeMode: 'indexed', indexTaxBands: true })}
+                  className={`px-3 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                    getEffectiveTaxBandFreezeMode(profile) === 'indexed'
                       ? 'bg-primary-600 text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  Indexed (Default)
+                  Indexed
                 </button>
                 <button
                   type="button"
-                  onClick={() => onChange({ indexTaxBands: false })}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-                    !(profile.indexTaxBands ?? true)
+                  onClick={() => onChange({ taxBandFreezeMode: 'until_year', taxBandUnfreezeYear: profile.taxBandUnfreezeYear ?? DEFAULT_TAX_BAND_UNFREEZE_YEAR, indexTaxBands: true })}
+                  className={`px-3 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                    getEffectiveTaxBandFreezeMode(profile) === 'until_year'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Freeze to {profile.taxBandUnfreezeYear ?? DEFAULT_TAX_BAND_UNFREEZE_YEAR} (Law)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChange({ taxBandFreezeMode: 'frozen', indexTaxBands: false })}
+                  className={`px-3 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                    getEffectiveTaxBandFreezeMode(profile) === 'frozen'
                       ? 'bg-amber-600 text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  Frozen (Fiscal Drag)
+                  Frozen
                 </button>
               </div>
             </div>
+
+            {getEffectiveTaxBandFreezeMode(profile) === 'until_year' && (
+              <div className="pt-3 border-t border-slate-200/70 dark:border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-bold text-slate-800 dark:text-slate-200 text-xs sm:text-sm">
+                    Scheduled Unfreeze Tax Year
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    UK Autumn Budget policy freezes Personal Allowance &amp; Higher-Rate thresholds until April 2031 (2030/31 tax year).
+                  </p>
+                </div>
+                <select
+                  value={profile.taxBandUnfreezeYear ?? DEFAULT_TAX_BAND_UNFREEZE_YEAR}
+                  onChange={(e) => onChange({ taxBandUnfreezeYear: Number(e.target.value) })}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                >
+                  <option value={2028}>April 2028 (Prior Policy)</option>
+                  <option value={2031}>April 2031 (Current UK Law)</option>
+                  <option value={2032}>April 2032 (+1 Yr Extension)</option>
+                  <option value={2035}>April 2035 (Extended Freeze)</option>
+                </select>
+              </div>
+            )}
+
+            {profile.isCouplePlanning && (
+              <div className="pt-3 border-t border-slate-200/70 dark:border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-bold text-slate-800 dark:text-slate-200 text-xs sm:text-sm">
+                    Couple Tax-Band &amp; Allowance Equalisation
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Balances household drawdown across both partners&apos; 0% Personal Allowance &amp; 20% Basic-Rate headroom and applies Marriage Allowance in retirement.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-700 shrink-0 self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => onChange({ coupleTaxBandOptimisation: false })}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                      !profile.coupleTaxBandOptimisation
+                        ? 'bg-slate-700 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Pro-Rata
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChange({ coupleTaxBandOptimisation: true })}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                      profile.coupleTaxBandOptimisation
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Optimised
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Annual Allowance Charge Settlement Mode (Self Assessment vs Scheme Pays) */}
             <div className="pt-3 border-t border-slate-200/70 dark:border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

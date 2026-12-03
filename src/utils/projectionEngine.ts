@@ -13,6 +13,9 @@ import {
   getPartnerLsaLimit,
   getLsaLimit,
   computeIncomeTaxOnAmount,
+  getTaxBandInflationMultiplier,
+  getEffectiveTaxBandFreezeMode,
+  computeDecumulationMarriageAllowanceCredit,
   allocateLumpSumToPots,
   calculatePSAAndSavingsTax,
   calculateUKStampDuty,
@@ -379,20 +382,23 @@ export function generateProjections(
 
   const isScottishTax = profile.taxRegion === 'scotland';
   const isPartnerScottishTax = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
-  const indexTaxBands = profile.indexTaxBands ?? true;
+  const taxBandFreezeMode = getEffectiveTaxBandFreezeMode(profile);
+  const indexTaxBands = taxBandFreezeMode !== 'frozen';
+  const baseCalendarYear = new Date().getFullYear();
+  let currentBandInflMult = 1;
 
-  const computeIncomeTax = (grossTaxableIncome: number, inflationMult: number, isScottish: boolean = isScottishTax): number => {
+  const computeIncomeTax = (grossTaxableIncome: number, _inflationMult: number, isScottish: boolean = isScottishTax): number => {
     if (grossTaxableIncome <= 0) return 0;
 
-    if (!indexTaxBands) {
-      // Frozen tax bands: grossTaxableIncome is in nominal £.
+    if (currentBandInflMult <= 1) {
+      // Frozen tax bands (or during pre-unfreeze fiscal drag window): grossTaxableIncome is in nominal £.
       const { tax: nominalTax } = computeIncomeTaxOnAmount(grossTaxableIncome, isScottish, profile.customTaxBands);
       return nominalTax;
     } else {
-      // Indexed tax bands: scale back to base-year money, compute tax against base bands, scale forward.
-      const baseYearGross = grossTaxableIncome / inflationMult;
+      // Indexed tax bands: scale back to effective band-year money, compute tax against base bands, scale forward.
+      const baseYearGross = grossTaxableIncome / currentBandInflMult;
       const { tax: nominalTax } = computeIncomeTaxOnAmount(baseYearGross, isScottish, profile.customTaxBands);
-      return nominalTax * inflationMult;
+      return nominalTax * currentBandInflMult;
     }
   };
 
@@ -572,7 +578,8 @@ function parseAnnuityTypeConfig(type?: string) {
       : 0;
     const yearOffset = age - safeCurrentAge;
     const inflationFactor = Math.pow(1 + inflation, yearOffset);
-    const calendarYear = new Date().getFullYear() + yearOffset;
+    const calendarYear = baseCalendarYear + yearOffset;
+    currentBandInflMult = getTaxBandInflationMultiplier(profile, calendarYear, inflationFactor, baseCalendarYear);
     const isRetired = age >= safeTargetRetirementAge;
     const isPhasedPrimary = profile.crystallisationMode === 'phased_tranches';
     const isPhasedPartner = profile.partnerCrystallisationMode === 'phased_tranches';
@@ -3445,6 +3452,7 @@ function parseAnnuityTypeConfig(type?: string) {
               partnerCashGiaPot: 0,
             },
             inflationFactor,
+            taxBandInflationFactor: currentBandInflMult,
             isScottishTax: isPrimary ? isScottishTax : isPartnerScottishTax,
             isPartnerScottishTax: false,
             indexTaxBands,
@@ -3506,7 +3514,7 @@ function parseAnnuityTypeConfig(type?: string) {
           }
         } else if (strategy === 'tax_free_bracket' || strategy === 'basic_rate_bracket' || strategy === 'higher_rate_bracket') {
           const isScot = isPrimary ? profile.taxRegion === 'scotland' : (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
-          const inflMult = indexTaxBands ? inflationFactor : 1;
+          const inflMult = currentBandInflMult;
 
           const cb = profile.customTaxBands;
           const cEnabled = cb?.enabled;
@@ -3647,6 +3655,7 @@ function parseAnnuityTypeConfig(type?: string) {
             partnerCashGiaPot,
           },
           inflationFactor,
+          taxBandInflationFactor: currentBandInflMult,
           isScottishTax,
           isPartnerScottishTax,
           indexTaxBands,
@@ -3686,6 +3695,73 @@ function parseAnnuityTypeConfig(type?: string) {
       } else {
         let primaryNetNeeded = remainingIncomeNeeded * priRatio;
         let partnerNetNeeded = remainingIncomeNeeded * partRatio;
+
+        if (profile.isCouplePlanning && !partnerDead && profile.coupleTaxBandOptimisation && remainingIncomeNeeded > 0) {
+          // Marginal-rate equalisation: allocate household need to fill both partners' 0% PA and 20% Basic Rate bands
+          // before pushing either partner into higher marginal tax rates.
+          const cbOpt = profile.customTaxBands;
+          const paBaseOpt = cbOpt?.enabled ? (cbOpt.personalAllowance ?? PERSONAL_ALLOWANCE) : PERSONAL_ALLOWANCE;
+          const singlePAOpt = paBaseOpt * currentBandInflMult;
+          const priBasicW = (isScottishTax
+            ? (cbOpt?.enabled ? (cbOpt.scotIntermediateThreshold ?? SCOT_INTERMEDIATE_THRESHOLD) : SCOT_INTERMEDIATE_THRESHOLD)
+            : (cbOpt?.enabled ? (cbOpt.basicRateThreshold ?? RUK_BASIC_THRESHOLD) : RUK_BASIC_THRESHOLD)) * currentBandInflMult;
+          const partBasicW = (isPartnerScottishTax
+            ? (cbOpt?.enabled ? (cbOpt.scotIntermediateThreshold ?? SCOT_INTERMEDIATE_THRESHOLD) : SCOT_INTERMEDIATE_THRESHOLD)
+            : (cbOpt?.enabled ? (cbOpt.basicRateThreshold ?? RUK_BASIC_THRESHOLD) : RUK_BASIC_THRESHOLD)) * currentBandInflMult;
+
+          const priPaRoom = Math.max(0, singlePAOpt - primaryGuaranteedIncome);
+          const partPaRoom = Math.max(0, singlePAOpt - partnerTaxableGuaranteed);
+          const priBasicRoom = Math.max(0, singlePAOpt + priBasicW - Math.max(primaryGuaranteedIncome, singlePAOpt));
+          const partBasicRoom = Math.max(0, singlePAOpt + partBasicW - Math.max(partnerTaxableGuaranteed, singlePAOpt));
+
+          const priPenAvail = getAccessiblePensionPot('primary');
+          const partPenAvail = getAccessiblePensionPot('partner');
+
+          // Convert taxable room into approximate net capacity (accounting for 25% PCLS if uncrystallised)
+          const priEffPaCap = priPenAvail > 0 ? Math.min(priAvailTotal, priPaRoom) : 0;
+          const partEffPaCap = partPenAvail > 0 ? Math.min(partAvailTotal, partPaRoom) : 0;
+          const priEffBasicCap = priPenAvail > 0 ? Math.min(Math.max(0, priAvailTotal - priEffPaCap), priBasicRoom * 0.8) : 0;
+          const partEffBasicCap = partPenAvail > 0 ? Math.min(Math.max(0, partAvailTotal - partEffPaCap), partBasicRoom * 0.8) : 0;
+
+          let remAlloc = remainingIncomeNeeded;
+          let priOptNeed = 0;
+          let partOptNeed = 0;
+
+          // Tier 1: Fill 0% Personal Allowance headroom across both partners
+          const totalPaCap = priEffPaCap + partEffPaCap;
+          if (remAlloc > 0 && totalPaCap > 0) {
+            const takePa = Math.min(remAlloc, totalPaCap);
+            priOptNeed += takePa * (priEffPaCap / totalPaCap);
+            partOptNeed += takePa * (partEffPaCap / totalPaCap);
+            remAlloc -= takePa;
+          }
+
+          // Tier 2: Fill 20% Basic Rate headroom across both partners
+          const totalBasicCap = priEffBasicCap + partEffBasicCap;
+          if (remAlloc > 0 && totalBasicCap > 0) {
+            const takeBasic = Math.min(remAlloc, totalBasicCap);
+            priOptNeed += takeBasic * (priEffBasicCap / totalBasicCap);
+            partOptNeed += takeBasic * (partEffBasicCap / totalBasicCap);
+            remAlloc -= takeBasic;
+          }
+
+          // Tier 3: Any remainder pro-rata across remaining accessible pots
+          if (remAlloc > 0) {
+            const remPriAvail = Math.max(0, priAvailTotal - priOptNeed);
+            const remPartAvail = Math.max(0, partAvailTotal - partOptNeed);
+            const remTot = remPriAvail + remPartAvail;
+            if (remTot > 0) {
+              priOptNeed += remAlloc * (remPriAvail / remTot);
+              partOptNeed += remAlloc * (remPartAvail / remTot);
+            } else {
+              priOptNeed += remAlloc * priRatio;
+              partOptNeed += remAlloc * partRatio;
+            }
+          }
+
+          primaryNetNeeded = priOptNeed;
+          partnerNetNeeded = partOptNeed;
+        }
 
         priAchieved = executeStrategyForOwner(primaryStrategy, 'primary', primaryNetNeeded);
         const primaryShortfall = primaryNetNeeded - priAchieved;
@@ -3877,10 +3953,23 @@ function parseAnnuityTypeConfig(type?: string) {
       const priTotalTaxableRetirement = primaryTaxableGuaranteed + priDrawTaxable;
       const partTotalTaxableRetirement = partnerTaxableGuaranteed + partDrawTaxable;
 
-      const priTaxRetirement = computeIncomeTax(priTotalTaxableRetirement, inflationFactor, isScottishTax);
-      const partTaxRetirement = profile.isCouplePlanning && !partnerDead
+      let priTaxRetirement = computeIncomeTax(priTotalTaxableRetirement, inflationFactor, isScottishTax);
+      let partTaxRetirement = profile.isCouplePlanning && !partnerDead
         ? computeIncomeTax(partTotalTaxableRetirement, inflationFactor, isPartnerScottishTax)
         : 0;
+
+      if (profile.isCouplePlanning && !partnerDead && (profile.enableMarriageAllowance || profile.coupleTaxBandOptimisation)) {
+        const maCredit = computeDecumulationMarriageAllowanceCredit(
+          priTotalTaxableRetirement,
+          partTotalTaxableRetirement,
+          currentBandInflMult,
+          isScottishTax,
+          isPartnerScottishTax,
+          profile.customTaxBands
+        );
+        priTaxRetirement = Math.max(0, priTaxRetirement - maCredit.primaryCredit);
+        partTaxRetirement = Math.max(0, partTaxRetirement - maCredit.partnerCredit);
+      }
       const partNonSalaryAndDrawTax = partnerStillWorking
         ? Math.max(0, partTaxRetirement - partnerWorkingSalaryBaseTax)
         : partTaxRetirement;

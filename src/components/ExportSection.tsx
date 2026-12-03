@@ -5,7 +5,7 @@ import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, DEFAULT_MORTGAGE, DEFAULT_INVESTMEN
 import { calculateGiltLadder } from '../utils/giltLadderEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X } from 'lucide-react';
-import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge } from '../utils/ukTaxEngine';
+import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getTaxBandInflationMultiplier } from '../utils/ukTaxEngine';
 import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '../utils/assetAllocation';
 import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
@@ -3327,9 +3327,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const optTotalTax = optRetRows.reduce((s, r) => s + (r.totalTaxPaid || 0), 0);
       const optAvgRate = optTotalGross > 0 ? (optTotalTax / optTotalGross) * 100 : 0;
       let optPaYears = 0;
+      const baseCalYrOpt = new Date().getFullYear();
       optRetRows.forEach(r => {
         const yrsFromNowKpi = Math.max(0, r.age - currentAge);
-        const effPaKpi = 12570 * (profile.indexTaxBands ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowKpi) : 1);
+        const inflFKpi = Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowKpi);
+        const effPaKpi = 12570 * getTaxBandInflationMultiplier(profile, baseCalYrOpt + yrsFromNowKpi, inflFKpi, baseCalYrOpt);
         const pGross = (r.primaryStatePensionReceived || 0) + (r.primaryDbPensionIncomeReceived || 0) + (r.primaryTaxableFixedIncomeReceived || 0) + (r.primaryAnnuityIncomeReceived || 0) + (r.primaryPensionDrawdownTaxable || 0);
         const qGross = (r.partnerStatePensionReceived || 0) + (r.partnerDbPensionIncomeReceived || 0) + (r.partnerTaxableFixedIncomeReceived || 0) + (r.partnerAnnuityIncomeReceived || 0) + (r.partnerPensionDrawdownTaxable || 0);
         if (pGross >= effPaKpi || (profile.isCouplePlanning && qGross >= effPaKpi)) optPaYears++;
@@ -3617,9 +3619,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           (aRow.primaryPensionDrawdownTaxable || 0) +
           (aRow.partnerPensionDrawdownTaxable || 0);
         const yrsFromNowD = Math.max(0, aRow.age - currentAge);
-        const bandIndexMult = profile.indexTaxBands
-          ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowD)
-          : 1;
+        const inflFD = Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowD);
+        const bandIndexMult = getTaxBandInflationMultiplier(profile, baseCalYrOpt + yrsFromNowD, inflFD, baseCalYrOpt);
         const coupleMult = profile.isCouplePlanning ? 2 : 1;
         const effPaCap = 12570 * bandIndexMult * coupleMult;
         const effBasicCeil = 50270 * bandIndexMult * coupleMult;
@@ -3675,9 +3676,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         let cashWithdrawal = (r.primaryCashDrawdown || 0) + (r.partnerCashDrawdown || 0) + (r.primaryTaxFreeFixedIncomeReceived || 0) + (r.partnerTaxFreeFixedIncomeReceived || 0) + (r.primaryGiltLadderIncomeReceived || 0) + (r.partnerGiltLadderIncomeReceived || 0);
         let pensionTaxFree = (r.primaryPensionDrawdownTaxFree || 0) + (r.partnerPensionDrawdownTaxFree || 0);
         const yrsFromNowS = Math.max(0, r.age - currentAge);
-        const bandIndexMultS = profile.indexTaxBands
-          ? Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowS)
-          : 1;
+        const inflFS = Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowS);
+        const bandIndexMultS = getTaxBandInflationMultiplier(profile, baseCalYrOpt + yrsFromNowS, inflFS, baseCalYrOpt);
         let paCap = (profile.isCouplePlanning ? PA * 2 : PA) * bandIndexMultS;
         let basicCap = (profile.isCouplePlanning ? BASIC_CEIL * 2 : BASIC_CEIL) * bandIndexMultS;
         let taxableRemaining = (r.primaryDbPensionIncomeReceived || 0) + (r.partnerDbPensionIncomeReceived || 0) + (r.primaryTaxableFixedIncomeReceived || 0) + (r.partnerTaxableFixedIncomeReceived || 0) + (r.primaryAnnuityIncomeReceived || 0) + (r.partnerAnnuityIncomeReceived || 0) + (r.primaryPensionDrawdownTaxable || 0) + (r.partnerPensionDrawdownTaxable || 0);

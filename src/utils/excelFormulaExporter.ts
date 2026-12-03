@@ -11,6 +11,8 @@ import {
   allocateLumpSumToPots,
   getPensionAccessAge,
   getPartnerPensionAccessAge,
+  getEffectiveTaxBandFreezeMode,
+  DEFAULT_TAX_BAND_UNFREEZE_YEAR,
 } from './ukTaxEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 
@@ -2459,7 +2461,13 @@ export async function generateFormulaExcelWorkbook(
 
     const strategy = profile.drawdownStrategy || 'isa_first';
     const partnerStrategy = profile.partnerDrawdownStrategy || strategy;
-    const bandIdxMult = profile.indexTaxBands ? ` * ((1 + 'Settings'!$B$11)^(${idx}))` : '';
+    const freezeMode = getEffectiveTaxBandFreezeMode(profile);
+    const unfreezeYr = profile.taxBandUnfreezeYear ?? DEFAULT_TAX_BAND_UNFREEZE_YEAR;
+    const bandIdxMult = freezeMode === 'frozen'
+      ? ''
+      : freezeMode === 'until_year'
+      ? ` * ((1 + 'Settings'!$B$11)^(MAX(0, A${rowNum} - ${unfreezeYr})))`
+      : ` * ((1 + 'Settings'!$B$11)^(${idx}))`;
     const paBandRef = `('Settings'!$B$5${bandIdxMult})`;
     const brBandRef = `('Settings'!$B$6${bandIdxMult})`;
     const hrBandRef = `('Settings'!$B$7${bandIdxMult})`;
@@ -2797,7 +2805,14 @@ export async function generateFormulaExcelWorkbook(
 
   wsSettings.addRow(['Accumulation Asset Growth Rate (%)', netAccumRate, '% / year', 'Net Annual Accumulation Growth (Cell B22)']); // Row 22
   wsSettings.addRow(['ISA Annual Allowance (£)', isaAllowanceVal, '£ / year', 'Annual Tax-Free ISA Cap per Person (Cell B23)']); // Row 23
-  wsSettings.addRow(['Tax Band Inflation Indexing', profile.indexTaxBands ? 'CPI Indexed (Annual)' : 'Frozen Nominal', 'Policy Mode', 'Reflects profile.indexTaxBands setting (Cell B24)']); // Row 24
+  const settingsFreezeMode = getEffectiveTaxBandFreezeMode(profile);
+  const settingsUnfreezeYr = profile.taxBandUnfreezeYear ?? DEFAULT_TAX_BAND_UNFREEZE_YEAR;
+  const taxBandPolicyLabel = settingsFreezeMode === 'frozen'
+    ? 'Frozen Nominal'
+    : settingsFreezeMode === 'until_year'
+    ? `Frozen until April ${settingsUnfreezeYr} (Current Law)`
+    : 'CPI Indexed (Annual)';
+  wsSettings.addRow(['Tax Band Inflation Indexing', taxBandPolicyLabel, 'Policy Mode', 'Reflects profile tax band freeze & unfreeze year (Cell B24)']); // Row 24
   wsSettings.getCell('B22').numFmt = '0.00%';
   wsSettings.getCell('B23').numFmt = '£#,##0';
 

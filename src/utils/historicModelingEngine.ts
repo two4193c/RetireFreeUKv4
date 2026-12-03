@@ -1,7 +1,7 @@
 import { UserProfile, InvestmentPots, TaxCalculationResult } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 import { parseTransferYear } from './potTransferUtils';
-import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, calculateUKStampDuty } from './ukTaxEngine';
+import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, getTaxBandInflationMultiplier, calculateUKStampDuty } from './ukTaxEngine';
 import { getTargetIncomeForAge, getActualSpendingTargetForAge } from './projectionEngine';
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { HISTORIC_MARKET_DATA, getHistoricSequence, HistoricYearData } from '../data/historicMarketData';
@@ -1364,8 +1364,8 @@ export function runHistoricModelingSimulation(
           + ((profile.isCouplePlanning && !partnerDead) ? (partnerTaxFreeFixedIncomeThisYr + partnerGiltIncomeThisYear) : 0);
         const guaranteedIncome = guaranteedTaxableTotal + guaranteedTaxFreeTotal;
 
-        const indexTaxBandsForGI = profile.indexTaxBands ?? true;
-        const inflMultGI = indexTaxBandsForGI ? cumulativeInflationFactor : 1;
+        const baseCalYrGI = new Date().getFullYear();
+        const inflMultGI = getTaxBandInflationMultiplier(profile, baseCalYrGI + (age - safeCurrentAge), cumulativeInflationFactor, baseCalYrGI);
         const isScotPri = profile.taxRegion === 'scotland';
         const isScotPart = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
 
@@ -1515,8 +1515,8 @@ export function runHistoricModelingSimulation(
 
           const taxable = grossDraw - taxFree;
 
-          const indexTaxBands = profile.indexTaxBands ?? true;
-          const inflMult = indexTaxBands ? cumulativeInflationFactor : 1;
+          const baseCalYrDraw = new Date().getFullYear();
+          const inflMult = getTaxBandInflationMultiplier(profile, baseCalYrDraw + (age - safeCurrentAge), cumulativeInflationFactor, baseCalYrDraw);
           const isScottish = owner === 'primary' ? profile.taxRegion === 'scotland' : (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
 
           // Include intra-year cumulative taxable pension draws (and working partner salary) so tax bands never reset
@@ -1612,8 +1612,8 @@ export function runHistoricModelingSimulation(
             }
           } else if (strategy === 'tax_optimizer') {
             // CRIT-09: Tax-optimal drawdown capped strictly to `remaining` (never over-withdraws Basic Rate band)
-            const indexTaxBands = profile.indexTaxBands ?? true;
-            const inflMult = indexTaxBands ? cumulativeInflationFactor : 1;
+            const baseCalYrOpt = new Date().getFullYear();
+            const inflMult = getTaxBandInflationMultiplier(profile, baseCalYrOpt + (age - safeCurrentAge), cumulativeInflationFactor, baseCalYrOpt);
             const cb = profile.customTaxBands;
             const cEnabled = cb?.enabled;
             const paBase = cEnabled ? (cb.personalAllowance ?? 12570) : 12570;
@@ -1681,8 +1681,8 @@ export function runHistoricModelingSimulation(
             }
           } else if (strategy === 'tax_free_bracket' || strategy === 'basic_rate_bracket' || strategy === 'higher_rate_bracket') {
             const isScot = isPrimary ? profile.taxRegion === 'scotland' : (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
-            const indexTaxBands = profile.indexTaxBands ?? true;
-            const inflMult = indexTaxBands ? cumulativeInflationFactor : 1;
+            const baseCalYrOpt = new Date().getFullYear();
+            const inflMult = getTaxBandInflationMultiplier(profile, baseCalYrOpt + (age - safeCurrentAge), cumulativeInflationFactor, baseCalYrOpt);
 
             const cb = profile.customTaxBands;
             const cEnabled = cb?.enabled;

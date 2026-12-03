@@ -466,6 +466,9 @@ export interface UserProfile {
   incomeIncreaseMode?: 'inflation' | 'custom'; // Mode for retirement income increase
   customIncomeIncreasePercent?: number; // Custom percentage (e.g. 0, 1) when mode is custom
   indexTaxBands?: boolean; // Index Income Tax bands & Personal Allowance with CPI inflation (default true)
+  taxBandFreezeMode?: 'indexed' | 'until_year' | 'frozen'; // 'indexed' = CPI from Year 0; 'until_year' = frozen until taxBandUnfreezeYear then CPI; 'frozen' = permanently frozen nominal
+  taxBandUnfreezeYear?: number; // Calendar year CPI indexing resumes when taxBandFreezeMode === 'until_year' (default 2031 = UK current law)
+  coupleTaxBandOptimisation?: boolean; // Dynamically balance couple drawdown across both partners' PA & Basic Rate bands and apply Marriage Allowance in decumulation
   enableSalaryContributionEscalation?: boolean; // Escalate working salary & fixed regular contributions annually (default false = flat nominal)
   salaryEscalationMode?: 'inflation' | 'custom'; // Escalate by CPI inflation or custom % p.a.
   customSalaryEscalationPercent?: number; // Custom escalation % p.a. when salaryEscalationMode === 'custom'
