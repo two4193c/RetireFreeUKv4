@@ -196,6 +196,7 @@ export const Header: React.FC<HeaderProps> = ({
                                       p.lisaBalance,
                                       p.giaBalance,
                                       p.cashSavingsBalance,
+                                      p.premiumBondsBalance,
                                     ].filter((v) => typeof v === 'number' && v > 0).length;
                               return (
                                 countInPots(s.pots) +

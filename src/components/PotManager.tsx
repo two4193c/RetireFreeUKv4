@@ -334,7 +334,7 @@ export const PotManager: React.FC<PotManagerProps> = ({
             }`}
           >
             <Coins className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span>Cash & GIA Balances</span>
+            <span>Cash, Premium Bonds &amp; GIA</span>
             <span className={`font-bold text-[10px] px-2 py-0.5 rounded-md shrink-0 ${activeTab === 'cash_gia' ? 'bg-amber-500 dark:bg-amber-950 text-slate-950 dark:text-amber-200' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'}`}>
               £{(totalCashGiaBalance || 0).toLocaleString()}
             </span>

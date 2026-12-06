@@ -98,7 +98,7 @@ describe('PotManager', () => {
     );
 
     // Switch to Cash & GIA tab
-    const cashGiaTabBtn = screen.getByRole('button', { name: /Cash & GIA Balances/i });
+    const cashGiaTabBtn = screen.getByRole('button', { name: /Cash, Premium Bonds & GIA/i });
     fireEvent.click(cashGiaTabBtn);
 
     expect(screen.getByText('General Investment Account (GIA) Starting Balance')).toBeInTheDocument();
@@ -300,11 +300,15 @@ describe('PotManager', () => {
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ lisaBalance: 6000 }));
 
     // Cash & GIA Tab
-    fireEvent.click(screen.getByRole('button', { name: /Cash & GIA Balances/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Cash, Premium Bonds & GIA/i }));
 
     const cashSavingsContainer = screen.getByText('Cash Savings Starting Balance').parentElement!;
     const cashSavingsInput = cashSavingsContainer.querySelector('input')!;
     fireEvent.change(cashSavingsInput, { target: { value: '15000' } });
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ cashSavingsBalance: 15000 }));
+
+    const pbInput = screen.getByLabelText(/Starting Balance \(£, max £50,000\/person\)/i);
+    fireEvent.change(pbInput, { target: { value: '42000' } });
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ premiumBondsBalance: 42000 }));
   });
 });

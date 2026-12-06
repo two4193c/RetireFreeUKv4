@@ -338,6 +338,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         addStartingPot(`${primaryName} LISA`, 'lisa', pots.lisaBalance || 0, primaryName);
         addStartingPot(`${primaryName} GIA`, 'gia', pots.giaBalance || 0, primaryName);
         addStartingPot(`${primaryName} Cash Savings`, 'cash_savings', pots.cashSavingsBalance || 0, primaryName);
+        addStartingPot(`${primaryName} NS&I Premium Bonds`, 'premium_bonds', pots.premiumBondsBalance || 0, primaryName);
 
         if (isCouple && profile.partnerPots) {
           const pPots = profile.partnerPots;
@@ -348,6 +349,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           addStartingPot(`${partnerName} LISA`, 'lisa', pPots.lisaBalance || 0, partnerName);
           addStartingPot(`${partnerName} GIA`, 'gia', pPots.giaBalance || 0, partnerName);
           addStartingPot(`${partnerName} Cash Savings`, 'cash_savings', pPots.cashSavingsBalance || 0, partnerName);
+          addStartingPot(`${partnerName} NS&I Premium Bonds`, 'premium_bonds', pPots.premiumBondsBalance || 0, partnerName);
         }
 
         // 2. Base Workplace Pension & Monthly Contributions into pots
@@ -808,6 +810,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { name: 'Lifetime ISA (LISA)', primary: pots?.lisaBalance || 0, partner: isCouplePrelim ? (profile.partnerPots?.lisaBalance || 0) : 0 },
         { name: 'General Investment Account (GIA)', primary: pots?.giaBalance || 0, partner: isCouplePrelim ? (profile.partnerPots?.giaBalance || 0) : 0 },
         { name: 'Cash Savings & Emergency Fund', primary: pots?.cashSavingsBalance || 0, partner: isCouplePrelim ? (profile.partnerPots?.cashSavingsBalance || 0) : 0 },
+        { name: 'NS&I Premium Bonds (Tax-Free)', primary: pots?.premiumBondsBalance || 0, partner: isCouplePrelim ? (profile.partnerPots?.premiumBondsBalance || 0) : 0 },
       ];
       let totalCurrentPrimary = 0;
       let totalCurrentPartner = 0;
