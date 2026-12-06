@@ -51,6 +51,7 @@ const POT_OPTIONS = [
   { value: 'stocks_and_shares_isa', label: 'Stocks & Shares ISA' },
   { value: 'cash_isa', label: 'Cash ISA' },
   { value: 'cash_savings', label: 'Cash Savings Account' },
+  { value: 'premium_bonds', label: 'NS&I Premium Bonds (Tax-Free £50k Cap)' },
   { value: 'gia', label: 'General Investment Account (GIA)' },
   { value: 'spend_clear_debt', label: 'Spend / Clear Debt (Debt payoff & expenses)' },
 ];

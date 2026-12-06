@@ -52,8 +52,8 @@ export function calculateCashBufferRequiredDetails(
   const sanitizedPots = sanitizePots(pots, pots ? ZERO_POTS : DEFAULT_POTS);
   const sanitizedPartnerPots = sanitizePots(profile.partnerPots, profile.partnerPots ? ZERO_POTS : (profile.isCouplePlanning ? DEFAULT_PARTNER_POTS : ZERO_POTS));
 
-  const startingCashToday = (sanitizedPots.cashSavingsBalance || 0) + (sanitizedPots.cashIsaBalance || 0) +
-    (profile.isCouplePlanning ? ((sanitizedPartnerPots.cashSavingsBalance || 0) + (sanitizedPartnerPots.cashIsaBalance || 0)) : 0);
+  const startingCashToday = (sanitizedPots.cashSavingsBalance || 0) + (sanitizedPots.premiumBondsBalance || 0) + (sanitizedPots.cashIsaBalance || 0) +
+    (profile.isCouplePlanning ? ((sanitizedPartnerPots.cashSavingsBalance || 0) + (sanitizedPartnerPots.premiumBondsBalance || 0) + (sanitizedPartnerPots.cashIsaBalance || 0)) : 0);
 
   let existingCashAvailable = startingCashToday;
 
@@ -496,9 +496,9 @@ function parseAnnuityTypeConfig(type?: string) {
     let partnerCashIsaPot = profile.isCouplePlanning ? partnerPots.cashIsaBalance : 0;
 
     let primaryGiaPot = cleanPots.giaBalance;
-    let primaryCashSavingsPot = cleanPots.cashSavingsBalance;
+    let primaryCashSavingsPot = cleanPots.cashSavingsBalance + (cleanPots.premiumBondsBalance ?? 0);
     let partnerGiaPot = profile.isCouplePlanning ? partnerPots.giaBalance : 0;
-    let partnerCashSavingsPot = profile.isCouplePlanning ? partnerPots.cashSavingsBalance : 0;
+    let partnerCashSavingsPot = profile.isCouplePlanning ? partnerPots.cashSavingsBalance + (partnerPots.premiumBondsBalance ?? 0) : 0;
 
     let primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
     let partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;

@@ -77,13 +77,13 @@ export const PotManager: React.FC<PotManagerProps> = ({
   // Primary Pot Balances
   const primaryPensionBal = pots.workplacePensionBalance + pots.sippBalance;
   const primaryIsaBal = pots.stocksAndSharesIsaBalance + pots.cashIsaBalance + pots.lisaBalance;
-  const primaryCashGiaBal = pots.giaBalance + pots.cashSavingsBalance;
+  const primaryCashGiaBal = pots.giaBalance + pots.cashSavingsBalance + (pots.premiumBondsBalance ?? 0);
   const primaryTotalBal = primaryPensionBal + primaryIsaBal + primaryCashGiaBal;
 
   // Partner Pot Balances
   const partnerPensionBal = fallbackPartnerPots.workplacePensionBalance + fallbackPartnerPots.sippBalance;
   const partnerIsaBal = fallbackPartnerPots.stocksAndSharesIsaBalance + fallbackPartnerPots.cashIsaBalance + fallbackPartnerPots.lisaBalance;
-  const partnerCashGiaBal = fallbackPartnerPots.giaBalance + fallbackPartnerPots.cashSavingsBalance;
+  const partnerCashGiaBal = fallbackPartnerPots.giaBalance + fallbackPartnerPots.cashSavingsBalance + (fallbackPartnerPots.premiumBondsBalance ?? 0);
   const partnerTotalBal = partnerPensionBal + partnerIsaBal + partnerCashGiaBal;
 
   // Combined Totals
@@ -92,7 +92,7 @@ export const PotManager: React.FC<PotManagerProps> = ({
   // Currently viewed person stats (for tabs)
   const totalPensionBalance = currentPots.workplacePensionBalance + currentPots.sippBalance;
   const totalIsaBalance = currentPots.stocksAndSharesIsaBalance + currentPots.cashIsaBalance + currentPots.lisaBalance;
-  const totalCashGiaBalance = currentPots.giaBalance + currentPots.cashSavingsBalance;
+  const totalCashGiaBalance = currentPots.giaBalance + currentPots.cashSavingsBalance + (currentPots.premiumBondsBalance ?? 0);
 
   return (
     <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-6 shadow-xs border border-slate-200 dark:border-slate-800 space-y-6 transition-colors">
@@ -499,6 +499,34 @@ export const PotManager: React.FC<PotManagerProps> = ({
                   placeholder="0"
                 />
               </div>
+            </div>
+
+            {/* NS&I Premium Bonds (£50,000 Tax-Free Cap per Person) */}
+            <div className="p-4 sm:p-5 bg-emerald-50/60 dark:bg-emerald-950/25 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-xs text-slate-800 dark:text-slate-100">NS&amp;I Premium Bonds</span>
+                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300">
+                  Tax-Free £50k Cap
+                </span>
+              </div>
+              <div>
+                <label htmlFor="pot-premium-bonds-balance" className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Starting Balance (£, max £50,000/person)</label>
+                <input
+                  id="pot-premium-bonds-balance"
+                  type="number"
+                  min={0}
+                  max={50000}
+                  value={currentPots.premiumBondsBalance ?? ''}
+                  onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
+                  onWheel={(e) => e.currentTarget.blur()}
+                  onChange={(e) => updateField('premiumBondsBalance', e.target.value === '' ? 0 : Math.min(50000, Math.max(0, Number(e.target.value))))}
+                  className="w-full mt-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm sm:text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                  placeholder="0"
+                />
+              </div>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                Prizes are 100% tax-free and do not use ISA allowance. Excess above £50,000/person overflows to taxable Cash Savings.
+              </p>
             </div>
           </div>
         </div>

@@ -95,7 +95,8 @@ export type ExcessReinvestOption =
   | 'stocks_and_shares_isa'
   | 'cash_isa'
   | 'gia'
-  | 'cash_savings';
+  | 'cash_savings'
+  | 'premium_bonds';
 
 export interface AnnuityTranche {
   id: string;
@@ -126,9 +127,9 @@ export interface FixedIncomeStream {
 
 export type DbDurationOption = 'lifetime' | 'until_age';
 
-export type DbPensionTargetPot = 'cash_savings' | 'cash_isa' | 'stocks_and_shares_isa' | 'gia' | 'lisa' | 'spend_clear_debt';
+export type DbPensionTargetPot = 'cash_savings' | 'premium_bonds' | 'cash_isa' | 'stocks_and_shares_isa' | 'gia' | 'lisa' | 'spend_clear_debt';
 
-export type LumpSumTargetPot = 'stocks_and_shares_isa' | 'cash_isa' | 'cash_savings' | 'gia' | 'spend_clear_debt' | 'split';
+export type LumpSumTargetPot = 'stocks_and_shares_isa' | 'cash_isa' | 'cash_savings' | 'premium_bonds' | 'gia' | 'spend_clear_debt' | 'split';
 
 export type CrystallisationMode = 'upfront' | 'ufpls' | 'phased_tranches';
 
@@ -148,7 +149,7 @@ export interface CrystallisationTranche {
 
 export interface LumpSumSplit {
   id: string;
-  pot: 'stocks_and_shares_isa' | 'cash_isa' | 'cash_savings' | 'gia' | 'spend_clear_debt';
+  pot: 'stocks_and_shares_isa' | 'cash_isa' | 'cash_savings' | 'premium_bonds' | 'gia' | 'spend_clear_debt';
   mode: 'percentage' | 'amount';
   value: number;
 }
@@ -174,7 +175,8 @@ export type InvestmentPotType =
   | 'cash_isa'
   | 'lisa'
   | 'gia'
-  | 'cash_savings';
+  | 'cash_savings'
+  | 'premium_bonds';
 
 export type ContributionFrequency = 'one_off' | 'regular_monthly';
 
@@ -228,7 +230,7 @@ export type DashboardTab = 'plan_management' | 'inputs' | 'accumulation_review' 
 
 export type LifeEventType = 'income' | 'expense';
 
-export type LifeEventPotTarget = 'cash_savings' | 'stocks_and_shares_isa' | 'cash_isa' | 'sipp' | 'gia' | 'lisa' | 'isa';
+export type LifeEventPotTarget = 'cash_savings' | 'premium_bonds' | 'stocks_and_shares_isa' | 'cash_isa' | 'sipp' | 'gia' | 'lisa' | 'isa';
 
 export interface DecumulationLifeEvent {
   id: string;
@@ -776,6 +778,8 @@ export interface InvestmentPots {
   giaMonthlyContribution: number;
   cashSavingsBalance: number;
   cashSavingsMonthlyContribution: number;
+  premiumBondsBalance?: number;
+  premiumBondsMonthlyContribution?: number;
 }
 
 export interface TaxCalculationResult {
@@ -885,6 +889,7 @@ export interface YearProjection {
   cashGiaPot: number;
   giaPot?: number;
   cashSavingsPot?: number;
+  premiumBondsPot?: number;
   giltLadderPot?: number;
   totalPot: number;
 
@@ -914,6 +919,7 @@ export interface YearProjection {
   primaryCashGiaPot?: number;
   primaryGiaPot?: number;
   primaryCashSavingsPot?: number;
+  primaryPremiumBondsPot?: number;
   primaryGiltLadderPot?: number;
   primaryTotalPot?: number;
   partnerPensionPot?: number;
@@ -926,6 +932,7 @@ export interface YearProjection {
   partnerCashGiaPot?: number;
   partnerGiaPot?: number;
   partnerCashSavingsPot?: number;
+  partnerPremiumBondsPot?: number;
   partnerGiltLadderPot?: number;
   partnerTotalPot?: number;
   // Primary vs Partner Income & Drawdown Breakdown

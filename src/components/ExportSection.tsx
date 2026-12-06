@@ -842,7 +842,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
         stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
       };
-      const [mcNormalPrelim, mcStressed, mcCrash] = await Promise.all([
+      const [mcNormalPrelim, mcStressed, mcCrash, historicSim] = await Promise.all([
         runMonteCarloAsync(profile, pots, exportTaxResult as any, {
           ...mcBaseParams,
           marketScenario: 'standard',
@@ -855,8 +855,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           ...mcBaseParams,
           marketScenario: 'early_crash',
         }),
+        runHistoricAsync(profile, pots, exportTaxResult as any, horizonAge),
       ]);
       const mcNormalSuccessRate = mcNormalPrelim?.successRate ?? mcNormalPrelim?.successRateTargetAge ?? 0;
+      const mcStressedSuccessRate = mcStressed?.successRate ?? mcStressed?.successRateTargetAge ?? mcNormalSuccessRate;
+      const mcCrashSuccessRate = mcCrash?.successRate ?? mcCrash?.successRateTargetAge ?? mcNormalSuccessRate;
+      const histSuccessRate = historicSim?.successRate ?? mcNormalSuccessRate;
+      const histDepletedCount = (historicSim?.runResults || []).filter((r) => !r.isSuccess).length;
+      const riskRates = [mcNormalSuccessRate, mcStressedSuccessRate, mcCrashSuccessRate, histSuccessRate];
+      const decisionGradeMin = Math.min(...riskRates);
+      const decisionGradeMax = Math.max(...riskRates);
+      const decisionGradeRangeStr = `${Math.round(decisionGradeMin)}%–${Math.round(decisionGradeMax)}%`;
 
       // Generate dynamic auto-narrative text
       const autoNarrative = generatePlanNarrative({
@@ -1012,10 +1021,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       if (isPlanFeasible) {
         doc.setTextColor(22, 101, 52);
-        doc.text(`Deterministic: On Track | MC: ${mcNormalSuccessRate.toFixed(1)}% Success`, 22, covY + 53.5);
+        doc.text(`Deterministic: On Track | Risk Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
       } else {
         doc.setTextColor(225, 29, 72);
-        doc.text(`Deterministic: Deficit | MC: ${mcNormalSuccessRate.toFixed(1)}% Success`, 22, covY + 53.5);
+        doc.text(`Deterministic: Deficit | Risk Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
       }
 
       covY += 64;
@@ -1152,22 +1161,27 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // SECTION 1: SUMMARY & PLAN FEASIBILITY STATUS
       if (isPlanFeasible) {
         doc.setFillColor(240, 253, 244);
-        doc.roundedRect(14, y, 182, 18, 3, 3, 'F');
+        doc.roundedRect(14, y, 182, 23, 3, 3, 'F');
         doc.setDrawColor(187, 247, 208);
-        doc.roundedRect(14, y, 182, 18, 3, 3, 'D');
+        doc.roundedRect(14, y, 182, 23, 3, 3, 'D');
 
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(10);
-        doc.text(`1. Plan Feasibility Status — Deterministic: ON TRACK | Monte Carlo Success: ${mcNormalSuccessRate.toFixed(1)}%`, 18, y + 7);
+        doc.setFontSize(9.5);
+        doc.text(`1. Plan Feasibility Status — Deterministic: ON TRACK | Decision-Grade Survival Range: ${decisionGradeRangeStr}`, 18, y + 6.5);
 
         doc.setTextColor(22, 101, 52);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.5);
+        doc.setFontSize(7.2);
         const mortgageNote = !hasActiveMortgageForPdf ? ' | Mortgage Debt: £0 (Cleared)' : '';
-        doc.text(`Status: Deterministic: ON TRACK (100% Income Covered to Age ${horizonAge}) | MC: ${mcNormalSuccessRate.toFixed(1)}% (${pdfMcRuns} Runs)${mortgageNote}`, 18, y + 13);
+        doc.text(`Standard MC (${pdfMcRuns} Runs): ${mcNormalSuccessRate.toFixed(1)}% | Stressed (-2%): ${mcStressedSuccessRate.toFixed(1)}% | Early Crash (-30%): ${mcCrashSuccessRate.toFixed(1)}% | Historic (75 Yrs): ${histSuccessRate.toFixed(1)}%${mortgageNote}`, 18, y + 12.5);
 
-        y += 24;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(51, 65, 85);
+        doc.text(`Note: Headline ${mcNormalSuccessRate.toFixed(1)}% assumes standard returns; practical survival range is ${decisionGradeRangeStr} (${histDepletedCount} of ${historicSim?.runResults?.length || 75} historical sequences deplete before Age ${horizonAge}).`, 18, y + 18.5);
+
+        y += 28;
       } else {
         const firstItem = shortfallYears[0];
         const firstAge = firstItem?.age || targetAge;
@@ -2077,6 +2091,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             const pLabel = s.pot === 'stocks_and_shares_isa' ? 'S&S ISA'
               : s.pot === 'cash_isa' ? 'Cash ISA'
               : s.pot === 'cash_savings' ? 'Cash'
+              : s.pot === 'premium_bonds' ? 'Premium Bonds'
               : s.pot === 'gia' ? 'GIA'
               : 'Spend/Debt';
             return s.mode === 'percentage' ? `${pLabel} ${s.value}%` : `${pLabel} £${Math.round(s.value).toLocaleString()}`;
@@ -2086,6 +2101,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         if (pot === 'reinvest_isa' || pot === 'stocks_and_shares_isa') return 'Reinvest S&S ISA';
         if (pot === 'cash_isa') return 'Reinvest Cash ISA';
         if (pot === 'cash_savings' || pot === 'cash') return 'Cash Savings Reserve';
+        if (pot === 'premium_bonds') return 'NS&I Premium Bonds (Tax-Free £50k Cap)';
         if (pot === 'clear_mortgage') return 'Clear Mortgage';
         if (pot === 'spend_clear_debt') return 'Spend / Clear Debt';
         if (pot === 'lifestyle_spend' || pot === 'lifestyle') return 'Lifestyle Expenditure';
@@ -2960,6 +2976,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             const pLabel = s.pot === 'stocks_and_shares_isa' ? 'S&S ISA'
               : s.pot === 'cash_isa' ? 'Cash ISA'
               : s.pot === 'cash_savings' ? 'Cash'
+              : s.pot === 'premium_bonds' ? 'Premium Bonds'
               : s.pot === 'gia' ? 'GIA'
               : 'Spend/Debt';
             return s.mode === 'percentage' ? `${pLabel} ${s.value}%` : `${pLabel} £${Math.round(s.value).toLocaleString()}`;
@@ -2969,6 +2986,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         if (pot === 'stocks_and_shares_isa') return 'S&S ISA (Tax-Free)';
         if (pot === 'cash_isa') return 'Cash ISA (Tax-Free)';
         if (pot === 'cash_savings') return 'Cash Savings';
+        if (pot === 'premium_bonds') return 'NS&I Premium Bonds (£50k Cap)';
         if (pot === 'gia') return 'GIA (General Inv.)';
         if (pot === 'spend_clear_debt') return 'Spend / Clear Debt';
         if (pot === 'split') return 'Split across Multiple Pots';
@@ -3411,21 +3429,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         : 'MPAA (Money Purchase Annual Allowance) Trigger Analysis & Protection';
 
       const priStatusStr = priMpaaTriggered
-        ? `Already Triggered (£10,000/yr cap active; current contribs £${Math.round(priPensionContribNow).toLocaleString()}/yr)`
+        ? `Triggered Today (£10,000/yr cap active; current contribs £${Math.round(priPensionContribNow).toLocaleString()}/yr)`
         : priFirstTaxableAge !== undefined
-        ? `Not Triggered | 1st Taxable DC Drawdown: Age ${priFirstTaxableAge}${priPreRetTaxable ? ` (BEFORE Age ${targetAge} retirement!)` : ''}`
-        : 'Not Triggered | No taxable DC drawdown projected';
+        ? `Not Triggered Today -> Triggered at Age ${priFirstTaxableAge} (1st taxable DC drawdown / UFPLS; £10k/yr cap applies thereafter${priPreRetTaxable ? ` — BEFORE Age ${targetAge} retirement!` : '; regular contributions ceased'})`
+        : 'Not Triggered Today | No taxable DC drawdown projected';
 
       const mpaaLines: string[] = [
         `• ${primaryName}: ${priStatusStr}`,
       ];
 
       if (profile.isCouplePlanning) {
+        const partFirstTaxablePrimaryAge = partFirstTaxableRow?.age;
+        const partAgeNote = partFirstTaxablePrimaryAge !== undefined && partFirstTaxablePrimaryAge !== partFirstTaxableAge
+          ? ` (${primaryName} Age ${partFirstTaxablePrimaryAge})`
+          : '';
         const partStatusStr = partMpaaTriggered
-          ? `Already Triggered (£10,000/yr cap active; current contribs £${Math.round(partPensionContribNow).toLocaleString()}/yr)`
+          ? `Triggered Today (£10,000/yr cap active; current contribs £${Math.round(partPensionContribNow).toLocaleString()}/yr)`
           : partFirstTaxableAge !== undefined
-          ? `Not Triggered | 1st Taxable DC Drawdown: Age ${partFirstTaxableAge}${partPreRetTaxable ? ` (BEFORE Age ${partTargetAgeVal} retirement!)` : ''}`
-          : 'Not Triggered | No taxable DC drawdown projected';
+          ? `Not Triggered Today -> Triggered at Age ${partFirstTaxableAge}${partAgeNote} (1st taxable DC drawdown / UFPLS; £10k/yr cap applies thereafter${partPreRetTaxable ? ` — BEFORE Age ${partTargetAgeVal} retirement!` : '; regular contributions ceased'})`
+          : 'Not Triggered Today | No taxable DC drawdown projected';
         mpaaLines.push(`• ${partnerName || 'Partner'}: ${partStatusStr}`);
       }
 
@@ -6581,9 +6603,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // APPENDIX 3: HISTORIC MARKET PERFORMANCE SIMULATION (75 START YEARS)
       // =========================================================================
       await new Promise((r) => setTimeout(r, 0));
-      const historicSim = await runHistoricAsync(profile, pots, exportTaxResult as any, horizonAge);
-
-      // Part 1: Summary & Charts
+      // Part 1: Summary & Charts (historicSim already computed in parallel above)
       doc.addPage();
       curPageNum++;
       renderPageHeader('Appendix 3 — Historic Performance (Part 1)', curPageNum);
@@ -6605,7 +6625,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
       doc.setTextColor(51, 65, 85);
-      doc.text(`• Success Rate: ${historicSim.successRate.toFixed(1)}% of 75 sequence start years sustained portfolio wealth to Age ${horizonAge}`, 18, hY + 13);
+      doc.text(`• Success Rate: ${historicSim.successRate.toFixed(1)}% sustained (${histDepletedCount} of ${historicSim.runResults.length} sequences deplete before Age ${horizonAge})`, 18, hY + 13);
       doc.text(`• Median Final Real Wealth: £${Math.round(historicSim.medianFinalReal).toLocaleString()}`, 18, hY + 18);
       doc.text(`• Worst Start Year: ${historicSim.worstStartYear.startYear} (${historicSim.worstStartYear.startEvent}) — Final Real: £${Math.round(historicSim.worstStartYear.finalRealBalance).toLocaleString()}`, 18, hY + 23);
       doc.text(`• Best Start Year: ${historicSim.bestStartYear.startYear} (${historicSim.bestStartYear.startEvent}) — Final Real: £${Math.round(historicSim.bestStartYear.finalRealBalance).toLocaleString()}`, 18, hY + 28);

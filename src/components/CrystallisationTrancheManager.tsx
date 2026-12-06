@@ -50,6 +50,7 @@ const TARGET_POT_LABELS: Record<LumpSumTargetPot, string> = {
   stocks_and_shares_isa: 'Stocks & Shares ISA (Tax-Free Shelter)',
   cash_isa: 'Cash ISA (Tax-Free Shelter)',
   cash_savings: 'Cash Savings Account',
+  premium_bonds: 'NS&I Premium Bonds (Tax-Free £50k Cap)',
   gia: 'General Investment Account (GIA)',
   spend_clear_debt: 'Spend / Clear Debt (Mortgage & Expenses)',
   split: 'Split across Multiple Pots...',

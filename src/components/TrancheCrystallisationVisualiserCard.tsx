@@ -30,6 +30,7 @@ const TARGET_POT_LABELS: Record<string, string> = {
   stocks_and_shares_isa: 'Stocks & Shares ISA',
   cash_isa: 'Cash ISA',
   cash_savings: 'Cash Savings',
+  premium_bonds: 'NS&I Premium Bonds (£50k Cap)',
   gia: 'General Investment Account (GIA)',
   spend_clear_debt: 'Spend / Clear Liabilities',
 };

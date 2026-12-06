@@ -201,8 +201,8 @@ export function runHistoricModelingSimulation(
       partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot;
       isaPot = primaryIsaPot + partnerIsaPot;
     };
-    let primaryCashGiaPot = cleanPots.giaBalance + cleanPots.cashSavingsBalance;
-    let partnerCashGiaPot = profile.isCouplePlanning ? (partnerPots.giaBalance + partnerPots.cashSavingsBalance) : 0;
+    let primaryCashGiaPot = cleanPots.giaBalance + cleanPots.cashSavingsBalance + (cleanPots.premiumBondsBalance ?? 0);
+    let partnerCashGiaPot = profile.isCouplePlanning ? (partnerPots.giaBalance + partnerPots.cashSavingsBalance + (partnerPots.premiumBondsBalance ?? 0)) : 0;
 
     let pensionPot = primaryPensionPot + partnerPensionPot;
     let isaPot = primaryIsaPot + partnerIsaPot;

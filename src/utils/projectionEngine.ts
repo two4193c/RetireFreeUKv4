@@ -295,7 +295,11 @@ export function generateProjections(
   let primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
   let primaryGiaPot = cleanPots.giaBalance;
   let primaryCashSavingsPot = cleanPots.cashSavingsBalance;
-  let primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+  let primaryPremiumBondsPot = Math.min(50000, cleanPots.premiumBondsBalance ?? 0);
+  if ((cleanPots.premiumBondsBalance ?? 0) > 50000) {
+    primaryCashSavingsPot += (cleanPots.premiumBondsBalance ?? 0) - 50000;
+  }
+  let primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot + primaryPremiumBondsPot;
 
   let partnerPensionPot = profile.isCouplePlanning
     ? partnerPots.workplacePensionBalance + partnerPots.sippBalance
@@ -312,7 +316,13 @@ export function generateProjections(
   let partnerCashSavingsPot = profile.isCouplePlanning
     ? partnerPots.cashSavingsBalance
     : 0;
-  let partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+  let partnerPremiumBondsPot = profile.isCouplePlanning
+    ? Math.min(50000, partnerPots.premiumBondsBalance ?? 0)
+    : 0;
+  if (profile.isCouplePlanning && (partnerPots.premiumBondsBalance ?? 0) > 50000) {
+    partnerCashSavingsPot += (partnerPots.premiumBondsBalance ?? 0) - 50000;
+  }
+  let partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot + partnerPremiumBondsPot;
 
   let primaryUncrystallisedPot = primaryPensionPot;
   let primaryCrystallisedPot = 0;
@@ -323,7 +333,8 @@ export function generateProjections(
   let isaPot = primaryIsaPot + partnerIsaPot;
   let giaPot = primaryGiaPot + partnerGiaPot;
   let cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
-  let cashGiaPot = giaPot + cashSavingsPot;
+  let premiumBondsPot = primaryPremiumBondsPot + partnerPremiumBondsPot;
+  let cashGiaPot = giaPot + cashSavingsPot + premiumBondsPot;
 
   const inflation = (profile.expectedInflationRate ?? 2.5) / 100;
   const returnAccumulation = getEffectiveAccumulationReturn(profile.expectedInvestmentReturn ?? 6.5, profile.assetAllocationSplit, profile.investmentFees) / 100;
@@ -745,8 +756,31 @@ function parseAnnuityTypeConfig(type?: string) {
       return { toIsa, toOverflow, lisaBonus };
     };
 
+    const depositPremiumBondsWithCap = (amount: number, isPartner: boolean) => {
+      if (amount <= 0) return;
+      const PB_CAP = 50000;
+      if (isPartner) {
+        const headroom = Math.max(0, PB_CAP - partnerPremiumBondsPot);
+        const toPb = Math.min(amount, headroom);
+        const overflow = Math.max(0, amount - toPb);
+        partnerPremiumBondsPot += toPb;
+        partnerCashSavingsPot += overflow;
+        partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot + partnerPremiumBondsPot;
+      } else {
+        const headroom = Math.max(0, PB_CAP - primaryPremiumBondsPot);
+        const toPb = Math.min(amount, headroom);
+        const overflow = Math.max(0, amount - toPb);
+        primaryPremiumBondsPot += toPb;
+        primaryCashSavingsPot += overflow;
+        primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot + primaryPremiumBondsPot;
+      }
+      premiumBondsPot = primaryPremiumBondsPot + partnerPremiumBondsPot;
+      cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+      cashGiaPot = giaPot + cashSavingsPot + premiumBondsPot;
+    };
+
     const depositAllocatedPclsToPots = (
-      alloc: { toIsa: number; toSsIsa: number; toCashIsa: number; toGia: number; toCashSavings: number; spentOrDebt: number },
+      alloc: { toIsa: number; toSsIsa: number; toCashIsa: number; toGia: number; toCashSavings: number; toPremiumBonds?: number; spentOrDebt: number },
       isPartner: boolean
     ) => {
       if (alloc.toSsIsa > 0) {
@@ -755,14 +789,17 @@ function parseAnnuityTypeConfig(type?: string) {
       if (alloc.toCashIsa > 0) {
         depositToIsaWithCap(alloc.toCashIsa, 'cash_isa', isPartner, 'cash_savings');
       }
+      if ((alloc.toPremiumBonds ?? 0) > 0) {
+        depositPremiumBondsWithCap(alloc.toPremiumBonds!, isPartner);
+      }
       if (isPartner) {
         partnerGiaPot += alloc.toGia;
         partnerCashSavingsPot += alloc.toCashSavings;
-        partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+        partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot + partnerPremiumBondsPot;
       } else {
         primaryGiaPot += alloc.toGia;
         primaryCashSavingsPot += alloc.toCashSavings;
-        primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+        primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot + primaryPremiumBondsPot;
       }
     };
 
@@ -2574,7 +2611,9 @@ function parseAnnuityTypeConfig(type?: string) {
       
       primaryGiaPot = applyGrowthToPot(primaryGiaPot, primaryGiaContribThisYr, primaryAccumGiaRate);
       primaryCashSavingsPot = applyGrowthToPot(primaryCashSavingsPot, primaryCashSavingsContribThisYr, accumCashRate) - primaryPsa.savingsInterestTax;
-      primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
+      // Premium Bonds grow tax-free (0% tax on prize returns)
+      primaryPremiumBondsPot = applyGrowthToPot(primaryPremiumBondsPot, 0, accumCashRate);
+      primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot + primaryPremiumBondsPot;
 
       if (profile.isCouplePlanning) {
         partnerUncrystallisedPot = applyGrowthToPot(partnerUncrystallisedPot, partnerPContribThisYr, partnerAccumPensionRate);
@@ -2588,7 +2627,8 @@ function parseAnnuityTypeConfig(type?: string) {
         
         partnerGiaPot = applyGrowthToPot(partnerGiaPot, partnerGiaContribThisYr, partnerAccumGiaRate);
         partnerCashSavingsPot = applyGrowthToPot(partnerCashSavingsPot, partnerCashSavingsContribThisYr, accumCashRate) - partnerPsa.savingsInterestTax;
-        partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+        partnerPremiumBondsPot = applyGrowthToPot(partnerPremiumBondsPot, 0, accumCashRate);
+        partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot + partnerPremiumBondsPot;
       }
 
       pensionPot = primaryPensionPot + partnerPensionPot;
@@ -2598,7 +2638,8 @@ function parseAnnuityTypeConfig(type?: string) {
       const lisaPot = primaryLisaPot + partnerLisaPot;
       giaPot = primaryGiaPot + partnerGiaPot;
       cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
-      cashGiaPot = giaPot + cashSavingsPot;
+      premiumBondsPot = primaryPremiumBondsPot + partnerPremiumBondsPot;
+      cashGiaPot = giaPot + cashSavingsPot + premiumBondsPot;
 
       const aaChargePrimary = primaryTaxThisYr.annualAllowanceCharge || 0;
       const aaChargePartner = (partnerTaxThisYr?.annualAllowanceCharge) || 0;
@@ -2846,6 +2887,7 @@ function parseAnnuityTypeConfig(type?: string) {
         cashGiaPot: Math.round(cashGiaPot),
         giaPot: Math.round(giaPot),
         cashSavingsPot: Math.round(cashSavingsPot),
+        premiumBondsPot: Math.round(premiumBondsPot),
         giltLadderPot: Math.round(currentGiltPotBalance),
         totalPot: Math.round(finalTotalPot),
 
@@ -2859,6 +2901,7 @@ function parseAnnuityTypeConfig(type?: string) {
         primaryCashGiaPot: Math.round(primaryCashGiaPot),
         primaryGiaPot: Math.round(primaryGiaPot),
         primaryCashSavingsPot: Math.round(primaryCashSavingsPot),
+        primaryPremiumBondsPot: Math.round(primaryPremiumBondsPot),
         primaryGiltLadderPot: Math.round(priAccumGiltPotBalance),
         primaryTotalPot: Math.round(primaryPensionPot + primaryIsaPot + primaryCashGiaPot + priAccumGiltPotBalance),
 
@@ -2872,6 +2915,7 @@ function parseAnnuityTypeConfig(type?: string) {
         partnerCashGiaPot: Math.round(partnerCashGiaPot),
         partnerGiaPot: Math.round(partnerGiaPot),
         partnerCashSavingsPot: Math.round(partnerCashSavingsPot),
+        partnerPremiumBondsPot: Math.round(partnerPremiumBondsPot),
         partnerGiltLadderPot: Math.round(partAccumGiltPotBalance),
         partnerTotalPot: Math.round(partnerPensionPot + partnerIsaPot + partnerCashGiaPot + partAccumGiltPotBalance),
 
@@ -3040,15 +3084,18 @@ function parseAnnuityTypeConfig(type?: string) {
       partnerGiaPot *= (1 + partnerGiaRateDecum);
       primaryCashSavingsPot *= (1 + effectiveCashSavingsRate);
       partnerCashSavingsPot *= (1 + effectiveCashSavingsRate);
+      primaryPremiumBondsPot *= (1 + effectiveCashSavingsRate);
+      partnerPremiumBondsPot *= (1 + effectiveCashSavingsRate);
 
-      primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot;
-      partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot;
+      primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot + primaryPremiumBondsPot;
+      partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot + partnerPremiumBondsPot;
 
       pensionPot = primaryPensionPot + partnerPensionPot;
       isaPot = primaryIsaPot + partnerIsaPot;
       giaPot = primaryGiaPot + partnerGiaPot;
       cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
-      cashGiaPot = giaPot + cashSavingsPot;
+      premiumBondsPot = primaryPremiumBondsPot + partnerPremiumBondsPot;
+      cashGiaPot = giaPot + cashSavingsPot + premiumBondsPot;
 
       processLifeEventsThisYear();
 
@@ -3371,17 +3418,23 @@ function parseAnnuityTypeConfig(type?: string) {
               primaryCashSavingsPot -= d;
               remaining -= d;
             }
+            if (remaining > 0 && primaryPremiumBondsPot > 0) {
+              const d = Math.min(primaryPremiumBondsPot, remaining);
+              primaryPremiumBondsPot -= d;
+              remaining -= d;
+            }
             if (remaining > 0 && primaryGiaPot > 0) {
               const d = Math.min(primaryGiaPot, remaining);
               primaryGiaPot -= d;
               remaining -= d;
             }
             const drawn = amount - remaining;
-            primaryCashGiaPot = primaryCashSavingsPot + primaryGiaPot;
+            primaryCashGiaPot = primaryCashSavingsPot + primaryPremiumBondsPot + primaryGiaPot;
             primaryCashDrawdown += drawn;
             cashDrawdown += drawn;
             cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
             cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+            premiumBondsPot = primaryPremiumBondsPot + partnerPremiumBondsPot;
             giaPot = primaryGiaPot + partnerGiaPot;
             return drawn;
           } else {
@@ -3392,17 +3445,23 @@ function parseAnnuityTypeConfig(type?: string) {
               partnerCashSavingsPot -= d;
               remaining -= d;
             }
+            if (remaining > 0 && partnerPremiumBondsPot > 0) {
+              const d = Math.min(partnerPremiumBondsPot, remaining);
+              partnerPremiumBondsPot -= d;
+              remaining -= d;
+            }
             if (remaining > 0 && partnerGiaPot > 0) {
               const d = Math.min(partnerGiaPot, remaining);
               partnerGiaPot -= d;
               remaining -= d;
             }
             const drawn = amount - remaining;
-            partnerCashGiaPot = partnerCashSavingsPot + partnerGiaPot;
+            partnerCashGiaPot = partnerCashSavingsPot + partnerPremiumBondsPot + partnerGiaPot;
             partnerCashDrawdown += drawn;
             cashDrawdown += drawn;
             cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
             cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+            premiumBondsPot = primaryPremiumBondsPot + partnerPremiumBondsPot;
             giaPot = primaryGiaPot + partnerGiaPot;
             return drawn;
           }
@@ -4209,7 +4268,8 @@ function parseAnnuityTypeConfig(type?: string) {
         isaPot = primaryIsaPot + partnerIsaPot;
         giaPot = primaryGiaPot + partnerGiaPot;
         cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
-        cashGiaPot = giaPot + cashSavingsPot;
+        premiumBondsPot = primaryPremiumBondsPot + partnerPremiumBondsPot;
+        cashGiaPot = giaPot + cashSavingsPot + premiumBondsPot;
         totalPot = Math.max(0, pensionPot + isaPot + cashGiaPot + decumGiltPotBalance);
       }
 
@@ -4238,6 +4298,7 @@ function parseAnnuityTypeConfig(type?: string) {
         cashGiaPot: Math.round(cashGiaPot),
         giaPot: Math.round(giaPot),
         cashSavingsPot: Math.round(cashSavingsPot),
+        premiumBondsPot: Math.round(premiumBondsPot),
         giltLadderPot: Math.round(decumGiltPotBalance),
         totalPot: Math.round(totalPot),
 
@@ -4251,6 +4312,7 @@ function parseAnnuityTypeConfig(type?: string) {
         primaryCashGiaPot: Math.round(primaryCashGiaPot),
         primaryGiaPot: Math.round(primaryGiaPot),
         primaryCashSavingsPot: Math.round(primaryCashSavingsPot),
+        primaryPremiumBondsPot: Math.round(primaryPremiumBondsPot),
         primaryGiltLadderPot: Math.round(priGiltPotBalance),
         primaryTotalPot: Math.round(primaryPensionPot + primaryIsaPot + primaryCashGiaPot + priGiltPotBalance),
 
@@ -4264,6 +4326,7 @@ function parseAnnuityTypeConfig(type?: string) {
         partnerCashGiaPot: Math.round(partnerCashGiaPot),
         partnerGiaPot: Math.round(partnerGiaPot),
         partnerCashSavingsPot: Math.round(partnerCashSavingsPot),
+        partnerPremiumBondsPot: Math.round(partnerPremiumBondsPot),
         partnerGiltLadderPot: Math.round(partGiltPotBalance),
         partnerTotalPot: Math.round(partnerPensionPot + partnerIsaPot + partnerCashGiaPot + partGiltPotBalance),
 

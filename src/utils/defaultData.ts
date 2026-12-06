@@ -22,6 +22,8 @@ export const DEFAULT_PARTNER_POTS: InvestmentPots = {
   giaMonthlyContribution: 0,
   cashSavingsBalance: 5000,
   cashSavingsMonthlyContribution: 0,
+  premiumBondsBalance: 0,
+  premiumBondsMonthlyContribution: 0,
 };
 
 export const DEFAULT_IHT_SETTINGS = {
@@ -493,6 +495,8 @@ export const ZERO_POTS: InvestmentPots = {
   giaMonthlyContribution: 0,
   cashSavingsBalance: 0,
   cashSavingsMonthlyContribution: 0,
+  premiumBondsBalance: 0,
+  premiumBondsMonthlyContribution: 0,
 };
 
 export function createBlankScenario(id: string, name: string): PlannerScenario {
