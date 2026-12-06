@@ -186,4 +186,58 @@ describe('planStressPlaybookEngine', () => {
     expect(ws!.getRow(5).getCell(6).value).toBe(playbookItems[0].action);
     expect(ws!.getRow(5).getCell(9).value).toBe('Pending');
   });
+
+  it('applies -1.0% and -1.5% return drags even when assetAllocationSplit is enabled', () => {
+    const { profile, pots } = makeCoupleProfile();
+    const aaProfile: UserProfile = {
+      ...profile,
+      assetAllocationSplit: {
+        enabled: true,
+        accumulation: { equity: 80, bond: 15, cash: 5 },
+        decumulation: { equity: 60, bond: 30, cash: 10 },
+        assetClassReturns: { equityReturn: 7.5, bondReturn: 4.0, cashReturn: 2.0 },
+      },
+    };
+    const { rows } = computeSensitivityMatrix(aaProfile, pots);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const r1 = byId.get('ret_minus_1')!;
+    const r15 = byId.get('ret_minus_15')!;
+
+    expect(r1.deltaRealWealth).toBeLessThan(-10000);
+    expect(r15.deltaRealWealth).toBeLessThan(r1.deltaRealWealth);
+  });
+
+  it('computes exact biological age from dateOfBirth for dated playbook events', () => {
+    const { profile } = makeCoupleProfile();
+    const datedProfile: UserProfile = {
+      ...profile,
+      dateOfBirth: '1975-09-15',
+      currentAge: 51,
+      targetRetirementAge: 53,
+      targetRetirementDate: '2029-04-06',
+      oneOffContributions: [
+        {
+          id: 'saye-2028',
+          name: 'SAYE 2028 Maturity',
+          owner: 'primary',
+          targetPot: 'stocks_and_shares_isa',
+          grossAmount: 18000,
+          frequency: 'one_off',
+          date: '2029-02-01',
+          enabled: true,
+        },
+      ],
+    };
+
+    const items = buildActionPlaybook(datedProfile);
+    const saye = items.find((i) => i.action === 'SAYE 2028 Maturity')!;
+    const retire = items.find((i) => i.category === 'Retirement')!;
+
+    expect(saye).toBeDefined();
+    expect(retire).toBeDefined();
+    expect(saye.ageLabel).toBe('Age 53');
+    expect(retire.ageLabel).toBe('Age 53');
+    expect(saye.ukTaxYear).toBe('2028/29');
+    expect(retire.ukTaxYear).toBe('2029/30');
+  });
 });

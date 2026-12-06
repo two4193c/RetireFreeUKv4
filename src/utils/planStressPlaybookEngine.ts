@@ -139,6 +139,30 @@ function scaleSpendingTargets(profile: UserProfile, factor: number): UserProfile
   };
 }
 
+function shiftProfileReturns(profile: UserProfile, deltaPercent: number): UserProfile {
+  const curPre = profile.expectedInvestmentReturn ?? 6.5;
+  const curPost = profile.postRetirementReturn ?? 4.5;
+  const aa = profile.assetAllocationSplit;
+  return {
+    ...profile,
+    expectedInvestmentReturn: Math.max(0, curPre + deltaPercent),
+    postRetirementReturn: Math.max(0, curPost + deltaPercent),
+    ...(aa?.enabled && aa.assetClassReturns
+      ? {
+          assetAllocationSplit: {
+            ...aa,
+            assetClassReturns: {
+              ...aa.assetClassReturns,
+              equityReturn: Math.max(0, (aa.assetClassReturns.equityReturn ?? 8.0) + deltaPercent),
+              bondReturn: Math.max(0, (aa.assetClassReturns.bondReturn ?? 4.0) + deltaPercent),
+              cashReturn: Math.max(0, (aa.assetClassReturns.cashReturn ?? 2.0) + deltaPercent),
+            },
+          },
+        }
+      : {}),
+  };
+}
+
 export function computeSensitivityMatrix(
   profile: UserProfile,
   pots: InvestmentPots,
@@ -147,8 +171,6 @@ export function computeSensitivityMatrix(
   const baseProj = baselineProjections && baselineProjections.length > 0 ? baselineProjections : generateProjections(profile, pots);
   const baseStats = summarizeProjection(profile, baseProj);
 
-  const curPre = profile.expectedInvestmentReturn ?? 6.5;
-  const curPost = profile.postRetirementReturn ?? 4.5;
   const curInf = profile.expectedInflationRate ?? 2.5;
   const curRet = profile.targetRetirementAge || 60;
   const curAge = profile.currentAge || 50;
@@ -160,21 +182,13 @@ export function computeSensitivityMatrix(
       id: 'ret_minus_1',
       label: 'Investment Returns -1.0% p.a.',
       category: 'Returns',
-      mod: {
-        ...profile,
-        expectedInvestmentReturn: Math.max(0, curPre - 1.0),
-        postRetirementReturn: Math.max(0, curPost - 1.0),
-      },
+      mod: shiftProfileReturns(profile, -1.0),
     },
     {
       id: 'ret_minus_15',
       label: 'Investment Returns -1.5% p.a.',
       category: 'Returns',
-      mod: {
-        ...profile,
-        expectedInvestmentReturn: Math.max(0, curPre - 1.5),
-        postRetirementReturn: Math.max(0, curPost - 1.5),
-      },
+      mod: shiftProfileReturns(profile, -1.5),
     },
     {
       id: 'inf_plus_1',
@@ -507,14 +521,26 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
   const primaryName = profile.name || 'Primary';
   const partnerName = profile.partnerName || 'Partner';
   const yearForPrimaryAge = (a: number) => baseYear + Math.max(0, a - currentAge);
+  const getPrimaryAgeOnDate = (dateStr?: string, fallbackAge?: number, fallbackYear?: number): number => {
+    if (dateStr && /^\d{4}-\d{2}-\d{2}/.test(dateStr) && profile.dateOfBirth && /^\d{4}-\d{2}-\d{2}/.test(profile.dateOfBirth)) {
+      const [dy, dm, dd] = dateStr.slice(0, 10).split('-').map(Number);
+      const [by, bm, bd] = profile.dateOfBirth.slice(0, 10).split('-').map(Number);
+      let age = dy - by;
+      if (dm < bm || (dm === bm && dd < bd)) age -= 1;
+      return Math.max(0, age);
+    }
+    if (fallbackAge !== undefined) return fallbackAge;
+    if (fallbackYear !== undefined) return currentAge + Math.max(0, fallbackYear - baseYear);
+    return currentAge;
+  };
 
   // 1. Scheduled Pot Transfers
   (profile.potTransfers || [])
     .filter((t) => t.enabled !== false)
     .forEach((t) => {
-      const transferAge = t.transferAge ?? (t as { age?: number }).age ?? currentAge;
-      const y = t.transferDate ? Number(t.transferDate.slice(0, 4)) : yearForPrimaryAge(transferAge);
-      const ageAtY = currentAge + Math.max(0, y - baseYear);
+      const transferAge = t.transferAge ?? (t as { age?: number }).age;
+      const y = t.transferDate ? Number(t.transferDate.slice(0, 4)) : yearForPrimaryAge(transferAge ?? currentAge);
+      const ageAtY = getPrimaryAgeOnDate(t.transferDate, transferAge, y);
       items.push({
         sortKey: y * 100 + (t.transferDate ? Number(t.transferDate.slice(5, 7)) : 4),
         year: y,
@@ -533,7 +559,7 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
     .filter((c) => c.enabled !== false && c.frequency === 'one_off')
     .forEach((c) => {
       const y = c.date ? Number(c.date.slice(0, 4)) : yearForPrimaryAge(c.startAge || currentAge);
-      const ageAtY = currentAge + Math.max(0, y - baseYear);
+      const ageAtY = getPrimaryAgeOnDate(c.date, c.startAge, y);
       items.push({
         sortKey: y * 100 + (c.date ? Number(c.date.slice(5, 7)) : 2),
         year: y,
@@ -551,12 +577,13 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
   const retAge = profile.targetRetirementAge || 60;
   const retDateStr = profile.targetRetirementDate;
   const retYear = retDateStr && /^\d{4}-\d{2}-\d{2}/.test(retDateStr) ? Number(retDateStr.slice(0, 4)) : yearForPrimaryAge(retAge);
+  const retAgeLabel = getPrimaryAgeOnDate(retDateStr, retAge, retYear);
   const accessAge = getPensionAccessAge(profile);
   items.push({
     sortKey: retYear * 100 + (retDateStr ? Number(retDateStr.slice(5, 7)) : 4),
     year: retYear,
     ukTaxYear: getUkTaxYearLabel(retDateStr || retYear),
-    ageLabel: `Age ${retAge}`,
+    ageLabel: `Age ${retAgeLabel}`,
     category: 'Retirement',
     owner: primaryName,
     action: retAge < accessAge ? `Retire & Start ${accessAge - retAge}-Year ISA/Cash Bridge` : 'Target Retirement & Begin Drawdown',
