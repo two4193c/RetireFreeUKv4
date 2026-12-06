@@ -136,6 +136,8 @@ describe('planStressPlaybookEngine', () => {
     expect(age60Row!.plannedCapitalOutflow).toBeGreaterThan(0);
     expect(age60Row!.totalLowRiskLiquid).toBeGreaterThanOrEqual(0);
     expect(['Strong', 'Adequate', 'Tight']).toContain(age60Row!.status);
+    expect(age60Row!.essentialRunwayYears).toBeGreaterThanOrEqual(age60Row!.runwayYears);
+    expect(['Strong', 'Adequate', 'Tight']).toContain(age60Row!.essentialStatus);
   });
 
   it('builds a chronologically sorted UK tax-year action playbook', () => {

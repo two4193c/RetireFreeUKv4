@@ -41,6 +41,10 @@ export interface LiquidityRunwayRow {
   totalAnnualCashNeed: number;
   runwayYears: number;
   status: 'Strong' | 'Adequate' | 'Tight';
+  essentialCashNeed: number;
+  essentialRunwayYears: number;
+  essentialCoveredByGuaranteed: boolean;
+  essentialStatus: 'Strong' | 'Adequate' | 'Tight';
 }
 
 export interface ActionPlaybookItem {
@@ -463,6 +467,11 @@ export function computeLiquidityRunway(
   projections: YearProjection[]
 ): { rows: LiquidityRunwayRow[]; minRunwayYears: number; minRunwayAge: number } {
   const retAge = profile.targetRetirementAge || 60;
+  const currentAge = profile.currentAge || 50;
+  const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
+  const baseEssentialReal =
+    profile.essentialRetirementIncomeAnnual ??
+    Math.round((profile.targetRetirementIncomeAnnual || 30000) * 0.65);
   const windowRows = (projections || []).filter((p) => p.age >= retAge && p.age <= retAge + 12);
 
   const rows: LiquidityRunwayRow[] = windowRows.map((p) => {
@@ -485,6 +494,26 @@ export function computeLiquidityRunway(
     const status: LiquidityRunwayRow['status'] =
       runwayYears >= 2.0 ? 'Strong' : runwayYears >= 1.0 ? 'Adequate' : 'Tight';
 
+    // Essential spending runway: low-risk liquid reserves vs (inflated essential floor - guaranteed income)
+    const matchingStage = profile.spendingPhases?.enabled
+      ? (profile.spendingPhases.customRanges || []).find((r) => p.age >= r.startAge && p.age <= r.endAge)
+      : undefined;
+    const essentialRealForAge = matchingStage?.essentialIncomeFloor ?? baseEssentialReal;
+    const essentialNominalForAge = essentialRealForAge * Math.pow(1 + infRate, Math.max(0, p.age - currentAge));
+    const guaranteedIncome =
+      (p.statePensionReceived || 0) +
+      (p.dbPensionIncomeReceived || 0) +
+      (p.annuityIncomeReceived || 0) +
+      (p.taxableFixedIncomeReceived || 0) +
+      (p.taxFreeFixedIncomeReceived || 0);
+    const essentialCashNeed = Math.max(0, essentialNominalForAge - guaranteedIncome);
+    const essentialCoveredByGuaranteed = essentialCashNeed <= 1;
+    const essentialRunwayYears = essentialCoveredByGuaranteed
+      ? 25
+      : Number(Math.min(25, totalLowRiskLiquid / essentialCashNeed).toFixed(1));
+    const essentialStatus: LiquidityRunwayRow['essentialStatus'] =
+      essentialRunwayYears >= 2.0 ? 'Strong' : essentialRunwayYears >= 1.0 ? 'Adequate' : 'Tight';
+
     return {
       age: p.age,
       year: p.year,
@@ -498,6 +527,10 @@ export function computeLiquidityRunway(
       totalAnnualCashNeed: Math.round(totalAnnualCashNeed),
       runwayYears,
       status,
+      essentialCashNeed: Math.round(essentialCashNeed),
+      essentialRunwayYears,
+      essentialCoveredByGuaranteed,
+      essentialStatus,
     };
   });
 

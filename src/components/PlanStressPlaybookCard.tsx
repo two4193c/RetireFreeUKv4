@@ -217,7 +217,8 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
                 <th className="py-2.5 px-3 font-bold text-right">Cash ISA / Gilts</th>
                 <th className="py-2.5 px-3 font-bold text-right">Total Low-Risk</th>
                 <th className="py-2.5 px-3 font-bold text-right">Annual Cash Need</th>
-                <th className="py-2.5 px-3 rounded-tr-xl font-bold text-right">Crash Runway</th>
+                <th className="py-2.5 px-3 font-bold text-right">Crash Runway</th>
+                <th className="py-2.5 px-3 rounded-tr-xl font-bold text-right">Essential Runway</th>
               </tr>
             </thead>
             <tbody>
@@ -250,6 +251,26 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
                       }`}
                     >
                       {row.runwayYears} yrs ({row.status})
+                    </span>
+                  </td>
+                  <td className="py-2 px-3 text-right">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        row.essentialStatus === 'Strong'
+                          ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                          : row.essentialStatus === 'Adequate'
+                          ? 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
+                          : 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                      }`}
+                      title={
+                        row.essentialCoveredByGuaranteed
+                          ? 'Guaranteed income (SP/DB/Annuity) covers 100% of essential spending'
+                          : `Essential portfolio draw: £${row.essentialCashNeed.toLocaleString()}/yr`
+                      }
+                    >
+                      {row.essentialCoveredByGuaranteed
+                        ? 'Covered'
+                        : `${row.essentialRunwayYears >= 25 ? '25+' : row.essentialRunwayYears} yrs`}
                     </span>
                   </td>
                 </tr>

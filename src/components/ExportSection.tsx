@@ -3070,8 +3070,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const isAnnuity = productOpt === 'annuity' || productOpt === 'hybrid';
         const hasAnnTranches = productOpt === 'hybrid' && annTranchesList.length > 0;
 
+        const crystModeLabel = isPhased
+          ? `Phased Crystallisation (${activePhasedTranches.length} Scheduled Age Tranches)`
+          : (crystMode === 'upfront' || (!crystMode && takeLumpSumAtStart))
+          ? `Upfront PCLS Lump Sum (${pclsPercent}% at Age ${takeAgeVal})`
+          : 'UFPLS Drip-Feed (25% Tax-Free per withdrawal)';
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        const wrappedHierarchy: string[] = doc.splitTextToSize(hierarchyText, 138);
+        const wrappedCrystMode: string[] = doc.splitTextToSize(crystModeLabel, 129);
+        const extraBulletLinesHeight =
+          Math.max(0, wrappedHierarchy.length - 1) * 3.6 +
+          Math.max(0, wrappedCrystMode.length - 1) * 3.6;
+
         // Calculate card height dynamically
-        let mCardHeight = 24; // Base header & product/hierarchy/mode lines
+        let mCardHeight = 24 + extraBulletLinesHeight; // Base header & product/hierarchy/mode lines
         if (isPhased) {
           mCardHeight += 8; // Explanatory note
           mCardHeight += 5.5; // Table header
@@ -3134,20 +3148,18 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         doc.text('• Withdrawal Hierarchy:', 18, curY);
         doc.setFont('helvetica', 'normal');
-        doc.text(hierarchyText, 53, curY);
-        curY += 4.5;
-
-        const crystModeLabel = isPhased
-          ? `Phased Crystallisation (${activePhasedTranches.length} Scheduled Age Tranches)`
-          : (crystMode === 'upfront' || (!crystMode && takeLumpSumAtStart))
-          ? `Upfront PCLS Lump Sum (${pclsPercent}% at Age ${takeAgeVal})`
-          : 'UFPLS Drip-Feed (25% Tax-Free per withdrawal)';
+        wrappedHierarchy.forEach((hLine: string, hIdx: number) => {
+          doc.text(hLine, 53, curY + hIdx * 3.6);
+        });
+        curY += 4.5 + Math.max(0, wrappedHierarchy.length - 1) * 3.6;
 
         doc.setFont('helvetica', 'bold');
         doc.text('• PCLS / Crystallisation Mode:', 18, curY);
         doc.setFont('helvetica', 'normal');
-        doc.text(crystModeLabel, 62, curY);
-        curY += 5;
+        wrappedCrystMode.forEach((cLine: string, cIdx: number) => {
+          doc.text(cLine, 62, curY + cIdx * 3.6);
+        });
+        curY += 5 + Math.max(0, wrappedCrystMode.length - 1) * 3.6;
 
         if (isPhased) {
           // Explanatory note
@@ -6790,25 +6802,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'italic');
       doc.setFontSize(7);
       doc.setTextColor(100, 116, 139);
-      doc.text(`Minimum Runway: ${stressPlaybook.minRunwayYears} yrs at Age ${stressPlaybook.minRunwayAge}. Tracks Cash Savings + NS&I Premium Bonds + Cash ISA + Gilts vs portfolio draws & capital outflows.`, 14, rwY);
+      doc.text(`Minimum Full Runway: ${stressPlaybook.minRunwayYears} yrs at Age ${stressPlaybook.minRunwayAge}. Tracks Cash + Premium Bonds + Cash ISA + Gilts vs full cash need & essential floor (net of guaranteed income).`, 14, rwY);
       rwY += 4.5;
 
       // Runway Table Header
       doc.setFillColor(30, 41, 59);
       doc.rect(14, rwY, 182, 5.8, 'F');
       doc.setTextColor(255, 255, 255);
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.5);
       doc.setFont('helvetica', 'bold');
       doc.text('Age (Year)', 16, rwY + 4);
-      doc.text('Cash Sav.', 58, rwY + 4, { align: 'right' });
-      doc.text('Prem. Bonds', 84, rwY + 4, { align: 'right' });
-      doc.text('Cash ISA/Gilt', 112, rwY + 4, { align: 'right' });
-      doc.text('Total Liquid', 138, rwY + 4, { align: 'right' });
-      doc.text('Cash Need', 166, rwY + 4, { align: 'right' });
-      doc.text('Runway', 194, rwY + 4, { align: 'right' });
+      doc.text('Cash Sav.', 53, rwY + 4, { align: 'right' });
+      doc.text('Prem. Bonds', 76, rwY + 4, { align: 'right' });
+      doc.text('ISA/Gilt', 99, rwY + 4, { align: 'right' });
+      doc.text('Total Liquid', 123, rwY + 4, { align: 'right' });
+      doc.text('Cash Need', 147, rwY + 4, { align: 'right' });
+      doc.text('Full Runway', 172, rwY + 4, { align: 'right' });
+      doc.text('Essential', 194, rwY + 4, { align: 'right' });
       rwY += 5.8;
 
-      doc.setFontSize(6.4);
+      doc.setFontSize(6.2);
       stressPlaybook.liquidityRunway.forEach((row, idx) => {
         if (idx % 2 === 1) {
           doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
@@ -6818,21 +6831,29 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setTextColor(51, 65, 85);
         doc.text(`Age ${row.age} (${row.year})`, 16, rwY + 3.6);
         doc.setFont('helvetica', 'normal');
-        doc.text(`£${row.cashSavings.toLocaleString()}`, 58, rwY + 3.6, { align: 'right' });
+        doc.text(`£${row.cashSavings.toLocaleString()}`, 53, rwY + 3.6, { align: 'right' });
         doc.setTextColor(22, 101, 52);
-        doc.text(`£${row.premiumBonds.toLocaleString()}`, 84, rwY + 3.6, { align: 'right' });
+        doc.text(`£${row.premiumBonds.toLocaleString()}`, 76, rwY + 3.6, { align: 'right' });
         doc.setTextColor(51, 65, 85);
-        doc.text(`£${(row.cashIsa + row.giltLadder).toLocaleString()}`, 112, rwY + 3.6, { align: 'right' });
+        doc.text(`£${(row.cashIsa + row.giltLadder).toLocaleString()}`, 99, rwY + 3.6, { align: 'right' });
         doc.setFont('helvetica', 'bold');
-        doc.text(`£${row.totalLowRiskLiquid.toLocaleString()}`, 138, rwY + 3.6, { align: 'right' });
+        doc.text(`£${row.totalLowRiskLiquid.toLocaleString()}`, 123, rwY + 3.6, { align: 'right' });
         doc.setFont('helvetica', 'normal');
-        doc.text(`£${row.totalAnnualCashNeed.toLocaleString()}`, 166, rwY + 3.6, { align: 'right' });
+        doc.text(`£${row.totalAnnualCashNeed.toLocaleString()}`, 147, rwY + 3.6, { align: 'right' });
 
         doc.setFont('helvetica', 'bold');
         if (row.status === 'Strong') doc.setTextColor(22, 101, 52);
         else if (row.status === 'Adequate') doc.setTextColor(180, 83, 9);
         else doc.setTextColor(190, 18, 60);
-        doc.text(`${row.runwayYears}y (${row.status})`, 194, rwY + 3.6, { align: 'right' });
+        doc.text(`${row.runwayYears}y (${row.status})`, 172, rwY + 3.6, { align: 'right' });
+
+        if (row.essentialStatus === 'Strong') doc.setTextColor(22, 101, 52);
+        else if (row.essentialStatus === 'Adequate') doc.setTextColor(180, 83, 9);
+        else doc.setTextColor(190, 18, 60);
+        const essLabel = row.essentialCoveredByGuaranteed
+          ? 'Covered'
+          : `${row.essentialRunwayYears >= 25 ? '25+' : row.essentialRunwayYears}y`;
+        doc.text(essLabel, 194, rwY + 3.6, { align: 'right' });
         rwY += 5;
       });
 
