@@ -9,6 +9,11 @@ import {
   HistoricSimulationSummary,
   AssetAllocation,
 } from '../utils/historicModelingEngine';
+import {
+  optimizeGuytonKlingerRules,
+  GkOptimizationResult,
+  GkOptimizerOptions,
+} from '../utils/gkRulesOptimizer';
 import type { SimulationWorkerResponse } from '../workers/simulationWorker';
 import { UserProfile, InvestmentPots, TaxCalculationResult } from '../types';
 
@@ -232,6 +237,27 @@ export function runHistoricAsync(
       id,
       type: 'RUN_HISTORIC',
       payload: { profile, pots, taxResult, maxAge, customAllocation, reverseSequence },
+    });
+  });
+}
+
+export function runGkOptimizerAsync(
+  profile: UserProfile,
+  pots: InvestmentPots,
+  taxResult: TaxCalculationResult,
+  options?: GkOptimizerOptions
+): Promise<GkOptimizationResult> {
+  const worker = getOrCreateWorker();
+  if (!worker) {
+    return Promise.resolve(optimizeGuytonKlingerRules(profile, pots, taxResult, options));
+  }
+  const id = nextRequestId++;
+  return new Promise<GkOptimizationResult>((resolve, reject) => {
+    pendingRequests.set(id, { resolve, reject });
+    worker.postMessage({
+      id,
+      type: 'RUN_GK_OPTIMIZER',
+      payload: { profile, pots, taxResult, options },
     });
   });
 }

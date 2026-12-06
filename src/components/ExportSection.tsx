@@ -1116,6 +1116,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { id: 's13', section: '13. Visual Diagram Models — Drawdown Income Breakdown', desc: 'Charts of net annual drawdown income sources in both Nominal and Real Today\'s £.' },
         { id: 's14', section: '14. Visual Diagram Models — Deficit Risk & Legal Guidance Notice', desc: 'Shortfall/surplus analysis and regulatory financial planning guidance disclaimers.' },
         { id: 's15', section: '15. Monte Carlo Volatility & Risk Simulation Analysis', desc: `Stochastic sequence-of-returns stress testing (${pdfMcRuns} runs), fan bands, and survival rates.` },
+        ...(profile.dynamicSpendingRules?.enabled
+          ? [{ id: 's15a', section: '15a. Flexible Spending & Guyton-Klinger Guardrails Analysis', desc: 'P25 / P50 / P75 real spending bands, rule trigger visualisations & yearly breakdown.' }]
+          : []),
         { id: 's16', section: '16. Inheritance Tax (IHT) & Estate Planning Analysis', desc: 'Post-April 2027 pension IHT rules, main residence RNRB, gifting, and estate valuations.' },
         { id: 's17', section: '17. Appendix 1: Monthly Accumulation Ledger', desc: 'Detailed schedule of all monthly contributions, employer matches, and transfers.' },
         { id: 's18', section: '18. Appendix 2: Full Decumulation Schedule Output', desc: 'Year-by-year decumulation ledger detailing pot balances, withdrawals, and tax paid.' },
@@ -6168,6 +6171,354 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('   Maintain 2-3 years of liquid cash/ISA buffers to avoid forced equity sales during early-retirement downturns.', 18, mc3Y + 29.5);
 
       mc3Y += 40;
+
+      // =========================================================================
+      // SECTION 15a: FLEXIBLE SPENDING & GUYTON-KLINGER GUARDRAILS (WHEN ENABLED)
+      // =========================================================================
+      const gkRules = profile.dynamicSpendingRules;
+      const gkRows = (mcNormalPrelim?.agePercentiles || []).filter(
+        (r) => r.isRetired && r.p50RealSpending !== undefined
+      );
+      const gkSummary = mcNormalPrelim?.dynamicSpendingSummary;
+
+      if (gkRules?.enabled && gkRows.length > 0 && gkSummary) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Flexible Spending & Guyton-Klinger Guardrails Analysis', curPageNum);
+        recordTocPage('s15a');
+
+        let gkY = 23;
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text("15a. Flexible Spending & Guyton-Klinger Guardrails Analysis (Today's £ Real Terms)", 14, gkY);
+        gkY += 5;
+
+        // Rule Configuration Strip
+        doc.setFillColor(241, 245, 249);
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(14, gkY, 182, 13, 2, 2, 'FD');
+        doc.setFontSize(7);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(30, 41, 59);
+        const rawFloorVal = profile.essentialRetirementIncomeAnnual ?? Math.round((gkSummary.avgBaselineRealSpending || 0) * 0.65);
+        doc.text(
+          `Active Rules: Upper Corridor +${gkRules.capitalPreservationThresholdPercent}% -> -${gkRules.capitalPreservationCutPercent}% Cut  |  Lower Corridor -${gkRules.prosperityThresholdPercent}% -> +${gkRules.prosperityIncreasePercent}% Raise  |  Skip CPI on Neg. Return: ${gkRules.skipInflationOnNegativeReturn ? 'ON' : 'OFF'}`,
+          17,
+          gkY + 5
+        );
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(71, 85, 105);
+        doc.text(
+          `Essential Floor: £${Math.round(rawFloorVal).toLocaleString()}/yr  |  Phase-Aware Re-anchor: ${gkRules.phaseAwareGuardrails ? 'ON' : 'OFF'}  |  Late-Life Cut Suspension: ${gkRules.suspendCutsInLateRetirement ? 'ON' : 'OFF'}  |  Evaluated across ${pdfMcRuns.toLocaleString()} Standard MC runs`,
+          17,
+          gkY + 10
+        );
+        gkY += 16;
+
+        // 4 Executive KPI Cards
+        const kpiW = 43.5;
+        const kpiGap = 2.66;
+        const kpiCards = [
+          {
+            title: 'MEDIAN SPEND (P50)',
+            value: `£${gkSummary.avgLifetimeRealSpendingP50.toLocaleString()}/yr`,
+            sub: `Baseline: £${gkSummary.avgBaselineRealSpending.toLocaleString()}/yr`,
+            bg: [239, 246, 255],
+            border: [191, 219, 254],
+            accent: [29, 78, 216],
+          },
+          {
+            title: 'P25 – P75 SPEND BAND',
+            value: `£${Math.round(gkSummary.avgLifetimeRealSpendingP25 / 1000)}k – £${Math.round(gkSummary.avgLifetimeRealSpendingP75 / 1000)}k`,
+            sub: `£${gkSummary.avgLifetimeRealSpendingP25.toLocaleString()} to £${gkSummary.avgLifetimeRealSpendingP75.toLocaleString()}/yr`,
+            bg: [240, 253, 244],
+            border: [187, 247, 208],
+            accent: [21, 128, 61],
+          },
+          {
+            title: 'CUT TRIGGER RISK',
+            value: `${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of Runs`,
+            sub: `Avg ${gkSummary.avgCutsPerRun} cuts | Peak Age ${gkSummary.peakCutAge} (${gkSummary.peakCutRate}%)`,
+            bg: [255, 241, 242],
+            border: [254, 205, 211],
+            accent: [190, 18, 60],
+          },
+          {
+            title: 'PROSPERITY RAISES',
+            value: `${gkSummary.pctRunsWithAnyRaise.toFixed(1)}% of Runs`,
+            sub: `Avg ${gkSummary.avgRaisesPerRun} raises | Floor hit ${gkSummary.pctRunsWithFloorHit.toFixed(1)}%`,
+            bg: [255, 251, 235],
+            border: [253, 230, 138],
+            accent: [180, 83, 9],
+          },
+        ];
+
+        kpiCards.forEach((c, idx) => {
+          const cx = 14 + idx * (kpiW + kpiGap);
+          doc.setFillColor(c.bg[0], c.bg[1], c.bg[2]);
+          doc.setDrawColor(c.border[0], c.border[1], c.border[2]);
+          doc.roundedRect(cx, gkY, kpiW, 20, 2, 2, 'FD');
+          doc.setFontSize(6);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(71, 85, 105);
+          doc.text(c.title, cx + 3, gkY + 5);
+          doc.setFontSize(9.2);
+          doc.setTextColor(c.accent[0], c.accent[1], c.accent[2]);
+          doc.text(c.value, cx + 3, gkY + 12);
+          doc.setFontSize(5.8);
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(71, 85, 105);
+          doc.text(c.sub, cx + 3, gkY + 17.5);
+        });
+        gkY += 24;
+
+        // Chart 1: Dynamic Spending Fan Band (P10 / P25 / P50 / P75 / P90 + Baseline + Essential Floor)
+        const c1H = 82;
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(14, gkY, 182, c1H, 2.5, 2.5, 'FD');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.text("Chart 1: Real Annual Spending Corridor — P10 / P25 / P50 / P75 / P90 vs Baseline & Essential Floor (Today's £)", 18, gkY + 6.5);
+
+        const c1X0 = 32;
+        const c1W = 158;
+        const c1YBase = gkY + 66;
+        const c1HPlot = 50;
+        const maxSpendVal = Math.max(
+          20000,
+          ...gkRows.map((r) => Math.max(r.p90RealSpending ?? 0, r.p75RealSpending ?? 0, r.baselineRealSpending ?? 0))
+        ) * 1.08;
+
+        // Horizontal Gridlines
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.2);
+        [0, 0.25, 0.5, 0.75, 1.0].forEach((pct) => {
+          const gy = c1YBase - pct * c1HPlot;
+          doc.line(c1X0, gy, c1X0 + c1W, gy);
+          doc.setFontSize(6);
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(100, 116, 139);
+          doc.text(`£${Math.round((maxSpendVal * pct) / 1000)}k`, 16, gy + 1.5);
+        });
+
+        const drawGkSeries = (
+          getter: (r: typeof gkRows[number]) => number,
+          color: [number, number, number],
+          width: number = 0.65
+        ) => {
+          if (gkRows.length < 2) return;
+          doc.setDrawColor(color[0], color[1], color[2]);
+          doc.setLineWidth(width);
+          for (let i = 0; i < gkRows.length - 1; i++) {
+            const x1 = c1X0 + (i / (gkRows.length - 1)) * c1W;
+            const x2 = c1X0 + ((i + 1) / (gkRows.length - 1)) * c1W;
+            const y1 = c1YBase - Math.min(1, getter(gkRows[i]) / maxSpendVal) * c1HPlot;
+            const y2 = c1YBase - Math.min(1, getter(gkRows[i + 1]) / maxSpendVal) * c1HPlot;
+            doc.line(x1, y1, x2, y2);
+          }
+        };
+
+        drawGkSeries((r) => r.p90RealSpending ?? 0, [16, 185, 129], 0.45); // Emerald (P90)
+        drawGkSeries((r) => r.p75RealSpending ?? 0, [13, 148, 136], 0.75); // Teal (P75)
+        drawGkSeries((r) => r.p50RealSpending ?? 0, [37, 99, 235], 1.0);   // Blue (P50)
+        drawGkSeries((r) => r.p25RealSpending ?? 0, [217, 119, 6], 0.75);  // Amber (P25)
+        drawGkSeries((r) => r.p10RealSpending ?? 0, [225, 29, 72], 0.5);   // Rose (P10)
+        drawGkSeries((r) => r.baselineRealSpending ?? 0, [71, 85, 105], 0.5); // Slate (Baseline)
+        drawGkSeries((r) => r.essentialFloorReal ?? 0, [159, 18, 57], 0.4);   // Dark Rose (Floor)
+        doc.setLineWidth(0.2);
+
+        // X-axis age labels
+        const xTickStep = Math.max(1, Math.ceil(gkRows.length / 9));
+        for (let i = 0; i < gkRows.length; i += xTickStep) {
+          const tx = c1X0 + (i / Math.max(1, gkRows.length - 1)) * c1W;
+          doc.setFontSize(5.8);
+          doc.setTextColor(100, 116, 139);
+          doc.text(`Age ${gkRows[i].age}`, tx - 4, c1YBase + 4.8);
+        }
+
+        // Chart 1 Legend
+        const c1Legend = [
+          { label: 'P90', color: [16, 185, 129], x: 18 },
+          { label: 'P75', color: [13, 148, 136], x: 38 },
+          { label: 'P50 Median', color: [37, 99, 235], x: 58 },
+          { label: 'P25', color: [217, 119, 6], x: 88 },
+          { label: 'P10', color: [225, 29, 72], x: 108 },
+          { label: 'Baseline', color: [71, 85, 105], x: 128 },
+          { label: 'Essential Floor', color: [159, 18, 57], x: 156 },
+        ];
+        doc.setFontSize(6);
+        doc.setFont('helvetica', 'bold');
+        c1Legend.forEach((lg) => {
+          doc.setFillColor(lg.color[0], lg.color[1], lg.color[2]);
+          doc.rect(lg.x, gkY + 75.5, 2.6, 2.6, 'F');
+          doc.setTextColor(51, 65, 85);
+          doc.text(lg.label, lg.x + 3.6, gkY + 77.7);
+        });
+        gkY += c1H + 5;
+
+        // Chart 2: Spending Rule Trigger Frequency by Age (% of Simulations)
+        const c2H = 78;
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(14, gkY, 182, c2H, 2.5, 2.5, 'FD');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.text(`Chart 2: Annual Spending Rule Trigger Probability by Age (% of ${pdfMcRuns.toLocaleString()} Simulations)`, 18, gkY + 6.5);
+
+        const c2X0 = 32;
+        const c2W = 158;
+        const c2YBase = gkY + 62;
+        const c2HPlot = 46;
+        const maxTrigPct = Math.max(
+          20,
+          ...gkRows.map((r) => Math.max(r.cutTriggerRate ?? 0, r.prosperityTriggerRate ?? 0, r.inflationSkipRate ?? 0))
+        );
+        const trigAxisMax = Math.min(100, Math.ceil(maxTrigPct / 10) * 10);
+
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.2);
+        [0, 0.25, 0.5, 0.75, 1.0].forEach((pct) => {
+          const gy = c2YBase - pct * c2HPlot;
+          doc.line(c2X0, gy, c2X0 + c2W, gy);
+          doc.setFontSize(6);
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(100, 116, 139);
+          doc.text(`${Math.round(trigAxisMax * pct)}%`, 18, gy + 1.5);
+        });
+
+        const slotW = c2W / Math.max(1, gkRows.length);
+        const barW = Math.max(0.7, Math.min(2.2, slotW * 0.42));
+        gkRows.forEach((r, i) => {
+          const bx = c2X0 + i * slotW;
+          const cutH = Math.min(c2HPlot, ((r.cutTriggerRate ?? 0) / trigAxisMax) * c2HPlot);
+          const raiseH = Math.min(c2HPlot, ((r.prosperityTriggerRate ?? 0) / trigAxisMax) * c2HPlot);
+          if (cutH > 0) {
+            doc.setFillColor(225, 29, 72); // Rose: Capital Preservation Cut
+            doc.rect(bx, c2YBase - cutH, barW, cutH, 'F');
+          }
+          if (raiseH > 0) {
+            doc.setFillColor(16, 185, 129); // Emerald: Prosperity Raise
+            doc.rect(bx + barW + 0.2, c2YBase - raiseH, barW, raiseH, 'F');
+          }
+        });
+
+        // Overlay Inflation Skip % curve (Amber)
+        if (gkRules.skipInflationOnNegativeReturn && gkRows.length >= 2) {
+          doc.setDrawColor(217, 119, 6);
+          doc.setLineWidth(0.65);
+          for (let i = 0; i < gkRows.length - 1; i++) {
+            const x1 = c2X0 + (i + 0.5) * slotW;
+            const x2 = c2X0 + (i + 1.5) * slotW;
+            const y1 = c2YBase - Math.min(1, (gkRows[i].inflationSkipRate ?? 0) / trigAxisMax) * c2HPlot;
+            const y2 = c2YBase - Math.min(1, (gkRows[i + 1].inflationSkipRate ?? 0) / trigAxisMax) * c2HPlot;
+            doc.line(x1, y1, x2, y2);
+          }
+          doc.setLineWidth(0.2);
+        }
+
+        for (let i = 0; i < gkRows.length; i += xTickStep) {
+          const tx = c2X0 + i * slotW;
+          doc.setFontSize(5.8);
+          doc.setTextColor(100, 116, 139);
+          doc.text(`Age ${gkRows[i].age}`, tx - 3, c2YBase + 4.8);
+        }
+
+        const c2Legend = [
+          { label: `Capital Preservation Cut (-${gkRules.capitalPreservationCutPercent}%)`, color: [225, 29, 72], x: 18 },
+          { label: `Prosperity Raise (+${gkRules.prosperityIncreasePercent}%)`, color: [16, 185, 129], x: 86 },
+          { label: 'Skip CPI on Negative Return', color: [217, 119, 6], x: 142 },
+        ];
+        doc.setFontSize(6);
+        doc.setFont('helvetica', 'bold');
+        c2Legend.forEach((lg) => {
+          doc.setFillColor(lg.color[0], lg.color[1], lg.color[2]);
+          doc.rect(lg.x, gkY + 71.5, 2.6, 2.6, 'F');
+          doc.setTextColor(51, 65, 85);
+          doc.text(lg.label, lg.x + 3.6, gkY + 73.7);
+        });
+
+        // Page 2+ : Yearly P25 / P50 / P75 Flexible Spending & Trigger Breakdown Table
+        const gkRowsPerPage = 44;
+        const gkTablePages = Math.ceil(gkRows.length / gkRowsPerPage);
+        for (let pg = 0; pg < gkTablePages; pg++) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader(
+            `Section 15a — Yearly Flexible Spending & Trigger Schedule (Today's £, Part ${pg + 1} of ${gkTablePages})`,
+            curPageNum
+          );
+          let tY = 23;
+
+          // Table Header Bar
+          doc.setFillColor(30, 41, 59);
+          doc.rect(14, tY, 182, 6.5, 'F');
+          doc.setTextColor(255, 255, 255);
+          doc.setFontSize(6.8);
+          doc.setFont('helvetica', 'bold');
+          doc.text('Age (Year)', 16, tY + 4.5);
+          doc.text('Baseline', 54, tY + 4.5, { align: 'right' });
+          doc.text('P25 Spend', 76, tY + 4.5, { align: 'right' });
+          doc.text('P50 Median', 98, tY + 4.5, { align: 'right' });
+          doc.text('P75 Spend', 120, tY + 4.5, { align: 'right' });
+          doc.text('Cut %', 139, tY + 4.5, { align: 'right' });
+          doc.text('Raise %', 157, tY + 4.5, { align: 'right' });
+          doc.text('Skip CPI %', 176, tY + 4.5, { align: 'right' });
+          doc.text('Floor %', 194, tY + 4.5, { align: 'right' });
+
+          tY += 6.5;
+          doc.setFontSize(6.4);
+          const slice = gkRows.slice(pg * gkRowsPerPage, (pg + 1) * gkRowsPerPage);
+          slice.forEach((r, idx) => {
+            if (idx % 2 === 1) {
+              doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+              doc.rect(14, tY, 182, 5.2, 'F');
+            }
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(51, 65, 85);
+            doc.text(`Age ${r.age} (${r.year})`, 16, tY + 3.7);
+
+            doc.setFont('helvetica', 'normal');
+            doc.text(`£${Math.round(r.baselineRealSpending ?? 0).toLocaleString()}`, 54, tY + 3.7, { align: 'right' });
+
+            doc.setTextColor(180, 83, 9);
+            doc.text(`£${Math.round(r.p25RealSpending ?? 0).toLocaleString()}`, 76, tY + 3.7, { align: 'right' });
+
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(29, 78, 216);
+            doc.text(`£${Math.round(r.p50RealSpending ?? 0).toLocaleString()}`, 98, tY + 3.7, { align: 'right' });
+
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(15, 118, 110);
+            doc.text(`£${Math.round(r.p75RealSpending ?? 0).toLocaleString()}`, 120, tY + 3.7, { align: 'right' });
+
+            const cutR = r.cutTriggerRate ?? 0;
+            doc.setTextColor(cutR >= 10 ? 190 : cutR >= 5 ? 180 : 100, cutR >= 10 ? 18 : cutR >= 5 ? 83 : 116, cutR >= 10 ? 60 : cutR >= 5 ? 9 : 139);
+            doc.text(`${cutR.toFixed(1)}%`, 139, tY + 3.7, { align: 'right' });
+
+            const raiseR = r.prosperityTriggerRate ?? 0;
+            doc.setTextColor(raiseR >= 10 ? 22 : 100, raiseR >= 10 ? 101 : 116, raiseR >= 10 ? 52 : 139);
+            doc.text(`${raiseR.toFixed(1)}%`, 157, tY + 3.7, { align: 'right' });
+
+            doc.setTextColor(100, 116, 139);
+            doc.text(`${(r.inflationSkipRate ?? 0).toFixed(1)}%`, 176, tY + 3.7, { align: 'right' });
+            doc.text(`${(r.floorHitRate ?? 0).toFixed(1)}%`, 194, tY + 3.7, { align: 'right' });
+
+            tY += 5.2;
+          });
+        }
+
+        // Start Section 16 cleanly on a fresh page after Section 15a
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Inheritance Tax (IHT) & Estate Planning Analysis', curPageNum);
+        mc3Y = 24;
+      }
 
       // =========================================================================
       // SECTION 9: INHERITANCE TAX (IHT) & ESTATE PLANNING ANALYSIS

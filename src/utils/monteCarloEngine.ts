@@ -228,6 +228,34 @@ export interface AgePercentiles {
   p50CashGiaPot: number;
   survivalRate: number; // % of runs with pot > 0 at this age AND income met
   incomeSurvivalRate: number; // % of runs where income is met (even if pot is depleted)
+  // Flexible / Dynamic Spending (Guyton-Klinger Guardrails) telemetry (populated when dynamicSpendingRules.enabled)
+  p10RealSpending?: number;
+  p25RealSpending?: number;
+  p50RealSpending?: number;
+  p75RealSpending?: number;
+  p90RealSpending?: number;
+  baselineRealSpending?: number;
+  essentialFloorReal?: number;
+  cutTriggerRate?: number; // % of sims where Capital Preservation Cut fired at this age
+  prosperityTriggerRate?: number; // % of sims where Prosperity Raise fired at this age
+  inflationSkipRate?: number; // % of sims where Inflation Skip fired at this age
+  floorHitRate?: number; // % of sims cushioned at Essential Floor at this age
+}
+
+export interface DynamicSpendingSummary {
+  avgLifetimeRealSpendingP25: number;
+  avgLifetimeRealSpendingP50: number;
+  avgLifetimeRealSpendingP75: number;
+  avgBaselineRealSpending: number;
+  pctRunsWithAnyCut: number;
+  pctRunsWithAnyRaise: number;
+  pctRunsWithFloorHit: number;
+  avgCutsPerRun: number;
+  avgRaisesPerRun: number;
+  peakCutAge: number;
+  peakCutRate: number;
+  peakRaiseAge: number;
+  peakRaiseRate: number;
 }
 
 export interface MonteCarloResult {
@@ -260,6 +288,7 @@ export interface MonteCarloResult {
   medianFinalWealth: number;
   p10FinalWealth: number;
   medianDepletionAge?: number;
+  dynamicSpendingSummary?: DynamicSpendingSummary;
 }
 
 // 32-bit Mulberry32 PRNG for deterministic, reproducible simulation runs
@@ -469,6 +498,19 @@ function parseAnnuityTypeConfig(type?: string) {
   const cashYield = cashReturnRate;
 
   const simDecumReturns: number[][] = Array.from({ length: numSimulations }, () => []);
+  const trackDynamicSpending = Boolean(profile.dynamicSpendingRules?.enabled);
+  const simRealSpending: Float32Array[] | null = trackDynamicSpending
+    ? Array.from({ length: numYears }, () => new Float32Array(numSimulations))
+    : null;
+  const cutTriggerCounts = trackDynamicSpending ? new Int32Array(numYears) : null;
+  const prosperityTriggerCounts = trackDynamicSpending ? new Int32Array(numYears) : null;
+  const inflationSkipCounts = trackDynamicSpending ? new Int32Array(numYears) : null;
+  const floorHitCounts = trackDynamicSpending ? new Int32Array(numYears) : null;
+  let runsWithAnyCut = 0;
+  let runsWithAnyRaise = 0;
+  let runsWithFloorHit = 0;
+  let totalCutsAcrossAllRuns = 0;
+  let totalRaisesAcrossAllRuns = 0;
   const mortgageSchedule = computeMortgageSchedule(profile, effectiveMaxAge);
   const mcPriGiltSummary = profile.giltLadderConfig?.enabled
     ? calculateGiltLadder({ ...profile.giltLadderConfig, owner: 'primary' }, profile, cleanPots)
@@ -478,6 +520,9 @@ function parseAnnuityTypeConfig(type?: string) {
     : null;
 
   for (let sim = 0; sim < numSimulations; sim++) {
+    let simHadCut = false;
+    let simHadRaise = false;
+    let simHadFloorHit = false;
     let mcPropertyValue = profile.propertyDownsizePlan?.enabled ? profile.propertyDownsizePlan.currentPropertyValue : 0;
     let mcHasDownsized = false;
     let mcPriGiltPurchased = false;
@@ -1930,13 +1975,26 @@ function parseAnnuityTypeConfig(type?: string) {
             if (currentWithdrawalRate > (initialWithdrawalRate * presThresh)) {
               if (!cutsSuspended) {
                 gkMultiplier *= (1 - presCut);
+                if (cutTriggerCounts) {
+                  cutTriggerCounts[yr]++;
+                  simHadCut = true;
+                  totalCutsAcrossAllRuns++;
+                }
               }
             } else if (currentWithdrawalRate < (initialWithdrawalRate * prospThresh)) {
               gkMultiplier *= (1 + prospInc);
+              if (prosperityTriggerCounts) {
+                prosperityTriggerCounts[yr]++;
+                simHadRaise = true;
+                totalRaisesAcrossAllRuns++;
+              }
             }
 
             if (profile.dynamicSpendingRules.skipInflationOnNegativeReturn && randomReturn < 0 && !cutsSuspended) {
               gkMultiplier /= (1 + inflation);
+              if (inflationSkipCounts) {
+                inflationSkipCounts[yr]++;
+              }
             }
           }
         }
@@ -1956,7 +2014,14 @@ function parseAnnuityTypeConfig(type?: string) {
             gkMultiplier = essentialFloor / baseSpendingTarget;
             actualSpendingBase = essentialFloor;
             maxDrawdownIncomeTarget = baseIncomeTarget * gkMultiplier;
+            if (floorHitCounts) {
+              floorHitCounts[yr]++;
+              simHadFloorHit = true;
+            }
           }
+        }
+        if (simRealSpending) {
+          simRealSpending[yr][sim] = actualSpendingBase;
         }
         const isReinvestExcess = Boolean(
           profile.reinvestExcessDrawdown ||
@@ -2464,6 +2529,11 @@ function parseAnnuityTypeConfig(type?: string) {
     if (depletedAtAge !== null) {
       depletionAges.push(depletedAtAge);
     }
+    if (trackDynamicSpending) {
+      if (simHadCut) runsWithAnyCut++;
+      if (simHadRaise) runsWithAnyRaise++;
+      if (simHadFloorHit) runsWithFloorHit++;
+    }
   }
 
   // Calculate age percentiles across simulations
@@ -2483,6 +2553,9 @@ function parseAnnuityTypeConfig(type?: string) {
     const survivalRates = (() => {
       let incomeCount = 0;
       for (let sim = 0; sim < numSimulations; sim++) {
+    let simHadCut = false;
+    let simHadRaise = false;
+    let simHadFloorHit = false;
         // Evaluate solvency by whether spending needs were met without unfunded shortfall (H8)
         const incomeOk = simRemainingNeeded[sim][yr] <= 0;
         if (isRetired ? incomeOk : true) incomeCount++;
@@ -2493,6 +2566,28 @@ function parseAnnuityTypeConfig(type?: string) {
         incomeSurvivalRate: rate,
       };
     })();
+
+    let dynamicFields: Partial<AgePercentiles> = {};
+    if (trackDynamicSpending && isRetired && simRealSpending && cutTriggerCounts && prosperityTriggerCounts && inflationSkipCounts && floorHitCounts) {
+      const spendSorted = Array.from(simRealSpending[yr]).sort((a, b) => a - b);
+      const baseSpendThisYr = getActualSpendingTargetForAge(profile, age);
+      const rawFloor = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
+        ? profile.essentialRetirementIncomeAnnual
+        : Math.round(baseSpendThisYr * 0.65);
+      dynamicFields = {
+        p10RealSpending: Math.round(getPercentile(spendSorted, 10)),
+        p25RealSpending: Math.round(getPercentile(spendSorted, 25)),
+        p50RealSpending: Math.round(getPercentile(spendSorted, 50)),
+        p75RealSpending: Math.round(getPercentile(spendSorted, 75)),
+        p90RealSpending: Math.round(getPercentile(spendSorted, 90)),
+        baselineRealSpending: Math.round(baseSpendThisYr),
+        essentialFloorReal: Math.round(Math.min(rawFloor, baseSpendThisYr)),
+        cutTriggerRate: Number(((cutTriggerCounts[yr] / numSimulations) * 100).toFixed(1)),
+        prosperityTriggerRate: Number(((prosperityTriggerCounts[yr] / numSimulations) * 100).toFixed(1)),
+        inflationSkipRate: Number(((inflationSkipCounts[yr] / numSimulations) * 100).toFixed(1)),
+        floorHitRate: Number(((floorHitCounts[yr] / numSimulations) * 100).toFixed(1)),
+      };
+    }
 
     agePercentiles.push({
       age,
@@ -2508,7 +2603,43 @@ function parseAnnuityTypeConfig(type?: string) {
       p50CashGiaPot: Math.round(getPercentile(cashsThisYr, 50)),
       survivalRate: survivalRates.survivalRate,
       incomeSurvivalRate: survivalRates.incomeSurvivalRate,
+      ...dynamicFields,
     });
+  }
+
+  let dynamicSpendingSummary: DynamicSpendingSummary | undefined;
+  if (trackDynamicSpending) {
+    const retPctRows = agePercentiles.filter((r) => r.isRetired);
+    const nRet = retPctRows.length || 1;
+    let peakCutAge = safeTargetRetirementAge;
+    let peakCutRate = 0;
+    let peakRaiseAge = safeTargetRetirementAge;
+    let peakRaiseRate = 0;
+    retPctRows.forEach((r) => {
+      if ((r.cutTriggerRate ?? 0) > peakCutRate) {
+        peakCutRate = r.cutTriggerRate ?? 0;
+        peakCutAge = r.age;
+      }
+      if ((r.prosperityTriggerRate ?? 0) > peakRaiseRate) {
+        peakRaiseRate = r.prosperityTriggerRate ?? 0;
+        peakRaiseAge = r.age;
+      }
+    });
+    dynamicSpendingSummary = {
+      avgLifetimeRealSpendingP25: Math.round(retPctRows.reduce((s, r) => s + (r.p25RealSpending ?? 0), 0) / nRet),
+      avgLifetimeRealSpendingP50: Math.round(retPctRows.reduce((s, r) => s + (r.p50RealSpending ?? 0), 0) / nRet),
+      avgLifetimeRealSpendingP75: Math.round(retPctRows.reduce((s, r) => s + (r.p75RealSpending ?? 0), 0) / nRet),
+      avgBaselineRealSpending: Math.round(retPctRows.reduce((s, r) => s + (r.baselineRealSpending ?? 0), 0) / nRet),
+      pctRunsWithAnyCut: Number(((runsWithAnyCut / numSimulations) * 100).toFixed(1)),
+      pctRunsWithAnyRaise: Number(((runsWithAnyRaise / numSimulations) * 100).toFixed(1)),
+      pctRunsWithFloorHit: Number(((runsWithFloorHit / numSimulations) * 100).toFixed(1)),
+      avgCutsPerRun: Number((totalCutsAcrossAllRuns / numSimulations).toFixed(2)),
+      avgRaisesPerRun: Number((totalRaisesAcrossAllRuns / numSimulations).toFixed(2)),
+      peakCutAge,
+      peakCutRate,
+      peakRaiseAge,
+      peakRaiseRate,
+    };
   }
 
   // Success rates at benchmark ages
@@ -2596,6 +2727,7 @@ function parseAnnuityTypeConfig(type?: string) {
     medianFinalWealth: Math.round(getPercentile(endTotals, 50)),
     p10FinalWealth: Math.round(getPercentile(endTotals, 10)),
     medianDepletionAge: medianDepletionAge ? Math.round(medianDepletionAge) : undefined,
+    ...(dynamicSpendingSummary ? { dynamicSpendingSummary } : {}),
   };
 }
 

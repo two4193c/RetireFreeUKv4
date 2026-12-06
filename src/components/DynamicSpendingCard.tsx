@@ -52,6 +52,9 @@ import { getEffectiveDecumulationReturn, getTotalFeePercent } from '../utils/ass
 import { DEFAULT_POTS } from '../utils/defaultData';
 import { MonteCarloResult } from '../utils/monteCarloEngine';
 import { calculateGuytonKlingerRecommendedSwr } from '../utils/guytonKlingerEngine';
+import { calculateUKTax } from '../utils/ukTaxEngine';
+import { runGkOptimizerAsync } from '../utils/simulationWorkerClient';
+import { GkOptimizationResult } from '../utils/gkRulesOptimizer';
 
 interface DynamicSpendingCardProps {
   profile: UserProfile;
@@ -116,6 +119,28 @@ export const DynamicSpendingCard: React.FC<DynamicSpendingCardProps> = ({
     }
   }, [activeMarketScenario, selectedScenario]);
 
+  const [gkOptResult, setGkOptResult] = useState<GkOptimizationResult | null>(null);
+  const [isOptimizingGk, setIsOptimizingGk] = useState(false);
+  const [gkOptError, setGkOptError] = useState<string | null>(null);
+
+  const handleRunGkOptimizer = async () => {
+    setIsOptimizingGk(true);
+    setGkOptError(null);
+    try {
+      const tax = calculateUKTax(profile, pots);
+      const res = await runGkOptimizerAsync(profile, pots, tax, {
+        screeningRuns: 1000,
+        verificationRuns: 5000,
+        minTargetSuccessRate: 95,
+      });
+      setGkOptResult(res);
+    } catch (err) {
+      setGkOptError(err instanceof Error ? err.message : 'Failed to optimise GK rules.');
+    } finally {
+      setIsOptimizingGk(false);
+    }
+  };
+
   const updateField = (key: keyof UserProfile, val: any) => {
     onChange({
       ...profile,
@@ -137,7 +162,8 @@ export const DynamicSpendingCard: React.FC<DynamicSpendingCardProps> = ({
       (pots.cashIsaBalance || 0) +
       (pots.lisaBalance || 0) +
       (pots.giaBalance || 0) +
-      (pots.cashSavingsBalance || 0);
+      (pots.cashSavingsBalance || 0) +
+      (pots.premiumBondsBalance || 0);
 
     if (profile.isCouplePlanning && profile.partnerPots) {
       total +=
@@ -147,7 +173,8 @@ export const DynamicSpendingCard: React.FC<DynamicSpendingCardProps> = ({
         (profile.partnerPots.cashIsaBalance || 0) +
         (profile.partnerPots.lisaBalance || 0) +
         (profile.partnerPots.giaBalance || 0) +
-        (profile.partnerPots.cashSavingsBalance || 0);
+        (profile.partnerPots.cashSavingsBalance || 0) +
+        (profile.partnerPots.premiumBondsBalance || 0);
     }
     return Math.max(0, total);
   }, [pots, profile.isCouplePlanning, profile.partnerPots]);
@@ -1051,6 +1078,133 @@ export const DynamicSpendingCard: React.FC<DynamicSpendingCardProps> = ({
                 <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-slate-600 peer-checked:bg-emerald-500"></div>
               </label>
             </div>
+          </div>
+
+          {/* Two-Stage Guyton-Klinger Rules Optimiser */}
+          <div className="bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/70 dark:from-slate-800/80 dark:via-slate-900/90 dark:to-emerald-950/30 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/70 p-4 sm:p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-emerald-600 text-white shadow-xs">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <h4 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                    <span>Auto-Optimise Guyton-Klinger Rules</span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                      16 Profiles • 2-Stage MC
+                    </span>
+                  </h4>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Screens 16 corridor, step-size, and CPI-skip combinations (1,000 common-random-number paths) and verifies the Top 3 winners at 5,000 paths across Standard &amp; Early Crash markets.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRunGkOptimizer}
+                disabled={isOptimizingGk}
+                className="self-start sm:self-auto px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer shrink-0"
+              >
+                <Sparkles className={`w-3.5 h-3.5 ${isOptimizingGk ? 'animate-spin' : ''}`} />
+                <span>{isOptimizingGk ? 'Optimising Rules...' : 'Auto-Optimise GK Rules'}</span>
+              </button>
+            </div>
+
+            {gkOptError && (
+              <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl px-3 py-2">
+                {gkOptError}
+              </div>
+            )}
+
+            {gkOptResult && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                {[
+                  { badge: 'Best Overall Balance', accent: 'indigo', item: gkOptResult.bestBalanced },
+                  { badge: 'Max Real Spend (P50)', accent: 'emerald', item: gkOptResult.maxRealSpend },
+                  { badge: 'Smoothest Income', accent: 'amber', item: gkOptResult.smoothestIncome },
+                ].map(({ badge, accent, item }) => {
+                  const r = item.candidate.rules;
+                  const isActive =
+                    rules.capitalPreservationThresholdPercent === r.capitalPreservationThresholdPercent &&
+                    rules.capitalPreservationCutPercent === r.capitalPreservationCutPercent &&
+                    rules.prosperityThresholdPercent === r.prosperityThresholdPercent &&
+                    rules.prosperityIncreasePercent === r.prosperityIncreasePercent &&
+                    Boolean(rules.skipInflationOnNegativeReturn) === Boolean(r.skipInflationOnNegativeReturn) &&
+                    (rules.phaseAwareGuardrails !== false) === (r.phaseAwareGuardrails !== false) &&
+                    (rules.suspendCutsInLateRetirement !== false) === (r.suspendCutsInLateRetirement !== false);
+
+                  return (
+                    <div
+                      key={badge}
+                      className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 flex flex-col justify-between gap-2.5 shadow-2xs"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                              accent === 'indigo'
+                                ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'
+                                : accent === 'emerald'
+                                ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {badge}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-400">
+                            {item.runsUsed.toLocaleString()} runs
+                          </span>
+                        </div>
+                        <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                          {item.candidate.label}
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                          {item.candidate.description}
+                        </p>
+                        <div className="grid grid-cols-2 gap-1.5 pt-1 text-[10px]">
+                          <div className="bg-slate-50 dark:bg-slate-800/70 rounded-lg px-2 py-1">
+                            <span className="text-slate-400 block">Std / Crash MC</span>
+                            <span className="font-extrabold text-slate-800 dark:text-slate-100">
+                              {item.standardSuccessRate}% / {item.earlyCrashSuccessRate}%
+                            </span>
+                          </div>
+                          <div className="bg-slate-50 dark:bg-slate-800/70 rounded-lg px-2 py-1">
+                            <span className="text-slate-400 block">Median Spend (P50)</span>
+                            <span className="font-extrabold text-emerald-700 dark:text-emerald-400">
+                              £{item.summary.avgLifetimeRealSpendingP50.toLocaleString()}/yr
+                            </span>
+                          </div>
+                          <div className="bg-slate-50 dark:bg-slate-800/70 rounded-lg px-2 py-1">
+                            <span className="text-slate-400 block">P25 – P75 Band</span>
+                            <span className="font-bold text-slate-700 dark:text-slate-200">
+                              £{Math.round(item.summary.avgLifetimeRealSpendingP25 / 1000)}k–£{Math.round(item.summary.avgLifetimeRealSpendingP75 / 1000)}k
+                            </span>
+                          </div>
+                          <div className="bg-slate-50 dark:bg-slate-800/70 rounded-lg px-2 py-1">
+                            <span className="text-slate-400 block">Runs w/ Cut</span>
+                            <span className="font-bold text-rose-600 dark:text-rose-400">
+                              {item.summary.pctRunsWithAnyCut}% ({item.summary.avgCutsPerRun}/run)
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => updateField('dynamicSpendingRules', r)}
+                        disabled={isActive}
+                        className={`w-full py-1.5 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                            : 'bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white'
+                        }`}
+                      >
+                        {isActive ? 'Currently Active' : 'Apply These GK Rules'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Guyton-Klinger Starting SWR Calculator & Benchmarks Section */}

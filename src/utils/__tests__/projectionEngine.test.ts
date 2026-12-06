@@ -1688,4 +1688,48 @@ describe('projectionEngine - generateProjections', () => {
     expect(capped58?.totalTaxPaid ?? 0).toBeLessThan(uncapped58?.totalTaxPaid ?? 0);
   });
 
+  it('spills couple PCLS Premium Bonds deposits into spouse £50k cap (£100k combined) before Cash Savings', () => {
+    const coupleProfile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 57,
+      targetRetirementAge: 57,
+      pensionAccessAge: 57,
+      isCouplePlanning: true,
+      partnerCurrentAge: 56,
+      partnerTargetRetirementAge: 57,
+      targetRetirementIncomeAnnual: 10000,
+      spendingPhases: undefined,
+      fixedIncomeStreams: [],
+      dbPensions: [],
+      decumulationLifeEvents: [],
+      crystallisationMode: 'phased_tranches',
+      crystallisationTranches: [
+        { id: 't1', name: 'T1', owner: 'primary', age: 57, amount: 440000, pclsPercent: 25, targetPot: 'premium_bonds', enabled: true },
+      ],
+      drawdownStrategy: 'isa_first',
+      partnerDrawdownStrategy: 'isa_first',
+      expectedInflationRate: 0,
+      expectedInvestmentReturn: 0,
+      postRetirementReturn: 0,
+    };
+    const couplePots = {
+      ...DEFAULT_POTS,
+      workplacePensionBalance: 500000,
+      sippBalance: 0,
+      stocksAndSharesIsaBalance: 100000,
+      cashIsaBalance: 0,
+      cashSavingsBalance: 0,
+      giaBalance: 0,
+      premiumBondsBalance: 0,
+    };
+
+    const proj = generateProjections(coupleProfile, couplePots);
+    const row57 = proj.find((p) => p.age === 57);
+    // 25% of £440k = £110,000 PCLS -> £50k Primary PB + £50k Partner PB = £100k PB, £10k overflow to Cash Savings
+    expect(row57?.primaryPremiumBondsPot).toBe(50000);
+    expect(row57?.partnerPremiumBondsPot).toBe(50000);
+    expect(row57?.premiumBondsPot).toBe(100000);
+    expect(row57?.primaryCashSavingsPot).toBeGreaterThanOrEqual(10000);
+  });
+
 });

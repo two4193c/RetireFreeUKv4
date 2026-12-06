@@ -519,6 +519,16 @@ function parseAnnuityTypeConfig(type?: string) {
         partnerCashSavingsPot -= dPart;
         rem -= dPart;
       }
+      if (rem > 0 && primaryPremiumBondsPot > 0) {
+        const dPriPb = Math.min(primaryPremiumBondsPot, rem);
+        primaryPremiumBondsPot -= dPriPb;
+        rem -= dPriPb;
+      }
+      if (rem > 0 && profile.isCouplePlanning && !partnerDead && partnerPremiumBondsPot > 0) {
+        const dPartPb = Math.min(partnerPremiumBondsPot, rem);
+        partnerPremiumBondsPot -= dPartPb;
+        rem -= dPartPb;
+      }
       if (rem > 0) {
         const dPriGia = Math.min(primaryGiaPot, rem);
         primaryGiaPot -= dPriGia;
@@ -759,18 +769,33 @@ function parseAnnuityTypeConfig(type?: string) {
     const depositPremiumBondsWithCap = (amount: number, isPartner: boolean) => {
       if (amount <= 0) return;
       const PB_CAP = 50000;
+      const canSpillToSpouse = Boolean(profile.isCouplePlanning && !partnerDead);
       if (isPartner) {
         const headroom = Math.max(0, PB_CAP - partnerPremiumBondsPot);
         const toPb = Math.min(amount, headroom);
-        const overflow = Math.max(0, amount - toPb);
+        let overflow = Math.max(0, amount - toPb);
         partnerPremiumBondsPot += toPb;
+        if (overflow > 0 && canSpillToSpouse) {
+          const priHeadroom = Math.max(0, PB_CAP - primaryPremiumBondsPot);
+          const toPriPb = Math.min(overflow, priHeadroom);
+          primaryPremiumBondsPot += toPriPb;
+          overflow = Math.max(0, overflow - toPriPb);
+          primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot + primaryPremiumBondsPot;
+        }
         partnerCashSavingsPot += overflow;
         partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot + partnerPremiumBondsPot;
       } else {
         const headroom = Math.max(0, PB_CAP - primaryPremiumBondsPot);
         const toPb = Math.min(amount, headroom);
-        const overflow = Math.max(0, amount - toPb);
+        let overflow = Math.max(0, amount - toPb);
         primaryPremiumBondsPot += toPb;
+        if (overflow > 0 && canSpillToSpouse) {
+          const partHeadroom = Math.max(0, PB_CAP - partnerPremiumBondsPot);
+          const toPartPb = Math.min(overflow, partHeadroom);
+          partnerPremiumBondsPot += toPartPb;
+          overflow = Math.max(0, overflow - toPartPb);
+          partnerCashGiaPot = partnerGiaPot + partnerCashSavingsPot + partnerPremiumBondsPot;
+        }
         primaryCashSavingsPot += overflow;
         primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot + primaryPremiumBondsPot;
       }

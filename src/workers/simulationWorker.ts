@@ -8,6 +8,11 @@ import {
   HistoricSimulationSummary,
   AssetAllocation,
 } from '../utils/historicModelingEngine';
+import {
+  optimizeGuytonKlingerRules,
+  GkOptimizationResult,
+  GkOptimizerOptions,
+} from '../utils/gkRulesOptimizer';
 import { UserProfile, InvestmentPots, TaxCalculationResult } from '../types';
 
 export type SimulationWorkerRequest =
@@ -44,6 +49,16 @@ export type SimulationWorkerRequest =
         customAllocation?: AssetAllocation;
         reverseSequence?: boolean;
       };
+    }
+  | {
+      id: number;
+      type: 'RUN_GK_OPTIMIZER';
+      payload: {
+        profile: UserProfile;
+        pots: InvestmentPots;
+        taxResult: TaxCalculationResult;
+        options?: GkOptimizerOptions;
+      };
     };
 
 export type SimulationWorkerResponse =
@@ -59,6 +74,7 @@ export type SimulationWorkerResponse =
       };
     }
   | { id: number; type: 'RUN_HISTORIC_SUCCESS'; payload: HistoricSimulationSummary }
+  | { id: number; type: 'RUN_GK_OPTIMIZER_SUCCESS'; payload: GkOptimizationResult }
   | { id: number; type: 'SIMULATION_ERROR'; error: string };
 
 self.onmessage = (e: MessageEvent<SimulationWorkerRequest>) => {
@@ -126,6 +142,18 @@ self.onmessage = (e: MessageEvent<SimulationWorkerRequest>) => {
       const response: SimulationWorkerResponse = {
         id: msg.id,
         type: 'RUN_HISTORIC_SUCCESS',
+        payload: result,
+      };
+      self.postMessage(response);
+      return;
+    }
+
+    if (msg.type === 'RUN_GK_OPTIMIZER') {
+      const { profile, pots, taxResult, options } = msg.payload;
+      const result = optimizeGuytonKlingerRules(profile, pots, taxResult, options);
+      const response: SimulationWorkerResponse = {
+        id: msg.id,
+        type: 'RUN_GK_OPTIMIZER_SUCCESS',
         payload: result,
       };
       self.postMessage(response);
