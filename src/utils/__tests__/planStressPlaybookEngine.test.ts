@@ -47,9 +47,9 @@ function makeCoupleProfile(): { profile: UserProfile; pots: InvestmentPots } {
     expectedInvestmentReturn: 6,
     postRetirementReturn: 5,
     expectedInflationRate: 2.5,
-    takeTaxFreeLumpSum: true,
+    takeLumpSumAtStart: true,
     taxFreeLumpSumPercent: 25,
-    lumpSumDestination: 'cash_savings',
+    lumpSumTargetPot: 'cash_savings',
     potTransfers: [
       {
         id: 'tr-1',
@@ -81,10 +81,12 @@ describe('planStressPlaybookEngine', () => {
   it('computes a 9-scenario sensitivity matrix with directionally consistent deltas', () => {
     const { profile, pots } = makeCoupleProfile();
     const baseline = generateProjections(profile, pots);
-    const { baselineFinalRealWealth, rows } = computeSensitivityMatrix(profile, pots, baseline);
+    const { baselineFinalRealWealth, rows, byAge } = computeSensitivityMatrix(profile, pots, baseline);
 
     expect(baselineFinalRealWealth).toBeGreaterThan(0);
     expect(rows.length).toBe(9);
+    expect(byAge.map((t) => t.age)).toEqual([100, 95, 90, 85, 80]);
+    expect(byAge.every((t) => t.rows.length === 9)).toBe(true);
     const byId = new Map(rows.map((r) => [r.id, r]));
 
     const lowerRet = byId.get('ret_minus_1')!;
@@ -138,6 +140,8 @@ describe('planStressPlaybookEngine', () => {
     expect(['Strong', 'Adequate', 'Tight']).toContain(age60Row!.status);
     expect(age60Row!.essentialRunwayYears).toBeGreaterThanOrEqual(age60Row!.runwayYears);
     expect(['Strong', 'Adequate', 'Tight']).toContain(age60Row!.essentialStatus);
+    expect(age60Row!.essentialTargetNominal).toBeGreaterThan(0);
+    expect(age60Row!.guaranteedIncome).toBeGreaterThanOrEqual(0);
   });
 
   it('builds a chronologically sorted UK tax-year action playbook', () => {

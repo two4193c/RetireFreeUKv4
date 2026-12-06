@@ -13,6 +13,12 @@ export interface SensitivityRow {
   status: 'Resilient' | 'Watch' | 'At Risk';
 }
 
+export interface SensitivityAgeTable {
+  age: number;
+  baselineRealWealth: number;
+  rows: SensitivityRow[];
+}
+
 export interface SurvivorScenarioResult {
   id: string;
   label: string;
@@ -41,6 +47,8 @@ export interface LiquidityRunwayRow {
   totalAnnualCashNeed: number;
   runwayYears: number;
   status: 'Strong' | 'Adequate' | 'Tight';
+  essentialTargetNominal: number;
+  guaranteedIncome: number;
   essentialCashNeed: number;
   essentialRunwayYears: number;
   essentialCoveredByGuaranteed: boolean;
@@ -62,10 +70,14 @@ export interface ActionPlaybookItem {
 export interface PlanStressPlaybookReport {
   baselineFinalRealWealth: number;
   sensitivityRows: SensitivityRow[];
+  sensitivityByAge: SensitivityAgeTable[];
   survivorScenarios: SurvivorScenarioResult[];
   liquidityRunway: LiquidityRunwayRow[];
   minRunwayYears: number;
   minRunwayAge: number;
+  minEssentialRunwayYears: number;
+  minEssentialRunwayAge: number;
+  essentialFloorReal: number;
   playbookItems: ActionPlaybookItem[];
 }
 
@@ -82,18 +94,23 @@ function getUkTaxYearLabel(dateOrYear: string | number): string {
   return `${y}/${String((y + 1) % 100).padStart(2, '0')}`;
 }
 
-function summarizeProjection(profile: UserProfile, proj: YearProjection[]) {
-  const last = proj[proj.length - 1];
+function summarizeProjectionAtAge(profile: UserProfile, proj: YearProjection[], targetAge?: number) {
+  const slice = targetAge !== undefined ? proj.filter((r) => r.age <= targetAge) : proj;
+  const last = slice[slice.length - 1] || proj[proj.length - 1];
   const infl = Math.pow(
     1 + (profile.expectedInflationRate ?? 2.5) / 100,
     Math.max(0, (last?.age ?? 100) - (profile.currentAge || 50))
   );
   const finalRealWealth = Math.round((last?.totalPot || 0) / Math.max(0.01, infl));
-  const shortfalls = proj.filter((r) => r.isRetired && (r.incomeShortfall || 0) > 1);
+  const shortfalls = slice.filter((r) => r.isRetired && (r.incomeShortfall || 0) > 1);
   const firstShortfallAge = shortfalls.length > 0 ? shortfalls[0].age : null;
   const totalShortfallNominal = Math.round(shortfalls.reduce((s, r) => s + (r.incomeShortfall || 0), 0));
-  const totalTaxNominal = Math.round(proj.filter((r) => r.isRetired).reduce((s, r) => s + (r.totalTaxPaid || 0), 0));
+  const totalTaxNominal = Math.round(slice.filter((r) => r.isRetired).reduce((s, r) => s + (r.totalTaxPaid || 0), 0));
   return { finalRealWealth, firstShortfallAge, totalShortfallNominal, totalTaxNominal };
+}
+
+function summarizeProjection(profile: UserProfile, proj: YearProjection[]) {
+  return summarizeProjectionAtAge(profile, proj);
 }
 
 function shiftSpendingTargets(profile: UserProfile, annualDelta: number): UserProfile {
@@ -171,7 +188,7 @@ export function computeSensitivityMatrix(
   profile: UserProfile,
   pots: InvestmentPots,
   baselineProjections?: YearProjection[]
-): { baselineFinalRealWealth: number; rows: SensitivityRow[] } {
+): { baselineFinalRealWealth: number; rows: SensitivityRow[]; byAge: SensitivityAgeTable[] } {
   const baseProj = baselineProjections && baselineProjections.length > 0 ? baselineProjections : generateProjections(profile, pots);
   const baseStats = summarizeProjection(profile, baseProj);
 
@@ -261,28 +278,52 @@ export function computeSensitivityMatrix(
     },
   ];
 
-  const rows: SensitivityRow[] = variants.map((v) => {
-    const p = generateProjections(v.mod, pots);
-    const st = summarizeProjection(v.mod, p);
-    const status: SensitivityRow['status'] =
-      st.firstShortfallAge !== null
-        ? 'At Risk'
-        : st.finalRealWealth < Math.max(50000, baseStats.finalRealWealth * 0.25)
-        ? 'Watch'
-        : 'Resilient';
+  const variantRuns = variants.map((v) => ({
+    ...v,
+    proj: generateProjections(v.mod, pots),
+  }));
+
+  const buildRowsAtAge = (targetAge?: number): { baselineRealWealth: number; rows: SensitivityRow[] } => {
+    const bStats = summarizeProjectionAtAge(profile, baseProj, targetAge);
+    const rList: SensitivityRow[] = variantRuns.map((v) => {
+      const st = summarizeProjectionAtAge(v.mod, v.proj, targetAge);
+      const status: SensitivityRow['status'] =
+        st.firstShortfallAge !== null
+          ? 'At Risk'
+          : st.finalRealWealth < Math.max(50000, bStats.finalRealWealth * 0.25)
+          ? 'Watch'
+          : 'Resilient';
+      return {
+        id: v.id,
+        label: v.label,
+        category: v.category,
+        finalRealWealth: st.finalRealWealth,
+        deltaRealWealth: st.finalRealWealth - bStats.finalRealWealth,
+        firstShortfallAge: st.firstShortfallAge,
+        totalShortfallNominal: st.totalShortfallNominal,
+        status,
+      };
+    });
+    return { baselineRealWealth: bStats.finalRealWealth, rows: rList };
+  };
+
+  const terminalSummary = buildRowsAtAge();
+  const maxProjAge = baseProj[baseProj.length - 1]?.age ?? 100;
+  const candidateAges = [100, 95, 90, 85, 80];
+  const milestoneAges = candidateAges.filter((a) => a <= maxProjAge && a > curRet && baseProj.some((p) => p.age === a));
+  if (milestoneAges.length === 0 || (maxProjAge !== 100 && !milestoneAges.includes(maxProjAge))) {
+    milestoneAges.unshift(maxProjAge);
+  }
+  const byAge: SensitivityAgeTable[] = milestoneAges.map((age) => {
+    const res = buildRowsAtAge(age);
     return {
-      id: v.id,
-      label: v.label,
-      category: v.category,
-      finalRealWealth: st.finalRealWealth,
-      deltaRealWealth: st.finalRealWealth - baseStats.finalRealWealth,
-      firstShortfallAge: st.firstShortfallAge,
-      totalShortfallNominal: st.totalShortfallNominal,
-      status,
+      age,
+      baselineRealWealth: res.baselineRealWealth,
+      rows: res.rows,
     };
   });
 
-  return { baselineFinalRealWealth: baseStats.finalRealWealth, rows };
+  return { baselineFinalRealWealth: terminalSummary.baselineRealWealth, rows: terminalSummary.rows, byAge };
 }
 
 export function computeSurvivorStressTests(
@@ -465,7 +506,14 @@ export function computeSurvivorStressTests(
 export function computeLiquidityRunway(
   profile: UserProfile,
   projections: YearProjection[]
-): { rows: LiquidityRunwayRow[]; minRunwayYears: number; minRunwayAge: number } {
+): {
+  rows: LiquidityRunwayRow[];
+  minRunwayYears: number;
+  minRunwayAge: number;
+  minEssentialRunwayYears: number;
+  minEssentialRunwayAge: number;
+  essentialFloorReal: number;
+} {
   const retAge = profile.targetRetirementAge || 60;
   const currentAge = profile.currentAge || 50;
   const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
@@ -527,6 +575,8 @@ export function computeLiquidityRunway(
       totalAnnualCashNeed: Math.round(totalAnnualCashNeed),
       runwayYears,
       status,
+      essentialTargetNominal: Math.round(essentialNominalForAge),
+      guaranteedIncome: Math.round(guaranteedIncome),
       essentialCashNeed: Math.round(essentialCashNeed),
       essentialRunwayYears,
       essentialCoveredByGuaranteed,
@@ -536,14 +586,27 @@ export function computeLiquidityRunway(
 
   let minRunwayYears = rows.length > 0 ? rows[0].runwayYears : 0;
   let minRunwayAge = rows.length > 0 ? rows[0].age : retAge;
+  let minEssentialRunwayYears = rows.length > 0 ? rows[0].essentialRunwayYears : 0;
+  let minEssentialRunwayAge = rows.length > 0 ? rows[0].age : retAge;
   rows.forEach((r) => {
     if (r.runwayYears < minRunwayYears) {
       minRunwayYears = r.runwayYears;
       minRunwayAge = r.age;
     }
+    if (r.essentialRunwayYears < minEssentialRunwayYears) {
+      minEssentialRunwayYears = r.essentialRunwayYears;
+      minEssentialRunwayAge = r.age;
+    }
   });
 
-  return { rows, minRunwayYears, minRunwayAge };
+  return {
+    rows,
+    minRunwayYears,
+    minRunwayAge,
+    minEssentialRunwayYears,
+    minEssentialRunwayAge,
+    essentialFloorReal: Math.round(baseEssentialReal),
+  };
 }
 
 export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] {
@@ -754,18 +817,29 @@ export function computePlanStressPlaybookReport(
   projections?: YearProjection[]
 ): PlanStressPlaybookReport {
   const proj = projections && projections.length > 0 ? projections : generateProjections(profile, pots);
-  const { baselineFinalRealWealth, rows: sensitivityRows } = computeSensitivityMatrix(profile, pots, proj);
+  const { baselineFinalRealWealth, rows: sensitivityRows, byAge: sensitivityByAge } = computeSensitivityMatrix(profile, pots, proj);
   const survivorScenarios = computeSurvivorStressTests(profile, pots, proj);
-  const { rows: liquidityRunway, minRunwayYears, minRunwayAge } = computeLiquidityRunway(profile, proj);
+  const {
+    rows: liquidityRunway,
+    minRunwayYears,
+    minRunwayAge,
+    minEssentialRunwayYears,
+    minEssentialRunwayAge,
+    essentialFloorReal,
+  } = computeLiquidityRunway(profile, proj);
   const playbookItems = buildActionPlaybook(profile);
 
   return {
     baselineFinalRealWealth,
     sensitivityRows,
+    sensitivityByAge,
     survivorScenarios,
     liquidityRunway,
     minRunwayYears,
     minRunwayAge,
+    minEssentialRunwayYears,
+    minEssentialRunwayAge,
+    essentialFloorReal,
     playbookItems,
   };
 }

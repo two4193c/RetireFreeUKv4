@@ -23,6 +23,7 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
   projections,
 }) => {
   const [activeTab, setActiveTab] = useState<'sensitivity' | 'survivor' | 'runway' | 'playbook'>('sensitivity');
+  const [selectedSensAge, setSelectedSensAge] = useState<number | 'all'>(100);
 
   const report = useMemo(
     () => computePlanStressPlaybookReport(profile, pots, projections),
@@ -102,61 +103,115 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
 
       {/* TAB 1: SENSITIVITY MATRIX */}
       {activeTab === 'sensitivity' && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-900 text-white">
-                <th className="py-2.5 px-3 rounded-tl-xl font-bold">Stress Scenario</th>
-                <th className="py-2.5 px-3 font-bold">Category</th>
-                <th className="py-2.5 px-3 font-bold text-right">Final Real Wealth</th>
-                <th className="py-2.5 px-3 font-bold text-right">Impact vs Baseline</th>
-                <th className="py-2.5 px-3 font-bold text-right">1st Shortfall Age</th>
-                <th className="py-2.5 px-3 rounded-tr-xl font-bold text-right">Verdict</th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.sensitivityRows.map((row, idx) => (
-                <tr
-                  key={row.id}
-                  className={idx % 2 === 1 ? 'bg-slate-50 dark:bg-slate-800/40' : 'bg-white dark:bg-slate-900'}
-                >
-                  <td className="py-2.5 px-3 font-bold text-slate-800 dark:text-slate-100">{row.label}</td>
-                  <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{row.category}</td>
-                  <td className="py-2.5 px-3 text-right font-bold text-slate-800 dark:text-slate-100">
-                    £{row.finalRealWealth.toLocaleString()}
-                  </td>
-                  <td
-                    className={`py-2.5 px-3 text-right font-bold ${
-                      row.deltaRealWealth >= 0
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-rose-600 dark:text-rose-400'
+        <div className="space-y-4">
+          {report.sensitivityByAge.length > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                Horizon Milestone:
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {report.sensitivityByAge.map((tbl) => (
+                  <button
+                    key={tbl.age}
+                    type="button"
+                    onClick={() => setSelectedSensAge(tbl.age)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                      selectedSensAge === tbl.age
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                     }`}
                   >
-                    {row.deltaRealWealth >= 0 ? '+' : '-'}£{Math.abs(row.deltaRealWealth).toLocaleString()}
-                  </td>
-                  <td className="py-2.5 px-3 text-right text-slate-600 dark:text-slate-300">
-                    {row.firstShortfallAge ? `Age ${row.firstShortfallAge}` : 'None'}
-                  </td>
-                  <td className="py-2.5 px-3 text-right">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                        row.status === 'Resilient'
-                          ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
-                          : row.status === 'Watch'
-                          ? 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
-                          : 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
-                      }`}
-                    >
-                      {row.status === 'Resilient' && <CheckCircle2 className="w-3 h-3" />}
-                      {row.status === 'Watch' && <AlertTriangle className="w-3 h-3" />}
-                      {row.status === 'At Risk' && <XCircle className="w-3 h-3" />}
-                      {row.status}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    Age {tbl.age}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSelectedSensAge('all')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                    selectedSensAge === 'all'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  All Ages
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(selectedSensAge === 'all'
+            ? report.sensitivityByAge
+            : report.sensitivityByAge.filter((t) => t.age === selectedSensAge).length > 0
+            ? report.sensitivityByAge.filter((t) => t.age === selectedSensAge)
+            : report.sensitivityByAge.slice(0, 1)
+          ).map((tbl) => (
+            <div key={tbl.age} className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs px-1">
+                <span className="font-extrabold text-slate-800 dark:text-slate-100">
+                  Horizon: Age {tbl.age}
+                </span>
+                <span className="font-semibold text-slate-500 dark:text-slate-400">
+                  Baseline Real Wealth: £{tbl.baselineRealWealth.toLocaleString()} (Today&apos;s £)
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-900 text-white">
+                      <th className="py-2.5 px-3 rounded-tl-xl font-bold">Stress Scenario</th>
+                      <th className="py-2.5 px-3 font-bold">Category</th>
+                      <th className="py-2.5 px-3 font-bold text-right">Real Wealth @ {tbl.age}</th>
+                      <th className="py-2.5 px-3 font-bold text-right">Impact vs Baseline</th>
+                      <th className="py-2.5 px-3 font-bold text-right">1st Shortfall Age</th>
+                      <th className="py-2.5 px-3 rounded-tr-xl font-bold text-right">Verdict</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tbl.rows.map((row, idx) => (
+                      <tr
+                        key={`${tbl.age}-${row.id}`}
+                        className={idx % 2 === 1 ? 'bg-slate-50 dark:bg-slate-800/40' : 'bg-white dark:bg-slate-900'}
+                      >
+                        <td className="py-2.5 px-3 font-bold text-slate-800 dark:text-slate-100">{row.label}</td>
+                        <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">{row.category}</td>
+                        <td className="py-2.5 px-3 text-right font-bold text-slate-800 dark:text-slate-100">
+                          £{row.finalRealWealth.toLocaleString()}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right font-bold ${
+                            row.deltaRealWealth >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {row.deltaRealWealth >= 0 ? '+' : '-'}£{Math.abs(row.deltaRealWealth).toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-slate-600 dark:text-slate-300">
+                          {row.firstShortfallAge ? `Age ${row.firstShortfallAge}` : 'None'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                              row.status === 'Resilient'
+                                ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                                : row.status === 'Watch'
+                                ? 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
+                                : 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            {row.status === 'Resilient' && <CheckCircle2 className="w-3 h-3" />}
+                            {row.status === 'Watch' && <AlertTriangle className="w-3 h-3" />}
+                            {row.status === 'At Risk' && <XCircle className="w-3 h-3" />}
+                            {row.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -207,8 +262,31 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
 
       {/* TAB 3: LIQUIDITY & CRASH RUNWAY */}
       {activeTab === 'runway' && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left border-collapse">
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Min Full-Need Runway</div>
+              <div className="text-sm font-extrabold text-slate-900 dark:text-white mt-0.5">
+                {report.minRunwayYears} yrs <span className="text-xs font-semibold text-slate-500">(Age {report.minRunwayAge})</span>
+              </div>
+            </div>
+            <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 p-3">
+              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">Min Essential-Floor Runway</div>
+              <div className="text-sm font-extrabold text-emerald-800 dark:text-emerald-200 mt-0.5">
+                {report.minEssentialRunwayYears >= 25 ? '25+ yrs (Covered)' : `${report.minEssentialRunwayYears} yrs`}{' '}
+                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">(Age {report.minEssentialRunwayAge})</span>
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Essential Spending Floor</div>
+              <div className="text-sm font-extrabold text-slate-900 dark:text-white mt-0.5">
+                £{report.essentialFloorReal.toLocaleString()}/yr <span className="text-xs font-semibold text-slate-500">(Today&apos;s £)</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
             <thead>
               <tr className="bg-slate-900 text-white">
                 <th className="py-2.5 px-3 rounded-tl-xl font-bold">Age (Year)</th>
@@ -277,6 +355,66 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
               ))}
             </tbody>
           </table>
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
+              Essential Floor Crash Breakdown (Net of State Pension, DB &amp; Guaranteed Income)
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-900 text-white">
+                    <th className="py-2 px-3 rounded-tl-xl font-bold">Age (Year)</th>
+                    <th className="py-2 px-3 font-bold text-right">Total Low-Risk</th>
+                    <th className="py-2 px-3 font-bold text-right">Essential Floor (Nom.)</th>
+                    <th className="py-2 px-3 font-bold text-right">Guaranteed Income</th>
+                    <th className="py-2 px-3 font-bold text-right">Net Essential Draw</th>
+                    <th className="py-2 px-3 rounded-tr-xl font-bold text-right">Essential Runway</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.liquidityRunway.map((row, idx) => (
+                    <tr
+                      key={`ess-${row.age}`}
+                      className={idx % 2 === 1 ? 'bg-slate-50 dark:bg-slate-800/40' : 'bg-white dark:bg-slate-900'}
+                    >
+                      <td className="py-2 px-3 font-bold text-slate-800 dark:text-slate-100">
+                        Age {row.age} ({row.year})
+                      </td>
+                      <td className="py-2 px-3 text-right font-bold text-slate-900 dark:text-white">
+                        £{row.totalLowRiskLiquid.toLocaleString()}
+                      </td>
+                      <td className="py-2 px-3 text-right text-slate-700 dark:text-slate-200">
+                        £{row.essentialTargetNominal.toLocaleString()}
+                      </td>
+                      <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">
+                        £{row.guaranteedIncome.toLocaleString()}
+                      </td>
+                      <td className="py-2 px-3 text-right text-slate-700 dark:text-slate-200">
+                        £{row.essentialCashNeed.toLocaleString()}
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                            row.essentialStatus === 'Strong'
+                              ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                              : row.essentialStatus === 'Adequate'
+                              ? 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
+                              : 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {row.essentialCoveredByGuaranteed
+                            ? 'Covered'
+                            : `${row.essentialRunwayYears >= 25 ? '25+' : row.essentialRunwayYears} yrs (${row.essentialStatus})`}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 

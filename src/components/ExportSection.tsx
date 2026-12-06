@@ -6700,53 +6700,88 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'italic');
       doc.setFontSize(7.2);
       doc.setTextColor(100, 116, 139);
-      doc.text(`Baseline Final Real Wealth @ Age ${horizonAge}: £${stressPlaybook.baselineFinalRealWealth.toLocaleString()} (Today's £). Each row varies one assumption independently.`, 14, spY);
+      doc.text(`Baseline Final Real Wealth @ Age ${horizonAge}: £${stressPlaybook.baselineFinalRealWealth.toLocaleString()} (Today's £). Shown across milestone horizons (Ages 100 / 95 / 90 / 85 / 80).`, 14, spY);
       spY += 5;
 
-      // Sensitivity Table Header
-      doc.setFillColor(30, 41, 59);
-      doc.rect(14, spY, 182, 6, 'F');
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(7);
-      doc.setFont('helvetica', 'bold');
-      doc.text('Stress Scenario', 16, spY + 4.2);
-      doc.text('Category', 92, spY + 4.2);
-      doc.text('Final Real £', 132, spY + 4.2, { align: 'right' });
-      doc.text('Delta vs Base', 158, spY + 4.2, { align: 'right' });
-      doc.text('Shortfall', 176, spY + 4.2, { align: 'right' });
-      doc.text('Verdict', 194, spY + 4.2, { align: 'right' });
-      spY += 6;
+      const sensitivityTables =
+        stressPlaybook.sensitivityByAge && stressPlaybook.sensitivityByAge.length > 0
+          ? stressPlaybook.sensitivityByAge
+          : [{ age: horizonAge, baselineRealWealth: stressPlaybook.baselineFinalRealWealth, rows: stressPlaybook.sensitivityRows }];
 
-      doc.setFontSize(6.8);
-      stressPlaybook.sensitivityRows.forEach((row, idx) => {
-        if (idx % 2 === 1) {
-          doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
-          doc.rect(14, spY, 182, 5.5, 'F');
+      sensitivityTables.forEach((tbl, tblIdx) => {
+        const tableBlockHeight = 5 + 6 + tbl.rows.length * 5.2 + 4;
+        if (tblIdx > 0 && spY + tableBlockHeight > 274) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Sensitivity Stress Matrix (Milestone Horizons)', curPageNum);
+          spY = 23;
         }
+
+        // Milestone Subheader
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.setFont('helvetica', 'bold');
-        doc.setTextColor(51, 65, 85);
-        doc.text(row.label, 16, spY + 3.9);
-        doc.setFont('helvetica', 'normal');
-        doc.text(row.category, 92, spY + 3.9);
-        doc.text(`£${row.finalRealWealth.toLocaleString()}`, 132, spY + 3.9, { align: 'right' });
+        doc.setFontSize(8.5);
+        doc.text(
+          `Horizon: Age ${tbl.age}  —  Baseline Real Wealth: £${tbl.baselineRealWealth.toLocaleString()} (Today's £)`,
+          14,
+          spY + 3
+        );
+        spY += 5;
 
-        doc.setTextColor(row.deltaRealWealth >= 0 ? 22 : 190, row.deltaRealWealth >= 0 ? 101 : 18, row.deltaRealWealth >= 0 ? 52 : 60);
-        doc.text(`${row.deltaRealWealth >= 0 ? '+' : '-'}£${Math.abs(row.deltaRealWealth).toLocaleString()}`, 158, spY + 3.9, { align: 'right' });
-
-        doc.setTextColor(71, 85, 105);
-        doc.text(row.firstShortfallAge ? `Age ${row.firstShortfallAge}` : 'None', 176, spY + 3.9, { align: 'right' });
-
+        // Sensitivity Table Header
+        doc.setFillColor(30, 41, 59);
+        doc.rect(14, spY, 182, 5.8, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(6.8);
         doc.setFont('helvetica', 'bold');
-        if (row.status === 'Resilient') doc.setTextColor(22, 101, 52);
-        else if (row.status === 'Watch') doc.setTextColor(180, 83, 9);
-        else doc.setTextColor(190, 18, 60);
-        doc.text(row.status, 194, spY + 3.9, { align: 'right' });
-        spY += 5.5;
+        doc.text('Stress Scenario', 16, spY + 4);
+        doc.text('Category', 92, spY + 4);
+        doc.text(`Real £ @ ${tbl.age}`, 132, spY + 4, { align: 'right' });
+        doc.text('Delta vs Base', 158, spY + 4, { align: 'right' });
+        doc.text('Shortfall', 176, spY + 4, { align: 'right' });
+        doc.text('Verdict', 194, spY + 4, { align: 'right' });
+        spY += 5.8;
+
+        doc.setFontSize(6.6);
+        tbl.rows.forEach((row, idx) => {
+          if (idx % 2 === 1) {
+            doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+            doc.rect(14, spY, 182, 5.2, 'F');
+          }
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(51, 65, 85);
+          doc.text(row.label, 16, spY + 3.7);
+          doc.setFont('helvetica', 'normal');
+          doc.text(row.category, 92, spY + 3.7);
+          doc.text(`£${row.finalRealWealth.toLocaleString()}`, 132, spY + 3.7, { align: 'right' });
+
+          doc.setTextColor(row.deltaRealWealth >= 0 ? 22 : 190, row.deltaRealWealth >= 0 ? 101 : 18, row.deltaRealWealth >= 0 ? 52 : 60);
+          doc.text(`${row.deltaRealWealth >= 0 ? '+' : '-'}£${Math.abs(row.deltaRealWealth).toLocaleString()}`, 158, spY + 3.7, { align: 'right' });
+
+          doc.setTextColor(71, 85, 105);
+          doc.text(row.firstShortfallAge ? `Age ${row.firstShortfallAge}` : 'None', 176, spY + 3.7, { align: 'right' });
+
+          doc.setFont('helvetica', 'bold');
+          if (row.status === 'Resilient') doc.setTextColor(22, 101, 52);
+          else if (row.status === 'Watch') doc.setTextColor(180, 83, 9);
+          else doc.setTextColor(190, 18, 60);
+          doc.text(row.status, 194, spY + 3.7, { align: 'right' });
+          spY += 5.2;
+        });
+        spY += 5;
       });
 
       // Survivor / First-Death Stress Test (Couple Mode)
       if (stressPlaybook.survivorScenarios.length > 0) {
-        spY += 8;
+        const survivorBlockH = 14 + stressPlaybook.survivorScenarios.length * 19;
+        if (spY + survivorBlockH > 274) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Survivor / First-Death Resilience Test', curPageNum);
+          spY = 23;
+        } else {
+          spY += 4;
+        }
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10);
@@ -6802,7 +6837,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'italic');
       doc.setFontSize(7);
       doc.setTextColor(100, 116, 139);
-      doc.text(`Minimum Full Runway: ${stressPlaybook.minRunwayYears} yrs at Age ${stressPlaybook.minRunwayAge}. Tracks Cash + Premium Bonds + Cash ISA + Gilts vs full cash need & essential floor (net of guaranteed income).`, 14, rwY);
+      doc.text(
+        `Min Full Runway: ${stressPlaybook.minRunwayYears}y @ Age ${stressPlaybook.minRunwayAge} | Min Essential Runway: ${stressPlaybook.minEssentialRunwayYears >= 25 ? '25+y (Covered)' : `${stressPlaybook.minEssentialRunwayYears}y`} @ Age ${stressPlaybook.minEssentialRunwayAge} (Essential Floor: £${stressPlaybook.essentialFloorReal.toLocaleString()}/yr Real).`,
+        14,
+        rwY
+      );
       rwY += 4.5;
 
       // Runway Table Header
@@ -6855,6 +6894,62 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           : `${row.essentialRunwayYears >= 25 ? '25+' : row.essentialRunwayYears}y`;
         doc.text(essLabel, 194, rwY + 3.6, { align: 'right' });
         rwY += 5;
+      });
+
+      // Essential Floor Crash Breakdown Sub-Table
+      rwY += 6;
+      const essBlockH = 12 + stressPlaybook.liquidityRunway.length * 4.8;
+      if (rwY + essBlockH > 274) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Liquidity Crash Runway — Essential Floor Breakdown', curPageNum);
+        rwY = 23;
+      }
+      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.2);
+      doc.text(`Essential Floor Crash Breakdown (Base Essential Floor: £${stressPlaybook.essentialFloorReal.toLocaleString()}/yr Today's £, Net of Guaranteed Income)`, 14, rwY);
+      rwY += 4.2;
+
+      doc.setFillColor(30, 41, 59);
+      doc.rect(14, rwY, 182, 5.6, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(6.5);
+      doc.setFont('helvetica', 'bold');
+      doc.text('Age (Year)', 16, rwY + 3.9);
+      doc.text('Total Liquid', 66, rwY + 3.9, { align: 'right' });
+      doc.text('Essential Floor', 100, rwY + 3.9, { align: 'right' });
+      doc.text('Guaranteed Inc.', 134, rwY + 3.9, { align: 'right' });
+      doc.text('Net Ess. Draw', 166, rwY + 3.9, { align: 'right' });
+      doc.text('Ess. Runway', 194, rwY + 3.9, { align: 'right' });
+      rwY += 5.6;
+
+      doc.setFontSize(6.2);
+      stressPlaybook.liquidityRunway.forEach((row, idx) => {
+        if (idx % 2 === 1) {
+          doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+          doc.rect(14, rwY, 182, 4.8, 'F');
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(51, 65, 85);
+        doc.text(`Age ${row.age} (${row.year})`, 16, rwY + 3.4);
+        doc.setFont('helvetica', 'normal');
+        doc.text(`£${row.totalLowRiskLiquid.toLocaleString()}`, 66, rwY + 3.4, { align: 'right' });
+        doc.text(`£${row.essentialTargetNominal.toLocaleString()}`, 100, rwY + 3.4, { align: 'right' });
+        doc.setTextColor(22, 101, 52);
+        doc.text(`£${row.guaranteedIncome.toLocaleString()}`, 134, rwY + 3.4, { align: 'right' });
+        doc.setTextColor(51, 65, 85);
+        doc.text(`£${row.essentialCashNeed.toLocaleString()}`, 166, rwY + 3.4, { align: 'right' });
+
+        doc.setFont('helvetica', 'bold');
+        if (row.essentialStatus === 'Strong') doc.setTextColor(22, 101, 52);
+        else if (row.essentialStatus === 'Adequate') doc.setTextColor(180, 83, 9);
+        else doc.setTextColor(190, 18, 60);
+        const essDetailLbl = row.essentialCoveredByGuaranteed
+          ? 'Covered'
+          : `${row.essentialRunwayYears >= 25 ? '25+' : row.essentialRunwayYears}y (${row.essentialStatus})`;
+        doc.text(essDetailLbl, 194, rwY + 3.4, { align: 'right' });
+        rwY += 4.8;
       });
 
       // Chronological Action Playbook Table (below runway, or new page if needed)
