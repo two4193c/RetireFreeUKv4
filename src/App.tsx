@@ -38,6 +38,7 @@ import { AdvancedSettingsCard } from './components/AdvancedSettingsCard';
 import { SummaryCommentsCard } from './components/SummaryCommentsCard';
 import { StrategySummaryCard } from './components/StrategySummaryCard';
 import { PlanInsightsCard } from './components/PlanInsightsCard';
+import { PlanStressPlaybookCard } from './components/PlanStressPlaybookCard';
 import { IsaVsPensionEfficiencyCard } from './components/IsaVsPensionEfficiencyCard';
 import { SavePlanModal } from './components/SavePlanModal';
 import { DuplicateVariantConflictModal, ConflictPlanInfo } from './components/DuplicateVariantConflictModal';
@@ -2126,6 +2127,13 @@ function App() {
                     onChange={handleProfileChange}
                     onOpenMaximizedSpendModal={() => setIsMaximizedSpendModalOpen(true)}
                     monteCarloResult={centralMonteCarloResult}
+                  />
+                </div>
+                <div id="card-stress-playbook" className="scroll-mt-24 transition-all duration-300">
+                  <PlanStressPlaybookCard
+                    profile={profile}
+                    pots={pots}
+                    projections={projections}
                   />
                 </div>
                 <div id="card-summary-strat" className="scroll-mt-24 transition-all duration-300">

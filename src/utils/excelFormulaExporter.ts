@@ -16,6 +16,7 @@ import {
   getDrawdownStrategyForAge,
 } from './ukTaxEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
+import { buildActionPlaybook } from './planStressPlaybookEngine';
 
 function getPotCategoryName(pot: InvestmentPotType): string {
   switch (pot) {
@@ -2855,6 +2856,143 @@ export async function generateFormulaExcelWorkbook(
       });
     }
   });
+
+  // ==========================================
+  // SHEET: Action Playbook (Chronological UK Tax-Year Execution Checklist)
+  // ==========================================
+  const wsPlaybook = workbook.addWorksheet('Action Playbook', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+  wsPlaybook.columns = [
+    { header: 'Year', key: 'year', width: 10 },
+    { header: 'UK Tax Year', key: 'taxYear', width: 14 },
+    { header: 'Age', key: 'age', width: 14 },
+    { header: 'Owner', key: 'owner', width: 14 },
+    { header: 'Category', key: 'category', width: 16 },
+    { header: 'Action Item', key: 'action', width: 38 },
+    { header: 'Amount / Window', key: 'amount', width: 22 },
+    { header: 'Execution Notes', key: 'notes', width: 56 },
+    { header: 'Status', key: 'status', width: 14 },
+  ];
+
+  // Row 1: Title Banner
+  const pbTitle = wsPlaybook.getRow(1);
+  pbTitle.height = 32;
+  pbTitle.getCell(1).value = 'RETIREFREE UK - CHRONOLOGICAL ACTION PLAYBOOK & UK TAX-YEAR CHECKLIST';
+  pbTitle.getCell(1).font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
+  pbTitle.getCell(1).fill = darkSlateFill;
+  pbTitle.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
+  wsPlaybook.mergeCells('A1:I1');
+
+  // Row 2: Subtitle / Guidance
+  const pbSub = wsPlaybook.getRow(2);
+  pbSub.height = 22;
+  pbSub.getCell(1).value = 'Derived directly from your plan: retirement dates, PCLS/pension access, ISA/Bed & ISA transfers, capital outflows, and guaranteed income starts. Update Status to "Done" as completed.';
+  pbSub.getCell(1).font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF475569' } };
+  pbSub.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
+  wsPlaybook.mergeCells('A2:I2');
+
+  // Row 3: Blank spacer
+  wsPlaybook.getRow(3).height = 8;
+
+  // Row 4: Table Header
+  const pbHeadRow = wsPlaybook.getRow(4);
+  pbHeadRow.values = [
+    'Year',
+    'UK Tax Year',
+    'Age',
+    'Owner',
+    'Category',
+    'Action Item',
+    'Amount / Window',
+    'Execution Notes',
+    'Status',
+  ];
+  pbHeadRow.height = 26;
+  pbHeadRow.eachCell((cell) => {
+    cell.fill = emeraldFill;
+    cell.font = fontWhiteBold;
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    cell.border = borderThin;
+  });
+
+  const playbookItems = buildActionPlaybook(profile);
+  const altRowFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFF8FAFC' },
+  };
+
+  if (playbookItems.length > 0) {
+    playbookItems.forEach((item, idx) => {
+      const row = wsPlaybook.addRow([
+        item.year,
+        item.ukTaxYear,
+        item.ageLabel,
+        item.owner,
+        item.category,
+        item.action,
+        item.amountLabel,
+        item.notes,
+        'Pending',
+      ]);
+      row.height = 28;
+      row.eachCell((cell, colNumber) => {
+        cell.border = borderThin;
+        if (idx % 2 === 1) {
+          cell.fill = altRowFill;
+        }
+        cell.font = {
+          name: 'Calibri',
+          size: 10,
+          bold: colNumber === 1 || colNumber === 6,
+          color: { argb: colNumber === 9 ? 'FF0369A1' : 'FF0F172A' },
+        };
+        cell.alignment = {
+          vertical: 'middle',
+          horizontal: colNumber === 1 || colNumber === 2 || colNumber === 3 || colNumber === 4 || colNumber === 5 || colNumber === 9 ? 'center' : 'left',
+          wrapText: colNumber === 6 || colNumber === 7 || colNumber === 8,
+        };
+      });
+      row.getCell(1).numFmt = '0';
+    });
+  } else {
+    const emptyRow = wsPlaybook.addRow([
+      new Date().getFullYear(),
+      `${new Date().getFullYear()}/${String((new Date().getFullYear() + 1) % 100).padStart(2, '0')}`,
+      `Age ${profile.currentAge}`,
+      'Household',
+      'Review',
+      'No scheduled milestone actions configured',
+      '—',
+      'Add pot transfers, PCLS lump sums, capital outflows, or income events in RetireFree UK to populate this checklist.',
+      'Pending',
+    ]);
+    emptyRow.eachCell((cell) => {
+      cell.border = borderThin;
+    });
+  }
+
+  const pbLastDataRow = wsPlaybook.lastRow!.number;
+  const pbSummaryRow = wsPlaybook.addRow([
+    'TOTAL',
+    '',
+    '',
+    '',
+    '',
+    { formula: `COUNTA(F5:F${pbLastDataRow})&" scheduled actions"`, result: `${Math.max(1, playbookItems.length)} scheduled actions` },
+    '',
+    { formula: `"Completed: "&COUNTIF(I5:I${pbLastDataRow},"Done")&" / "&COUNTA(I5:I${pbLastDataRow})`, result: `Completed: 0 / ${Math.max(1, playbookItems.length)}` },
+    '',
+  ]);
+  pbSummaryRow.height = 24;
+  pbSummaryRow.eachCell((cell) => {
+    cell.fill = sectionHeaderFill;
+    cell.font = fontSectionHeader;
+    cell.border = borderThin;
+    cell.alignment = { vertical: 'middle', horizontal: 'left' };
+  });
+  pbSummaryRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
 
   const buffer = await workbook.xlsx.writeBuffer();
   return new Blob([buffer], {

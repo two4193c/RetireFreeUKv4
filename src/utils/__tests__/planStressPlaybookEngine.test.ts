@@ -1,0 +1,189 @@
+import { describe, it, expect } from 'vitest';
+import ExcelJS from 'exceljs';
+import { DEFAULT_PROFILE, DEFAULT_POTS, DEFAULT_PARTNER_POTS } from '../defaultData';
+import { generateProjections } from '../projectionEngine';
+import {
+  computeSensitivityMatrix,
+  computeSurvivorStressTests,
+  computeLiquidityRunway,
+  buildActionPlaybook,
+  computePlanStressPlaybookReport,
+} from '../planStressPlaybookEngine';
+import { generateFormulaExcelWorkbook } from '../excelFormulaExporter';
+import { InvestmentPots, UserProfile } from '../../types';
+
+function makeCoupleProfile(): { profile: UserProfile; pots: InvestmentPots } {
+  const pots: InvestmentPots = {
+    ...DEFAULT_POTS,
+    workplacePensionBalance: 400000,
+    sippBalance: 250000,
+    stocksAndSharesIsaBalance: 150000,
+    cashIsaBalance: 40000,
+    cashSavingsBalance: 60000,
+    premiumBondsBalance: 50000,
+  };
+
+  const partnerPots: InvestmentPots = {
+    ...DEFAULT_PARTNER_POTS,
+    workplacePensionBalance: 180000,
+    sippBalance: 80000,
+    stocksAndSharesIsaBalance: 90000,
+    cashSavingsBalance: 25000,
+    premiumBondsBalance: 25000,
+  };
+
+  const profile: UserProfile = {
+    ...DEFAULT_PROFILE,
+    name: 'Alex',
+    currentAge: 52,
+    targetRetirementAge: 58,
+    targetRetirementDate: '2032-04-06',
+    isCouplePlanning: true,
+    partnerName: 'Sam',
+    partnerCurrentAge: 50,
+    partnerTargetRetirementAge: 56,
+    partnerPots,
+    targetRetirementIncomeAnnual: 48000,
+    expectedInvestmentReturn: 6,
+    postRetirementReturn: 5,
+    expectedInflationRate: 2.5,
+    takeTaxFreeLumpSum: true,
+    taxFreeLumpSumPercent: 25,
+    lumpSumDestination: 'cash_savings',
+    potTransfers: [
+      {
+        id: 'tr-1',
+        name: 'Bed & ISA Transfer',
+        owner: 'primary',
+        sourcePot: 'cash_savings',
+        destinationPot: 'stocks_and_shares_isa',
+        amount: 20000,
+        transferAge: 53,
+        enabled: true,
+      },
+    ],
+    decumulationLifeEvents: [
+      {
+        id: 'ev-1',
+        name: 'Home Upgrade',
+        type: 'expense',
+        amount: 80000,
+        age: 60,
+        enabled: true,
+      },
+    ],
+  };
+
+  return { profile, pots };
+}
+
+describe('planStressPlaybookEngine', () => {
+  it('computes a 9-scenario sensitivity matrix with directionally consistent deltas', () => {
+    const { profile, pots } = makeCoupleProfile();
+    const baseline = generateProjections(profile, pots);
+    const { baselineFinalRealWealth, rows } = computeSensitivityMatrix(profile, pots, baseline);
+
+    expect(baselineFinalRealWealth).toBeGreaterThan(0);
+    expect(rows.length).toBe(9);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+
+    const lowerRet = byId.get('ret_minus_1')!;
+    const deeperRet = byId.get('ret_minus_15')!;
+    const higherInfl = byId.get('inf_plus_1')!;
+    const higherSpend = byId.get('spend_plus_5k')!;
+    const retireLater = byId.get('retire_1y_later')!;
+
+    expect(lowerRet).toBeDefined();
+    expect(deeperRet).toBeDefined();
+    expect(lowerRet.deltaRealWealth).toBeLessThanOrEqual(0);
+    expect(deeperRet.deltaRealWealth).toBeLessThanOrEqual(lowerRet.deltaRealWealth);
+    expect(higherInfl.deltaRealWealth).toBeLessThanOrEqual(0);
+    expect(higherSpend.deltaRealWealth).toBeLessThanOrEqual(0);
+    expect(retireLater.deltaRealWealth).toBeGreaterThanOrEqual(0);
+  });
+
+  it('returns empty survivor stress tests for single mode and 3 scenarios for couple mode', () => {
+    const singleProfile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      isCouplePlanning: false,
+    };
+    expect(computeSurvivorStressTests(singleProfile, DEFAULT_POTS)).toEqual([]);
+
+    const { profile, pots } = makeCoupleProfile();
+    const scenarios = computeSurvivorStressTests(profile, pots);
+    expect(scenarios.length).toBe(3);
+    expect(scenarios[0].deceasedOwner).toBe('primary');
+    expect(scenarios[1].deceasedOwner).toBe('primary');
+    expect(scenarios[2].deceasedOwner).toBe('partner');
+    expect(scenarios[0].expenseRetentionPercent).toBe(75);
+    expect(scenarios[0].lostGuaranteedIncomeAnnual).toBeGreaterThan(0);
+    expect(scenarios[2].lostGuaranteedIncomeAnnual).toBeGreaterThan(0);
+  });
+
+  it('computes liquidity & crash runway rows including planned capital outflows', () => {
+    const { profile, pots } = makeCoupleProfile();
+    const proj = generateProjections(profile, pots);
+    const { rows, minRunwayYears, minRunwayAge } = computeLiquidityRunway(profile, proj);
+
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThanOrEqual(13);
+    expect(rows[0].age).toBe(profile.targetRetirementAge);
+    expect(minRunwayYears).toBeGreaterThanOrEqual(0);
+    expect(minRunwayAge).toBeGreaterThanOrEqual(profile.targetRetirementAge);
+
+    const age60Row = rows.find((r) => r.age === 60);
+    expect(age60Row).toBeDefined();
+    expect(age60Row!.plannedCapitalOutflow).toBeGreaterThan(0);
+    expect(age60Row!.totalLowRiskLiquid).toBeGreaterThanOrEqual(0);
+    expect(['Strong', 'Adequate', 'Tight']).toContain(age60Row!.status);
+  });
+
+  it('builds a chronologically sorted UK tax-year action playbook', () => {
+    const { profile } = makeCoupleProfile();
+    const items = buildActionPlaybook(profile);
+
+    expect(items.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < items.length; i++) {
+      expect(items[i].sortKey).toBeGreaterThanOrEqual(items[i - 1].sortKey);
+    }
+
+    const actionsText = items.map((i) => `${i.category}:${i.action}`).join(' | ');
+    expect(actionsText).toContain('Transfer');
+    expect(actionsText).toContain('Retirement');
+    expect(actionsText).toContain('Capital Event');
+    expect(actionsText).toContain('DB / State Pension');
+    expect(items.every((i) => /^\d{4}\/\d{2}$/.test(i.ukTaxYear))).toBe(true);
+  });
+
+  it('assembles a complete PlanStressPlaybookReport', () => {
+    const { profile, pots } = makeCoupleProfile();
+    const report = computePlanStressPlaybookReport(profile, pots);
+
+    expect(report.sensitivityRows.length).toBe(9);
+    expect(report.survivorScenarios.length).toBe(3);
+    expect(report.liquidityRunway.length).toBeGreaterThan(0);
+    expect(report.playbookItems.length).toBeGreaterThan(0);
+    expect(report.minRunwayAge).toBeGreaterThanOrEqual(profile.targetRetirementAge);
+  });
+
+  it('includes the Action Playbook worksheet in the generated Excel formula workbook', async () => {
+    const { profile, pots } = makeCoupleProfile();
+    const projections = generateProjections(profile, pots);
+    const blob = await generateFormulaExcelWorkbook(profile, pots, projections);
+
+    const arrayBuffer = await blob.arrayBuffer();
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(arrayBuffer);
+
+    const ws = wb.getWorksheet('Action Playbook');
+    expect(ws).toBeDefined();
+    expect(ws!.getRow(1).getCell(1).value).toContain('CHRONOLOGICAL ACTION PLAYBOOK');
+    expect(ws!.getRow(4).getCell(2).value).toBe('UK Tax Year');
+    expect(ws!.getRow(4).getCell(6).value).toBe('Action Item');
+    expect(ws!.getRow(4).getCell(9).value).toBe('Status');
+
+    const playbookItems = buildActionPlaybook(profile);
+    expect(ws!.getRow(5).getCell(6).value).toBe(playbookItems[0].action);
+    expect(ws!.getRow(5).getCell(9).value).toBe('Pending');
+  });
+});

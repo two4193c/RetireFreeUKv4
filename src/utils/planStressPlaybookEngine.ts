@@ -1,0 +1,711 @@
+import { InvestmentPots, UserProfile, YearProjection } from '../types';
+import { generateProjections, getProjectionEndAge } from './projectionEngine';
+import { getPensionAccessAge, getPartnerPensionAccessAge } from './ukTaxEngine';
+
+export interface SensitivityRow {
+  id: string;
+  label: string;
+  category: 'Returns' | 'Inflation' | 'Policy' | 'Timing' | 'Spending';
+  finalRealWealth: number;
+  deltaRealWealth: number;
+  firstShortfallAge: number | null;
+  totalShortfallNominal: number;
+  status: 'Resilient' | 'Watch' | 'At Risk';
+}
+
+export interface SurvivorScenarioResult {
+  id: string;
+  label: string;
+  deceasedOwner: 'primary' | 'partner';
+  deathAgePrimary: number;
+  survivorName: string;
+  expenseRetentionPercent: number;
+  isSolvent: boolean;
+  firstShortfallAge: number | null;
+  finalRealWealth: number;
+  lifetimeTaxDeltaNominal: number;
+  lostGuaranteedIncomeAnnual: number;
+  summaryNote: string;
+}
+
+export interface LiquidityRunwayRow {
+  age: number;
+  year: number;
+  cashSavings: number;
+  premiumBonds: number;
+  cashIsa: number;
+  giltLadder: number;
+  totalLowRiskLiquid: number;
+  annualPortfolioDraw: number;
+  plannedCapitalOutflow: number;
+  totalAnnualCashNeed: number;
+  runwayYears: number;
+  status: 'Strong' | 'Adequate' | 'Tight';
+}
+
+export interface ActionPlaybookItem {
+  sortKey: number;
+  year: number;
+  ukTaxYear: string;
+  ageLabel: string;
+  category: 'Contribution' | 'Transfer' | 'Retirement' | 'PCLS / Tranche' | 'DB / State Pension' | 'Capital Event' | 'Drawdown Phase' | 'Gilt / Annuity';
+  owner: string;
+  action: string;
+  amountLabel: string;
+  notes: string;
+}
+
+export interface PlanStressPlaybookReport {
+  baselineFinalRealWealth: number;
+  sensitivityRows: SensitivityRow[];
+  survivorScenarios: SurvivorScenarioResult[];
+  liquidityRunway: LiquidityRunwayRow[];
+  minRunwayYears: number;
+  minRunwayAge: number;
+  playbookItems: ActionPlaybookItem[];
+}
+
+function getUkTaxYearLabel(dateOrYear: string | number): string {
+  if (typeof dateOrYear === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateOrYear)) {
+    const [yStr, mStr, dStr] = dateOrYear.split('-');
+    const y = Number(yStr);
+    const m = Number(mStr);
+    const d = Number(dStr);
+    const startYear = m < 4 || (m === 4 && d < 6) ? y - 1 : y;
+    return `${startYear}/${String((startYear + 1) % 100).padStart(2, '0')}`;
+  }
+  const y = Number(dateOrYear) || new Date().getFullYear();
+  return `${y}/${String((y + 1) % 100).padStart(2, '0')}`;
+}
+
+function summarizeProjection(profile: UserProfile, proj: YearProjection[]) {
+  const last = proj[proj.length - 1];
+  const infl = Math.pow(
+    1 + (profile.expectedInflationRate ?? 2.5) / 100,
+    Math.max(0, (last?.age ?? 100) - (profile.currentAge || 50))
+  );
+  const finalRealWealth = Math.round((last?.totalPot || 0) / Math.max(0.01, infl));
+  const shortfalls = proj.filter((r) => r.isRetired && (r.incomeShortfall || 0) > 1);
+  const firstShortfallAge = shortfalls.length > 0 ? shortfalls[0].age : null;
+  const totalShortfallNominal = Math.round(shortfalls.reduce((s, r) => s + (r.incomeShortfall || 0), 0));
+  const totalTaxNominal = Math.round(proj.filter((r) => r.isRetired).reduce((s, r) => s + (r.totalTaxPaid || 0), 0));
+  return { finalRealWealth, firstShortfallAge, totalShortfallNominal, totalTaxNominal };
+}
+
+function shiftSpendingTargets(profile: UserProfile, annualDelta: number): UserProfile {
+  const nextBase = Math.max(0, (profile.targetRetirementIncomeAnnual || 30000) + annualDelta);
+  const sp = profile.spendingPhases;
+  return {
+    ...profile,
+    targetRetirementIncomeAnnual: nextBase,
+    ...(sp?.enabled
+      ? {
+          spendingPhases: {
+            ...sp,
+            goGoIncomeAnnual: Math.max(0, (sp.goGoIncomeAnnual || nextBase) + annualDelta),
+            slowGoIncomeAnnual: Math.max(0, (sp.slowGoIncomeAnnual || nextBase) + annualDelta),
+            noGoIncomeAnnual: Math.max(0, (sp.noGoIncomeAnnual || nextBase) + annualDelta),
+            customRanges: sp.customRanges?.map((r) => ({
+              ...r,
+              annualTargetIncome: Math.max(0, (r.annualTargetIncome || 0) + annualDelta),
+            })),
+          },
+        }
+      : {}),
+  };
+}
+
+function scaleSpendingTargets(profile: UserProfile, factor: number): UserProfile {
+  const nextBase = Math.round((profile.targetRetirementIncomeAnnual || 30000) * factor);
+  const sp = profile.spendingPhases;
+  return {
+    ...profile,
+    targetRetirementIncomeAnnual: nextBase,
+    essentialRetirementIncomeAnnual: Math.round((profile.essentialRetirementIncomeAnnual || nextBase * 0.65) * factor),
+    ...(sp?.enabled
+      ? {
+          spendingPhases: {
+            ...sp,
+            goGoIncomeAnnual: Math.round((sp.goGoIncomeAnnual || nextBase) * factor),
+            slowGoIncomeAnnual: Math.round((sp.slowGoIncomeAnnual || nextBase) * factor),
+            noGoIncomeAnnual: Math.round((sp.noGoIncomeAnnual || nextBase) * factor),
+            customRanges: sp.customRanges?.map((r) => ({
+              ...r,
+              annualTargetIncome: Math.round((r.annualTargetIncome || 0) * factor),
+            })),
+          },
+        }
+      : {}),
+  };
+}
+
+export function computeSensitivityMatrix(
+  profile: UserProfile,
+  pots: InvestmentPots,
+  baselineProjections?: YearProjection[]
+): { baselineFinalRealWealth: number; rows: SensitivityRow[] } {
+  const baseProj = baselineProjections && baselineProjections.length > 0 ? baselineProjections : generateProjections(profile, pots);
+  const baseStats = summarizeProjection(profile, baseProj);
+
+  const curPre = profile.expectedInvestmentReturn ?? 6.5;
+  const curPost = profile.postRetirementReturn ?? 4.5;
+  const curInf = profile.expectedInflationRate ?? 2.5;
+  const curRet = profile.targetRetirementAge || 60;
+  const curAge = profile.currentAge || 50;
+  const curSp = profile.statePensionAmountAnnual ?? 11973;
+  const curPartSp = profile.partnerStatePensionAmountAnnual ?? curSp;
+
+  const variants: Array<{ id: string; label: string; category: SensitivityRow['category']; mod: UserProfile }> = [
+    {
+      id: 'ret_minus_1',
+      label: 'Investment Returns -1.0% p.a.',
+      category: 'Returns',
+      mod: {
+        ...profile,
+        expectedInvestmentReturn: Math.max(0, curPre - 1.0),
+        postRetirementReturn: Math.max(0, curPost - 1.0),
+      },
+    },
+    {
+      id: 'ret_minus_15',
+      label: 'Investment Returns -1.5% p.a.',
+      category: 'Returns',
+      mod: {
+        ...profile,
+        expectedInvestmentReturn: Math.max(0, curPre - 1.5),
+        postRetirementReturn: Math.max(0, curPost - 1.5),
+      },
+    },
+    {
+      id: 'inf_plus_1',
+      label: `Higher Inflation (+1.0% -> ${(curInf + 1.0).toFixed(1)}% CPI)`,
+      category: 'Inflation',
+      mod: {
+        ...profile,
+        expectedInflationRate: curInf + 1.0,
+      },
+    },
+    {
+      id: 'sp_cut_25',
+      label: 'State Pension Cut by 25% (Policy Risk)',
+      category: 'Policy',
+      mod: {
+        ...profile,
+        statePensionAmountAnnual: curSp * 0.75,
+        fullStatePensionAmount: (profile.fullStatePensionAmount ?? curSp) * 0.75,
+        partnerStatePensionAmountAnnual: curPartSp * 0.75,
+        partnerFullStatePensionAmount: (profile.partnerFullStatePensionAmount ?? curPartSp) * 0.75,
+      },
+    },
+    {
+      id: 'sp_delay_2y',
+      label: 'State Pension Delayed +2 Years (Age 69)',
+      category: 'Policy',
+      mod: {
+        ...profile,
+        statePensionAge: (profile.statePensionAge || 67) + 2,
+        partnerStatePensionAge: (profile.partnerStatePensionAge || 67) + 2,
+      },
+    },
+    ...(curRet > curAge + 1
+      ? [
+          {
+            id: 'retire_1y_earlier',
+            label: `Retire 1 Year Earlier (Age ${curRet - 1})`,
+            category: 'Timing' as const,
+            mod: {
+              ...profile,
+              targetRetirementAge: curRet - 1,
+            },
+          },
+        ]
+      : []),
+    {
+      id: 'retire_1y_later',
+      label: `Retire 1 Year Later (Age ${curRet + 1})`,
+      category: 'Timing',
+      mod: {
+        ...profile,
+        targetRetirementAge: curRet + 1,
+      },
+    },
+    {
+      id: 'spend_plus_3k',
+      label: 'Higher Spending (+£3,000/yr Real)',
+      category: 'Spending',
+      mod: shiftSpendingTargets(profile, 3000),
+    },
+    {
+      id: 'spend_plus_5k',
+      label: 'Higher Spending (+£5,000/yr Real)',
+      category: 'Spending',
+      mod: shiftSpendingTargets(profile, 5000),
+    },
+  ];
+
+  const rows: SensitivityRow[] = variants.map((v) => {
+    const p = generateProjections(v.mod, pots);
+    const st = summarizeProjection(v.mod, p);
+    const status: SensitivityRow['status'] =
+      st.firstShortfallAge !== null
+        ? 'At Risk'
+        : st.finalRealWealth < Math.max(50000, baseStats.finalRealWealth * 0.25)
+        ? 'Watch'
+        : 'Resilient';
+    return {
+      id: v.id,
+      label: v.label,
+      category: v.category,
+      finalRealWealth: st.finalRealWealth,
+      deltaRealWealth: st.finalRealWealth - baseStats.finalRealWealth,
+      firstShortfallAge: st.firstShortfallAge,
+      totalShortfallNominal: st.totalShortfallNominal,
+      status,
+    };
+  });
+
+  return { baselineFinalRealWealth: baseStats.finalRealWealth, rows };
+}
+
+export function computeSurvivorStressTests(
+  profile: UserProfile,
+  pots: InvestmentPots,
+  baselineProjections?: YearProjection[]
+): SurvivorScenarioResult[] {
+  if (!profile.isCouplePlanning) return [];
+
+  const baseProj = baselineProjections && baselineProjections.length > 0 ? baselineProjections : generateProjections(profile, pots);
+  const baseStats = summarizeProjection(profile, baseProj);
+  const primaryName = profile.name || 'Primary';
+  const partnerName = profile.partnerName || 'Partner';
+  const currentAge = profile.currentAge || 50;
+  const partnerCurrentAge = profile.partnerCurrentAge ?? currentAge;
+  const ageDelta = partnerCurrentAge - currentAge;
+  const horizonAge = getProjectionEndAge(profile);
+
+  const primarySp = profile.includeStatePension !== false ? (profile.statePensionAmountAnnual ?? 11973) : 0;
+  const partnerSp = profile.partnerIncludeStatePension !== false ? (profile.partnerStatePensionAmountAnnual ?? 11973) : 0;
+  const primaryDbAnnual = (profile.dbPensions || [])
+    .filter((d) => d.enabled !== false && (d.owner || 'primary') !== 'partner')
+    .reduce((s, d) => s + (d.annualIncome || 0), 0);
+
+  const testCases: Array<{ id: string; label: string; deceasedOwner: 'primary' | 'partner'; deathAgePrimary: number; retention: number }> = [
+    {
+      id: 'pri_dies_65',
+      label: `${primaryName} Passes at Age 65 (${partnerName} Age ${65 + ageDelta})`,
+      deceasedOwner: 'primary',
+      deathAgePrimary: Math.max(currentAge + 2, 65),
+      retention: 0.75,
+    },
+    {
+      id: 'pri_dies_75',
+      label: `${primaryName} Passes at Age 75 (${partnerName} Age ${75 + ageDelta})`,
+      deceasedOwner: 'primary',
+      deathAgePrimary: Math.max(currentAge + 2, 75),
+      retention: 0.75,
+    },
+    {
+      id: 'part_dies_70',
+      label: `${partnerName} Passes at Age ${70 + ageDelta} (${primaryName} Age 70)`,
+      deceasedOwner: 'partner',
+      deathAgePrimary: Math.max(currentAge + 2, 70),
+      retention: 0.75,
+    },
+  ];
+
+  return testCases
+    .filter((tc) => tc.deathAgePrimary < horizonAge)
+    .map((tc) => {
+      if (tc.deceasedOwner === 'partner') {
+        // Partner passes: projectionEngine natively models partnerLifeExpectancyAge mortality inheritance!
+        const partnerDeathAge = tc.deathAgePrimary + ageDelta;
+        const scaled = scaleSpendingTargets(
+          {
+            ...profile,
+            partnerLifeExpectancyAge: partnerDeathAge,
+          },
+          tc.retention
+        );
+        const proj = generateProjections(scaled, pots);
+        const st = summarizeProjection(scaled, proj);
+        return {
+          id: tc.id,
+          label: tc.label,
+          deceasedOwner: 'partner',
+          deathAgePrimary: tc.deathAgePrimary,
+          survivorName: primaryName,
+          expenseRetentionPercent: Math.round(tc.retention * 100),
+          isSolvent: st.firstShortfallAge === null,
+          firstShortfallAge: st.firstShortfallAge,
+          finalRealWealth: st.finalRealWealth,
+          lifetimeTaxDeltaNominal: st.totalTaxNominal - baseStats.totalTaxNominal,
+          lostGuaranteedIncomeAnnual: Math.round(partnerSp),
+          summaryNote:
+            st.firstShortfallAge === null
+              ? `${primaryName} remains 100% solvent to Age ${horizonAge} on single Personal Allowance (£${Math.round(partnerSp).toLocaleString()}/yr SP lost).`
+              : `Shortfall begins at Age ${st.firstShortfallAge} after losing ${partnerName}'s State Pension & Personal Allowance.`,
+        };
+      }
+
+      // Primary passes: model surviving Partner continuing alone from deathAgePrimary onward
+      // Combine household pots at deathAgePrimary into a single-person profile for surviving Partner
+      const snapAtDeath = baseProj.find((r) => r.age === tc.deathAgePrimary) || baseProj[baseProj.length - 1];
+      const survivorAgeAtDeath = tc.deathAgePrimary + ageDelta;
+      const survivorProfileBase: UserProfile = scaleSpendingTargets(
+        {
+          ...profile,
+          name: partnerName,
+          currentAge: survivorAgeAtDeath,
+          targetRetirementAge: survivorAgeAtDeath,
+          lifeExpectancyAge: Math.max(survivorAgeAtDeath + 5, profile.partnerLifeExpectancyAge || profile.lifeExpectancyAge || 100),
+          pensionAccessAge: getPartnerPensionAccessAge(profile),
+          statePensionAge: profile.partnerStatePensionAge || 67,
+          includeStatePension: profile.partnerIncludeStatePension !== false,
+          statePensionAmountAnnual: partnerSp,
+          grossAnnualSalary: 0,
+          isCouplePlanning: false,
+          partnerPots: undefined,
+          // 50% DB survivor pension retained for surviving spouse
+          dbPensions: (profile.dbPensions || [])
+            .filter((d) => d.enabled !== false)
+            .map((d) => ({
+              ...d,
+              owner: 'primary' as const,
+              startAge: Math.max(survivorAgeAtDeath, d.startAge + ageDelta),
+              annualIncome: (d.owner || 'primary') !== 'partner' ? Math.round((d.annualIncome || 0) * 0.5) : d.annualIncome,
+              taxFreeLumpSum: 0,
+            })),
+          fixedIncomeStreams: (profile.fixedIncomeStreams || [])
+            .filter((f) => f.enabled !== false && f.owner === 'partner')
+            .map((f) => ({ ...f, owner: 'primary' as const })),
+          oneOffContributions: [],
+          potTransfers: [],
+          crystallisationTranches: [],
+          decumulationLifeEvents: (profile.decumulationLifeEvents || [])
+            .filter((e) => e.enabled !== false && e.age > tc.deathAgePrimary)
+            .map((e) => ({ ...e, owner: 'primary' as const, age: e.age + ageDelta })),
+          drawdownPhases: undefined,
+          drawdownStrategy: 'tax_optimizer',
+        },
+        tc.retention
+      );
+      const survivorPots: InvestmentPots = {
+        workplacePensionBalance: 0,
+        workplacePensionMonthlyEmployee: 0,
+        workplacePensionMonthlyEmployeeType: 'percent',
+        employerMatchPercentage: 0,
+        sippBalance: snapAtDeath?.pensionPot || 0,
+        sippMonthlyContribution: 0,
+        stocksAndSharesIsaBalance: (snapAtDeath?.stocksAndSharesIsaPot ?? snapAtDeath?.isaPot ?? 0),
+        stocksAndSharesIsaMonthlyContribution: 0,
+        cashIsaBalance: snapAtDeath?.cashIsaPot || 0,
+        cashIsaMonthlyContribution: 0,
+        lisaBalance: snapAtDeath?.lisaPot || 0,
+        lisaMonthlyContribution: 0,
+        giaBalance: snapAtDeath?.giaPot || 0,
+        giaMonthlyContribution: 0,
+        cashSavingsBalance: snapAtDeath?.cashSavingsPot || 0,
+        cashSavingsMonthlyContribution: 0,
+        premiumBondsBalance: Math.min(50000, snapAtDeath?.premiumBondsPot || 0),
+        premiumBondsMonthlyContribution: 0,
+      };
+      if ((snapAtDeath?.premiumBondsPot || 0) > 50000) {
+        survivorPots.cashSavingsBalance += (snapAtDeath?.premiumBondsPot || 0) - 50000;
+      }
+
+      const survProj = generateProjections(survivorProfileBase, survivorPots);
+      const survLast = survProj[survProj.length - 1];
+      const inflTotal = Math.pow(
+        1 + (profile.expectedInflationRate ?? 2.5) / 100,
+        Math.max(0, (survLast?.age ?? 100) - partnerCurrentAge)
+      );
+      const survFinalReal = Math.round((survLast?.totalPot || 0) / Math.max(0.01, inflTotal));
+      const survShortfalls = survProj.filter((r) => r.isRetired && (r.incomeShortfall || 0) > 1);
+      const firstShortfallAge = survShortfalls.length > 0 ? survShortfalls[0].age : null;
+      const lostIncome = Math.round(primarySp + primaryDbAnnual * 0.5);
+
+      return {
+        id: tc.id,
+        label: tc.label,
+        deceasedOwner: 'primary',
+        deathAgePrimary: tc.deathAgePrimary,
+        survivorName: partnerName,
+        expenseRetentionPercent: Math.round(tc.retention * 100),
+        isSolvent: firstShortfallAge === null,
+        firstShortfallAge,
+        finalRealWealth: survFinalReal,
+        lifetimeTaxDeltaNominal: 0,
+        lostGuaranteedIncomeAnnual: lostIncome,
+        summaryNote:
+          firstShortfallAge === null
+            ? `${partnerName} remains 100% solvent to Age ${survLast?.age ?? 100} on 1 Personal Allowance (loses £${lostIncome.toLocaleString()}/yr SP + 50% DB).`
+            : `${partnerName} faces a shortfall at Age ${firstShortfallAge} under the Widow's Tax Trap (1 PA + £${lostIncome.toLocaleString()}/yr lost income).`,
+      };
+    });
+}
+
+export function computeLiquidityRunway(
+  profile: UserProfile,
+  projections: YearProjection[]
+): { rows: LiquidityRunwayRow[]; minRunwayYears: number; minRunwayAge: number } {
+  const retAge = profile.targetRetirementAge || 60;
+  const windowRows = (projections || []).filter((p) => p.age >= retAge && p.age <= retAge + 12);
+
+  const rows: LiquidityRunwayRow[] = windowRows.map((p) => {
+    const cashSavings = p.cashSavingsPot || 0;
+    const premiumBonds = p.premiumBondsPot || 0;
+    const cashIsa = p.cashIsaPot || 0;
+    const giltLadder = p.giltLadderPot || 0;
+    const totalLowRiskLiquid = cashSavings + premiumBonds + cashIsa + giltLadder;
+
+    const spendablePenDraw = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0));
+    const annualPortfolioDraw = spendablePenDraw + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
+    const plannedCapitalOutflow = p.lifeEventsExpense || 0;
+    const totalAnnualCashNeed = annualPortfolioDraw + plannedCapitalOutflow;
+
+    const runwayYears =
+      totalAnnualCashNeed > 0
+        ? Number(Math.min(25, totalLowRiskLiquid / totalAnnualCashNeed).toFixed(1))
+        : 25;
+
+    const status: LiquidityRunwayRow['status'] =
+      runwayYears >= 2.0 ? 'Strong' : runwayYears >= 1.0 ? 'Adequate' : 'Tight';
+
+    return {
+      age: p.age,
+      year: p.year,
+      cashSavings: Math.round(cashSavings),
+      premiumBonds: Math.round(premiumBonds),
+      cashIsa: Math.round(cashIsa),
+      giltLadder: Math.round(giltLadder),
+      totalLowRiskLiquid: Math.round(totalLowRiskLiquid),
+      annualPortfolioDraw: Math.round(annualPortfolioDraw),
+      plannedCapitalOutflow: Math.round(plannedCapitalOutflow),
+      totalAnnualCashNeed: Math.round(totalAnnualCashNeed),
+      runwayYears,
+      status,
+    };
+  });
+
+  let minRunwayYears = rows.length > 0 ? rows[0].runwayYears : 0;
+  let minRunwayAge = rows.length > 0 ? rows[0].age : retAge;
+  rows.forEach((r) => {
+    if (r.runwayYears < minRunwayYears) {
+      minRunwayYears = r.runwayYears;
+      minRunwayAge = r.age;
+    }
+  });
+
+  return { rows, minRunwayYears, minRunwayAge };
+}
+
+export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] {
+  const items: ActionPlaybookItem[] = [];
+  const baseYear = new Date().getFullYear();
+  const currentAge = profile.currentAge || 50;
+  const partnerCurrentAge = profile.partnerCurrentAge ?? currentAge;
+  const primaryName = profile.name || 'Primary';
+  const partnerName = profile.partnerName || 'Partner';
+  const yearForPrimaryAge = (a: number) => baseYear + Math.max(0, a - currentAge);
+
+  // 1. Scheduled Pot Transfers
+  (profile.potTransfers || [])
+    .filter((t) => t.enabled !== false)
+    .forEach((t) => {
+      const transferAge = t.transferAge ?? (t as { age?: number }).age ?? currentAge;
+      const y = t.transferDate ? Number(t.transferDate.slice(0, 4)) : yearForPrimaryAge(transferAge);
+      const ageAtY = currentAge + Math.max(0, y - baseYear);
+      items.push({
+        sortKey: y * 100 + (t.transferDate ? Number(t.transferDate.slice(5, 7)) : 4),
+        year: y,
+        ukTaxYear: getUkTaxYearLabel(t.transferDate || y),
+        ageLabel: `Age ${ageAtY}`,
+        category: 'Transfer',
+        owner: (t.owner || 'primary') === 'partner' ? partnerName : primaryName,
+        action: t.name || `Transfer ${t.sourcePot} -> ${t.destinationPot}`,
+        amountLabel: `£${Math.round(t.amount || 0).toLocaleString()}`,
+        notes: t.description || `Date: ${t.transferDate || y}. Execute before 5 April tax-year deadline where applicable.`,
+      });
+    });
+
+  // 2. One-Off Contributions (e.g. SAYE maturities, lump sums)
+  (profile.oneOffContributions || [])
+    .filter((c) => c.enabled !== false && c.frequency === 'one_off')
+    .forEach((c) => {
+      const y = c.date ? Number(c.date.slice(0, 4)) : yearForPrimaryAge(c.startAge || currentAge);
+      const ageAtY = currentAge + Math.max(0, y - baseYear);
+      items.push({
+        sortKey: y * 100 + (c.date ? Number(c.date.slice(5, 7)) : 2),
+        year: y,
+        ukTaxYear: getUkTaxYearLabel(c.date || y),
+        ageLabel: `Age ${ageAtY}`,
+        category: 'Contribution',
+        owner: (c.owner || 'primary') === 'partner' ? partnerName : primaryName,
+        action: c.name || `One-off contribution to ${c.targetPot}`,
+        amountLabel: `£${Math.round(c.grossAmount || 0).toLocaleString()}`,
+        notes: c.description || `Target pot: ${c.targetPot}${c.date ? ` (${c.date})` : ''}`,
+      });
+    });
+
+  // 3. Target Retirement Milestone
+  const retAge = profile.targetRetirementAge || 60;
+  const retDateStr = profile.targetRetirementDate;
+  const retYear = retDateStr && /^\d{4}-\d{2}-\d{2}/.test(retDateStr) ? Number(retDateStr.slice(0, 4)) : yearForPrimaryAge(retAge);
+  const accessAge = getPensionAccessAge(profile);
+  items.push({
+    sortKey: retYear * 100 + (retDateStr ? Number(retDateStr.slice(5, 7)) : 4),
+    year: retYear,
+    ukTaxYear: getUkTaxYearLabel(retDateStr || retYear),
+    ageLabel: `Age ${retAge}`,
+    category: 'Retirement',
+    owner: primaryName,
+    action: retAge < accessAge ? `Retire & Start ${accessAge - retAge}-Year ISA/Cash Bridge` : 'Target Retirement & Begin Drawdown',
+    amountLabel: `£${Math.round(profile.spendingPhases?.customRanges?.[0]?.annualTargetIncome || profile.targetRetirementIncomeAnnual || 0).toLocaleString()}/yr`,
+    notes: `${retDateStr ? `Target date: ${retDateStr}. ` : ''}Cease workplace salary sacrifice; fund living expenses from ${retAge < accessAge ? 'ISA/Cash until NMPA Age ' + accessAge : 'retirement waterfall'}.`,
+  });
+
+  // 4. Age-Phased Drawdown Transitions
+  if (profile.drawdownPhases?.enabled) {
+    (profile.drawdownPhases.primaryPhases || [])
+      .filter((p) => p.enabled !== false)
+      .forEach((p) => {
+        const y = yearForPrimaryAge(p.startAge);
+        items.push({
+          sortKey: y * 100 + 5,
+          year: y,
+          ukTaxYear: getUkTaxYearLabel(y),
+          ageLabel: `Age ${p.startAge}`,
+          category: 'Drawdown Phase',
+          owner: primaryName,
+          action: `Switch Drawdown Strategy -> ${p.strategy.replace(/_/g, ' ').toUpperCase()}`,
+          amountLabel: `Ages ${p.startAge}–${p.endAge}`,
+          notes:
+            p.strategy === 'tax_free_bracket'
+              ? 'Cap taxable pension draw to Personal Allowance (£12,570) and fund balance from ISA/Cash.'
+              : p.strategy === 'tax_optimizer'
+              ? 'Use dual Personal Allowances & dynamic tax-band smoothing (spending-only).'
+              : `Active from Age ${p.startAge} to ${p.endAge}.`,
+        });
+      });
+  }
+
+  // 5. Phased Crystallisation Tranches (PCLS)
+  if (profile.crystallisationMode === 'phased_tranches') {
+    (profile.crystallisationTranches || [])
+      .filter((t) => t.enabled !== false)
+      .forEach((t) => {
+        const y = yearForPrimaryAge(t.age);
+        const pclsAmt = Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100));
+        const destStr =
+          t.targetPot === 'split' && t.splits?.length
+            ? t.splits.map((s) => `${s.pot.replace(/_/g, ' ')} £${Math.round(s.value).toLocaleString()}`).join(' + ')
+            : (t.targetPot || 'ISA').replace(/_/g, ' ');
+        items.push({
+          sortKey: y * 100 + 6,
+          year: y,
+          ukTaxYear: getUkTaxYearLabel(y),
+          ageLabel: `Age ${t.age}`,
+          category: 'PCLS / Tranche',
+          owner: (t.owner || 'primary') === 'partner' ? partnerName : primaryName,
+          action: `${t.name || 'Crystallise Tranche'} (Gross £${Math.round(t.amount || 0).toLocaleString()})`,
+          amountLabel: `£${pclsAmt.toLocaleString()} PCLS`,
+          notes: `Route 25% tax-free cash -> ${destStr}${profile.isCouplePlanning ? ' (uses couple £100k NS&I Premium Bonds cap where selected)' : ''}.`,
+        });
+      });
+  }
+
+  // 6. DB Pensions & Lump Sums
+  (profile.dbPensions || [])
+    .filter((db) => db.enabled !== false)
+    .forEach((db) => {
+      const isPart = db.owner === 'partner';
+      const priAgeEq = isPart ? db.startAge - (partnerCurrentAge - currentAge) : db.startAge;
+      const y = yearForPrimaryAge(priAgeEq);
+      items.push({
+        sortKey: y * 100 + 7,
+        year: y,
+        ukTaxYear: getUkTaxYearLabel(y),
+        ageLabel: `Age ${db.startAge}`,
+        category: 'DB / State Pension',
+        owner: isPart ? partnerName : primaryName,
+        action: `Commence ${db.name || 'DB Pension'}`,
+        amountLabel: `£${Math.round(db.annualIncome || 0).toLocaleString()}/yr${db.taxFreeLumpSum ? ` + £${Math.round(db.taxFreeLumpSum).toLocaleString()} cash` : ''}`,
+        notes: db.taxFreeLumpSum ? `Tax-free DB lump sum routed to ${(db.targetPot || 'cash_savings').replace(/_/g, ' ')}.` : 'Guaranteed DB pension income starts.',
+      });
+    });
+
+  // 7. Planned Decumulation Capital Events
+  (profile.decumulationLifeEvents || [])
+    .filter((e) => e.enabled !== false)
+    .forEach((e) => {
+      const y = yearForPrimaryAge(e.age);
+      items.push({
+        sortKey: y * 100 + 8,
+        year: y,
+        ukTaxYear: getUkTaxYearLabel(y),
+        ageLabel: `Age ${e.age}`,
+        category: 'Capital Event',
+        owner: (e.owner || 'primary') === 'partner' ? partnerName : primaryName,
+        action: `${e.type === 'income' ? 'Receive' : 'Fund'}: ${e.name}`,
+        amountLabel: `${e.type === 'income' ? '+' : '-'}£${Math.round(e.amount || 0).toLocaleString()}${e.inflationLinked ? ' (real)' : ''}`,
+        notes: e.description || `Source/target: ${(e.targetPot || 'cash_savings').replace(/_/g, ' ')}`,
+      });
+    });
+
+  // 8. State Pensions
+  if (profile.includeStatePension !== false) {
+    const spAge = (profile.statePensionAge || 67) + (profile.statePensionDeferralYears || 0);
+    const y = yearForPrimaryAge(spAge);
+    items.push({
+      sortKey: y * 100 + 9,
+      year: y,
+      ukTaxYear: getUkTaxYearLabel(y),
+      ageLabel: `Age ${spAge}`,
+      category: 'DB / State Pension',
+      owner: primaryName,
+      action: `${primaryName} UK State Pension Commences`,
+      amountLabel: `£${Math.round(profile.statePensionAmountAnnual || 11973).toLocaleString()}/yr`,
+      notes: 'Claim online via GOV.UK ~4 months before State Pension Age. Review IHT gifting capacity once guaranteed floor activates.',
+    });
+  }
+  if (profile.isCouplePlanning && profile.partnerIncludeStatePension !== false) {
+    const pSpAge = (profile.partnerStatePensionAge || 67) + (profile.partnerStatePensionDeferralYears || 0);
+    const priAgeAtPSp = pSpAge - (partnerCurrentAge - currentAge);
+    const y = yearForPrimaryAge(priAgeAtPSp);
+    items.push({
+      sortKey: y * 100 + 9,
+      year: y,
+      ukTaxYear: getUkTaxYearLabel(y),
+      ageLabel: `${partnerName} ${pSpAge}`,
+      category: 'DB / State Pension',
+      owner: partnerName,
+      action: `${partnerName} UK State Pension Commences`,
+      amountLabel: `£${Math.round(profile.partnerStatePensionAmountAnnual || 11973).toLocaleString()}/yr`,
+      notes: 'Dual State Pension floor now active; portfolio withdrawal rate drops materially.',
+    });
+  }
+
+  return items.sort((a, b) => a.sortKey - b.sortKey);
+}
+
+export function computePlanStressPlaybookReport(
+  profile: UserProfile,
+  pots: InvestmentPots,
+  projections?: YearProjection[]
+): PlanStressPlaybookReport {
+  const proj = projections && projections.length > 0 ? projections : generateProjections(profile, pots);
+  const { baselineFinalRealWealth, rows: sensitivityRows } = computeSensitivityMatrix(profile, pots, proj);
+  const survivorScenarios = computeSurvivorStressTests(profile, pots, proj);
+  const { rows: liquidityRunway, minRunwayYears, minRunwayAge } = computeLiquidityRunway(profile, proj);
+  const playbookItems = buildActionPlaybook(profile);
+
+  return {
+    baselineFinalRealWealth,
+    sensitivityRows,
+    survivorScenarios,
+    liquidityRunway,
+    minRunwayYears,
+    minRunwayAge,
+    playbookItems,
+  };
+}

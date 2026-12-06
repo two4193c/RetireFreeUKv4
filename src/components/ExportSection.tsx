@@ -13,6 +13,7 @@ import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
 import { calculateIhtAtAge } from '../utils/ihtCalculator';
 import { computePlanInsights } from '../utils/planInsightsEngine';
+import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngine';
 import {
   computeCashFlowSankeyData,
   computeSankeyLayout,
@@ -1119,6 +1120,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         ...(profile.dynamicSpendingRules?.enabled
           ? [{ id: 's15a', section: '15a. Flexible Spending & Guyton-Klinger Guardrails Analysis', desc: 'P25 / P50 / P75 real spending bands, rule trigger visualisations & yearly breakdown.' }]
           : []),
+        { id: 's15b', section: '15b. Sensitivity Stress Matrix & Survivor Resilience Test', desc: 'What-breaks-this-plan stress matrix & couple first-death ("Widow\'s Tax Trap") test.' },
+        { id: 's15c', section: '15c. Liquidity Crash Runway & Chronological Action Playbook', desc: 'Low-risk cash/PB runway vs outflows & chronological UK tax-year execution checklist.' },
         { id: 's16', section: '16. Inheritance Tax (IHT) & Estate Planning Analysis', desc: 'Post-April 2027 pension IHT rules, main residence RNRB, gifting, and estate valuations.' },
         { id: 's17', section: '17. Appendix 1: Monthly Accumulation Ledger', desc: 'Detailed schedule of all monthly contributions, employer matches, and transfers.' },
         { id: 's18', section: '18. Appendix 2: Full Decumulation Schedule Output', desc: 'Year-by-year decumulation ledger detailing pot balances, withdrawals, and tax paid.' },
@@ -6513,12 +6516,248 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           });
         }
 
-        // Start Section 16 cleanly on a fresh page after Section 15a
+        // Start next section cleanly on a fresh page after Section 15a
         doc.addPage();
         curPageNum++;
-        renderPageHeader('Inheritance Tax (IHT) & Estate Planning Analysis', curPageNum);
+        renderPageHeader('Sensitivity Stress Matrix & Survivor Resilience', curPageNum);
         mc3Y = 24;
       }
+
+      // =========================================================================
+      // SECTION 15b: SENSITIVITY MATRIX & SURVIVOR STRESS TEST
+      // =========================================================================
+      const stressPlaybook = computePlanStressPlaybookReport(profile, pots, projections || []);
+
+      if (!(gkRules?.enabled && gkRows.length > 0 && gkSummary)) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Sensitivity Stress Matrix & Survivor Resilience', curPageNum);
+      }
+      recordTocPage('s15b');
+      let spY = 23;
+
+      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5);
+      doc.text('15b. Sensitivity & Stress Matrix ("What Breaks This Plan?")', 14, spY);
+      spY += 4.5;
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7.2);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Baseline Final Real Wealth @ Age ${horizonAge}: £${stressPlaybook.baselineFinalRealWealth.toLocaleString()} (Today's £). Each row varies one assumption independently.`, 14, spY);
+      spY += 5;
+
+      // Sensitivity Table Header
+      doc.setFillColor(30, 41, 59);
+      doc.rect(14, spY, 182, 6, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(7);
+      doc.setFont('helvetica', 'bold');
+      doc.text('Stress Scenario', 16, spY + 4.2);
+      doc.text('Category', 92, spY + 4.2);
+      doc.text('Final Real £', 132, spY + 4.2, { align: 'right' });
+      doc.text('Delta vs Base', 158, spY + 4.2, { align: 'right' });
+      doc.text('Shortfall', 176, spY + 4.2, { align: 'right' });
+      doc.text('Verdict', 194, spY + 4.2, { align: 'right' });
+      spY += 6;
+
+      doc.setFontSize(6.8);
+      stressPlaybook.sensitivityRows.forEach((row, idx) => {
+        if (idx % 2 === 1) {
+          doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+          doc.rect(14, spY, 182, 5.5, 'F');
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(51, 65, 85);
+        doc.text(row.label, 16, spY + 3.9);
+        doc.setFont('helvetica', 'normal');
+        doc.text(row.category, 92, spY + 3.9);
+        doc.text(`£${row.finalRealWealth.toLocaleString()}`, 132, spY + 3.9, { align: 'right' });
+
+        doc.setTextColor(row.deltaRealWealth >= 0 ? 22 : 190, row.deltaRealWealth >= 0 ? 101 : 18, row.deltaRealWealth >= 0 ? 52 : 60);
+        doc.text(`${row.deltaRealWealth >= 0 ? '+' : '-'}£${Math.abs(row.deltaRealWealth).toLocaleString()}`, 158, spY + 3.9, { align: 'right' });
+
+        doc.setTextColor(71, 85, 105);
+        doc.text(row.firstShortfallAge ? `Age ${row.firstShortfallAge}` : 'None', 176, spY + 3.9, { align: 'right' });
+
+        doc.setFont('helvetica', 'bold');
+        if (row.status === 'Resilient') doc.setTextColor(22, 101, 52);
+        else if (row.status === 'Watch') doc.setTextColor(180, 83, 9);
+        else doc.setTextColor(190, 18, 60);
+        doc.text(row.status, 194, spY + 3.9, { align: 'right' });
+        spY += 5.5;
+      });
+
+      // Survivor / First-Death Stress Test (Couple Mode)
+      if (stressPlaybook.survivorScenarios.length > 0) {
+        spY += 8;
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.text('Survivor / First-Death Stress Test ("The Widow\'s Tax Trap")', 14, spY);
+        spY += 4.5;
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(7);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Assumes surviving spouse retains 75% of household spending, loses 1 x State Pension & 1 x £12,570 Personal Allowance, and retains 50% of deceased\'s DB pension.', 14, spY);
+        spY += 5;
+
+        stressPlaybook.survivorScenarios.forEach((sc) => {
+          const isOk = sc.isSolvent;
+          doc.setFillColor(isOk ? 240 : 254, isOk ? 253 : 242, isOk ? 244 : 242);
+          doc.setDrawColor(isOk ? 187 : 254, isOk ? 247 : 205, isOk ? 208 : 211);
+          doc.roundedRect(14, spY, 182, 16, 2, 2, 'FD');
+
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(8);
+          doc.setTextColor(30, 41, 59);
+          doc.text(sc.label, 17, spY + 5.5);
+
+          doc.setTextColor(isOk ? 22 : 190, isOk ? 101 : 18, isOk ? 52 : 60);
+          doc.text(
+            isOk ? `SOLVENT (Final Real: £${sc.finalRealWealth.toLocaleString()})` : `SHORTFALL AT AGE ${sc.firstShortfallAge}`,
+            193,
+            spY + 5.5,
+            { align: 'right' }
+          );
+
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7);
+          doc.setTextColor(51, 65, 85);
+          doc.text(sc.summaryNote, 17, spY + 11.5);
+          spY += 19;
+        });
+      }
+
+      // =========================================================================
+      // SECTION 15c: LIQUIDITY & CRASH RUNWAY + CHRONOLOGICAL ACTION PLAYBOOK
+      // =========================================================================
+      doc.addPage();
+      curPageNum++;
+      renderPageHeader('Liquidity Crash Runway & Chronological Action Playbook', curPageNum);
+      recordTocPage('s15c');
+      let rwY = 23;
+
+      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5);
+      doc.text('15c. Liquidity & Crash Runway (Low-Risk Reserves vs Annual Cash Need)', 14, rwY);
+      rwY += 4.5;
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Minimum Runway: ${stressPlaybook.minRunwayYears} yrs at Age ${stressPlaybook.minRunwayAge}. Tracks Cash Savings + NS&I Premium Bonds + Cash ISA + Gilts vs portfolio draws & capital outflows.`, 14, rwY);
+      rwY += 4.5;
+
+      // Runway Table Header
+      doc.setFillColor(30, 41, 59);
+      doc.rect(14, rwY, 182, 5.8, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(6.8);
+      doc.setFont('helvetica', 'bold');
+      doc.text('Age (Year)', 16, rwY + 4);
+      doc.text('Cash Sav.', 58, rwY + 4, { align: 'right' });
+      doc.text('Prem. Bonds', 84, rwY + 4, { align: 'right' });
+      doc.text('Cash ISA/Gilt', 112, rwY + 4, { align: 'right' });
+      doc.text('Total Liquid', 138, rwY + 4, { align: 'right' });
+      doc.text('Cash Need', 166, rwY + 4, { align: 'right' });
+      doc.text('Runway', 194, rwY + 4, { align: 'right' });
+      rwY += 5.8;
+
+      doc.setFontSize(6.4);
+      stressPlaybook.liquidityRunway.forEach((row, idx) => {
+        if (idx % 2 === 1) {
+          doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+          doc.rect(14, rwY, 182, 5, 'F');
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(51, 65, 85);
+        doc.text(`Age ${row.age} (${row.year})`, 16, rwY + 3.6);
+        doc.setFont('helvetica', 'normal');
+        doc.text(`£${row.cashSavings.toLocaleString()}`, 58, rwY + 3.6, { align: 'right' });
+        doc.setTextColor(22, 101, 52);
+        doc.text(`£${row.premiumBonds.toLocaleString()}`, 84, rwY + 3.6, { align: 'right' });
+        doc.setTextColor(51, 65, 85);
+        doc.text(`£${(row.cashIsa + row.giltLadder).toLocaleString()}`, 112, rwY + 3.6, { align: 'right' });
+        doc.setFont('helvetica', 'bold');
+        doc.text(`£${row.totalLowRiskLiquid.toLocaleString()}`, 138, rwY + 3.6, { align: 'right' });
+        doc.setFont('helvetica', 'normal');
+        doc.text(`£${row.totalAnnualCashNeed.toLocaleString()}`, 166, rwY + 3.6, { align: 'right' });
+
+        doc.setFont('helvetica', 'bold');
+        if (row.status === 'Strong') doc.setTextColor(22, 101, 52);
+        else if (row.status === 'Adequate') doc.setTextColor(180, 83, 9);
+        else doc.setTextColor(190, 18, 60);
+        doc.text(`${row.runwayYears}y (${row.status})`, 194, rwY + 3.6, { align: 'right' });
+        rwY += 5;
+      });
+
+      // Chronological Action Playbook Table (below runway, or new page if needed)
+      rwY += 7;
+      if (rwY > 195) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Chronological Action Playbook & Tax-Year Checklist', curPageNum);
+        rwY = 23;
+      }
+
+      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.text('Chronological UK Tax-Year Action Playbook', 14, rwY);
+      rwY += 5;
+
+      const renderPlaybookHeader = () => {
+        doc.setFillColor(30, 41, 59);
+        doc.rect(14, rwY, 182, 5.8, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(6.6);
+        doc.setFont('helvetica', 'bold');
+        doc.text('Year (Tax Yr)', 16, rwY + 4);
+        doc.text('Age / Owner', 41, rwY + 4);
+        doc.text('Action Item', 67, rwY + 4);
+        doc.text('Amount', 142, rwY + 4, { align: 'right' });
+        doc.text('Key Note', 145, rwY + 4);
+        rwY += 5.8;
+      };
+      renderPlaybookHeader();
+
+      doc.setFontSize(6.2);
+      stressPlaybook.playbookItems.forEach((item, idx) => {
+        if (rwY > 272) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Chronological Action Playbook (Continued)', curPageNum);
+          rwY = 23;
+          renderPlaybookHeader();
+          doc.setFontSize(6.2);
+        }
+        if (idx % 2 === 1) {
+          doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+          doc.rect(14, rwY, 182, 5.2, 'F');
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(51, 65, 85);
+        doc.text(`${item.year} (${item.ukTaxYear})`, 16, rwY + 3.6);
+        doc.setFont('helvetica', 'normal');
+        doc.text(`${item.ageLabel} • ${item.owner.slice(0, 8)}`, 41, rwY + 3.6);
+        const actTxt = item.action.length > 36 ? item.action.slice(0, 34) + '...' : item.action;
+        doc.setFont('helvetica', 'bold');
+        doc.text(actTxt, 67, rwY + 3.6);
+        doc.setTextColor(22, 101, 52);
+        doc.text(item.amountLabel, 142, rwY + 3.6, { align: 'right' });
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(71, 85, 105);
+        const noteTxt = item.notes.length > 34 ? item.notes.slice(0, 32) + '...' : item.notes;
+        doc.text(noteTxt, 145, rwY + 3.6);
+        rwY += 5.2;
+      });
+
+      // Start Section 16 (IHT) cleanly on a fresh page after Section 15c
+      doc.addPage();
+      curPageNum++;
+      renderPageHeader('Inheritance Tax (IHT) & Estate Planning Analysis', curPageNum);
+      mc3Y = 24;
 
       // =========================================================================
       // SECTION 9: INHERITANCE TAX (IHT) & ESTATE PLANNING ANALYSIS
