@@ -9,6 +9,7 @@ import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAcc
 import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '../utils/assetAllocation';
 import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
+import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
 import { calculateIhtAtAge } from '../utils/ihtCalculator';
 import { computePlanInsights } from '../utils/planInsightsEngine';
@@ -79,21 +80,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         'Year',
         'Age',
         'Phase',
-        'Pension Pot (£)',
-        'ISA Pot (£)',
-        'Cash/GIA Pot (£)',
-        'Total Portfolio (£)',
-        'Estimated Investment & Adviser Fees (£)',
-        'State Pension (£)',
-        'DB Pension (£)',
-        'Annuity Payout (£)',
-        'Pension Drawdown (£)',
-        'Total Tax Paid (£)',
-        'Net Retirement Income (£)',
-        'Target Requirement (£)',
-        'Shortfall Deficit (£)',
-        'Reinvested Surplus (£)',
-        'Cumulative Reinvested Surplus (£)',
+        'Pension Pot (Nominal £)',
+        'ISA Pot (Nominal £)',
+        'Cash/GIA Pot (Nominal £)',
+        'Total Portfolio (Nominal £)',
+        'Estimated Investment & Adviser Fees (Nominal £)',
+        'State Pension (Nominal £)',
+        'DB Pension (Nominal £)',
+        'Annuity Payout (Nominal £)',
+        'Pension Drawdown (Nominal £)',
+        'Total Tax Paid (Nominal £)',
+        'Net Retirement Income (Nominal £)',
+        'Target Requirement (Nominal £)',
+        'Shortfall Deficit (Nominal £)',
+        'Reinvested Surplus (Nominal £)',
+        'Cumulative Reinvested Surplus (Nominal £)',
       ];
 
       const rows = (projections || []).map((p) => [
@@ -579,12 +580,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // 3. Partner Target Retirement (if couple and different primary age)
       if (isCouple && profile.partnerTargetRetirementAge) {
         const pAgeAtPartRet = profile.partnerTargetRetirementAge - partnerOffset;
+        const isPartnerWorking = (profile.partnerGrossAnnualSalary || 0) > 0;
         if (pAgeAtPartRet >= profile.currentAge && pAgeAtPartRet <= horizonAge) {
           rawEvents.push({
             primaryAge: pAgeAtPartRet,
-            title: `${partName} Target Retirement (${partName} Age ${profile.partnerTargetRetirementAge})`,
-            subtitle: `${partName} reaches target retirement age; dual household decumulation & joint tax optimization`,
-            phaseLabel: `Partner Retirement (${partName} Age ${profile.partnerTargetRetirementAge})`,
+            title: isPartnerWorking
+              ? `${partName} Target Retirement (${partName} Age ${profile.partnerTargetRetirementAge})`
+              : `${partName} SIPP / Target Age (${partName} Age ${profile.partnerTargetRetirementAge})`,
+            subtitle: isPartnerWorking
+              ? `${partName} reaches target retirement age; dual household decumulation & joint tax optimization`
+              : `${partName} (non-working) reaches SIPP drawdown / target age; joint household tax optimization`,
+            phaseLabel: `${isPartnerWorking ? 'Partner Retirement' : 'Partner SIPP Access'} (${partName} Age ${profile.partnerTargetRetirementAge})`,
             priority: 3,
           });
         }
@@ -820,7 +826,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       await new Promise((r) => setTimeout(r, 0));
 
       // Run Monte Carlo simulations asynchronously via Web Worker (with main-thread fallback)
-      const pdfMcRuns = profile.monteCarloParams?.numSimulations || 500;
+      const pdfMcRuns = (profile.monteCarloParams?.numSimulations && profile.monteCarloParams.numSimulations !== 500)
+        ? profile.monteCarloParams.numSimulations
+        : 10000;
       const mcBaseParams = {
         ...(profile.monteCarloParams || {}),
         numSimulations: pdfMcRuns,
@@ -907,8 +915,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text(`• Private Pension Access Age: Age ${primaryAccessAge}`, 18, covY + 26);
 
       if (profile.isCouplePlanning) {
+        const partRetLabel = (profile.partnerGrossAnnualSalary || 0) > 0 ? 'Partner Retirement Age' : 'Partner Target / SIPP Age';
         doc.text(`• Partner Member: ${partnerName} (Age ${profile.partnerCurrentAge || currentAge})`, 108, covY + 14);
-        doc.text(`• Partner Retirement Age: Age ${profile.partnerTargetRetirementAge || targetAge}`, 108, covY + 20);
+        doc.text(`• ${partRetLabel}: Age ${profile.partnerTargetRetirementAge || targetAge}`, 108, covY + 20);
         doc.text(`• Planning Horizon: Age ${horizonAge}`, 108, covY + 26);
       } else {
         doc.text(`• Household Structure: Single Member Planning`, 108, covY + 14);
@@ -1083,7 +1092,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { id: 's7', section: '7. Projected Assets Breakdown at State Pension Access Age', desc: `Capital balances at state pension access age (Age ${primarySpaAge}).` },
         { id: 's8', section: '8. Investment Growth, Platform/Adviser Fees & Macro Assumptions', desc: 'Pre and post-retirement returns, CPI inflation, platform & adviser fee drag model and pot-level fee breakdown.' },
         { id: 's9', section: '9. Spending Phase Profile & Target Income Amounts', desc: 'Age-based spending requirements (Go-Go, Slow-Go, No-Go) and monthly targets.' },
-        { id: 's10', section: '10. Retirement Income Product Structure & Drawdown Strategy', desc: 'Flexi-access drawdown, lifetime annuities, PCLS tax-free cash & destination strategy.' },
+        { id: 's10', section: '10. Retirement Income Product Structure & Drawdown Strategy', desc: 'Flexi-access drawdown, lifetime annuities, PCLS tax-free cash, MPAA trigger analysis & destination strategy.' },
         { id: 's10a', section: '10a. Dynamic Optimiser & Multi-Variable Tax Matrix', desc: 'Tax-smoothing engine, 0% PA capture, 20% basic rate smoothing, and spousal equalisation.' },
         { id: 's10b', section: '10b. Effective Withdrawal Rate Trajectory Chart (SWR %)', desc: 'Year-by-year effective SWR % overlay, Bengen 3.5% UK benchmark, 5% danger threshold & peak rate analysis.' },
         { id: 's11', section: '11. Key Milestone Schedule, Gilt Ladder & Annuity Details', desc: 'Milestone timeline table, State Pension execution, UK Gilt Ladder portfolio details & Annuity purchase rates.' },
@@ -1094,7 +1103,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { id: 's16', section: '16. Inheritance Tax (IHT) & Estate Planning Analysis', desc: 'Post-April 2027 pension IHT rules, main residence RNRB, gifting, and estate valuations.' },
         { id: 's17', section: '17. Appendix 1: Monthly Accumulation Ledger', desc: 'Detailed schedule of all monthly contributions, employer matches, and transfers.' },
         { id: 's18', section: '18. Appendix 2: Full Decumulation Schedule Output', desc: 'Year-by-year decumulation ledger detailing pot balances, withdrawals, and tax paid.' },
-        { id: 's19', section: '19. Appendix 3: Historic Market Performance Simulation', desc: '75-sequence market stress test, sequence distribution bar chart & 75 start year matrix.' },
+        { id: 's19', section: '19. Appendix 3: Historic Market Performance Simulation', desc: '75-sequence market stress test, sequence distribution bar chart, 75 start year matrix & 1950–2024 annual returns dataset.' },
         ...(hasActiveMortgageForPdf
           ? [{ id: 's20', section: '20. Appendix 4: Mortgage Payoff Projection & Debt Amortization', desc: 'Mortgage balance amortization chart, overpayment savings & milestone debt balances.' }]
           : []),
@@ -1320,13 +1329,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         {
           label: 'Initial SWR',
           val: `${planInsights.scorecard.initialSwr}%`,
-          sub: planInsights.scorecard.swrStatus === 'conservative' ? 'Conservative (<3.4%)' : planInsights.scorecard.swrStatus === 'moderate' ? 'Balanced (3.4%-4.2%)' : 'Elevated (>4.2%)',
+          sub: (planInsights.scorecard.grossInitialSwr ?? 0) > planInsights.scorecard.initialSwr + 0.05
+            ? `Net of fixed inc. (${planInsights.scorecard.grossInitialSwr}% gross)`
+            : planInsights.scorecard.swrStatus === 'conservative' ? 'Conservative (<3.4%)' : planInsights.scorecard.swrStatus === 'moderate' ? 'Balanced (3.4%-4.2%)' : 'Elevated (>4.2%)',
           color: planInsights.scorecard.swrStatus === 'conservative' ? [16, 185, 129] : [79, 70, 229],
         },
         {
           label: 'Guaranteed Floor',
           val: `${planInsights.scorecard.guaranteedFloorCoveragePct}%`,
-          sub: `£${planInsights.scorecard.guaranteedFloorAmount.toLocaleString()}/yr Gtd`,
+          sub: `£${planInsights.scorecard.guaranteedFloorAmount.toLocaleString()}/yr @ SPA (${planInsights.scorecard.guaranteedFloorAtRet ? `£${planInsights.scorecard.guaranteedFloorAtRet.toLocaleString()} @ ${targetAge}` : `£0 @ ${targetAge}`})`,
           color: [59, 130, 246],
         },
         {
@@ -1565,7 +1576,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'normal');
         doc.text(`• Gross Annual Salary: £${(profile.partnerGrossAnnualSalary || 0).toLocaleString()}/yr`, 108, y + 23);
         doc.text(`• Current Age: ${profile.partnerCurrentAge || currentAge} | Access Age: ${partnerAccessAgeResolved}`, 108, y + 29);
-        doc.text(`• Target Retirement Age: ${profile.partnerTargetRetirementAge || targetAge} | State Pension Age: ${partSpaEff}${partDefYrs > 0 ? ` (Deferred +${partDefYrs}y)` : ''}`, 108, y + 35);
+        const partAgeLbl = (profile.partnerGrossAnnualSalary || 0) > 0 ? 'Target Retirement Age' : 'SIPP / Target Age';
+        doc.text(`• ${partAgeLbl}: ${profile.partnerTargetRetirementAge || targetAge} | State Pension Age: ${partSpaEff}${partDefYrs > 0 ? ` (Deferred +${partDefYrs}y)` : ''}`, 108, y + 35);
         doc.text(`• State Pension: ${profile.partnerIncludeStatePension !== false ? `Included (£${partnerProfileSpAnnual.toLocaleString()}/yr - ${partTripleLockStr}${partDefYrs > 0 ? ` +${(partDefYrs * 5.8).toFixed(1)}% deferral boost` : ''})` : 'Excluded'}`, 108, y + 41);
       } else {
         doc.setFont('helvetica', 'bold');
@@ -2970,24 +2982,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         if (activeRules.length === 0) return '';
         return ` | Age Phases: ${activeRules.map((r) => `Ages ${r.startAge}-${r.endAge}: ${r.strategy.replace(/_/g, ' ').toUpperCase()}`).join('; ')}`;
       };
+      const capSuffix = profile.capBracketFillToSpending ? ' [Capped to Spending Need]' : '';
       const priHierarchy = (profile.drawdownStrategy === 'tax_optimizer'
         ? 'TAX OPTIMIZER (Dynamic solver: 0% PA & 20% band smoothing, ISA shielding, spousal equalization)'
         : profile.drawdownStrategy === 'basic_rate_bracket'
-        ? 'BASIC RATE BRACKET (Target £50,270 ceiling minus taxable fixed income)'
+        ? `BASIC RATE BRACKET (Target £50,270 ceiling minus taxable fixed income${capSuffix})`
         : profile.drawdownStrategy === 'tax_free_bracket'
-        ? 'PERSONAL ALLOWANCE BRACKET (Target £12,570 ceiling minus taxable fixed income)'
+        ? `PERSONAL ALLOWANCE BRACKET (Target £12,570 ceiling minus taxable fixed income${capSuffix})`
         : profile.drawdownStrategy === 'higher_rate_bracket'
-        ? 'HIGHER RATE BRACKET (Target £125,140 ceiling minus taxable fixed income)'
+        ? `HIGHER RATE BRACKET (Target £125,140 ceiling minus taxable fixed income${capSuffix})`
         : (profile.drawdownStrategy || 'pro_rata').replace(/_/g, ' ').toUpperCase()) + formatDrawdownPhaseSuffix(false);
 
       const partHierarchy = ((profile.partnerDrawdownStrategy || profile.drawdownStrategy) === 'tax_optimizer'
         ? 'TAX OPTIMIZER (Dynamic solver: 0% PA & 20% band smoothing, ISA shielding, spousal equalization)'
         : (profile.partnerDrawdownStrategy || profile.drawdownStrategy) === 'basic_rate_bracket'
-        ? 'BASIC RATE BRACKET (Target £50,270 ceiling minus taxable fixed income)'
+        ? `BASIC RATE BRACKET (Target £50,270 ceiling minus taxable fixed income${capSuffix})`
         : (profile.partnerDrawdownStrategy || profile.drawdownStrategy) === 'tax_free_bracket'
-        ? 'PERSONAL ALLOWANCE BRACKET (Target £12,570 ceiling minus taxable fixed income)'
+        ? `PERSONAL ALLOWANCE BRACKET (Target £12,570 ceiling minus taxable fixed income${capSuffix})`
         : (profile.partnerDrawdownStrategy || profile.drawdownStrategy) === 'higher_rate_bracket'
-        ? 'HIGHER RATE BRACKET (Target £125,140 ceiling minus taxable fixed income)'
+        ? `HIGHER RATE BRACKET (Target £125,140 ceiling minus taxable fixed income${capSuffix})`
         : (profile.partnerDrawdownStrategy || profile.drawdownStrategy || 'pro_rata').replace(/_/g, ' ').toUpperCase()) + formatDrawdownPhaseSuffix(true);
 
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
@@ -3368,7 +3381,106 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         p3Y += warnBoxH + 5;
       } else {
         p3Y += 3;
-      }      // -------------------------------------------------------------------------
+      }
+
+      // MPAA (Money Purchase Annual Allowance) Trigger Concern & Protection Analysis
+      const priMpaaTriggered = Boolean(profile.hasTriggeredMpaa);
+      const partMpaaTriggered = Boolean(profile.partnerHasTriggeredMpaa);
+      const priPensionContribNow = primaryTax?.totalPensionContributionsAnnual || 0;
+      const partPensionContribNow = partnerTax?.totalPensionContributionsAnnual || 0;
+
+      const priFirstTaxableRow = (projections || []).find((r) => (r.primaryPensionDrawdownTaxable || 0) > 0);
+      const partFirstTaxableRow = profile.isCouplePlanning
+        ? (projections || []).find((r) => (r.partnerPensionDrawdownTaxable || 0) > 0)
+        : undefined;
+
+      const priFirstTaxableAge = priFirstTaxableRow?.age;
+      const partFirstTaxableAge = partFirstTaxableRow
+        ? (partFirstTaxableRow.partnerAge ?? (partFirstTaxableRow.age + ((profile.partnerCurrentAge ?? currentAge) - currentAge)))
+        : undefined;
+
+      const priPreRetTaxable = priFirstTaxableAge !== undefined && priFirstTaxableAge < targetAge;
+      const partTargetAgeVal = profile.partnerTargetRetirementAge ?? targetAge;
+      const partPreRetTaxable = partFirstTaxableAge !== undefined && partFirstTaxableAge < partTargetAgeVal;
+      const priMpaaExcessNow = priMpaaTriggered && priPensionContribNow > 10000;
+      const partMpaaExcessNow = Boolean(profile.isCouplePlanning && partMpaaTriggered && partPensionContribNow > 10000);
+      const hasMpaaHighRisk = priMpaaExcessNow || partMpaaExcessNow || priPreRetTaxable || partPreRetTaxable;
+
+      const mpaaTitle = hasMpaaHighRisk
+        ? 'MPAA TRIGGER CONCERN: £10,000/yr PENSION CONTRIBUTION RESTRICTION RISK'
+        : 'MPAA (Money Purchase Annual Allowance) Trigger Analysis & Protection';
+
+      const priStatusStr = priMpaaTriggered
+        ? `Already Triggered (£10,000/yr cap active; current contribs £${Math.round(priPensionContribNow).toLocaleString()}/yr)`
+        : priFirstTaxableAge !== undefined
+        ? `Not Triggered | 1st Taxable DC Drawdown: Age ${priFirstTaxableAge}${priPreRetTaxable ? ` (BEFORE Age ${targetAge} retirement!)` : ''}`
+        : 'Not Triggered | No taxable DC drawdown projected';
+
+      const mpaaLines: string[] = [
+        `• ${primaryName}: ${priStatusStr}`,
+      ];
+
+      if (profile.isCouplePlanning) {
+        const partStatusStr = partMpaaTriggered
+          ? `Already Triggered (£10,000/yr cap active; current contribs £${Math.round(partPensionContribNow).toLocaleString()}/yr)`
+          : partFirstTaxableAge !== undefined
+          ? `Not Triggered | 1st Taxable DC Drawdown: Age ${partFirstTaxableAge}${partPreRetTaxable ? ` (BEFORE Age ${partTargetAgeVal} retirement!)` : ''}`
+          : 'Not Triggered | No taxable DC drawdown projected';
+        mpaaLines.push(`• ${partnerName || 'Partner'}: ${partStatusStr}`);
+      }
+
+      mpaaLines.push(
+        '• Trigger Rule (Finance Act 2004): Taking just £1 of taxable flexible pension income (Flexi-Access Drawdown income or UFPLS) permanently triggers the £10,000/yr MPAA (down from £60,000/yr) with NO 3-year carry-forward permitted for future DC contributions.'
+      );
+      mpaaLines.push(
+        '• Safe Non-Triggering Actions: Taking 25% Tax-Free PCLS alone (leaving 75% untouched in drawdown with £0 taxable withdrawal), Small Pots encashments (<=£10,000 per pot, max 3 personal pots), Lifetime Annuities, DB Pensions, and ISA/GIA/Cash withdrawals do NOT trigger MPAA.'
+      );
+      if (hasMpaaHighRisk) {
+        mpaaLines.push(
+          '• Action Required: Avoid taxable DC drawdown/UFPLS while earning or receiving >£10,000/yr in employer/personal pension contributions. Bridge pre-retirement years using ISAs, Cash, PCLS-only tranches, or Small Pots to preserve the £60,000/yr allowance.'
+        );
+      }
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.2);
+      const wrappedMpaaLines = mpaaLines.map((ln) => doc.splitTextToSize(ln, 174) as string[]);
+      const totalMpaaLineCount = wrappedMpaaLines.reduce((sum, arr) => sum + arr.length, 0);
+      const mpaaBoxH = 11 + totalMpaaLineCount * 3.8;
+
+      if (p3Y + mpaaBoxH > 278) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('10. Retirement Income Strategy — MPAA Trigger Analysis', curPageNum);
+        p3Y = 24;
+      }
+
+      if (hasMpaaHighRisk) {
+        doc.setFillColor(255, 251, 235); // Amber-50
+        doc.setDrawColor(245, 158, 11);  // Amber-500
+      } else {
+        doc.setFillColor(248, 250, 252); // Slate-50
+        doc.setDrawColor(203, 213, 225); // Slate-300
+      }
+      doc.roundedRect(14, p3Y, 182, mpaaBoxH, 2.5, 2.5, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(hasMpaaHighRisk ? 180 : 30, hasMpaaHighRisk ? 83 : 41, hasMpaaHighRisk ? 9 : 59);
+      doc.text(mpaaTitle, 18, p3Y + 5.5);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.2);
+      doc.setTextColor(hasMpaaHighRisk ? 146 : 51, hasMpaaHighRisk ? 64 : 65, hasMpaaHighRisk ? 14 : 85);
+
+      let mpaaY = p3Y + 10.5;
+      wrappedMpaaLines.forEach((lines) => {
+        lines.forEach((l) => {
+          doc.text(l, 18, mpaaY);
+          mpaaY += 3.8;
+        });
+      });
+
+      p3Y += mpaaBoxH + 4;      // -------------------------------------------------------------------------
       // SECTION 10a: DYNAMIC OPTIMISER & MULTI-VARIABLE TAX MATRIX
       // -------------------------------------------------------------------------
       // Section 10a dedicated page for clean cockpit presentation
@@ -6708,6 +6820,127 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       curPageNum++;
       renderPageHeader(`Appendix 3 — Historic Performance Matrix (Part 2b: ${chunk2StartYear}–${chunk2EndYear})`, curPageNum);
       renderMatrixTable(chunk2);
+
+      // Part 3a & 3b: Historical Returns Dataset (1950–2024 Real Data)
+      const calcRealEq = (eq: number, inf: number) => ((1 + eq / 100) / (1 + inf / 100) - 1) * 100;
+      const histCount = HISTORIC_MARKET_DATA.length || 1;
+      const avgHistEq = HISTORIC_MARKET_DATA.reduce((s, d) => s + d.equityReturn, 0) / histCount;
+      const avgHistBond = HISTORIC_MARKET_DATA.reduce((s, d) => s + d.bondReturn, 0) / histCount;
+      const avgHistCash = HISTORIC_MARKET_DATA.reduce((s, d) => s + d.cashReturn, 0) / histCount;
+      const avgHistCpi = HISTORIC_MARKET_DATA.reduce((s, d) => s + d.inflation, 0) / histCount;
+      const avgHistRealEq = HISTORIC_MARKET_DATA.reduce((s, d) => s + calcRealEq(d.equityReturn, d.inflation), 0) / histCount;
+      const fmtPct = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+
+      const renderReturnsDatasetTable = (dataChunk: typeof HISTORIC_MARKET_DATA, includeSummary: boolean, includeMethodologyNote: boolean) => {
+        let rY = 22;
+
+        if (includeSummary) {
+          doc.setFillColor(241, 245, 249);
+          doc.setDrawColor(203, 213, 225);
+          doc.roundedRect(14, rY, 182, 14, 1.5, 1.5, 'FD');
+
+          doc.setFontSize(7.5);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(30, 41, 59);
+          doc.text(`75-Year Historical Returns Dataset (${HISTORIC_MARKET_DATA[0]?.year ?? 1950}–${HISTORIC_MARKET_DATA[HISTORIC_MARKET_DATA.length - 1]?.year ?? 2024} Annual Reference Data) — Arithmetic Averages`, 17, rY + 5);
+
+          doc.setFontSize(7);
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(51, 65, 85);
+          doc.text(
+            `Nominal Equity: ${fmtPct(avgHistEq)}   |   Nominal Bond: ${fmtPct(avgHistBond)}   |   Cash Yield: ${fmtPct(avgHistCash)}   |   UK CPI/RPI: ${avgHistCpi.toFixed(1)}%   |   Real Equity: ${fmtPct(avgHistRealEq)}`,
+            17,
+            rY + 10.5
+          );
+          rY += 17;
+        }
+
+        // Table Header Bar
+        doc.setFillColor(30, 41, 59);
+        doc.rect(14, rY, 182, 6, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(7.2);
+        doc.setFont('helvetica', 'bold');
+        doc.text('Year', 16, rY + 4.2);
+        doc.text('Equity %', 42, rY + 4.2, { align: 'right' });
+        doc.text('Bond %', 58, rY + 4.2, { align: 'right' });
+        doc.text('Cash %', 74, rY + 4.2, { align: 'right' });
+        doc.text('UK CPI %', 92, rY + 4.2, { align: 'right' });
+        doc.text('Real Eq %', 110, rY + 4.2, { align: 'right' });
+        doc.text('Historical Market Context', 115, rY + 4.2);
+
+        rY += 6;
+        doc.setFontSize(6.5);
+
+        dataChunk.forEach((row, idx) => {
+          if (idx % 2 === 1) {
+            doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+            doc.rect(14, rY, 182, 5, 'F');
+          }
+
+          doc.setTextColor(51, 65, 85);
+          doc.setFont('helvetica', 'bold');
+          doc.text(`${row.year}`, 16, rY + 3.7);
+          doc.setFont('helvetica', 'normal');
+
+          // Equity % (color-coded)
+          if (row.equityReturn >= 0) {
+            doc.setTextColor(22, 101, 52);
+          } else {
+            doc.setTextColor(225, 29, 72);
+          }
+          doc.text(fmtPct(row.equityReturn), 42, rY + 3.7, { align: 'right' });
+
+          doc.setTextColor(51, 65, 85);
+          doc.text(fmtPct(row.bondReturn), 58, rY + 3.7, { align: 'right' });
+          doc.text(`${row.cashReturn.toFixed(1)}%`, 74, rY + 3.7, { align: 'right' });
+          doc.text(`${row.inflation.toFixed(1)}%`, 92, rY + 3.7, { align: 'right' });
+
+          const realEq = calcRealEq(row.equityReturn, row.inflation);
+          if (realEq >= 0) {
+            doc.setTextColor(22, 101, 52);
+          } else {
+            doc.setTextColor(225, 29, 72);
+          }
+          doc.text(fmtPct(realEq), 110, rY + 3.7, { align: 'right' });
+
+          doc.setTextColor(71, 85, 105);
+          const ctxTxt = row.event.length > 46 ? row.event.substring(0, 44) + '...' : row.event;
+          doc.text(ctxTxt, 115, rY + 3.7);
+
+          rY += 5;
+        });
+
+        if (includeMethodologyNote) {
+          rY += 5;
+          doc.setFontSize(6.8);
+          doc.setFont('helvetica', 'italic');
+          doc.setTextColor(100, 116, 139);
+          doc.text(
+            'Note: Equity, Bond, and Cash figures are annual nominal total returns (%). Real Eq % is computed via the Fisher equation: ((1 + Nominal Equity) / (1 + UK CPI)) - 1.',
+            14,
+            rY
+          );
+          doc.text(
+            'Each of the 75 stress-test sequences starts at its designated historical year (1950–2024) and steps sequentially through the dataset, wrapping after 2024.',
+            14,
+            rY + 4
+          );
+        }
+      };
+
+      const dataChunk1 = HISTORIC_MARKET_DATA.slice(0, 38);
+      const dataChunk2 = HISTORIC_MARKET_DATA.slice(38);
+
+      doc.addPage();
+      curPageNum++;
+      renderPageHeader(`Appendix 3 — Historical Returns Used (Part 3a: ${dataChunk1[0]?.year ?? 1950}–${dataChunk1[dataChunk1.length - 1]?.year ?? 1987})`, curPageNum);
+      renderReturnsDatasetTable(dataChunk1, true, false);
+
+      doc.addPage();
+      curPageNum++;
+      renderPageHeader(`Appendix 3 — Historical Returns Used (Part 3b: ${dataChunk2[0]?.year ?? 1988}–${dataChunk2[dataChunk2.length - 1]?.year ?? 2024})`, curPageNum);
+      renderReturnsDatasetTable(dataChunk2, false, true);
 
       // =========================================================================
       // APPENDIX 4: MORTGAGE PAYOFF PROJECTION & DEBT AMORTIZATION (ONLY WHEN ACTIVE)

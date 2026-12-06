@@ -1490,6 +1490,29 @@ export const QuickDrawdownStrategyBar: React.FC<QuickDrawdownStrategyBarProps> =
           </div>
         );
       })()}
+      {/* Cap Bracket Fill to Spending Need (No Forced Surplus Recycling) */}
+      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <label className="inline-flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(profile.capBracketFillToSpending)}
+            onChange={(e) => {
+              onChangeProfile({
+                ...profile,
+                capBracketFillToSpending: e.target.checked,
+              });
+            }}
+            className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500"
+          />
+          <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
+            Cap Bracket Fill to Spending Need (No Forced Surplus Recycling)
+          </span>
+        </label>
+        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+          Prevents 0%/20%/40% band strategies from forcing extra taxable pension withdrawals above your actual spending target
+        </span>
+      </div>
+
       {/* Age-Phased Drawdown Schedule (Per-Person Strategy Transitions by Age) */}
       <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -1540,8 +1540,8 @@ export function runHistoricModelingSimulation(
             : 0;
 
         const requiredNetIncomeTarget = actualSpendingBase * incomeIncreaseFactor + lifeEventsExpenseThisYear + histMortgageService;
-        const isBracketStrategy = ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, age, false))
-          || (profile.isCouplePlanning && ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, partnerAge, true)));
+        const isBracketStrategy = !profile.capBracketFillToSpending && (['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, age, false))
+          || (profile.isCouplePlanning && ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, partnerAge, true))));
         const effectiveReinvestExcess = isReinvestExcess || isBracketStrategy;
         const drawdownNetTarget = effectiveReinvestExcess
           ? (maxDrawdownIncomeTarget * incomeIncreaseFactor + lifeEventsExpenseThisYear + histMortgageService)
@@ -1783,7 +1783,11 @@ export function runHistoricModelingSimulation(
             const remLsa = Math.max(0, (isPrimary ? maxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
 
             const maxGrossForBracket = hasAccess ? getGrossForTaxableTarget(room, crystPot, remLsa) : 0;
-            const targetGross = Math.min(hasAccess ? pPot : 0, maxGrossForBracket);
+            let targetGross = Math.min(hasAccess ? pPot : 0, maxGrossForBracket);
+            if (profile.capBracketFillToSpending && targetGross > 0) {
+              const maxNet = approximateNetFromGrossForOwner(targetGross, owner);
+              if (maxNet > remaining) targetGross = getGrossPensionNeededForNetForOwner(remaining, pPot, owner);
+            }
 
             if (targetGross > 0) {
               const netDraw = approximateNetFromGrossForOwner(targetGross, owner);

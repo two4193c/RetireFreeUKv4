@@ -12,8 +12,10 @@ export interface PlanScorecard {
   depletionAge?: number;
   finalPotBalance: number;
   initialSwr: number;
+  grossInitialSwr?: number;
   swrStatus: 'conservative' | 'moderate' | 'elevated' | 'high';
   guaranteedFloorAmount: number;
+  guaranteedFloorAtRet?: number;
   guaranteedFloorCoveragePct: number;
   floorStatus: 'robust' | 'adequate' | 'low';
   effectiveTaxRate: number;
@@ -159,6 +161,10 @@ export function computePlanInsights(
   const initialSwr = potAtRetirement > 0
     ? (privateDrawdownAtRet / potAtRetirement) * 100
     : 0;
+  const grossSpendAtRet = retProj ? (retProj.targetRetirementIncome || targetIncome) : targetIncome;
+  const grossInitialSwr = potAtRetirement > 0
+    ? (grossSpendAtRet / potAtRetirement) * 100
+    : 0;
 
   let swrStatus: PlanScorecard['swrStatus'] = 'conservative';
   if (potAtRetirement <= 0 && !isFullyFunded) swrStatus = 'high';
@@ -199,6 +205,13 @@ export function computePlanInsights(
     .reduce((sum, fi) => sum + (fi.annualAmount || 0), 0);
 
   const guaranteedFloorAmount = statePensionTotalAnnual + dbPensionTotalAnnual + fixedIncomeTotalAnnual;
+  const guaranteedFloorAtRet = retProj
+    ? (retProj.statePensionReceived || 0) +
+      (retProj.dbPensionIncomeReceived || 0) +
+      (retProj.annuityIncomeReceived || 0) +
+      (retProj.taxableFixedIncomeReceived || 0) +
+      (retProj.taxFreeFixedIncomeReceived || 0)
+    : fixedIncomeTotalAnnual;
 
   const essentialSpending = Math.round(targetIncome * 0.7);
   const guaranteedFloorCoveragePct = essentialSpending > 0
@@ -261,8 +274,10 @@ export function computePlanInsights(
     depletionAge,
     finalPotBalance,
     initialSwr: Number(initialSwr.toFixed(2)),
+    grossInitialSwr: Number(grossInitialSwr.toFixed(2)),
     swrStatus,
     guaranteedFloorAmount: Math.round(guaranteedFloorAmount),
+    guaranteedFloorAtRet: Math.round(guaranteedFloorAtRet),
     guaranteedFloorCoveragePct,
     floorStatus,
     effectiveTaxRate: Number(effectiveTaxRate.toFixed(1)),
@@ -278,48 +293,36 @@ export function computePlanInsights(
   const yearAtPrimaryAge = (a: number) => baseCalendarYear + Math.round(a - currentAge);
   const ageYearLabel = (a: number) => `Age ${a} (${yearAtPrimaryAge(a)})`;
 
-  // Milestone A: Early Retirement Bridge (if targetAge < State Pension Age)
+  // Milestone A: Pre-Pension ISA Bridge & Pre-State-Pension Drawdown (if targetAge < State Pension Age)
   if (targetAge < priSpaAge) {
-    const bridgeYears = priSpaAge - targetAge;
-    const bridgeSpending = bridgeYears * targetIncome;
-    milestones.push({
-      type: 'bridge',
-      title: `Early Retirement Bridge Phase (${bridgeYears} Years, ${ageYearLabel(targetAge)}–${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}))`,
-      age: targetAge,
-      summary: `Ages ${targetAge} (${yearAtPrimaryAge(targetAge)}) to ${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}): Private bridge required before State Pension commences.`,
-      detail: `Your plan requires an estimated private capital bridge of £${Math.round(bridgeSpending).toLocaleString()} across ${bridgeYears} years. Utilizing Tax-Free Cash (PCLS) and ISAs during this bridge shields withdrawals from higher-rate tax brackets.`,
-      badge: `${bridgeYears}-Year Bridge`,
-      badgeColor: 'indigo',
-    });
-
-    // Sub-Milestone A1: Early Retirement ISA Bridge Phase (Pre-NMPA: Retirement Age -> Pension Access Age)
+    // Sub-Milestone A1: True Inaccessible-Pension Bridge (Pre-NMPA: Retirement Age -> Pension Access Age)
     const isaBridgeEnd = Math.min(priAccessAge, priSpaAge);
     const isaBridgeYears = Math.max(0, isaBridgeEnd - targetAge);
     if (isaBridgeYears > 0) {
       const isaBridgeSpend = isaBridgeYears * targetIncome;
       milestones.push({
         type: 'bridge',
-        title: `Early Retirement ISA Bridge Phase (${isaBridgeYears} ${isaBridgeYears === 1 ? 'Year' : 'Years'}, ${ageYearLabel(targetAge)}–${isaBridgeEnd} (${yearAtPrimaryAge(isaBridgeEnd)}))`,
+        title: `Pre-Pension ISA/Cash Bridge (${isaBridgeYears} ${isaBridgeYears === 1 ? 'Year' : 'Years'}, ${ageYearLabel(targetAge)}–${isaBridgeEnd} (${yearAtPrimaryAge(isaBridgeEnd)}))`,
         age: targetAge,
-        summary: `Ages ${targetAge} (${yearAtPrimaryAge(targetAge)}) to ${isaBridgeEnd} (${yearAtPrimaryAge(isaBridgeEnd)}): Tax-free ISA & Cash bridge before private pensions unlock at Age ${priAccessAge} (${yearAtPrimaryAge(priAccessAge)}).`,
-        detail: `Requires ~£${Math.round(isaBridgeSpend).toLocaleString()} from ISAs, Cash, and LISA/GIA buffers because DC pensions remain locked until NMPA Age ${priAccessAge} (${yearAtPrimaryAge(priAccessAge)}).`,
+        summary: `Ages ${targetAge} (${yearAtPrimaryAge(targetAge)}) to ${isaBridgeEnd} (${yearAtPrimaryAge(isaBridgeEnd)}): True inaccessible-pension bridge funded from ISAs & Cash before private pensions unlock at Age ${priAccessAge}.`,
+        detail: `Requires ~£${Math.round(isaBridgeSpend).toLocaleString()} from ISAs, Cash, and LISA/GIA buffers while DC pensions remain locked until NMPA Age ${priAccessAge} (${yearAtPrimaryAge(priAccessAge)}).`,
         badge: `${isaBridgeYears}-Yr ISA Bridge`,
         badgeColor: 'indigo',
       });
     }
 
-    // Sub-Milestone A2: Early Retirement SIPP Bridge Phase (NMPA -> State Pension Age)
+    // Sub-Milestone A2: Pre-State-Pension Drawdown Phase (NMPA -> State Pension Age)
     const sippBridgeStart = Math.max(targetAge, priAccessAge);
     const sippBridgeYears = Math.max(0, priSpaAge - sippBridgeStart);
     if (sippBridgeYears > 0) {
       const sippBridgeSpend = sippBridgeYears * targetIncome;
       milestones.push({
         type: 'bridge',
-        title: `Early Retirement SIPP Bridge Phase (${sippBridgeYears} ${sippBridgeYears === 1 ? 'Year' : 'Years'}, ${ageYearLabel(sippBridgeStart)}–${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}))`,
+        title: `Pre-State-Pension Drawdown Phase (${sippBridgeYears} ${sippBridgeYears === 1 ? 'Year' : 'Years'}, ${ageYearLabel(sippBridgeStart)}–${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}))`,
         age: sippBridgeStart,
-        summary: `Ages ${sippBridgeStart} (${yearAtPrimaryAge(sippBridgeStart)}) to ${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}): Private SIPP/DC & ISA bridge before State Pension starts at Age ${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}).`,
-        detail: `Requires ~£${Math.round(sippBridgeSpend).toLocaleString()} across ${sippBridgeYears} years; utilizes unused 0% Personal Allowances & 20% Basic Rate bands before State Pension fills them.`,
-        badge: `${sippBridgeYears}-Yr SIPP Bridge`,
+        summary: `Ages ${sippBridgeStart} (${yearAtPrimaryAge(sippBridgeStart)}) to ${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}): Ordinary Pension & ISA drawdown prior to State Pension commencement at Age ${priSpaAge}.`,
+        detail: `Funds ~£${Math.round(sippBridgeSpend).toLocaleString()} of spending across ${sippBridgeYears} years using accessible DC pensions & ISAs, utilizing 0% Personal Allowances & 20% Basic Rate bands before State Pension starts.`,
+        badge: `${sippBridgeYears}-Yr Pre-SPA Drawdown`,
         badgeColor: 'indigo',
       });
     }

@@ -3068,7 +3068,7 @@ function parseAnnuityTypeConfig(type?: string) {
       }
 
       const activeStrategy = getDrawdownStrategyForAge(profile, age, false);
-      const isBracketStrategy = ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(activeStrategy);
+      const isBracketStrategy = !profile.capBracketFillToSpending && ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(activeStrategy);
       const effectiveReinvestExcess = isReinvestExcess || isBracketStrategy;
 
       const decumMortgageService =
@@ -3481,7 +3481,7 @@ function parseAnnuityTypeConfig(type?: string) {
       };
 
       const executeStrategyForOwner = (strategy: string, owner: 'primary' | 'partner', targetNetNeeded: number): number => {
-        const isFixedBracketFill = strategy === 'basic_rate_bracket' || strategy === 'tax_free_bracket' || strategy === 'higher_rate_bracket';
+        const isFixedBracketFill = !profile.capBracketFillToSpending && (strategy === 'basic_rate_bracket' || strategy === 'tax_free_bracket' || strategy === 'higher_rate_bracket');
         if (targetNetNeeded <= 0 && !isFixedBracketFill) return 0;
 
         const isPrimary = owner === 'primary';

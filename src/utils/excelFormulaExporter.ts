@@ -2499,13 +2499,18 @@ export async function generateFormulaExcelWorkbook(
     const youLockedCond = `OR(D${rowNum}="Accumulation", B${rowNum}<'Inputs & Setup'!$B$5)`;
     const youAvailPension = `MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75))`;
     const youResidualAfterIsaCash = `MAX(0, ${targetYouRef} - (G${rowNum} + I${rowNum} + M${rowNum} + ${prevIsaYouRef} + ${prevCashYouRef})) / 0.8`;
+    const capBracketFill = Boolean(profile.capBracketFillToSpending);
+    const youSpendingCap = `MAX(0, ${targetYouRef} - (G${rowNum} + I${rowNum} + M${rowNum})) / 0.8`;
     let taxableDrawdownYouFormula = '';
     if (strategy === 'basic_rate_bracket') {
-      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, MAX(0, ${brBandRef} - (G${rowNum} + I${rowNum}), ${youResidualAfterIsaCash})))`;
+      const bandFill = capBracketFill ? `MIN(${youSpendingCap}, MAX(0, ${brBandRef} - (G${rowNum} + I${rowNum})))` : `MAX(0, ${brBandRef} - (G${rowNum} + I${rowNum}))`;
+      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, MAX(${bandFill}, ${youResidualAfterIsaCash})))`;
     } else if (strategy === 'tax_free_bracket') {
-      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, MAX(0, ${paBandRef} - (G${rowNum} + I${rowNum}), ${youResidualAfterIsaCash})))`;
+      const bandFill = capBracketFill ? `MIN(${youSpendingCap}, MAX(0, ${paBandRef} - (G${rowNum} + I${rowNum})))` : `MAX(0, ${paBandRef} - (G${rowNum} + I${rowNum}))`;
+      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, MAX(${bandFill}, ${youResidualAfterIsaCash})))`;
     } else if (strategy === 'higher_rate_bracket') {
-      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, MAX(0, ${hrBandRef} - (G${rowNum} + I${rowNum}), ${youResidualAfterIsaCash})))`;
+      const bandFill = capBracketFill ? `MIN(${youSpendingCap}, MAX(0, ${hrBandRef} - (G${rowNum} + I${rowNum})))` : `MAX(0, ${hrBandRef} - (G${rowNum} + I${rowNum}))`;
+      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, MAX(${bandFill}, ${youResidualAfterIsaCash})))`;
     } else if (strategy === 'isa_first' || strategy === 'cash_first') {
       taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, ${youResidualAfterIsaCash}))`;
     } else {
@@ -2517,14 +2522,18 @@ export async function generateFormulaExcelWorkbook(
       const partnerLockedCond = `OR(D${rowNum}="Accumulation", C${rowNum}<'Inputs & Setup'!$C$5)`;
       const partnerAvailPension = `MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75))`;
       const partnerResidualAfterIsaCash = `MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + N${rowNum} + ${prevIsaPartnerRef} + ${prevCashPartnerRef})) / 0.8`;
+      const partnerSpendingCap = `MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + N${rowNum})) / 0.8`;
       if (partnerStrategy === 'basic_rate_bracket') {
-        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, MAX(0, ${brBandRef} - (H${rowNum} + J${rowNum}), ${partnerResidualAfterIsaCash})))`;
+        const pBandFill = capBracketFill ? `MIN(${partnerSpendingCap}, MAX(0, ${brBandRef} - (H${rowNum} + J${rowNum})))` : `MAX(0, ${brBandRef} - (H${rowNum} + J${rowNum}))`;
+        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, MAX(${pBandFill}, ${partnerResidualAfterIsaCash})))`;
       } else if (partnerStrategy === 'tax_free_bracket') {
         // Step Partner ceiling up from PA to Basic Rate once guaranteed income exceeds PA so 20% band is utilized
         const partnerEffectivePaRef = `IF(H${rowNum}+J${rowNum}>${paBandRef}, ${brBandRef}, ${paBandRef})`;
-        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, MAX(0, ${partnerEffectivePaRef} - (H${rowNum} + J${rowNum}), ${partnerResidualAfterIsaCash})))`;
+        const pBandFill = capBracketFill ? `MIN(${partnerSpendingCap}, MAX(0, ${partnerEffectivePaRef} - (H${rowNum} + J${rowNum})))` : `MAX(0, ${partnerEffectivePaRef} - (H${rowNum} + J${rowNum}))`;
+        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, MAX(${pBandFill}, ${partnerResidualAfterIsaCash})))`;
       } else if (partnerStrategy === 'higher_rate_bracket') {
-        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, MAX(0, ${hrBandRef} - (H${rowNum} + J${rowNum}), ${partnerResidualAfterIsaCash})))`;
+        const pBandFill = capBracketFill ? `MIN(${partnerSpendingCap}, MAX(0, ${hrBandRef} - (H${rowNum} + J${rowNum})))` : `MAX(0, ${hrBandRef} - (H${rowNum} + J${rowNum}))`;
+        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, MAX(${pBandFill}, ${partnerResidualAfterIsaCash})))`;
       } else if (partnerStrategy === 'isa_first' || partnerStrategy === 'cash_first') {
         taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, ${partnerResidualAfterIsaCash}))`;
       } else {
@@ -2608,8 +2617,8 @@ export async function generateFormulaExcelWorkbook(
     const reinvestDest = profile.annuityExcessReinvestOption || profile.reinvestDestinationPot || profile.maximizedSpendConfig?.reinvestDestinationPot || 'stocks_and_shares_isa';
     const isReinvestIsa = reinvestDest === 'isa' || reinvestDest === 'stocks_and_shares_isa' || reinvestDest === 'cash_isa';
     const isReinvestCashGia = reinvestDest === 'gia' || reinvestDest === 'cash' || reinvestDest === 'cash_savings';
-    const isBracketStratActive = ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(strategy)
-      || (isCouple && ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(partnerStrategy));
+    const isBracketStratActive = !capBracketFill && (['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(strategy)
+      || (isCouple && ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(partnerStrategy)));
     const effectiveReinvestExcess = Boolean(
       profile.reinvestExcessDrawdown ||
       profile.maximizedSpendConfig?.reinvestExcessDrawdown ||

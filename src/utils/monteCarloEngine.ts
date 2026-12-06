@@ -308,7 +308,7 @@ export function runMonteCarloSimulation(
   taxResult: TaxCalculationResult,
   customParams?: MonteCarloParams
 ): MonteCarloResult {
-  const numSimulations = Math.max(10, Math.min(2000, Math.floor(Number(customParams?.numSimulations) || 500)));
+  const numSimulations = Math.max(10, Math.min(10000, Math.floor(Number(customParams?.numSimulations) || 10000)));
   const accumulationVolatility = (customParams?.accumulationVolatility ?? 12.0) / 100;
   const decumulationVolatility = (customParams?.decumulationVolatility ?? 8.0) / 100;
   
@@ -1925,8 +1925,8 @@ function parseAnnuityTypeConfig(type?: string) {
             : 0;
 
         const requiredNetIncomeTarget = actualSpendingBase * incomeIncreaseFactor + lifeEventsExpenseThisYear + mcMortgageService;
-        const isBracketStrategy = ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, age, false))
-          || (profile.isCouplePlanning && ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, partnerAge, true)));
+        const isBracketStrategy = !profile.capBracketFillToSpending && (['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, age, false))
+          || (profile.isCouplePlanning && ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, partnerAge, true))));
         const effectiveReinvestExcess = isReinvestExcess || isBracketStrategy;
         const drawdownNetTarget = effectiveReinvestExcess ? (maxDrawdownIncomeTarget * incomeIncreaseFactor + lifeEventsExpenseThisYear + mcMortgageService) : requiredNetIncomeTarget;
 
@@ -2199,7 +2199,11 @@ function parseAnnuityTypeConfig(type?: string) {
 
               const room = Math.max(0, thresholdGross - incomeAlready);
               const maxGrossForBracket = hasAccess ? getGrossForTaxableTarget(room, crystPot, remLsa) : 0;
-              const targetGross = Math.min(hasAccess ? pPot : 0, maxGrossForBracket);
+              let targetGross = Math.min(hasAccess ? pPot : 0, maxGrossForBracket);
+              if (profile.capBracketFillToSpending && targetGross > 0) {
+                const maxNet = approximateNetFromGrossForOwner(targetGross, owner);
+                if (maxNet > remaining) targetGross = getGrossPensionNeededForNetForOwner(remaining, pPot, owner);
+              }
 
               if (targetGross > 0) {
                 executePensionDeduct(targetGross);

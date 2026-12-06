@@ -439,6 +439,7 @@ export interface UserProfile {
   grossAnnualSalary: number;
   hasTriggeredMpaa?: boolean;
   carryForwardAllowance?: number;
+  capBracketFillToSpending?: boolean;
 
   // Couple / Joint Retirement Planning
   isCouplePlanning?: boolean;

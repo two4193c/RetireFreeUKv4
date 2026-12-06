@@ -221,7 +221,7 @@ export const DEFAULT_PROFILE: UserProfile = {
   assetAllocationSplit: DEFAULT_ASSET_ALLOCATION_SPLIT,
   investmentFees: DEFAULT_INVESTMENT_FEES,
   monteCarloParams: {
-    numSimulations: 500,
+    numSimulations: 10000,
     accumulationVolatility: 12.0,
     decumulationVolatility: 8.0,
     marketScenario: 'standard',

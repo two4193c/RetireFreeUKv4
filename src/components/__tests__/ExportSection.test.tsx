@@ -84,7 +84,10 @@ describe('ExportSection', () => {
     {
       id: 'scen-1',
       name: 'Baseline Plan',
-      profile: DEFAULT_PROFILE,
+      profile: {
+        ...DEFAULT_PROFILE,
+        monteCarloParams: { ...DEFAULT_PROFILE.monteCarloParams!, numSimulations: 150 },
+      },
       pots: DEFAULT_POTS,
       updatedAt: '2026-01-01T10:00:00Z',
     },

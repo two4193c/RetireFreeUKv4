@@ -1646,4 +1646,46 @@ describe('projectionEngine - generateProjections', () => {
     expect(row65?.dbPensionIncomeReceived).toBe(5000);
   });
 
+  it('caps bracket-fill pension withdrawals to actual spending need when capBracketFillToSpending is enabled', () => {
+    const baseProfile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 58,
+      targetRetirementAge: 58,
+      pensionAccessAge: 57,
+      statePensionAge: 67,
+      targetRetirementIncomeAnnual: 20000,
+      spendingPhases: undefined,
+      fixedIncomeStreams: [],
+      dbPensions: [],
+      lifeEvents: [],
+      drawdownStrategy: 'basic_rate_bracket',
+      crystallisationMode: 'ufpls',
+      includeStatePension: false,
+      expectedInflationRate: 0,
+      indexTaxBands: false,
+      reinvestExcessDrawdown: true,
+    };
+    const testPots = {
+      ...DEFAULT_POTS,
+      workplacePensionBalance: 500000,
+      sippBalance: 0,
+      stocksAndSharesIsaBalance: 0,
+      cashIsaBalance: 0,
+      cashSavingsBalance: 0,
+      giaBalance: 0,
+    };
+
+    const uncappedProj = generateProjections(baseProfile, testPots);
+    const cappedProj = generateProjections({ ...baseProfile, capBracketFillToSpending: true }, testPots);
+
+    const uncapped58 = uncappedProj.find((p) => p.age === 58);
+    const capped58 = cappedProj.find((p) => p.age === 58);
+
+    // Uncapped basic_rate_bracket forces drawdown up to ~£67k gross (fill £50,270 taxable band)
+    expect(uncapped58?.pensionDrawdown ?? 0).toBeGreaterThan(55000);
+    // Capped stops at ~£21.9k gross needed to deliver £20,000 net spending
+    expect(capped58?.pensionDrawdown ?? 0).toBeLessThan(26000);
+    expect(capped58?.totalTaxPaid ?? 0).toBeLessThan(uncapped58?.totalTaxPaid ?? 0);
+  });
+
 });

@@ -1041,10 +1041,11 @@ export function computeCashFlowSankeyData(
         });
       }
       if (priTaxableFixed + priTaxFreeFixed > 0) {
+        const hasNonIndexedPri = (profile.fixedIncomeStreams || []).some((f) => f.enabled !== false && (f.owner || 'primary') !== 'partner' && !f.inflationLinked);
         nodes.push({
           id: 'pri_fixed',
           label: `${primaryName} Fixed Income`,
-          sublabel: 'Other Fixed Incomes',
+          sublabel: hasNonIndexedPri && scale < 0.999 ? '0% CPI (Real Today\'s £)' : 'Other Fixed Incomes',
           amount: priTaxableFixed + priTaxFreeFixed,
           color: '#0d9488',
           category: 'source',
@@ -1164,10 +1165,12 @@ export function computeCashFlowSankeyData(
         });
       }
       if (partTaxableFixed + partTaxFreeFixed > 0) {
+        const hasNonIndexedPart = (profile.fixedIncomeStreams || []).some((f) => f.enabled !== false && f.owner === 'partner' && !f.inflationLinked);
+        const nomPartFixed = (p.partnerTaxableFixedIncomeReceived || 0) + (p.partnerTaxFreeFixedIncomeReceived || 0);
         nodes.push({
           id: 'part_fixed',
           label: `${partnerName} Fixed Income`,
-          sublabel: 'Other Fixed Incomes',
+          sublabel: hasNonIndexedPart && scale < 0.999 ? `0% CPI (£${Math.round(nomPartFixed).toLocaleString()} nom.)` : 'Other Fixed Incomes',
           amount: partTaxableFixed + partTaxFreeFixed,
           color: '#2dd4bf',
           category: 'source',
@@ -1612,10 +1615,12 @@ export function computeCashFlowSankeyData(
       });
     }
     if (taxableFixed + taxFreeFixed > 0) {
+      const hasNonIndexedComb = (profile.fixedIncomeStreams || []).some((f) => f.enabled !== false && !f.inflationLinked);
+      const nomCombFixed = (p.taxableFixedIncomeReceived || 0) + (p.taxFreeFixedIncomeReceived || 0);
       nodes.push({
         id: 'fixed_other_income',
         label: activeViewMode !== 'combined' ? `${currentPersonName} Fixed Incomes` : 'Other Fixed Incomes',
-        sublabel: 'Property, PIP, Royalties, etc.',
+        sublabel: hasNonIndexedComb && scale < 0.999 ? `0% CPI (£${Math.round(nomCombFixed).toLocaleString()} nom.)` : 'Property, PIP, Royalties, etc.',
         amount: taxableFixed + taxFreeFixed,
         color: '#0d9488',
         category: 'source',

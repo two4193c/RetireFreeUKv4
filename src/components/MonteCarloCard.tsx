@@ -60,7 +60,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
   const targetHorizonAge = getProjectionEndAge(profile);
 
   const initialParams: MonteCarloParams = useMemo(() => ({
-    numSimulations: profile.monteCarloParams?.numSimulations ?? 500,
+    numSimulations: (profile.monteCarloParams?.numSimulations && profile.monteCarloParams.numSimulations !== 500) ? profile.monteCarloParams.numSimulations : 10000,
     accumulationVolatility: profile.monteCarloParams?.accumulationVolatility ?? 12.0,
     decumulationVolatility: profile.monteCarloParams?.decumulationVolatility ?? 8.0,
     maxAge: getProjectionEndAge(profile),
@@ -324,7 +324,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
     if (
       precomputedResult?.params &&
       iterationSeed === 0 &&
-      params.numSimulations === 500 &&
+      params.numSimulations === 10000 &&
       localParams.accumulationVolatility === 12 &&
       localParams.decumulationVolatility === 8 &&
       localParams.maxAge === targetHorizonAge &&
