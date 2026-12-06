@@ -1823,7 +1823,7 @@ export const DynamicSpendingCard: React.FC<DynamicSpendingCardProps> = ({
                       <Sparkles className="w-3 h-3 text-indigo-500" />
                       <span>
                         {monteCarloPaths.isFromRealSimulation
-                          ? `Simulated (500 Runs • ${
+                          ? `Simulated (${(monteCarloResult?.params?.numSimulations ?? monteCarloResult?.simulationsRun ?? 10000).toLocaleString()} Runs • ${
                               activeMarketScenario === 'stressed'
                                 ? `Stressed -${(monteCarloResult?.params?.stressedReturnDropPercent ?? profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0).toFixed(1)}%`
                                 : activeMarketScenario === 'early_crash'

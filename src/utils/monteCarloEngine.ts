@@ -294,12 +294,38 @@ function getPercentile(sortedArr: number[], percentile: number): number {
   return sortedArr[lower] * (1 - weight) + sortedArr[upper] * weight;
 }
 
-function sampleLogNormalReturn(meanReturn: number, volatility: number, prng?: () => number): number {
-  const z = randomNormal(0, 1, prng);
+// Pre-generated 10,000 x 100 standard normal shock matrix N(0,1) (~4 MB Float32Array).
+// Normalised shocks are independent of any user plan and are scaled on the fly by
+// each plan's mean return & volatility, eliminating millions of Box-Muller calls on load.
+const SHOCK_MATRIX_MAX_SIMS = 10000;
+const SHOCK_MATRIX_MAX_YEARS = 100;
+let preGeneratedShockMatrix: Float32Array | null = null;
+
+export function getPreGeneratedShockMatrix(): Float32Array {
+  if (!preGeneratedShockMatrix) {
+    const matrix = new Float32Array(SHOCK_MATRIX_MAX_SIMS * SHOCK_MATRIX_MAX_YEARS);
+    const rng = mulberry32(20260406);
+    for (let i = 0; i < matrix.length; i++) {
+      matrix[i] = randomNormal(0, 1, rng);
+    }
+    preGeneratedShockMatrix = matrix;
+  }
+  return preGeneratedShockMatrix;
+}
+
+export function warmMonteCarloShockMatrix(): void {
+  getPreGeneratedShockMatrix();
+}
+
+function sampleLogNormalReturnFromZ(meanReturn: number, volatility: number, z: number): number {
   const safeBase = Math.max(0.01, 1 + (Number.isFinite(meanReturn) ? meanReturn : 0));
   const safeVol = Math.max(0, Number.isFinite(volatility) ? volatility : 0);
   const drift = Math.log(safeBase) - 0.5 * safeVol * safeVol;
   return Math.exp(drift + safeVol * z) - 1;
+}
+
+function sampleLogNormalReturn(meanReturn: number, volatility: number, prng?: () => number): number {
+  return sampleLogNormalReturnFromZ(meanReturn, volatility, randomNormal(0, 1, prng));
 }
 
 export function runMonteCarloSimulation(
@@ -405,6 +431,11 @@ function parseAnnuityTypeConfig(type?: string) {
     : 0;
 
   const numYears = Math.max(1, effectiveMaxAge - safeCurrentAge + 1);
+  const usePreGeneratedShocks =
+    iterSeed === 0 &&
+    numSimulations <= SHOCK_MATRIX_MAX_SIMS &&
+    numYears <= SHOCK_MATRIX_MAX_YEARS;
+  const shockMatrix = usePreGeneratedShocks ? getPreGeneratedShockMatrix() : null;
 
   // Matrix to hold results: simulations[simIndex][yearIndex]
   const simTotalPots: number[][] = Array.from({ length: numSimulations }, () => new Array(numYears).fill(0));
@@ -1386,7 +1417,13 @@ function parseAnnuityTypeConfig(type?: string) {
         const isCrashYear = marketScenario === 'early_crash' && age >= crashStartAge && age < (crashStartAge + crashDuration);
         const crashYearIdx = age - crashStartAge;
         const crashDrop = isCrashYear ? getCrashDropForYearIndex(crashYearIdx) : 0;
-        const randomReturn = isCrashYear
+        const randomReturn = shockMatrix
+          ? sampleLogNormalReturnFromZ(
+              isCrashYear ? -crashDrop : meanAccumReturn,
+              accumulationVolatility,
+              shockMatrix[sim * SHOCK_MATRIX_MAX_YEARS + yr]
+            )
+          : isCrashYear
           ? sampleLogNormalReturn(-crashDrop, accumulationVolatility, prng)
           : sampleLogNormalReturn(meanAccumReturn, accumulationVolatility, prng);
 
@@ -1711,7 +1748,13 @@ function parseAnnuityTypeConfig(type?: string) {
         const crashYearIdx = age - crashStartAge;
         const crashDrop = isCrashYear ? getCrashDropForYearIndex(crashYearIdx) : 0;
         let randomReturn: number;
-        if (isCrashYear) {
+        if (shockMatrix) {
+          randomReturn = sampleLogNormalReturnFromZ(
+            isCrashYear ? -crashDrop : meanDecumReturn,
+            decumulationVolatility,
+            shockMatrix[sim * SHOCK_MATRIX_MAX_YEARS + yr]
+          );
+        } else if (isCrashYear) {
           randomReturn = sampleLogNormalReturn(-crashDrop, decumulationVolatility, prng);
         } else {
           randomReturn = sampleLogNormalReturn(meanDecumReturn, decumulationVolatility, prng);

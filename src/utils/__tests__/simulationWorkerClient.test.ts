@@ -73,5 +73,19 @@ describe('simulationWorkerClient', () => {
     activeInstance.onerror(new Error('Worker crashed'));
     await expect(p3).rejects.toThrow('Worker crashed');
     expect(activeInstance.terminate).toHaveBeenCalledTimes(1);
+
+    // 4. LRU cache hit avoids redundant worker postMessage
+    const cachedP1 = await mod.runMonteCarloAsync(DEFAULT_PROFILE, DEFAULT_POTS, tax, { numSimulations: 5 });
+    expect(cachedP1).toEqual({ successRateTargetAge: 95 });
+    expect(posted.length).toBe(3); // unchanged — served from cache
+  });
+
+  it('pre-generates a reusable 10,000 x 100 standard normal shock matrix', async () => {
+    const { getPreGeneratedShockMatrix } = await import('../monteCarloEngine');
+    const m1 = getPreGeneratedShockMatrix();
+    const m2 = getPreGeneratedShockMatrix();
+    expect(m1).toBe(m2);
+    expect(m1).toBeInstanceOf(Float32Array);
+    expect(m1.length).toBe(10000 * 100);
   });
 });

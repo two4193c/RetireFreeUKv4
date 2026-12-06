@@ -313,6 +313,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
     ) {
       return precomputedResult;
     }
+    if (hasWebWorker) return null;
     return runMonteCarloSimulation(profile, pots, taxResult, { ...params, iterationSeed });
   }, [hasWebWorker, workerBundle, profile, pots, taxResult, params, precomputedResult, iterationSeed, localParams, targetHorizonAge]);
 
@@ -324,14 +325,15 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
     if (
       precomputedResult?.params &&
       iterationSeed === 0 &&
-      params.numSimulations === 10000 &&
-      localParams.accumulationVolatility === 12 &&
-      localParams.decumulationVolatility === 8 &&
-      localParams.maxAge === targetHorizonAge &&
+      params.numSimulations === (precomputedResult.params.numSimulations ?? 10000) &&
+      localParams.accumulationVolatility === (precomputedResult.params.accumulationVolatility ?? 12) &&
+      localParams.decumulationVolatility === (precomputedResult.params.decumulationVolatility ?? 8) &&
+      localParams.maxAge === (precomputedResult.params.maxAge ?? targetHorizonAge) &&
       (precomputedResult.params.marketScenario || 'standard') === 'standard'
     ) {
       return precomputedResult;
     }
+    if (hasWebWorker) return null;
     return runMonteCarloSimulation(profile, pots, taxResult, { ...params, marketScenario: 'standard', iterationSeed });
   }, [hasWebWorker, workerBundle, profile, pots, taxResult, params, precomputedResult, iterationSeed, localParams, targetHorizonAge, mcResult]);
 
@@ -339,12 +341,14 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
     if (!taxResult) return null;
     if (hasWebWorker && workerBundle) return workerBundle.stressedResult;
     if (params.marketScenario === 'stressed') return mcResult;
+    if (hasWebWorker) return null;
     return runMonteCarloSimulation(profile, pots, taxResult, { ...params, marketScenario: 'stressed', iterationSeed });
   }, [hasWebWorker, workerBundle, profile, pots, taxResult, params, iterationSeed, mcResult]);
 
   const crashResult = useMemo(() => {
     if (!taxResult) return null;
     if (hasWebWorker && workerBundle) return workerBundle.crashResult;
+    if (hasWebWorker) return null;
     return runMonteCarloSimulation(profile, pots, taxResult, {
       ...params,
       marketScenario: 'early_crash',
@@ -457,7 +461,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
               </h2>
               {!isStudioMode && (
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Simulates {params.numSimulations} randomized market scenarios across accumulation &amp; decumulation phases (updated live)
+                  Simulates {(params.numSimulations || 10000).toLocaleString()} randomized market scenarios across accumulation &amp; decumulation phases (updated live)
                 </p>
               )}
             </div>
@@ -495,7 +499,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                 <span>Simulation Parameters & Asset Volatility (Standard Deviation)</span>
               </span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                Runs: <strong>{params.numSimulations}</strong> trials
+                Runs: <strong>{(params.numSimulations || 10000).toLocaleString()}</strong> trials
               </span>
             </div>
 

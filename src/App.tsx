@@ -11,7 +11,7 @@ import { calculateUKTax } from './utils/ukTaxEngine';
 import { generateProjections, getProjectionEndAge } from './utils/projectionEngine';
 import { solveMaximizedSpend, disableMaximizedSpend } from './utils/maximizedSpendSolver';
 import { runMonteCarloSimulation, MonteCarloResult } from './utils/monteCarloEngine';
-import { runMonteCarloAsync } from './utils/simulationWorkerClient';
+import { runMonteCarloAsync, warmSimulationWorker } from './utils/simulationWorkerClient';
 import { Header } from './components/Header';
 import { GuidedTour } from './components/GuidedTour';
 import { ProfileInputs } from './components/ProfileInputs';
@@ -1090,12 +1090,18 @@ function App() {
     setSwrHorizonYears((prev) => (prev === yrs ? prev : yrs));
   }, [projectionEndAge, profile.targetRetirementAge]);
 
-  // Central live Monte Carlo simulation (automatically computed and shared across all cards)
+  // Central live Monte Carlo simulation (computed off-thread via Web Worker in browsers; sync fallback in SSR/tests)
   const [centralMonteCarloResult, setCentralMonteCarloResult] = useState<MonteCarloResult | null>(() => {
+    if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
+      return null;
+    }
     try {
       const tax = calculateUKTax(profile, pots);
+      const resolvedMcRuns = (profile.monteCarloParams?.numSimulations && profile.monteCarloParams.numSimulations !== 500)
+        ? profile.monteCarloParams.numSimulations
+        : 10000;
       return runMonteCarloSimulation(profile, pots, tax, {
-        numSimulations: profile.monteCarloParams?.numSimulations ?? 500,
+        numSimulations: resolvedMcRuns,
         accumulationVolatility: profile.monteCarloParams?.accumulationVolatility ?? 12.0,
         decumulationVolatility: profile.monteCarloParams?.decumulationVolatility ?? 8.0,
         maxAge: getProjectionEndAge(profile),
@@ -1134,9 +1140,13 @@ function App() {
     }
 
     let cancelled = false;
+    warmSimulationWorker();
+    const resolvedMcRuns = (profile.monteCarloParams?.numSimulations && profile.monteCarloParams.numSimulations !== 500)
+      ? profile.monteCarloParams.numSimulations
+      : 10000;
     const timer = setTimeout(() => {
       runMonteCarloAsync(profile, pots, taxResult, {
-        numSimulations: profile.monteCarloParams?.numSimulations ?? 500,
+        numSimulations: resolvedMcRuns,
         accumulationVolatility: profile.monteCarloParams?.accumulationVolatility ?? 12.0,
         decumulationVolatility: profile.monteCarloParams?.decumulationVolatility ?? 8.0,
         maxAge: getProjectionEndAge(profile),

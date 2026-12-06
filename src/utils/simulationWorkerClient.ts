@@ -1,5 +1,6 @@
 import {
   runMonteCarloSimulation,
+  warmMonteCarloShockMatrix,
   MonteCarloParams,
   MonteCarloResult,
 } from '../utils/monteCarloEngine';
@@ -51,19 +52,76 @@ function getOrCreateWorker(): Worker | null {
   return sharedWorker;
 }
 
+const MAX_CACHE_ENTRIES = 24;
+const mcSingleCache = new Map<string, MonteCarloResult>();
+const mcBundleCache = new Map<string, MonteCarloBundleResult>();
+
+function setLru<T>(cache: Map<string, T>, key: string, value: T): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, value);
+}
+
+function buildMcCacheKey(
+  profile: UserProfile,
+  pots: InvestmentPots,
+  taxResult: TaxCalculationResult,
+  params?: Partial<MonteCarloParams>
+): string {
+  return JSON.stringify({
+    profile,
+    pots,
+    taxSummary: {
+      gross: taxResult.grossIncome,
+      tax: (taxResult.totalIncomeTax || 0) + (taxResult.totalNationalInsurance || 0),
+      pen: taxResult.totalPensionContributionsAnnual,
+      isa: taxResult.totalIsaContributionsAnnual,
+    },
+    params: params ?? {},
+  });
+}
+
+export function clearSimulationCache(): void {
+  mcSingleCache.clear();
+  mcBundleCache.clear();
+}
+
+export function warmSimulationWorker(): void {
+  warmMonteCarloShockMatrix();
+  getOrCreateWorker();
+}
+
 export function runMonteCarloAsync(
   profile: UserProfile,
   pots: InvestmentPots,
   taxResult: TaxCalculationResult,
   params?: Partial<MonteCarloParams>
 ): Promise<MonteCarloResult> {
+  const cacheKey = buildMcCacheKey(profile, pots, taxResult, params);
+  const cached = mcSingleCache.get(cacheKey);
+  if (cached) {
+    return Promise.resolve(cached);
+  }
+
   const worker = getOrCreateWorker();
   if (!worker) {
-    return Promise.resolve(runMonteCarloSimulation(profile, pots, taxResult, params));
+    const res = runMonteCarloSimulation(profile, pots, taxResult, params);
+    setLru(mcSingleCache, cacheKey, res);
+    return Promise.resolve(res);
   }
   const id = nextRequestId++;
   return new Promise<MonteCarloResult>((resolve, reject) => {
-    pendingRequests.set(id, { resolve, reject });
+    pendingRequests.set(id, {
+      resolve: (res: MonteCarloResult) => {
+        setLru(mcSingleCache, cacheKey, res);
+        resolve(res);
+      },
+      reject,
+    });
     worker.postMessage({
       id,
       type: 'RUN_MONTE_CARLO',
@@ -87,6 +145,17 @@ export function runMonteCarloBundleAsync(
   crashParams: Partial<MonteCarloParams>,
   iterationSeed: number
 ): Promise<MonteCarloBundleResult> {
+  const bundleKey = buildMcCacheKey(profile, pots, taxResult, {
+    ...activeParams,
+    crashParams,
+    iterationSeed,
+    _bundle: true,
+  } as any);
+  const cachedBundle = mcBundleCache.get(bundleKey);
+  if (cachedBundle) {
+    return Promise.resolve(cachedBundle);
+  }
+
   const worker = getOrCreateWorker();
   if (!worker) {
     const mcResult = runMonteCarloSimulation(profile, pots, taxResult, {
@@ -114,11 +183,19 @@ export function runMonteCarloBundleAsync(
       marketScenario: 'early_crash',
       iterationSeed,
     });
-    return Promise.resolve({ mcResult, baseResult, stressedResult, crashResult });
+    const bundle = { mcResult, baseResult, stressedResult, crashResult };
+    setLru(mcBundleCache, bundleKey, bundle);
+    return Promise.resolve(bundle);
   }
   const id = nextRequestId++;
   return new Promise<MonteCarloBundleResult>((resolve, reject) => {
-    pendingRequests.set(id, { resolve, reject });
+    pendingRequests.set(id, {
+      resolve: (bundle: MonteCarloBundleResult) => {
+        setLru(mcBundleCache, bundleKey, bundle);
+        resolve(bundle);
+      },
+      reject,
+    });
     worker.postMessage({
       id,
       type: 'RUN_MONTE_CARLO_BUNDLE',

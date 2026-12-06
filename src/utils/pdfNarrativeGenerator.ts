@@ -67,7 +67,7 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
   if (isPlanFeasible) {
     execNarrative = `Your financial plan demonstrates strong long-term sustainability. Based on retiring at age ${retAge} with ${spendingPhrase}, your portfolio is projected to fund your retirement through age ${maxAge} without income shortfalls.`;
     if (mcResult) {
-      const simCount = mcResult.params?.numSimulations ?? mcResult.simulationsRun ?? 500;
+      const simCount = mcResult.params?.numSimulations ?? mcResult.simulationsRun ?? 10000;
       execNarrative += ` Under stochastic stress-testing across ${simCount} randomized market paths, your plan achieves a ${mcSuccessRate}% probability of success.`;
     }
   } else {
