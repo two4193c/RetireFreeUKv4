@@ -354,6 +354,8 @@ export function sanitizePots(
     giaMonthlyContribution: safeNum(pots.giaMonthlyContribution, defaultFallback.giaMonthlyContribution),
     cashSavingsBalance: safeNum(pots.cashSavingsBalance, defaultFallback.cashSavingsBalance),
     cashSavingsMonthlyContribution: safeNum(pots.cashSavingsMonthlyContribution, defaultFallback.cashSavingsMonthlyContribution),
+    premiumBondsBalance: safeNum(pots.premiumBondsBalance, defaultFallback.premiumBondsBalance ?? 0),
+    premiumBondsMonthlyContribution: safeNum(pots.premiumBondsMonthlyContribution, defaultFallback.premiumBondsMonthlyContribution ?? 0),
   };
 }
 
@@ -461,6 +463,10 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
     monteCarloParams: {
       ...DEFAULT_PROFILE.monteCarloParams,
       ...(base.monteCarloParams || {}),
+      numSimulations:
+        base.monteCarloParams?.numSimulations && base.monteCarloParams.numSimulations !== 500
+          ? base.monteCarloParams.numSimulations
+          : (DEFAULT_PROFILE.monteCarloParams?.numSimulations ?? 10000),
       crashYearDropsPercent: [...(base.monteCarloParams?.crashYearDropsPercent || DEFAULT_PROFILE.monteCarloParams?.crashYearDropsPercent || [30, 15])],
     },
     dynamicSpendingRules: base.dynamicSpendingRules

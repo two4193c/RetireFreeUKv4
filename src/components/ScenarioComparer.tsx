@@ -794,7 +794,9 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
 
   const buildCompareMcParams = (profile: UserProfile) => ({
     ...(profile.monteCarloParams || {}),
-    numSimulations: profile.monteCarloParams?.numSimulations ?? 300,
+    numSimulations: (profile.monteCarloParams?.numSimulations && profile.monteCarloParams.numSimulations !== 500)
+      ? profile.monteCarloParams.numSimulations
+      : 10000,
     accumulationVolatility: profile.monteCarloParams?.accumulationVolatility ?? 12.0,
     decumulationVolatility: profile.monteCarloParams?.decumulationVolatility ?? 8.0,
     maxAge: getProjectionEndAge(profile),

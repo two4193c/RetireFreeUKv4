@@ -904,6 +904,8 @@ export interface YearProjection {
   primaryCrystallisedThisYear?: number;
   partnerCrystallisedThisYear?: number;
   pclsTaxFreeDrawnThisYear?: number;
+  pclsReinvestedToPots?: number;
+  netLivingIncome?: number;
   primaryLsaRemaining?: number;
   partnerLsaRemaining?: number;
   totalLsaRemaining?: number;

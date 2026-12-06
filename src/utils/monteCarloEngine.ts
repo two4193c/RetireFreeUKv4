@@ -778,6 +778,7 @@ function parseAnnuityTypeConfig(type?: string) {
         if (alloc.toCashIsa > 0) depositIsaWithCap(alloc.toCashIsa, isPartner, true, true);
         if (alloc.toGia > 0) addProRata('cashGia', alloc.toGia, isPartner, 'gia');
         if (alloc.toCashSavings > 0) addProRata('cashGia', alloc.toCashSavings, isPartner, 'cash_savings');
+        if ((alloc.toPremiumBonds ?? 0) > 0) addProRata('cashGia', alloc.toPremiumBonds!, isPartner, 'cash_savings');
         if (alloc.spentOrDebt > 0) spentOrDebtCreditThisYr += alloc.spentOrDebt;
       };
 
@@ -1977,7 +1978,7 @@ function parseAnnuityTypeConfig(type?: string) {
           if (amt <= 0 || opt === 'none') return;
           if (opt === 'gia') {
             addProRata('cashGia', amt * (1 + randomReturn * 0.5), isPartner, 'gia');
-          } else if (opt === 'cash' || opt === 'cash_savings') {
+          } else if (opt === 'cash' || opt === 'cash_savings' || opt === 'premium_bonds') {
             addProRata('cashGia', amt * (1 + cashYield * 0.5), isPartner, 'cash_savings');
           } else if (opt === 'isa' || opt === 'stocks_and_shares_isa' || opt === 'cash_isa') {
             const isCashIsaDest = opt === 'cash_isa';

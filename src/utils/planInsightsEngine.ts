@@ -602,12 +602,13 @@ export function computePlanInsights(
     const partnerEmployerMatchAnnual = partnerSalary * ((cleanPartnerPots.employerMatchPercentage || 0) / 100);
     const partnerTotalWorkplaceAnnual = partnerWorkplaceAnnualGross + partnerEmployerMatchAnnual;
 
-    // Check one-off and pot transfer regular contributions for partner
+    // Check one-off and pot transfer regular contributions for partner (grossing up net SIPP relief-at-source by 1.25)
     const partnerOneOffPensionAnnual = (profile.oneOffContributions || [])
       .filter((c) => c.enabled && c.owner === 'partner' && (c.targetPot === 'sipp' || c.targetPot === 'workplace_pension'))
       .reduce((sum, c) => {
-        if (c.frequency === 'regular_monthly') return sum + (c.grossAmount || 0) * 12;
-        return sum + (c.grossAmount || 0);
+        const baseAmt = c.frequency === 'regular_monthly' ? (c.grossAmount || 0) * 12 : (c.grossAmount || 0);
+        const grossAmt = c.targetPot === 'sipp' && (c as any).sippContributionType !== 'gross' ? baseAmt * 1.25 : baseAmt;
+        return sum + grossAmt;
       }, 0);
 
     const partnerPotTransfersToPension = (profile.potTransfers || [])

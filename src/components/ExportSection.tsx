@@ -83,14 +83,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         'Pension Pot (Nominal £)',
         'ISA Pot (Nominal £)',
         'Cash/GIA Pot (Nominal £)',
+        'Premium Bonds Pot (Nominal £)',
         'Total Portfolio (Nominal £)',
         'Estimated Investment & Adviser Fees (Nominal £)',
         'State Pension (Nominal £)',
         'DB Pension (Nominal £)',
         'Annuity Payout (Nominal £)',
         'Pension Drawdown (Nominal £)',
+        'Reinvested PCLS Transfers (Nominal £)',
         'Total Tax Paid (Nominal £)',
-        'Net Retirement Income (Nominal £)',
+        'Net Spendable Retirement Income (Nominal £)',
         'Target Requirement (Nominal £)',
         'Shortfall Deficit (Nominal £)',
         'Reinvested Surplus (Nominal £)',
@@ -104,14 +106,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         p.pensionPot || 0,
         p.isaPot || 0,
         p.cashGiaPot || 0,
+        p.premiumBondsPot || 0,
         p.totalPot || 0,
         p.estimatedInvestmentFees || 0,
         p.statePensionReceived || 0,
         p.dbPensionIncomeReceived || 0,
         p.annuityIncomeReceived || 0,
         p.pensionDrawdown || 0,
+        p.pclsReinvestedToPots || 0,
         p.totalTaxPaid || 0,
-        p.netRetirementIncome || 0,
+        p.netLivingIncome ?? p.netRetirementIncome ?? 0,
         p.targetRetirementIncome || 0,
         p.incomeShortfall || 0,
         p.annualIncomeExcess || 0,
@@ -2025,6 +2029,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           ? snapshot.partnerCashSavingsPot * snapScale
           : cashPart * partCashSavRatio) : 0;
 
+        const pbPri = (snapshot.primaryPremiumBondsPot ?? 0) * snapScale;
+        const pbPart = isCouple ? (snapshot.partnerPremiumBondsPot ?? 0) * snapScale : 0;
+
         const giltPri = (snapshot.primaryGiltLadderPot !== undefined
           ? snapshot.primaryGiltLadderPot
           : (!isCouple ? (snapshot.giltLadderPot || 0) : (snapshot.giltLadderPot || 0) - (snapshot.partnerGiltLadderPot || 0))) * snapScale;
@@ -2038,6 +2045,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           { name: 'Lifetime ISA (LISA)', primary: lisaPri, partner: lisaPart, total: lisaPri + lisaPart },
           { name: 'General Investment Account (GIA)', primary: giaPri, partner: giaPart, total: giaPri + giaPart },
           { name: 'Cash Savings & Emergency Fund', primary: cashSavPri, partner: cashSavPart, total: cashSavPri + cashSavPart },
+          { name: 'NS&I Premium Bonds (Tax-Free)', primary: pbPri, partner: pbPart, total: pbPri + pbPart },
           { name: 'UK Gilt Ladder', primary: giltPri, partner: giltPart, total: giltPri + giltPart },
         ];
 
@@ -4990,8 +4998,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { age: horizonAge, x: 180 },
       ];
 
-      // Y-Axis Grid Lines & Scales for Nominal Income Chart (£0 to £60k+)
-      const nomIncomes = (projections || []).filter((p) => p.isRetired).map((p) => p.netRetirementIncome || 0);
+      // Y-Axis Grid Lines & Scales for Nominal Income Chart (£0 to £60k+) — exclude PCLS wrapper transfers
+      const nomIncomes = (projections || []).filter((p) => p.isRetired).map((p) => p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0)));
       
       const getNominalTarget = (p, age) => {
         let nominal = p?.targetRetirementIncome;
@@ -5059,7 +5067,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const stateIncNom = p.statePensionReceived || 0;
         const dbIncNom = (p.dbPensionIncomeReceived || 0) + (p.taxableFixedIncomeReceived || 0) + (p.taxFreeFixedIncomeReceived || 0);
         const annIncNom = p.annuityIncomeReceived || 0;
-        const penDrawdownNom = p.pensionDrawdown || 0;
+        const penDrawdownNom = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0));
         const isaCashDrawdownNom = (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
 
         const hState = Math.min(40, (stateIncNom / (maxRetIncNom || 1)) * 40);
@@ -5151,7 +5159,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       const realIncomes = (projections || []).filter((p) => p.isRetired).map((p) => {
         const infFact = Math.pow(1 + (profile.expectedInflationRate ?? 2.5) / 100, p.age - currentAge);
-        return p.purchasingPowerAdjustedIncome || ((p.netRetirementIncome || 0) / infFact);
+        const spendableNom = p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0));
+        return spendableNom / infFact;
       });
       
       const realTargets = (projections || []).filter((p) => p.isRetired).map((p) => {
@@ -5211,7 +5220,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const stateIncReal = (p.statePensionReceived || 0) / infFact;
         const dbIncReal = ((p.dbPensionIncomeReceived || 0) + (p.taxableFixedIncomeReceived || 0) + (p.taxFreeFixedIncomeReceived || 0)) / infFact;
         const annIncReal = (p.annuityIncomeReceived || 0) / infFact;
-        const penDrawdownReal = (p.pensionDrawdown || 0) / infFact;
+        const penDrawdownReal = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0)) / infFact;
         const isaCashDrawdownReal = ((p.isaDrawdown || 0) + (p.cashDrawdown || 0)) / infFact;
 
         const hState = Math.min(40, (stateIncReal / (maxRetIncReal || 1)) * 40);
@@ -6542,7 +6551,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           const hasShortfall = (p.incomeShortfall || 0) > 0;
           const fixedGuarInc = (p.statePensionReceived || 0) + (p.dbPensionIncomeReceived || 0) + (p.annuityIncomeReceived || 0) + (p.taxableFixedIncomeReceived || 0) + (p.taxFreeFixedIncomeReceived || 0);
-          const drawdownVal = (p.pensionDrawdown || 0) + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
+          const drawdownVal = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0)) + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
+          const netSpendableRow = p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0));
 
           doc.setTextColor(51, 65, 85);
           doc.text(`Age ${p.age} (${p.year})`, 16, appY + 4);
@@ -6561,11 +6571,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           if (hasShortfall) {
             doc.setTextColor(225, 29, 72); // Rose text for deficit year
             doc.setFont('helvetica', 'bold');
-            doc.text(`£${Math.round(p.netRetirementIncome || 0).toLocaleString()} !`, 194, appY + 4, { align: 'right' });
+            doc.text(`£${Math.round(netSpendableRow || 0).toLocaleString()} !`, 194, appY + 4, { align: 'right' });
             doc.setFont('helvetica', 'normal');
           } else {
             doc.setFont('helvetica', 'bold');
-            doc.text(`£${Math.round(p.netRetirementIncome || 0).toLocaleString()}`, 194, appY + 4, { align: 'right' });
+            doc.text(`£${Math.round(netSpendableRow || 0).toLocaleString()}`, 194, appY + 4, { align: 'right' });
             doc.setFont('helvetica', 'normal');
           }
 
