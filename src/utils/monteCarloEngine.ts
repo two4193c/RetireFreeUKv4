@@ -613,6 +613,7 @@ function parseAnnuityTypeConfig(type?: string) {
     let gkMultiplier = 1.0;
     let initialWithdrawalRate = 0;
     let prevPhaseBaseTarget: number | null = null;
+    let prevRealNetNeed: number | null = null;
     let partnerCumulativeTaxFreeDrawn = priorPartnerDbLumpSum;
     let depletedAtAge: number | null = null;
     let partnerDead = false;
@@ -1953,11 +1954,23 @@ function parseAnnuityTypeConfig(type?: string) {
           const nominalBaseTarget = baseSpendingTarget * incomeIncreaseFactor;
           const netPortfolioBaseNeed = Math.max(0, nominalBaseTarget - netGuaranteedIncomeSecured);
 
-          if (profile.dynamicSpendingRules.phaseAwareGuardrails && prevPhaseBaseTarget !== null && baseSpendingTarget !== prevPhaseBaseTarget && totalWealth > 0 && initialWithdrawalRate > 0) {
-            // Re-anchor initialWithdrawalRate when crossing a planned spending phase step
-            initialWithdrawalRate = Math.max(0.001, netPortfolioBaseNeed / totalWealth);
+          const currRealNetNeed = netPortfolioBaseNeed / Math.max(0.01, incomeIncreaseFactor);
+          if (
+            profile.dynamicSpendingRules.phaseAwareGuardrails &&
+            prevRealNetNeed !== null &&
+            prevRealNetNeed > 0 &&
+            initialWithdrawalRate > 0
+          ) {
+            const needChangeRatio = Math.abs(currRealNetNeed - prevRealNetNeed) / Math.max(1000, prevRealNetNeed);
+            if (needChangeRatio > 0.05 || (prevPhaseBaseTarget !== null && baseSpendingTarget !== prevPhaseBaseTarget)) {
+              // Proportionally scale anchor SWR for planned spending-phase or guaranteed-income (SPA/DB) inflections
+              // without dividing by crashed path wealth, preserving Early-Crash capital protection.
+              const structuralRatio = Math.max(0.15, Math.min(2.0, currRealNetNeed / prevRealNetNeed));
+              initialWithdrawalRate = Math.max(0.005, Math.min(0.065, initialWithdrawalRate * structuralRatio));
+            }
           }
           prevPhaseBaseTarget = baseSpendingTarget;
+          prevRealNetNeed = currRealNetNeed;
 
           if (initialWithdrawalRate === 0 && totalWealth > 0) {
             initialWithdrawalRate = profile.dynamicSpendingRules.targetStartingWithdrawalRate

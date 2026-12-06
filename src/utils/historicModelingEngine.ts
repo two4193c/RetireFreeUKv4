@@ -177,6 +177,7 @@ export function runHistoricModelingSimulation(
     let gkMultiplier = 1.0;
     let initialWithdrawalRate = 0;
     let prevPhaseBaseTarget = -1;
+    let prevRealNetNeed = -1;
     let hasUnfundedShortfall = false;
     let downsized = false;
     let giltLadderPurchased = false;
@@ -1445,15 +1446,23 @@ export function runHistoricModelingSimulation(
         if (profile.dynamicSpendingRules?.enabled) {
           const totalWealth = pensionPot + isaPot + cashGiaPot + unmaturedGiltValue;
           const nominalBaseTarget = baseSpendingTarget * incomeIncreaseFactor;
-          const phaseChanged = Boolean(
+          const netBasePortfolioNeed = Math.max(0, nominalBaseTarget - netGuaranteedIncome);
+          const currRealNetNeed = netBasePortfolioNeed / Math.max(0.01, incomeIncreaseFactor);
+          if (
             profile.dynamicSpendingRules.phaseAwareGuardrails &&
-            prevPhaseBaseTarget > 0 &&
-            Math.abs(baseSpendingTarget - prevPhaseBaseTarget) > 1
-          );
+            prevRealNetNeed > 0 &&
+            initialWithdrawalRate > 0
+          ) {
+            const needChangeRatio = Math.abs(currRealNetNeed - prevRealNetNeed) / Math.max(1000, prevRealNetNeed);
+            if (needChangeRatio > 0.05 || (prevPhaseBaseTarget > 0 && Math.abs(baseSpendingTarget - prevPhaseBaseTarget) > 1)) {
+              const structuralRatio = Math.max(0.15, Math.min(2.0, currRealNetNeed / prevRealNetNeed));
+              initialWithdrawalRate = Math.max(0.005, Math.min(0.065, initialWithdrawalRate * structuralRatio));
+            }
+          }
           prevPhaseBaseTarget = baseSpendingTarget;
+          prevRealNetNeed = currRealNetNeed;
 
-          if ((initialWithdrawalRate === 0 || phaseChanged) && totalWealth > 0) {
-            const netBasePortfolioNeed = Math.max(0, nominalBaseTarget - netGuaranteedIncome);
+          if (initialWithdrawalRate === 0 && totalWealth > 0) {
             initialWithdrawalRate = netBasePortfolioNeed / totalWealth;
           } else if (initialWithdrawalRate > 0 && totalWealth > 0) {
             const netCurrentPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedIncome);
