@@ -6154,7 +6154,151 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         mc3Y += 5.5;
       });
 
+      // Longevity Milestone Summary (Ages 80 / 85 / 90 / 95 / 100) across Standard / Stressed / Crash
+      const mcLongevityMilestones = [80, 85, 90, 95, 100];
+      const getMcAgePoint = (mcObj: typeof mcNormal, targetAge: number) =>
+        mcObj?.agePercentiles?.find((p) => p.age === targetAge) || null;
+      const fmtCompactMoney = (val: number) => {
+        const rounded = Math.round(val || 0);
+        if (rounded >= 1_000_000) return `£${(rounded / 1_000_000).toFixed(2)}m`;
+        if (rounded >= 10_000) return `£${Math.round(rounded / 1_000).toLocaleString()}k`;
+        return `£${rounded.toLocaleString()}`;
+      };
+      const mcInfRate = (profile.expectedInflationRate ?? 2.5) / 100;
+      const mcCurAge = profile.currentAge || 50;
+
+      // Table A: Survival Rate (%) by Milestone Age
+      mc3Y += 6;
+      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.2);
+      doc.text('Longevity Milestone Survival Probability (Ages 80 / 85 / 90 / 95 / 100)', 14, mc3Y);
       mc3Y += 4;
+
+      doc.setFillColor(30, 41, 59);
+      doc.rect(14, mc3Y, 182, 6, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.1);
+      doc.text('Monte Carlo Model', 18, mc3Y + 4.1);
+      const survColX = [98, 118, 138, 158, 178];
+      mcLongevityMilestones.forEach((age, i) => {
+        doc.text(`Age ${age}`, survColX[i], mc3Y + 4.1, { align: 'center' });
+      });
+      mc3Y += 6;
+
+      const mcModelDefs = [
+        { label: `Standard Market (${pdfMcRuns} runs)`, data: mcNormal, highlight: false },
+        { label: `Stressed Market (-${stressDragPct.toFixed(1)}% p.a. Drag)`, data: mcStressed, highlight: true },
+        { label: `Early Crash (${(mcBaseParams.crashYearDropsPercent || [30, 15]).map((d: number) => `-${d}%`).join(' / ')} @ Age ${mcBaseParams.crashStartAge})`, data: mcCrash, highlight: false },
+      ];
+
+      mcModelDefs.forEach((model, idx) => {
+        if (model.highlight) {
+          doc.setFillColor(254, 243, 199);
+          doc.rect(14, mc3Y, 182, 6, 'F');
+        } else if (idx % 2 === 1) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(14, mc3Y, 182, 6, 'F');
+        }
+        doc.setDrawColor(226, 232, 240);
+        doc.line(14, mc3Y + 6, 196, mc3Y + 6);
+
+        doc.setFont('helvetica', model.highlight ? 'bold' : 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(30, 41, 59);
+        doc.text(model.label, 18, mc3Y + 4.1);
+
+        mcLongevityMilestones.forEach((age, i) => {
+          const pt = getMcAgePoint(model.data, age);
+          if (!pt) {
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(148, 163, 184);
+            doc.text('—', survColX[i], mc3Y + 4.1, { align: 'center' });
+          } else {
+            const rate = pt.survivalRate ?? 0;
+            doc.setFont('helvetica', 'bold');
+            if (rate >= 90) {
+              doc.setTextColor(5, 150, 105);
+            } else if (rate >= 75) {
+              doc.setTextColor(180, 83, 9);
+            } else {
+              doc.setTextColor(225, 29, 72);
+            }
+            doc.text(`${rate.toFixed(1)}%`, survColX[i], mc3Y + 4.1, { align: 'center' });
+          }
+        });
+        mc3Y += 6;
+      });
+
+      // Table B: Milestone Portfolio Wealth (P50 Median / P10 Pessimistic) — Nominal £ & Today's Real £
+      mc3Y += 6;
+      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.2);
+      doc.text("Longevity Milestone Wealth — Median (P50) / Pessimistic (P10) (Nominal £ & Today's £)", 14, mc3Y);
+      mc3Y += 4;
+
+      doc.setFillColor(30, 41, 59);
+      doc.rect(14, mc3Y, 182, 6, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.1);
+      doc.text('Age', 18, mc3Y + 4.1);
+      doc.text('Standard (P50 / P10)', 36, mc3Y + 4.1);
+      doc.text(`Stressed (-${stressDragPct.toFixed(1)}%) (P50 / P10)`, 90, mc3Y + 4.1);
+      doc.text('Early Crash (P50 / P10)', 145, mc3Y + 4.1);
+      mc3Y += 6;
+
+      mcLongevityMilestones.forEach((age, idx) => {
+        const ptNorm = getMcAgePoint(mcNormal, age);
+        const ptStress = getMcAgePoint(mcStressed, age);
+        const ptCrash = getMcAgePoint(mcCrash, age);
+        const deflator = Math.pow(1 + mcInfRate, Math.max(0, age - mcCurAge));
+
+        if (idx % 2 === 1) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(14, mc3Y, 182, 9.2, 'F');
+        }
+        doc.setDrawColor(226, 232, 240);
+        doc.line(14, mc3Y + 9.2, 196, mc3Y + 9.2);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(30, 41, 59);
+        doc.text(`Age ${age}`, 18, mc3Y + 5.6);
+
+        const renderCell = (pt: typeof ptNorm, xPos: number) => {
+          if (!pt) {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(6.8);
+            doc.setTextColor(148, 163, 184);
+            doc.text('—', xPos, mc3Y + 5.6);
+            return;
+          }
+          const nomP50 = pt.p50TotalPot || 0;
+          const nomP10 = pt.p10TotalPot || 0;
+          const realP50 = nomP50 / Math.max(0.01, deflator);
+          const realP10 = nomP10 / Math.max(0.01, deflator);
+
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.9);
+          doc.setTextColor(30, 41, 59);
+          doc.text(`${fmtCompactMoney(nomP50)} / ${fmtCompactMoney(nomP10)}`, xPos, mc3Y + 3.8);
+
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.2);
+          doc.setTextColor(100, 116, 139);
+          doc.text(`Real: ${fmtCompactMoney(realP50)} / ${fmtCompactMoney(realP10)}`, xPos, mc3Y + 7.6);
+        };
+
+        renderCell(ptNorm, 36);
+        renderCell(ptStress, 90);
+        renderCell(ptCrash, 145);
+        mc3Y += 9.2;
+      });
+
+      mc3Y += 5;
       doc.setFillColor(248, 250, 252);
       doc.roundedRect(14, mc3Y, 182, 34, 3, 3, 'F');
       doc.setDrawColor(226, 232, 240);
