@@ -755,6 +755,13 @@ export interface IhtEstateSettings {
   petGifts?: PetGift[]; // Substantial gifts made in last 7 years
 }
 
+export interface PotSubAccount {
+  id: string;
+  potType: InvestmentPotType;
+  name: string; // e.g. "Aviva Employer DC", "Vanguard SIPP", "Trading 212 GIA", "Chase Saver"
+  balance: number;
+}
+
 export interface InvestmentPots {
   // Pension Pots
   workplacePensionBalance: number;
@@ -780,6 +787,9 @@ export interface InvestmentPots {
   cashSavingsMonthlyContribution: number;
   premiumBondsBalance?: number;
   premiumBondsMonthlyContribution?: number;
+
+  // Optional itemized sub-accounts per pot type (automatically summed into the aggregate balances above)
+  subAccounts?: PotSubAccount[];
 }
 
 export interface TaxCalculationResult {

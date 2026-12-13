@@ -1,4 +1,4 @@
-import { UserProfile, InvestmentPots, PlannerScenario, PotReturnOverrides, MortgageDebtConfig, InvestmentFeeConfig } from '../types';
+import { UserProfile, InvestmentPots, InvestmentPotType, PotSubAccount, PlannerScenario, PotReturnOverrides, MortgageDebtConfig, InvestmentFeeConfig } from '../types';
 
 export const DEFAULT_PARTNER_POTS: InvestmentPots = {
   // Pension
@@ -325,6 +325,37 @@ function deepCloneDefaultProfile(overrides?: Partial<UserProfile>): UserProfile 
   return sanitizeProfile(overrides);
 }
 
+export const POT_TYPE_TO_BALANCE_FIELD: Record<InvestmentPotType, keyof InvestmentPots> = {
+  workplace_pension: 'workplacePensionBalance',
+  sipp: 'sippBalance',
+  stocks_and_shares_isa: 'stocksAndSharesIsaBalance',
+  cash_isa: 'cashIsaBalance',
+  lisa: 'lisaBalance',
+  gia: 'giaBalance',
+  cash_savings: 'cashSavingsBalance',
+  premium_bonds: 'premiumBondsBalance',
+};
+
+export function syncPotTotalsFromSubAccounts(pots: InvestmentPots): InvestmentPots {
+  if (!Array.isArray(pots.subAccounts) || pots.subAccounts.length === 0) {
+    const { subAccounts: _omit, ...rest } = pots;
+    return rest;
+  }
+  const next: InvestmentPots = { ...pots };
+  const grouped = new Map<InvestmentPotType, number>();
+  for (const sub of pots.subAccounts) {
+    if (!sub || !(sub.potType in POT_TYPE_TO_BALANCE_FIELD)) continue;
+    const bal = Number.isFinite(Number(sub.balance)) ? Math.max(0, Number(sub.balance)) : 0;
+    grouped.set(sub.potType, (grouped.get(sub.potType) || 0) + bal);
+  }
+  grouped.forEach((total, potType) => {
+    const field = POT_TYPE_TO_BALANCE_FIELD[potType];
+    const clamped = potType === 'premium_bonds' ? Math.min(50000, total) : total;
+    (next as unknown as Record<string, unknown>)[field] = clamped;
+  });
+  return next;
+}
+
 export function sanitizePots(
   pots?: Partial<InvestmentPots> | null,
   defaultFallback: InvestmentPots = DEFAULT_POTS
@@ -336,7 +367,18 @@ export function sanitizePots(
     return Number.isFinite(n) ? n : 0;
   };
   const sippType = pots.sippContributionType ?? defaultFallback.sippContributionType;
-  return {
+  const rawSubs = Array.isArray(pots.subAccounts)
+    ? pots.subAccounts
+        .filter((s): s is PotSubAccount => Boolean(s && typeof s === 'object' && s.potType in POT_TYPE_TO_BALANCE_FIELD))
+        .map((s, idx) => ({
+          id: typeof s.id === 'string' && s.id.trim() ? s.id : `sub_${s.potType}_${idx}`,
+          potType: s.potType,
+          name: typeof s.name === 'string' && s.name.trim() ? s.name : `Account ${idx + 1}`,
+          balance: Math.max(0, safeNum(s.balance, 0)),
+        }))
+    : undefined;
+
+  const basePots: InvestmentPots = {
     workplacePensionBalance: safeNum(pots.workplacePensionBalance, defaultFallback.workplacePensionBalance),
     workplacePensionMonthlyEmployee: safeNum(pots.workplacePensionMonthlyEmployee, defaultFallback.workplacePensionMonthlyEmployee),
     workplacePensionMonthlyEmployeeType: pots.workplacePensionMonthlyEmployeeType || defaultFallback.workplacePensionMonthlyEmployeeType || 'percent',
@@ -356,7 +398,9 @@ export function sanitizePots(
     cashSavingsMonthlyContribution: safeNum(pots.cashSavingsMonthlyContribution, defaultFallback.cashSavingsMonthlyContribution),
     premiumBondsBalance: safeNum(pots.premiumBondsBalance, defaultFallback.premiumBondsBalance ?? 0),
     premiumBondsMonthlyContribution: safeNum(pots.premiumBondsMonthlyContribution, defaultFallback.premiumBondsMonthlyContribution ?? 0),
+    ...(rawSubs && rawSubs.length > 0 ? { subAccounts: rawSubs } : {}),
   };
+  return syncPotTotalsFromSubAccounts(basePots);
 }
 
 export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProfile {

@@ -2,7 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { PotManager } from '../PotManager';
-import { DEFAULT_PROFILE, DEFAULT_POTS, DEFAULT_PARTNER_POTS } from '../../utils/defaultData';
+import { DEFAULT_PROFILE, DEFAULT_POTS, DEFAULT_PARTNER_POTS, sanitizePots } from '../../utils/defaultData';
 import { UserProfile, InvestmentPots } from '../../types';
 
 describe('PotManager', () => {
@@ -310,5 +310,89 @@ describe('PotManager', () => {
     const pbInput = screen.getByLabelText(/Starting Balance \(£, max £50,000\/person\)/i);
     fireEvent.change(pbInput, { target: { value: '42000' } });
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ premiumBondsBalance: 42000 }));
+  });
+
+  it('supports adding, naming, updating, removing, and merging multiple sub-accounts per pot type', () => {
+    const Wrapper: React.FC = () => {
+      const [pots, setPots] = React.useState<InvestmentPots>({
+        ...DEFAULT_POTS,
+        workplacePensionBalance: 120000,
+        sippBalance: 50000,
+        giaBalance: 10000,
+        cashSavingsBalance: 20000,
+      });
+      return (
+        <PotManager
+          profile={{ ...DEFAULT_PROFILE, isCouplePlanning: false }}
+          pots={pots}
+          onChange={setPots}
+        />
+      );
+    };
+
+    render(<Wrapper />);
+
+    // Split Workplace Pension into 2 DC pots
+    fireEvent.click(screen.getByRole('button', { name: /Add Additional DC Pot/i }));
+
+    const dc1Name = screen.getByLabelText('Workplace DC Pot 1 name') as HTMLInputElement;
+    const dc1Bal = screen.getByLabelText('Workplace DC Pot 1 balance') as HTMLInputElement;
+    const dc2Name = screen.getByLabelText('Workplace DC Pot 2 name') as HTMLInputElement;
+    const dc2Bal = screen.getByLabelText('Workplace DC Pot 2 balance') as HTMLInputElement;
+
+    expect(dc1Bal.value).toBe('120000');
+    expect(dc2Bal.value).toBe('0');
+
+    fireEvent.change(dc1Name, { target: { value: 'Aviva Employer DC' } });
+    fireEvent.change(dc2Name, { target: { value: 'Scottish Widows Old DC' } });
+    fireEvent.change(dc2Bal, { target: { value: '45000' } });
+
+    // Add a 3rd DC pot
+    fireEvent.click(screen.getByRole('button', { name: /Add Additional DC Pot/i }));
+    const dc3Bal = screen.getByLabelText('Workplace DC Pot 3 balance');
+    fireEvent.change(dc3Bal, { target: { value: '35000' } });
+
+    // Combined Workplace DC = 120k + 45k + 35k = £200,000; Total Pension = £200k + £50k SIPP = £250,000
+    expect(screen.getAllByText('£250,000').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Combined \(3 accounts\):/i)).toBeInTheDocument();
+
+    // Remove the 3rd DC pot -> back to £165k Workplace + £50k SIPP = £215,000
+    fireEvent.click(screen.getByRole('button', { name: /Remove Workplace DC Pot 3/i }));
+    expect(screen.getAllByText('£215,000').length).toBeGreaterThanOrEqual(1);
+
+    // Merge DC sub-accounts back into a single combined balance (£165,000)
+    fireEvent.click(screen.getByRole('button', { name: /Merge/i }));
+    const mergedWpInput = document.getElementById('pot-workplace-pension-balance') as HTMLInputElement;
+    expect(mergedWpInput).not.toBeNull();
+    expect(mergedWpInput.value).toBe('165000');
+
+    // Also test adding multiple Cash Savings & GIA accounts
+    fireEvent.click(screen.getByRole('button', { name: /Cash, Premium Bonds & GIA/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Add Additional Savings Account/i }));
+    const sav2Bal = screen.getByLabelText('Savings Account 2 balance');
+    fireEvent.change(sav2Bal, { target: { value: '15000' } });
+    expect(screen.getByText(/Combined \(2 accounts\):/i)).toBeInTheDocument();
+  });
+
+  it('sanitizes subAccounts and enforces aggregate sums and £50k Premium Bonds cap', () => {
+    const sanitized = sanitizePots({
+      ...DEFAULT_POTS,
+      sippBalance: 0,
+      cashSavingsBalance: 0,
+      premiumBondsBalance: 0,
+      subAccounts: [
+        { id: 's1', potType: 'sipp', name: 'Vanguard SIPP', balance: 80000 },
+        { id: 's2', potType: 'sipp', name: 'AJ Bell SIPP', balance: 45000 },
+        { id: 'c1', potType: 'cash_savings', name: 'HSBC Bonus', balance: 18000 },
+        { id: 'c2', potType: 'cash_savings', name: 'Chase Easy Access', balance: 12000 },
+        { id: 'p1', potType: 'premium_bonds', name: 'NS&I 1', balance: 35000 },
+        { id: 'p2', potType: 'premium_bonds', name: 'NS&I 2', balance: 25000 },
+      ],
+    });
+
+    expect(sanitized.sippBalance).toBe(125000);
+    expect(sanitized.cashSavingsBalance).toBe(30000);
+    expect(sanitized.premiumBondsBalance).toBe(50000);
+    expect(sanitized.subAccounts?.length).toBe(6);
   });
 });
