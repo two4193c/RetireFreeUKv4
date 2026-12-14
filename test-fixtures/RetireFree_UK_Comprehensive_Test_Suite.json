@@ -1,0 +1,3355 @@
+{
+  "version": "v2",
+  "exportedAt": "2026-12-14T03:45:00.000Z",
+  "activeScenarioId": "ts_01_underfunded_single_zero_sp",
+  "scenarios": [
+    {
+      "id": "ts_01_underfunded_single_zero_sp",
+      "name": "[TS-01] Underfunded Basic-Rate Single — £0 State Pension & Partial Solver",
+      "updatedAt": "2026-12-14T03:45:00.000Z",
+      "profile": {
+        "dateOfBirth": "1980-12-12",
+        "currentAge": 46,
+        "targetRetirementAge": 60,
+        "targetRetirementDate": "2040-12-12",
+        "targetRetirementInputMode": "age",
+        "lifeExpectancyAge": 90,
+        "statePensionAge": 67,
+        "includeStatePension": true,
+        "enableTripleLock": true,
+        "statePensionAmountAnnual": 0,
+        "fullStatePensionAmount": 12547.6,
+        "qualifyingYears": 0,
+        "grossAnnualSalary": 30000,
+        "isCouplePlanning": false,
+        "partnerName": "Partner",
+        "partnerDateOfBirth": "1989-06-15",
+        "partnerCurrentAge": 35,
+        "partnerTargetRetirementAge": 60,
+        "partnerTargetRetirementDate": "2049-06-15",
+        "partnerTargetRetirementInputMode": "age",
+        "partnerStatePensionAge": 67,
+        "partnerIncludeStatePension": true,
+        "partnerEnableTripleLock": true,
+        "partnerStatePensionAmountAnnual": 12547.6,
+        "partnerFullStatePensionAmount": 12547.6,
+        "partnerQualifyingYears": 35,
+        "partnerGrossAnnualSalary": 35000,
+        "partnerPots": {
+          "workplacePensionBalance": 0,
+          "workplacePensionMonthlyEmployee": 0,
+          "workplacePensionMonthlyEmployeeType": "percent",
+          "employerMatchPercentage": 0,
+          "sippBalance": 0,
+          "sippMonthlyContribution": 0,
+          "stocksAndSharesIsaBalance": 0,
+          "stocksAndSharesIsaMonthlyContribution": 0,
+          "cashIsaBalance": 0,
+          "cashIsaMonthlyContribution": 0,
+          "lisaBalance": 0,
+          "lisaMonthlyContribution": 0,
+          "giaBalance": 0,
+          "giaMonthlyContribution": 0,
+          "cashSavingsBalance": 0,
+          "cashSavingsMonthlyContribution": 0,
+          "premiumBondsBalance": 0,
+          "premiumBondsMonthlyContribution": 0
+        },
+        "taxRegion": "england_ni_wales",
+        "customTaxBands": {
+          "enabled": false,
+          "personalAllowance": 12570,
+          "paTaperThreshold": 100000,
+          "basicRatePercent": 20,
+          "basicRateThreshold": 37700,
+          "higherRatePercent": 40,
+          "higherRateThreshold": 125140,
+          "additionalRatePercent": 45,
+          "pensionAnnualAllowance": 60000,
+          "isaAnnualAllowance": 20000,
+          "lisaAnnualAllowance": 4000,
+          "scotStarterRatePercent": 19,
+          "scotStarterThreshold": 3967,
+          "scotBasicRatePercent": 20,
+          "scotBasicThreshold": 16956,
+          "scotIntermediateRatePercent": 21,
+          "scotIntermediateThreshold": 31092,
+          "scotHigherRatePercent": 42,
+          "scotHigherThreshold": 62430,
+          "scotAdvancedRatePercent": 45,
+          "scotAdvancedThreshold": 125140,
+          "scotTopRatePercent": 48
+        },
+        "pensionContributionMethod": "salary_sacrifice",
+        "employerNiPassThroughPercent": 0,
+        "employerNiRate": 0.15,
+        "annualAllowanceSchemePays": false,
+        "partnerAnnualAllowanceSchemePays": false,
+        "targetRetirementIncomeAnnual": 30000,
+        "essentialRetirementIncomeAnnual": 0,
+        "spendingPhases": {
+          "enabled": false,
+          "goGoEndAge": 74,
+          "goGoIncomeAnnual": 35000,
+          "slowGoEndAge": 84,
+          "slowGoIncomeAnnual": 28000,
+          "noGoIncomeAnnual": 22000
+        },
+        "expectedInflationRate": 2.5,
+        "adjustForInflation": true,
+        "indexTaxBands": true,
+        "enableSalaryContributionEscalation": false,
+        "salaryEscalationMode": "inflation",
+        "customSalaryEscalationPercent": 2.5,
+        "expectedInvestmentReturn": 6.5,
+        "postRetirementReturn": 4.5,
+        "pclsLumpSumPercent": 25,
+        "takeLumpSumAtStart": false,
+        "crystallisationMode": "ufpls",
+        "crystallisationTranches": [],
+        "partnerCrystallisationMode": "ufpls",
+        "partnerCrystallisationTranches": [],
+        "lumpSumTiming": "access_age",
+        "lsaProtectionType": "standard",
+        "customLsaAllowance": 268275,
+        "protectedPensionAccessAge": 58,
+        "drawdownStrategy": "isa_first",
+        "incomeProductOption": "flexi_drawdown",
+        "annuityAllocationPercent": 50,
+        "annuityType": "inflation_linked_single",
+        "annuityRatePercent": 4.2,
+        "annuityDurationOption": "lifetime",
+        "annuityDurationUntilAge": 75,
+        "annuityTranches": [],
+        "partnerIncomeProductOption": "flexi_drawdown",
+        "partnerAnnuityAllocationPercent": 50,
+        "partnerAnnuityType": "inflation_linked_single",
+        "partnerAnnuityRatePercent": 4.2,
+        "partnerAnnuityDurationOption": "lifetime",
+        "partnerAnnuityDurationUntilAge": 75,
+        "partnerAnnuityTranches": [],
+        "dbPensions": [],
+        "fixedIncomeStreams": [],
+        "oneOffContributions": [
+          {
+            "id": "ts01_wp",
+            "name": "Workplace Pension Monthly Contribution",
+            "owner": "primary",
+            "targetPot": "workplace_pension",
+            "frequency": "regular_monthly",
+            "grossAmount": 375,
+            "employeeMonthlyAmount": 375,
+            "workplaceContributionType": "fixed",
+            "startAge": 46,
+            "endAge": 60,
+            "enabled": true
+          },
+          {
+            "id": "ts01_sipp",
+            "name": "Regular Monthly SIPP Savings",
+            "owner": "primary",
+            "targetPot": "sipp",
+            "frequency": "regular_monthly",
+            "grossAmount": 100,
+            "startAge": 46,
+            "endAge": 60,
+            "enabled": true
+          }
+        ],
+        "decumulationLifeEvents": [],
+        "ihtSettings": {
+          "primaryResidenceValue": 450000,
+          "annualPropertyGrowthPercent": 3,
+          "otherTaxableAssets": 0,
+          "includePensionsInEstate": true,
+          "passMainResidenceToDescendants": true,
+          "annualGiftingStrategy": 0,
+          "annualGiftingEnabled": false,
+          "nonPensionBeneficiary": "spouse",
+          "charityGiftingPercent": 0,
+          "businessReliefAssets": 0,
+          "businessReliefExemptionPercent": 50,
+          "lifeInsuranceInTrust": 0,
+          "petGifts": []
+        },
+        "potReturnOverrides": {
+          "enabled": false,
+          "workplacePensionReturn": 7,
+          "sippReturn": 7.5,
+          "stocksAndSharesIsaReturn": 7.5,
+          "cashIsaReturn": 4.2,
+          "lisaReturn": 6.5,
+          "giaReturn": 6.5,
+          "cashSavingsReturn": 3.5
+        },
+        "mortgage": {
+          "enabled": false,
+          "propertyName": "Primary Residence",
+          "propertyValue": 450000,
+          "currentBalance": 220000,
+          "interestRatePercent": 4.5,
+          "remainingTermYears": 20,
+          "remainingTermMonths": 0,
+          "repaymentType": "repayment",
+          "regularMonthlyOverpayment": 150,
+          "lumpSumOverpayments": [],
+          "payoffAtRetirement": false,
+          "payoffSourcePot": "pension_lump_sum",
+          "deductFromRetirementIncome": true
+        },
+        "assetAllocationSplit": {
+          "enabled": false,
+          "accumulation": {
+            "equity": 80,
+            "bond": 15,
+            "cash": 5
+          },
+          "decumulation": {
+            "equity": 40,
+            "bond": 50,
+            "cash": 10
+          },
+          "assetClassReturns": {
+            "equityReturn": 8,
+            "bondReturn": 4,
+            "cashReturn": 2
+          }
+        },
+        "investmentFees": {
+          "enabled": false,
+          "platformFeePercent": 0.25,
+          "fundFeePercent": 0.4,
+          "advisorFeePercent": 0,
+          "perPotFeesEnabled": false,
+          "primaryPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          },
+          "partnerPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          }
+        },
+        "monteCarloParams": {
+          "numSimulations": 10000,
+          "accumulationVolatility": 12,
+          "decumulationVolatility": 8,
+          "marketScenario": "standard",
+          "stressedReturnDropPercent": 2,
+          "crashDurationYears": 2,
+          "crashYearDropsPercent": [
+            30,
+            15
+          ],
+          "useCashBuffer": false,
+          "cashBufferYears": 2
+        },
+        "name": "Glenn Rogers",
+        "pensionAccessAge": 58,
+        "partnerWorkplacePensionBalance": 0,
+        "partnerSippBalance": 0,
+        "partnerIsaBalance": 0
+      },
+      "pots": {
+        "workplacePensionBalance": 18000,
+        "workplacePensionMonthlyEmployee": 0,
+        "workplacePensionMonthlyEmployeeType": "percent",
+        "employerMatchPercentage": 0,
+        "sippBalance": 0,
+        "sippMonthlyContribution": 0,
+        "stocksAndSharesIsaBalance": 0,
+        "stocksAndSharesIsaMonthlyContribution": 0,
+        "cashIsaBalance": 12000,
+        "cashIsaMonthlyContribution": 0,
+        "lisaBalance": 0,
+        "lisaMonthlyContribution": 0,
+        "giaBalance": 0,
+        "giaMonthlyContribution": 0,
+        "cashSavingsBalance": 0,
+        "cashSavingsMonthlyContribution": 0,
+        "premiumBondsBalance": 0,
+        "premiumBondsMonthlyContribution": 0
+      }
+    },
+    {
+      "id": "ts_02_young_fire_lisa_bridge",
+      "name": "[TS-02] Young FIRE Age 50 — Pre-NMPA 7-Yr ISA Bridge, LISA Bonus & Salary Escalation",
+      "updatedAt": "2026-12-14T03:45:00.000Z",
+      "profile": {
+        "dateOfBirth": "1994-07-20",
+        "currentAge": 32,
+        "targetRetirementAge": 50,
+        "targetRetirementDate": "2044-07-20",
+        "targetRetirementInputMode": "age",
+        "lifeExpectancyAge": 92,
+        "statePensionAge": 68,
+        "includeStatePension": true,
+        "enableTripleLock": true,
+        "statePensionAmountAnnual": 12547.6,
+        "fullStatePensionAmount": 12547.6,
+        "qualifyingYears": 12,
+        "grossAnnualSalary": 68000,
+        "isCouplePlanning": false,
+        "partnerName": "Partner",
+        "partnerDateOfBirth": "1989-06-15",
+        "partnerCurrentAge": 35,
+        "partnerTargetRetirementAge": 60,
+        "partnerTargetRetirementDate": "2049-06-15",
+        "partnerTargetRetirementInputMode": "age",
+        "partnerStatePensionAge": 67,
+        "partnerIncludeStatePension": true,
+        "partnerEnableTripleLock": true,
+        "partnerStatePensionAmountAnnual": 12547.6,
+        "partnerFullStatePensionAmount": 12547.6,
+        "partnerQualifyingYears": 35,
+        "partnerGrossAnnualSalary": 35000,
+        "partnerPots": {
+          "workplacePensionBalance": 0,
+          "workplacePensionMonthlyEmployee": 0,
+          "workplacePensionMonthlyEmployeeType": "percent",
+          "employerMatchPercentage": 0,
+          "sippBalance": 0,
+          "sippMonthlyContribution": 0,
+          "stocksAndSharesIsaBalance": 0,
+          "stocksAndSharesIsaMonthlyContribution": 0,
+          "cashIsaBalance": 0,
+          "cashIsaMonthlyContribution": 0,
+          "lisaBalance": 0,
+          "lisaMonthlyContribution": 0,
+          "giaBalance": 0,
+          "giaMonthlyContribution": 0,
+          "cashSavingsBalance": 0,
+          "cashSavingsMonthlyContribution": 0,
+          "premiumBondsBalance": 0,
+          "premiumBondsMonthlyContribution": 0
+        },
+        "taxRegion": "england_ni_wales",
+        "customTaxBands": {
+          "enabled": false,
+          "personalAllowance": 12570,
+          "paTaperThreshold": 100000,
+          "basicRatePercent": 20,
+          "basicRateThreshold": 37700,
+          "higherRatePercent": 40,
+          "higherRateThreshold": 125140,
+          "additionalRatePercent": 45,
+          "pensionAnnualAllowance": 60000,
+          "isaAnnualAllowance": 20000,
+          "lisaAnnualAllowance": 4000,
+          "scotStarterRatePercent": 19,
+          "scotStarterThreshold": 3967,
+          "scotBasicRatePercent": 20,
+          "scotBasicThreshold": 16956,
+          "scotIntermediateRatePercent": 21,
+          "scotIntermediateThreshold": 31092,
+          "scotHigherRatePercent": 42,
+          "scotHigherThreshold": 62430,
+          "scotAdvancedRatePercent": 45,
+          "scotAdvancedThreshold": 125140,
+          "scotTopRatePercent": 48
+        },
+        "pensionContributionMethod": "relief_at_source",
+        "employerNiPassThroughPercent": 0,
+        "employerNiRate": 0.15,
+        "annualAllowanceSchemePays": false,
+        "partnerAnnualAllowanceSchemePays": false,
+        "targetRetirementIncomeAnnual": 34000,
+        "essentialRetirementIncomeAnnual": 22000,
+        "spendingPhases": {
+          "enabled": false,
+          "goGoEndAge": 74,
+          "goGoIncomeAnnual": 35000,
+          "slowGoEndAge": 84,
+          "slowGoIncomeAnnual": 28000,
+          "noGoIncomeAnnual": 22000
+        },
+        "expectedInflationRate": 2.5,
+        "adjustForInflation": true,
+        "indexTaxBands": true,
+        "enableSalaryContributionEscalation": true,
+        "salaryEscalationMode": "inflation",
+        "customSalaryEscalationPercent": 2.5,
+        "expectedInvestmentReturn": 7,
+        "postRetirementReturn": 5.5,
+        "pclsLumpSumPercent": 25,
+        "takeLumpSumAtStart": false,
+        "crystallisationMode": "ufpls",
+        "crystallisationTranches": [],
+        "partnerCrystallisationMode": "ufpls",
+        "partnerCrystallisationTranches": [],
+        "lumpSumTiming": "access_age",
+        "lsaProtectionType": "standard",
+        "customLsaAllowance": 268275,
+        "drawdownStrategy": "tax_optimizer",
+        "incomeProductOption": "flexi_drawdown",
+        "annuityAllocationPercent": 50,
+        "annuityType": "inflation_linked_single",
+        "annuityRatePercent": 4.2,
+        "annuityDurationOption": "lifetime",
+        "annuityDurationUntilAge": 75,
+        "annuityTranches": [],
+        "partnerIncomeProductOption": "flexi_drawdown",
+        "partnerAnnuityAllocationPercent": 50,
+        "partnerAnnuityType": "inflation_linked_single",
+        "partnerAnnuityRatePercent": 4.2,
+        "partnerAnnuityDurationOption": "lifetime",
+        "partnerAnnuityDurationUntilAge": 75,
+        "partnerAnnuityTranches": [],
+        "dbPensions": [],
+        "fixedIncomeStreams": [],
+        "oneOffContributions": [],
+        "decumulationLifeEvents": [],
+        "ihtSettings": {
+          "primaryResidenceValue": 450000,
+          "annualPropertyGrowthPercent": 3,
+          "otherTaxableAssets": 50000,
+          "includePensionsInEstate": true,
+          "passMainResidenceToDescendants": true,
+          "annualGiftingStrategy": 0,
+          "annualGiftingEnabled": false,
+          "nonPensionBeneficiary": "spouse",
+          "charityGiftingPercent": 0,
+          "businessReliefAssets": 0,
+          "businessReliefExemptionPercent": 50,
+          "lifeInsuranceInTrust": 0,
+          "petGifts": []
+        },
+        "potReturnOverrides": {
+          "enabled": false,
+          "workplacePensionReturn": 7,
+          "sippReturn": 7.5,
+          "stocksAndSharesIsaReturn": 7.5,
+          "cashIsaReturn": 4.2,
+          "lisaReturn": 6.5,
+          "giaReturn": 6.5,
+          "cashSavingsReturn": 3.5
+        },
+        "mortgage": {
+          "enabled": false,
+          "propertyName": "Primary Residence",
+          "propertyValue": 450000,
+          "currentBalance": 220000,
+          "interestRatePercent": 4.5,
+          "remainingTermYears": 20,
+          "remainingTermMonths": 0,
+          "repaymentType": "repayment",
+          "regularMonthlyOverpayment": 150,
+          "lumpSumOverpayments": [],
+          "payoffAtRetirement": false,
+          "payoffSourcePot": "pension_lump_sum",
+          "deductFromRetirementIncome": true
+        },
+        "assetAllocationSplit": {
+          "enabled": false,
+          "accumulation": {
+            "equity": 80,
+            "bond": 15,
+            "cash": 5
+          },
+          "decumulation": {
+            "equity": 40,
+            "bond": 50,
+            "cash": 10
+          },
+          "assetClassReturns": {
+            "equityReturn": 8,
+            "bondReturn": 4,
+            "cashReturn": 2
+          }
+        },
+        "investmentFees": {
+          "enabled": false,
+          "platformFeePercent": 0.25,
+          "fundFeePercent": 0.4,
+          "advisorFeePercent": 0,
+          "perPotFeesEnabled": false,
+          "primaryPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          },
+          "partnerPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          }
+        },
+        "monteCarloParams": {
+          "numSimulations": 10000,
+          "accumulationVolatility": 12,
+          "decumulationVolatility": 8,
+          "marketScenario": "standard",
+          "stressedReturnDropPercent": 2,
+          "crashDurationYears": 2,
+          "crashYearDropsPercent": [
+            30,
+            15
+          ],
+          "useCashBuffer": false,
+          "cashBufferYears": 2
+        },
+        "name": "Maya Patel",
+        "pensionAccessAge": 57,
+        "partnerWorkplacePensionBalance": 0,
+        "partnerSippBalance": 0,
+        "partnerIsaBalance": 0
+      },
+      "pots": {
+        "workplacePensionBalance": 55000,
+        "workplacePensionMonthlyEmployee": 8,
+        "workplacePensionMonthlyEmployeeType": "percent",
+        "employerMatchPercentage": 6,
+        "sippBalance": 20000,
+        "sippMonthlyContribution": 200,
+        "stocksAndSharesIsaBalance": 35000,
+        "stocksAndSharesIsaMonthlyContribution": 450,
+        "cashIsaBalance": 0,
+        "cashIsaMonthlyContribution": 0,
+        "lisaBalance": 24000,
+        "lisaMonthlyContribution": 333,
+        "giaBalance": 0,
+        "giaMonthlyContribution": 0,
+        "cashSavingsBalance": 10000,
+        "cashSavingsMonthlyContribution": 0,
+        "premiumBondsBalance": 15000,
+        "premiumBondsMonthlyContribution": 0
+      }
+    },
+    {
+      "id": "ts_03_tax_trap_subaccounts_split_pcls",
+      "name": "[TS-03] £118k 60% PA Taper Trap — Multi-Pot Sub-Accounts, Bed & ISA & Split PCLS",
+      "updatedAt": "2026-12-14T03:45:00.000Z",
+      "profile": {
+        "dateOfBirth": "1978-03-10",
+        "currentAge": 48,
+        "targetRetirementAge": 58,
+        "targetRetirementDate": "2036-04-06",
+        "targetRetirementInputMode": "age",
+        "lifeExpectancyAge": 95,
+        "statePensionAge": 67,
+        "includeStatePension": true,
+        "enableTripleLock": true,
+        "statePensionAmountAnnual": 12547.6,
+        "fullStatePensionAmount": 12547.6,
+        "qualifyingYears": 30,
+        "grossAnnualSalary": 118000,
+        "isCouplePlanning": false,
+        "partnerName": "Partner",
+        "partnerDateOfBirth": "1989-06-15",
+        "partnerCurrentAge": 35,
+        "partnerTargetRetirementAge": 60,
+        "partnerTargetRetirementDate": "2049-06-15",
+        "partnerTargetRetirementInputMode": "age",
+        "partnerStatePensionAge": 67,
+        "partnerIncludeStatePension": true,
+        "partnerEnableTripleLock": true,
+        "partnerStatePensionAmountAnnual": 12547.6,
+        "partnerFullStatePensionAmount": 12547.6,
+        "partnerQualifyingYears": 35,
+        "partnerGrossAnnualSalary": 35000,
+        "partnerPots": {
+          "workplacePensionBalance": 0,
+          "workplacePensionMonthlyEmployee": 0,
+          "workplacePensionMonthlyEmployeeType": "percent",
+          "employerMatchPercentage": 0,
+          "sippBalance": 0,
+          "sippMonthlyContribution": 0,
+          "stocksAndSharesIsaBalance": 0,
+          "stocksAndSharesIsaMonthlyContribution": 0,
+          "cashIsaBalance": 0,
+          "cashIsaMonthlyContribution": 0,
+          "lisaBalance": 0,
+          "lisaMonthlyContribution": 0,
+          "giaBalance": 0,
+          "giaMonthlyContribution": 0,
+          "cashSavingsBalance": 0,
+          "cashSavingsMonthlyContribution": 0,
+          "premiumBondsBalance": 0,
+          "premiumBondsMonthlyContribution": 0
+        },
+        "taxRegion": "england_ni_wales",
+        "customTaxBands": {
+          "enabled": false,
+          "personalAllowance": 12570,
+          "paTaperThreshold": 100000,
+          "basicRatePercent": 20,
+          "basicRateThreshold": 37700,
+          "higherRatePercent": 40,
+          "higherRateThreshold": 125140,
+          "additionalRatePercent": 45,
+          "pensionAnnualAllowance": 60000,
+          "isaAnnualAllowance": 20000,
+          "lisaAnnualAllowance": 4000,
+          "scotStarterRatePercent": 19,
+          "scotStarterThreshold": 3967,
+          "scotBasicRatePercent": 20,
+          "scotBasicThreshold": 16956,
+          "scotIntermediateRatePercent": 21,
+          "scotIntermediateThreshold": 31092,
+          "scotHigherRatePercent": 42,
+          "scotHigherThreshold": 62430,
+          "scotAdvancedRatePercent": 45,
+          "scotAdvancedThreshold": 125140,
+          "scotTopRatePercent": 48
+        },
+        "pensionContributionMethod": "salary_sacrifice",
+        "employerNiPassThroughPercent": 50,
+        "employerNiRate": 0.15,
+        "annualAllowanceSchemePays": false,
+        "partnerAnnualAllowanceSchemePays": false,
+        "targetRetirementIncomeAnnual": 48000,
+        "essentialRetirementIncomeAnnual": 30000,
+        "spendingPhases": {
+          "enabled": false,
+          "goGoEndAge": 74,
+          "goGoIncomeAnnual": 35000,
+          "slowGoEndAge": 84,
+          "slowGoIncomeAnnual": 28000,
+          "noGoIncomeAnnual": 22000
+        },
+        "expectedInflationRate": 2.5,
+        "adjustForInflation": true,
+        "indexTaxBands": true,
+        "enableSalaryContributionEscalation": false,
+        "salaryEscalationMode": "inflation",
+        "customSalaryEscalationPercent": 2.5,
+        "expectedInvestmentReturn": 6.8,
+        "postRetirementReturn": 5.2,
+        "pclsLumpSumPercent": 25,
+        "takeLumpSumAtStart": true,
+        "crystallisationMode": "upfront",
+        "crystallisationTranches": [],
+        "partnerCrystallisationMode": "ufpls",
+        "partnerCrystallisationTranches": [],
+        "lumpSumTiming": "access_age",
+        "lsaProtectionType": "standard",
+        "customLsaAllowance": 268275,
+        "drawdownStrategy": "basic_rate_bracket",
+        "incomeProductOption": "flexi_drawdown",
+        "annuityAllocationPercent": 50,
+        "annuityType": "inflation_linked_single",
+        "annuityRatePercent": 4.2,
+        "annuityDurationOption": "lifetime",
+        "annuityDurationUntilAge": 75,
+        "annuityTranches": [],
+        "partnerIncomeProductOption": "flexi_drawdown",
+        "partnerAnnuityAllocationPercent": 50,
+        "partnerAnnuityType": "inflation_linked_single",
+        "partnerAnnuityRatePercent": 4.2,
+        "partnerAnnuityDurationOption": "lifetime",
+        "partnerAnnuityDurationUntilAge": 75,
+        "partnerAnnuityTranches": [],
+        "dbPensions": [],
+        "fixedIncomeStreams": [],
+        "oneOffContributions": [
+          {
+            "id": "ts03_bonus",
+            "name": "Annual Bonus Sacrifice 2028",
+            "owner": "primary",
+            "targetPot": "workplace_pension",
+            "frequency": "one_off",
+            "grossAmount": 15000,
+            "date": "2028-03-25",
+            "enabled": true
+          }
+        ],
+        "decumulationLifeEvents": [],
+        "ihtSettings": {
+          "primaryResidenceValue": 450000,
+          "annualPropertyGrowthPercent": 3,
+          "otherTaxableAssets": 50000,
+          "includePensionsInEstate": true,
+          "passMainResidenceToDescendants": true,
+          "annualGiftingStrategy": 0,
+          "annualGiftingEnabled": false,
+          "nonPensionBeneficiary": "spouse",
+          "charityGiftingPercent": 0,
+          "businessReliefAssets": 0,
+          "businessReliefExemptionPercent": 50,
+          "lifeInsuranceInTrust": 0,
+          "petGifts": []
+        },
+        "potReturnOverrides": {
+          "enabled": false,
+          "workplacePensionReturn": 7,
+          "sippReturn": 7.5,
+          "stocksAndSharesIsaReturn": 7.5,
+          "cashIsaReturn": 4.2,
+          "lisaReturn": 6.5,
+          "giaReturn": 6.5,
+          "cashSavingsReturn": 3.5
+        },
+        "mortgage": {
+          "enabled": false,
+          "propertyName": "Primary Residence",
+          "propertyValue": 450000,
+          "currentBalance": 220000,
+          "interestRatePercent": 4.5,
+          "remainingTermYears": 20,
+          "remainingTermMonths": 0,
+          "repaymentType": "repayment",
+          "regularMonthlyOverpayment": 150,
+          "lumpSumOverpayments": [],
+          "payoffAtRetirement": false,
+          "payoffSourcePot": "pension_lump_sum",
+          "deductFromRetirementIncome": true
+        },
+        "assetAllocationSplit": {
+          "enabled": false,
+          "accumulation": {
+            "equity": 80,
+            "bond": 15,
+            "cash": 5
+          },
+          "decumulation": {
+            "equity": 40,
+            "bond": 50,
+            "cash": 10
+          },
+          "assetClassReturns": {
+            "equityReturn": 8,
+            "bondReturn": 4,
+            "cashReturn": 2
+          }
+        },
+        "investmentFees": {
+          "enabled": false,
+          "platformFeePercent": 0.25,
+          "fundFeePercent": 0.4,
+          "advisorFeePercent": 0,
+          "perPotFeesEnabled": false,
+          "primaryPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          },
+          "partnerPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          }
+        },
+        "monteCarloParams": {
+          "numSimulations": 10000,
+          "accumulationVolatility": 12,
+          "decumulationVolatility": 8,
+          "marketScenario": "standard",
+          "stressedReturnDropPercent": 2,
+          "crashDurationYears": 2,
+          "crashYearDropsPercent": [
+            30,
+            15
+          ],
+          "useCashBuffer": false,
+          "cashBufferYears": 2
+        },
+        "name": "Oliver Vance",
+        "taxBandFreezeMode": "until_year",
+        "taxBandUnfreezeYear": 2031,
+        "pensionAccessAge": 57,
+        "lumpSumTargetPot": "split",
+        "lumpSumSplits": [
+          {
+            "id": "sp1",
+            "pot": "stocks_and_shares_isa",
+            "mode": "amount",
+            "value": 20000
+          },
+          {
+            "id": "sp2",
+            "pot": "premium_bonds",
+            "mode": "amount",
+            "value": 50000
+          },
+          {
+            "id": "sp3",
+            "pot": "cash_savings",
+            "mode": "percentage",
+            "value": 100
+          }
+        ],
+        "potTransfers": [
+          {
+            "id": "ts03_bed_isa_1",
+            "name": "Bed & ISA Harvest 2027",
+            "owner": "primary",
+            "sourcePot": "gia",
+            "destinationOwner": "primary",
+            "destinationPot": "stocks_and_shares_isa",
+            "amount": 20000,
+            "transferDate": "2027-04-10",
+            "enabled": true
+          },
+          {
+            "id": "ts03_bed_isa_2",
+            "name": "Bed & ISA Harvest 2028",
+            "owner": "primary",
+            "sourcePot": "gia",
+            "destinationOwner": "primary",
+            "destinationPot": "stocks_and_shares_isa",
+            "amount": 20000,
+            "transferDate": "2028-04-10",
+            "enabled": true
+          }
+        ],
+        "partnerWorkplacePensionBalance": 0,
+        "partnerSippBalance": 0,
+        "partnerIsaBalance": 0
+      },
+      "pots": {
+        "workplacePensionBalance": 310000,
+        "workplacePensionMonthlyEmployee": 5,
+        "workplacePensionMonthlyEmployeeType": "percent",
+        "employerMatchPercentage": 5,
+        "sippBalance": 130000,
+        "sippMonthlyContribution": 400,
+        "stocksAndSharesIsaBalance": 110000,
+        "stocksAndSharesIsaMonthlyContribution": 0,
+        "cashIsaBalance": 0,
+        "cashIsaMonthlyContribution": 0,
+        "lisaBalance": 0,
+        "lisaMonthlyContribution": 0,
+        "giaBalance": 65000,
+        "giaMonthlyContribution": 300,
+        "cashSavingsBalance": 30000,
+        "cashSavingsMonthlyContribution": 0,
+        "premiumBondsBalance": 0,
+        "premiumBondsMonthlyContribution": 0,
+        "subAccounts": [
+          {
+            "id": "sub_wp_1",
+            "potType": "workplace_pension",
+            "name": "Aviva Current Employer DC",
+            "balance": 195000
+          },
+          {
+            "id": "sub_wp_2",
+            "potType": "workplace_pension",
+            "name": "Scottish Widows Legacy DC",
+            "balance": 115000
+          },
+          {
+            "id": "sub_sipp_1",
+            "potType": "sipp",
+            "name": "Vanguard Personal SIPP",
+            "balance": 85000
+          },
+          {
+            "id": "sub_sipp_2",
+            "potType": "sipp",
+            "name": "AJ Bell Youinvest SIPP",
+            "balance": 45000
+          },
+          {
+            "id": "sub_isa_1",
+            "potType": "stocks_and_shares_isa",
+            "name": "Trading 212 S&S ISA",
+            "balance": 72000
+          },
+          {
+            "id": "sub_isa_2",
+            "potType": "stocks_and_shares_isa",
+            "name": "InvestEngine ETF ISA",
+            "balance": 38000
+          },
+          {
+            "id": "sub_gia_1",
+            "potType": "gia",
+            "name": "Interactive Brokers GIA",
+            "balance": 42000
+          },
+          {
+            "id": "sub_gia_2",
+            "potType": "gia",
+            "name": "Vanguard General Account",
+            "balance": 23000
+          },
+          {
+            "id": "sub_cash_1",
+            "potType": "cash_savings",
+            "name": "Chase Easy Access Saver",
+            "balance": 18000
+          },
+          {
+            "id": "sub_cash_2",
+            "potType": "cash_savings",
+            "name": " Marcus 1-Yr Fixed Bond",
+            "balance": 12000
+          }
+        ]
+      }
+    },
+    {
+      "id": "ts_04_tapered_aa_scheme_pays_fp2016",
+      "name": "[TS-04] £295k Tapered Annual Allowance — Scheme Pays, Fixed Protection 2016 & Per-Pot Fees",
+      "updatedAt": "2026-12-14T03:45:00.000Z",
+      "profile": {
+        "dateOfBirth": "1972-02-14",
+        "currentAge": 54,
+        "targetRetirementAge": 60,
+        "targetRetirementDate": "2032-04-06",
+        "targetRetirementInputMode": "age",
+        "lifeExpectancyAge": 95,
+        "statePensionAge": 67,
+        "includeStatePension": true,
+        "enableTripleLock": true,
+        "statePensionAmountAnnual": 12547.6,
+        "fullStatePensionAmount": 12547.6,
+        "qualifyingYears": 35,
+        "grossAnnualSalary": 295000,
+        "isCouplePlanning": false,
+        "partnerName": "Partner",
+        "partnerDateOfBirth": "1989-06-15",
+        "partnerCurrentAge": 35,
+        "partnerTargetRetirementAge": 60,
+        "partnerTargetRetirementDate": "2049-06-15",
+        "partnerTargetRetirementInputMode": "age",
+        "partnerStatePensionAge": 67,
+        "partnerIncludeStatePension": true,
+        "partnerEnableTripleLock": true,
+        "partnerStatePensionAmountAnnual": 12547.6,
+        "partnerFullStatePensionAmount": 12547.6,
+        "partnerQualifyingYears": 35,
+        "partnerGrossAnnualSalary": 35000,
+        "partnerPots": {
+          "workplacePensionBalance": 0,
+          "workplacePensionMonthlyEmployee": 0,
+          "workplacePensionMonthlyEmployeeType": "percent",
+          "employerMatchPercentage": 0,
+          "sippBalance": 0,
+          "sippMonthlyContribution": 0,
+          "stocksAndSharesIsaBalance": 0,
+          "stocksAndSharesIsaMonthlyContribution": 0,
+          "cashIsaBalance": 0,
+          "cashIsaMonthlyContribution": 0,
+          "lisaBalance": 0,
+          "lisaMonthlyContribution": 0,
+          "giaBalance": 0,
+          "giaMonthlyContribution": 0,
+          "cashSavingsBalance": 0,
+          "cashSavingsMonthlyContribution": 0,
+          "premiumBondsBalance": 0,
+          "premiumBondsMonthlyContribution": 0
+        },
+        "taxRegion": "england_ni_wales",
+        "customTaxBands": {
+          "enabled": false,
+          "personalAllowance": 12570,
+          "paTaperThreshold": 100000,
+          "basicRatePercent": 20,
+          "basicRateThreshold": 37700,
+          "higherRatePercent": 40,
+          "higherRateThreshold": 125140,
+          "additionalRatePercent": 45,
+          "pensionAnnualAllowance": 60000,
+          "isaAnnualAllowance": 20000,
+          "lisaAnnualAllowance": 4000,
+          "scotStarterRatePercent": 19,
+          "scotStarterThreshold": 3967,
+          "scotBasicRatePercent": 20,
+          "scotBasicThreshold": 16956,
+          "scotIntermediateRatePercent": 21,
+          "scotIntermediateThreshold": 31092,
+          "scotHigherRatePercent": 42,
+          "scotHigherThreshold": 62430,
+          "scotAdvancedRatePercent": 45,
+          "scotAdvancedThreshold": 125140,
+          "scotTopRatePercent": 48
+        },
+        "pensionContributionMethod": "salary_sacrifice",
+        "employerNiPassThroughPercent": 0,
+        "employerNiRate": 0.15,
+        "annualAllowanceSchemePays": true,
+        "partnerAnnualAllowanceSchemePays": false,
+        "targetRetirementIncomeAnnual": 85000,
+        "essentialRetirementIncomeAnnual": 50000,
+        "spendingPhases": {
+          "enabled": false,
+          "goGoEndAge": 74,
+          "goGoIncomeAnnual": 35000,
+          "slowGoEndAge": 84,
+          "slowGoIncomeAnnual": 28000,
+          "noGoIncomeAnnual": 22000
+        },
+        "expectedInflationRate": 2.5,
+        "adjustForInflation": true,
+        "indexTaxBands": true,
+        "enableSalaryContributionEscalation": false,
+        "salaryEscalationMode": "inflation",
+        "customSalaryEscalationPercent": 2.5,
+        "expectedInvestmentReturn": 6.5,
+        "postRetirementReturn": 4.5,
+        "pclsLumpSumPercent": 25,
+        "takeLumpSumAtStart": true,
+        "crystallisationMode": "upfront",
+        "crystallisationTranches": [],
+        "partnerCrystallisationMode": "ufpls",
+        "partnerCrystallisationTranches": [],
+        "lumpSumTiming": "access_age",
+        "lsaProtectionType": "fixed_2016",
+        "customLsaAllowance": 268275,
+        "drawdownStrategy": "higher_rate_bracket",
+        "incomeProductOption": "flexi_drawdown",
+        "annuityAllocationPercent": 50,
+        "annuityType": "inflation_linked_single",
+        "annuityRatePercent": 4.2,
+        "annuityDurationOption": "lifetime",
+        "annuityDurationUntilAge": 75,
+        "annuityTranches": [],
+        "partnerIncomeProductOption": "flexi_drawdown",
+        "partnerAnnuityAllocationPercent": 50,
+        "partnerAnnuityType": "inflation_linked_single",
+        "partnerAnnuityRatePercent": 4.2,
+        "partnerAnnuityDurationOption": "lifetime",
+        "partnerAnnuityDurationUntilAge": 75,
+        "partnerAnnuityTranches": [],
+        "dbPensions": [],
+        "fixedIncomeStreams": [],
+        "oneOffContributions": [],
+        "decumulationLifeEvents": [],
+        "ihtSettings": {
+          "primaryResidenceValue": 450000,
+          "annualPropertyGrowthPercent": 3,
+          "otherTaxableAssets": 50000,
+          "includePensionsInEstate": true,
+          "passMainResidenceToDescendants": true,
+          "annualGiftingStrategy": 0,
+          "annualGiftingEnabled": false,
+          "nonPensionBeneficiary": "spouse",
+          "charityGiftingPercent": 0,
+          "businessReliefAssets": 0,
+          "businessReliefExemptionPercent": 50,
+          "lifeInsuranceInTrust": 0,
+          "petGifts": []
+        },
+        "potReturnOverrides": {
+          "enabled": true,
+          "workplacePensionReturn": 6.8,
+          "sippReturn": 7.2,
+          "stocksAndSharesIsaReturn": 7.2,
+          "cashIsaReturn": 4,
+          "lisaReturn": 6,
+          "giaReturn": 6.5,
+          "cashSavingsReturn": 3.8
+        },
+        "mortgage": {
+          "enabled": false,
+          "propertyName": "Primary Residence",
+          "propertyValue": 450000,
+          "currentBalance": 220000,
+          "interestRatePercent": 4.5,
+          "remainingTermYears": 20,
+          "remainingTermMonths": 0,
+          "repaymentType": "repayment",
+          "regularMonthlyOverpayment": 150,
+          "lumpSumOverpayments": [],
+          "payoffAtRetirement": false,
+          "payoffSourcePot": "pension_lump_sum",
+          "deductFromRetirementIncome": true
+        },
+        "assetAllocationSplit": {
+          "enabled": false,
+          "accumulation": {
+            "equity": 80,
+            "bond": 15,
+            "cash": 5
+          },
+          "decumulation": {
+            "equity": 40,
+            "bond": 50,
+            "cash": 10
+          },
+          "assetClassReturns": {
+            "equityReturn": 8,
+            "bondReturn": 4,
+            "cashReturn": 2
+          }
+        },
+        "investmentFees": {
+          "enabled": true,
+          "platformFeePercent": 0.25,
+          "fundFeePercent": 0.35,
+          "advisorFeePercent": 0.5,
+          "perPotFeesEnabled": true,
+          "primaryPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.15,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.25,
+              "advisorFeePercent": 0.4
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.22,
+              "advisorFeePercent": 0.4
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.25,
+              "advisorFeePercent": 0.4
+            }
+          },
+          "partnerPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          }
+        },
+        "monteCarloParams": {
+          "numSimulations": 10000,
+          "accumulationVolatility": 12,
+          "decumulationVolatility": 8,
+          "marketScenario": "standard",
+          "stressedReturnDropPercent": 2,
+          "crashDurationYears": 2,
+          "crashYearDropsPercent": [
+            30,
+            15
+          ],
+          "useCashBuffer": false,
+          "cashBufferYears": 2
+        },
+        "name": "Eleanor Sterling",
+        "carryForwardAllowance": 15000,
+        "lumpSumTargetPot": "gia",
+        "partnerWorkplacePensionBalance": 0,
+        "partnerSippBalance": 0,
+        "partnerIsaBalance": 0
+      },
+      "pots": {
+        "workplacePensionBalance": 920000,
+        "workplacePensionMonthlyEmployee": 2500,
+        "workplacePensionMonthlyEmployeeType": "fixed",
+        "employerMatchPercentage": 5,
+        "sippBalance": 480000,
+        "sippMonthlyContribution": 0,
+        "stocksAndSharesIsaBalance": 240000,
+        "stocksAndSharesIsaMonthlyContribution": 1666,
+        "cashIsaBalance": 0,
+        "cashIsaMonthlyContribution": 0,
+        "lisaBalance": 0,
+        "lisaMonthlyContribution": 0,
+        "giaBalance": 180000,
+        "giaMonthlyContribution": 0,
+        "cashSavingsBalance": 75000,
+        "cashSavingsMonthlyContribution": 0,
+        "premiumBondsBalance": 50000,
+        "premiumBondsMonthlyContribution": 0
+      }
+    },
+    {
+      "id": "ts_05_scottish_cross_border_couple_ma",
+      "name": "[TS-05] Scottish Cross-Border Couple — Marriage Allowance, Net Pay & Spousal Equalisation",
+      "updatedAt": "2026-12-14T03:45:00.000Z",
+      "profile": {
+        "dateOfBirth": "1976-09-01",
+        "currentAge": 50,
+        "targetRetirementAge": 62,
+        "targetRetirementDate": "2049-06-15",
+        "targetRetirementInputMode": "age",
+        "lifeExpectancyAge": 92,
+        "statePensionAge": 67,
+        "includeStatePension": true,
+        "enableTripleLock": true,
+        "statePensionAmountAnnual": 12547.6,
+        "fullStatePensionAmount": 12547.6,
+        "qualifyingYears": 32,
+        "grossAnnualSalary": 78000,
+        "isCouplePlanning": true,
+        "partnerName": "Fiona MacLeod",
+        "partnerDateOfBirth": "1978-05-12",
+        "partnerCurrentAge": 48,
+        "partnerTargetRetirementAge": 60,
+        "partnerTargetRetirementDate": "2049-06-15",
+        "partnerTargetRetirementInputMode": "age",
+        "partnerStatePensionAge": 67,
+        "partnerIncludeStatePension": true,
+        "partnerEnableTripleLock": true,
+        "partnerStatePensionAmountAnnual": 8604,
+        "partnerFullStatePensionAmount": 12547.6,
+        "partnerQualifyingYears": 24,
+        "partnerGrossAnnualSalary": 10500,
+        "partnerPots": {
+          "workplacePensionBalance": 45000,
+          "workplacePensionMonthlyEmployee": 0,
+          "workplacePensionMonthlyEmployeeType": "percent",
+          "employerMatchPercentage": 0,
+          "sippBalance": 30000,
+          "sippMonthlyContribution": 240,
+          "stocksAndSharesIsaBalance": 55000,
+          "stocksAndSharesIsaMonthlyContribution": 0,
+          "cashIsaBalance": 0,
+          "cashIsaMonthlyContribution": 0,
+          "lisaBalance": 0,
+          "lisaMonthlyContribution": 0,
+          "giaBalance": 0,
+          "giaMonthlyContribution": 0,
+          "cashSavingsBalance": 15000,
+          "cashSavingsMonthlyContribution": 0,
+          "premiumBondsBalance": 0,
+          "premiumBondsMonthlyContribution": 0,
+          "subAccounts": [
+            {
+              "id": "fiona_sipp_1",
+              "potType": "sipp",
+              "name": "Fiona Fidelity SIPP",
+              "balance": 30000
+            },
+            {
+              "id": "fiona_isa_1",
+              "potType": "stocks_and_shares_isa",
+              "name": "Fiona Nationwide ISA",
+              "balance": 55000
+            }
+          ]
+        },
+        "taxRegion": "scotland",
+        "customTaxBands": {
+          "enabled": false,
+          "personalAllowance": 12570,
+          "paTaperThreshold": 100000,
+          "basicRatePercent": 20,
+          "basicRateThreshold": 37700,
+          "higherRatePercent": 40,
+          "higherRateThreshold": 125140,
+          "additionalRatePercent": 45,
+          "pensionAnnualAllowance": 60000,
+          "isaAnnualAllowance": 20000,
+          "lisaAnnualAllowance": 4000,
+          "scotStarterRatePercent": 19,
+          "scotStarterThreshold": 3967,
+          "scotBasicRatePercent": 20,
+          "scotBasicThreshold": 16956,
+          "scotIntermediateRatePercent": 21,
+          "scotIntermediateThreshold": 31092,
+          "scotHigherRatePercent": 42,
+          "scotHigherThreshold": 62430,
+          "scotAdvancedRatePercent": 45,
+          "scotAdvancedThreshold": 125140,
+          "scotTopRatePercent": 48
+        },
+        "pensionContributionMethod": "net_pay",
+        "employerNiPassThroughPercent": 0,
+        "employerNiRate": 0.15,
+        "annualAllowanceSchemePays": false,
+        "partnerAnnualAllowanceSchemePays": false,
+        "targetRetirementIncomeAnnual": 46000,
+        "essentialRetirementIncomeAnnual": 30000,
+        "spendingPhases": {
+          "enabled": false,
+          "goGoEndAge": 74,
+          "goGoIncomeAnnual": 35000,
+          "slowGoEndAge": 84,
+          "slowGoIncomeAnnual": 28000,
+          "noGoIncomeAnnual": 22000
+        },
+        "expectedInflationRate": 2.5,
+        "adjustForInflation": true,
+        "indexTaxBands": true,
+        "enableSalaryContributionEscalation": false,
+        "salaryEscalationMode": "inflation",
+        "customSalaryEscalationPercent": 2.5,
+        "expectedInvestmentReturn": 6.5,
+        "postRetirementReturn": 4.5,
+        "pclsLumpSumPercent": 25,
+        "takeLumpSumAtStart": false,
+        "crystallisationMode": "ufpls",
+        "crystallisationTranches": [],
+        "partnerCrystallisationMode": "ufpls",
+        "partnerCrystallisationTranches": [],
+        "lumpSumTiming": "access_age",
+        "lsaProtectionType": "standard",
+        "customLsaAllowance": 268275,
+        "drawdownStrategy": "tax_optimizer",
+        "incomeProductOption": "flexi_drawdown",
+        "annuityAllocationPercent": 50,
+        "annuityType": "inflation_linked_single",
+        "annuityRatePercent": 4.2,
+        "annuityDurationOption": "lifetime",
+        "annuityDurationUntilAge": 75,
+        "annuityTranches": [],
+        "partnerIncomeProductOption": "flexi_drawdown",
+        "partnerAnnuityAllocationPercent": 50,
+        "partnerAnnuityType": "inflation_linked_single",
+        "partnerAnnuityRatePercent": 4.2,
+        "partnerAnnuityDurationOption": "lifetime",
+        "partnerAnnuityDurationUntilAge": 75,
+        "partnerAnnuityTranches": [],
+        "dbPensions": [],
+        "fixedIncomeStreams": [],
+        "oneOffContributions": [],
+        "decumulationLifeEvents": [],
+        "ihtSettings": {
+          "primaryResidenceValue": 450000,
+          "annualPropertyGrowthPercent": 3,
+          "otherTaxableAssets": 50000,
+          "includePensionsInEstate": true,
+          "passMainResidenceToDescendants": true,
+          "annualGiftingStrategy": 0,
+          "annualGiftingEnabled": false,
+          "nonPensionBeneficiary": "spouse",
+          "charityGiftingPercent": 0,
+          "businessReliefAssets": 0,
+          "businessReliefExemptionPercent": 50,
+          "lifeInsuranceInTrust": 0,
+          "petGifts": []
+        },
+        "potReturnOverrides": {
+          "enabled": false,
+          "workplacePensionReturn": 7,
+          "sippReturn": 7.5,
+          "stocksAndSharesIsaReturn": 7.5,
+          "cashIsaReturn": 4.2,
+          "lisaReturn": 6.5,
+          "giaReturn": 6.5,
+          "cashSavingsReturn": 3.5
+        },
+        "mortgage": {
+          "enabled": false,
+          "propertyName": "Primary Residence",
+          "propertyValue": 450000,
+          "currentBalance": 220000,
+          "interestRatePercent": 4.5,
+          "remainingTermYears": 20,
+          "remainingTermMonths": 0,
+          "repaymentType": "repayment",
+          "regularMonthlyOverpayment": 150,
+          "lumpSumOverpayments": [],
+          "payoffAtRetirement": false,
+          "payoffSourcePot": "pension_lump_sum",
+          "deductFromRetirementIncome": true
+        },
+        "assetAllocationSplit": {
+          "enabled": false,
+          "accumulation": {
+            "equity": 80,
+            "bond": 15,
+            "cash": 5
+          },
+          "decumulation": {
+            "equity": 40,
+            "bond": 50,
+            "cash": 10
+          },
+          "assetClassReturns": {
+            "equityReturn": 8,
+            "bondReturn": 4,
+            "cashReturn": 2
+          }
+        },
+        "investmentFees": {
+          "enabled": false,
+          "platformFeePercent": 0.25,
+          "fundFeePercent": 0.4,
+          "advisorFeePercent": 0,
+          "perPotFeesEnabled": false,
+          "primaryPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          },
+          "partnerPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          }
+        },
+        "monteCarloParams": {
+          "numSimulations": 10000,
+          "accumulationVolatility": 12,
+          "decumulationVolatility": 8,
+          "marketScenario": "standard",
+          "stressedReturnDropPercent": 2,
+          "crashDurationYears": 2,
+          "crashYearDropsPercent": [
+            30,
+            15
+          ],
+          "useCashBuffer": false,
+          "cashBufferYears": 2
+        },
+        "name": "Callum MacLeod",
+        "enableMarriageAllowance": true,
+        "coupleTaxBandOptimisation": true,
+        "partnerLifeExpectancyAge": 94,
+        "partnerTaxRegion": "england_ni_wales",
+        "partnerPensionContributionMethod": "relief_at_source",
+        "partnerDrawdownStrategy": "tax_free_bracket",
+        "potTransfers": [
+          {
+            "id": "ts05_cross_spouse",
+            "name": "Cross-Spouse Cash to Fiona ISA",
+            "owner": "primary",
+            "sourcePot": "cash_savings",
+            "destinationOwner": "partner",
+            "destinationPot": "stocks_and_shares_isa",
+            "amount": 15000,
+            "transferAge": 52,
+            "enabled": true
+          }
+        ],
+        "partnerWorkplacePensionBalance": 45000,
+        "partnerSippBalance": 30000,
+        "partnerIsaBalance": 55000
+      },
+      "pots": {
+        "workplacePensionBalance": 290000,
+        "workplacePensionMonthlyEmployee": 10,
+        "workplacePensionMonthlyEmployeeType": "percent",
+        "employerMatchPercentage": 6,
+        "sippBalance": 65000,
+        "sippMonthlyContribution": 0,
+        "stocksAndSharesIsaBalance": 95000,
+        "stocksAndSharesIsaMonthlyContribution": 500,
+        "cashIsaBalance": 0,
+        "cashIsaMonthlyContribution": 0,
+        "lisaBalance": 0,
+        "lisaMonthlyContribution": 0,
+        "giaBalance": 0,
+        "giaMonthlyContribution": 0,
+        "cashSavingsBalance": 40000,
+        "cashSavingsMonthlyContribution": 0,
+        "premiumBondsBalance": 0,
+        "premiumBondsMonthlyContribution": 0
+      }
+    },
+    {
+      "id": "ts_06_phased_couple_gk_guardrails",
+      "name": "[TS-06] Phased Tranches Couple — Spending Smile, Phase-Aware GK Guardrails & Life Events",
+      "updatedAt": "2026-12-14T03:45:00.000Z",
+      "profile": {
+        "dateOfBirth": "1975-11-04",
+        "currentAge": 51,
+        "targetRetirementAge": 54,
+        "targetRetirementDate": "2030-04-06",
+        "targetRetirementInputMode": "age",
+        "lifeExpectancyAge": 100,
+        "statePensionAge": 67,
+        "includeStatePension": true,
+        "enableTripleLock": true,
+        "statePensionAmountAnnual": 12547.6,
+        "fullStatePensionAmount": 12547.6,
+        "qualifyingYears": 35,
+        "grossAnnualSalary": 112000,
+        "isCouplePlanning": true,
+        "partnerName": "Natasha",
+        "partnerDateOfBirth": "1976-08-08",
+        "partnerCurrentAge": 50,
+        "partnerTargetRetirementAge": 55,
+        "partnerTargetRetirementDate": "2031-08-08",
+        "partnerTargetRetirementInputMode": "age",
+        "partnerStatePensionAge": 67,
+        "partnerIncludeStatePension": true,
+        "partnerEnableTripleLock": true,
+        "partnerStatePensionAmountAnnual": 12547.6,
+        "partnerFullStatePensionAmount": 12547.6,
+        "partnerQualifyingYears": 35,
+        "partnerGrossAnnualSalary": 52000,
+        "partnerPots": {
+          "workplacePensionBalance": 220000,
+          "workplacePensionMonthlyEmployee": 8,
+          "workplacePensionMonthlyEmployeeType": "percent",
+          "employerMatchPercentage": 5,
+          "sippBalance": 95000,
+          "sippMonthlyContribution": 0,
+          "stocksAndSharesIsaBalance": 145000,
+          "stocksAndSharesIsaMonthlyContribution": 600,
+          "cashIsaBalance": 0,
+          "cashIsaMonthlyContribution": 0,
+          "lisaBalance": 0,
+          "lisaMonthlyContribution": 0,
+          "giaBalance": 0,
+          "giaMonthlyContribution": 0,
+          "cashSavingsBalance": 35000,
+          "cashSavingsMonthlyContribution": 0,
+          "premiumBondsBalance": 25000,
+          "premiumBondsMonthlyContribution": 0
+        },
+        "taxRegion": "england_ni_wales",
+        "customTaxBands": {
+          "enabled": false,
+          "personalAllowance": 12570,
+          "paTaperThreshold": 100000,
+          "basicRatePercent": 20,
+          "basicRateThreshold": 37700,
+          "higherRatePercent": 40,
+          "higherRateThreshold": 125140,
+          "additionalRatePercent": 45,
+          "pensionAnnualAllowance": 60000,
+          "isaAnnualAllowance": 20000,
+          "lisaAnnualAllowance": 4000,
+          "scotStarterRatePercent": 19,
+          "scotStarterThreshold": 3967,
+          "scotBasicRatePercent": 20,
+          "scotBasicThreshold": 16956,
+          "scotIntermediateRatePercent": 21,
+          "scotIntermediateThreshold": 31092,
+          "scotHigherRatePercent": 42,
+          "scotHigherThreshold": 62430,
+          "scotAdvancedRatePercent": 45,
+          "scotAdvancedThreshold": 125140,
+          "scotTopRatePercent": 48
+        },
+        "pensionContributionMethod": "salary_sacrifice",
+        "employerNiPassThroughPercent": 0,
+        "employerNiRate": 0.15,
+        "annualAllowanceSchemePays": false,
+        "partnerAnnualAllowanceSchemePays": false,
+        "targetRetirementIncomeAnnual": 55000,
+        "essentialRetirementIncomeAnnual": 34000,
+        "spendingPhases": {
+          "enabled": true,
+          "goGoEndAge": 74,
+          "goGoIncomeAnnual": 35000,
+          "slowGoEndAge": 84,
+          "slowGoIncomeAnnual": 28000,
+          "noGoIncomeAnnual": 22000,
+          "customRanges": [
+            {
+              "id": "sp_1",
+              "name": "Bridge Go-Go",
+              "startAge": 54,
+              "endAge": 60,
+              "annualTargetIncome": 55000,
+              "essentialIncomeFloor": 34000
+            },
+            {
+              "id": "sp_2",
+              "name": "Countryside Prime Go-Go",
+              "startAge": 61,
+              "endAge": 75,
+              "annualTargetIncome": 62000,
+              "essentialIncomeFloor": 36000
+            },
+            {
+              "id": "sp_3",
+              "name": "Slow-Go Years",
+              "startAge": 76,
+              "endAge": 85,
+              "annualTargetIncome": 50000,
+              "essentialIncomeFloor": 32000
+            },
+            {
+              "id": "sp_4",
+              "name": "Late-Life No-Go",
+              "startAge": 86,
+              "endAge": 100,
+              "annualTargetIncome": 44000,
+              "essentialIncomeFloor": 30000
+            }
+          ]
+        },
+        "expectedInflationRate": 2.5,
+        "adjustForInflation": true,
+        "indexTaxBands": true,
+        "enableSalaryContributionEscalation": false,
+        "salaryEscalationMode": "inflation",
+        "customSalaryEscalationPercent": 2.5,
+        "expectedInvestmentReturn": 6.5,
+        "postRetirementReturn": 4.5,
+        "pclsLumpSumPercent": 25,
+        "takeLumpSumAtStart": false,
+        "crystallisationMode": "phased_tranches",
+        "crystallisationTranches": [
+          {
+            "id": "ts06_tr1",
+            "name": "Primary Annual Tranche (Ages 57-62)",
+            "owner": "primary",
+            "age": 57,
+            "endAge": 62,
+            "frequency": "recurring",
+            "amount": 80000,
+            "pclsPercent": 25,
+            "targetPot": "stocks_and_shares_isa",
+            "enabled": true
+          },
+          {
+            "id": "ts06_tr2",
+            "name": "Partner Tranche @ 58",
+            "owner": "partner",
+            "age": 58,
+            "frequency": "one_off",
+            "amount": 120000,
+            "pclsPercent": 25,
+            "targetPot": "cash_savings",
+            "enabled": true
+          }
+        ],
+        "partnerCrystallisationMode": "phased_tranches",
+        "partnerCrystallisationTranches": [],
+        "lumpSumTiming": "access_age",
+        "lsaProtectionType": "standard",
+        "customLsaAllowance": 268275,
+        "drawdownStrategy": "tax_optimizer",
+        "incomeProductOption": "flexi_drawdown",
+        "annuityAllocationPercent": 50,
+        "annuityType": "inflation_linked_single",
+        "annuityRatePercent": 4.2,
+        "annuityDurationOption": "lifetime",
+        "annuityDurationUntilAge": 75,
+        "annuityTranches": [],
+        "partnerIncomeProductOption": "flexi_drawdown",
+        "partnerAnnuityAllocationPercent": 50,
+        "partnerAnnuityType": "inflation_linked_single",
+        "partnerAnnuityRatePercent": 4.2,
+        "partnerAnnuityDurationOption": "lifetime",
+        "partnerAnnuityDurationUntilAge": 75,
+        "partnerAnnuityTranches": [],
+        "dbPensions": [],
+        "fixedIncomeStreams": [],
+        "oneOffContributions": [],
+        "decumulationLifeEvents": [
+          {
+            "id": "ev_house",
+            "name": "Countryside Home Move Upgrade",
+            "owner": "primary",
+            "type": "expense",
+            "amount": 150000,
+            "age": 60,
+            "targetPot": "cash_savings",
+            "inflationLinked": true,
+            "allowWaterfall": true,
+            "enabled": true
+          },
+          {
+            "id": "ev_inherit",
+            "name": "Family Estate Inheritance",
+            "owner": "partner",
+            "type": "income",
+            "amount": 90000,
+            "age": 64,
+            "targetPot": "gia",
+            "inflationLinked": false,
+            "enabled": true
+          }
+        ],
+        "ihtSettings": {
+          "primaryResidenceValue": 450000,
+          "annualPropertyGrowthPercent": 3,
+          "otherTaxableAssets": 50000,
+          "includePensionsInEstate": true,
+          "passMainResidenceToDescendants": true,
+          "annualGiftingStrategy": 0,
+          "annualGiftingEnabled": false,
+          "nonPensionBeneficiary": "spouse",
+          "charityGiftingPercent": 0,
+          "businessReliefAssets": 0,
+          "businessReliefExemptionPercent": 50,
+          "lifeInsuranceInTrust": 0,
+          "petGifts": []
+        },
+        "potReturnOverrides": {
+          "enabled": false,
+          "workplacePensionReturn": 7,
+          "sippReturn": 7.5,
+          "stocksAndSharesIsaReturn": 7.5,
+          "cashIsaReturn": 4.2,
+          "lisaReturn": 6.5,
+          "giaReturn": 6.5,
+          "cashSavingsReturn": 3.5
+        },
+        "mortgage": {
+          "enabled": false,
+          "propertyName": "Primary Residence",
+          "propertyValue": 450000,
+          "currentBalance": 220000,
+          "interestRatePercent": 4.5,
+          "remainingTermYears": 20,
+          "remainingTermMonths": 0,
+          "repaymentType": "repayment",
+          "regularMonthlyOverpayment": 150,
+          "lumpSumOverpayments": [],
+          "payoffAtRetirement": false,
+          "payoffSourcePot": "pension_lump_sum",
+          "deductFromRetirementIncome": true
+        },
+        "assetAllocationSplit": {
+          "enabled": true,
+          "accumulation": {
+            "equity": 80,
+            "bond": 15,
+            "cash": 5
+          },
+          "decumulation": {
+            "equity": 60,
+            "bond": 30,
+            "cash": 10
+          },
+          "assetClassReturns": {
+            "equityReturn": 7.5,
+            "bondReturn": 4,
+            "cashReturn": 3
+          },
+          "perPotAllocationsEnabled": true,
+          "primaryPots": {
+            "workplacePension": {
+              "accumulation": {
+                "equity": 85,
+                "bond": 15,
+                "cash": 0
+              },
+              "decumulation": {
+                "equity": 65,
+                "bond": 25,
+                "cash": 10
+              }
+            },
+            "stocksAndSharesIsa": {
+              "accumulation": {
+                "equity": 90,
+                "bond": 10,
+                "cash": 0
+              },
+              "decumulation": {
+                "equity": 70,
+                "bond": 20,
+                "cash": 10
+              }
+            }
+          }
+        },
+        "investmentFees": {
+          "enabled": false,
+          "platformFeePercent": 0.25,
+          "fundFeePercent": 0.4,
+          "advisorFeePercent": 0,
+          "perPotFeesEnabled": false,
+          "primaryPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          },
+          "partnerPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          }
+        },
+        "monteCarloParams": {
+          "numSimulations": 10000,
+          "accumulationVolatility": 12,
+          "decumulationVolatility": 8,
+          "marketScenario": "standard",
+          "stressedReturnDropPercent": 2,
+          "crashDurationYears": 2,
+          "crashYearDropsPercent": [
+            30,
+            15
+          ],
+          "useCashBuffer": false,
+          "cashBufferYears": 2
+        },
+        "name": "Richard",
+        "coupleTaxBandOptimisation": true,
+        "partnerLifeExpectancyAge": 100,
+        "dynamicSpendingRules": {
+          "enabled": true,
+          "capitalPreservationThresholdPercent": 20,
+          "capitalPreservationCutPercent": 10,
+          "prosperityThresholdPercent": 20,
+          "prosperityIncreasePercent": 10,
+          "skipInflationOnNegativeReturn": true,
+          "phaseAwareGuardrails": true,
+          "suspendCutsInLateRetirement": true
+        },
+        "drawdownPhases": {
+          "enabled": true,
+          "primaryPhases": [
+            {
+              "id": "dp1",
+              "startAge": 54,
+              "endAge": 56,
+              "strategy": "isa_first",
+              "label": "Pre-NMPA Bridge",
+              "enabled": true
+            },
+            {
+              "id": "dp2",
+              "startAge": 57,
+              "endAge": 67,
+              "strategy": "tax_optimizer",
+              "label": "PA & Basic Band Fill",
+              "enabled": true
+            },
+            {
+              "id": "dp3",
+              "startAge": 68,
+              "endAge": 100,
+              "strategy": "basic_rate_bracket",
+              "label": "Post-SPA IHT Drain",
+              "enabled": true
+            }
+          ]
+        },
+        "protectedCashBuffer": {
+          "enabled": true,
+          "ranges": [
+            {
+              "id": "pcb1",
+              "name": "Sequence Crash Buffer",
+              "startAge": 54,
+              "endAge": 70,
+              "amount": 40000,
+              "inflationLinked": true
+            }
+          ]
+        },
+        "partnerWorkplacePensionBalance": 220000,
+        "partnerSippBalance": 95000,
+        "partnerIsaBalance": 145000
+      },
+      "pots": {
+        "workplacePensionBalance": 540000,
+        "workplacePensionMonthlyEmployee": 1500,
+        "workplacePensionMonthlyEmployeeType": "fixed",
+        "employerMatchPercentage": 6,
+        "sippBalance": 185000,
+        "sippMonthlyContribution": 0,
+        "stocksAndSharesIsaBalance": 210000,
+        "stocksAndSharesIsaMonthlyContribution": 1000,
+        "cashIsaBalance": 45000,
+        "cashIsaMonthlyContribution": 0,
+        "lisaBalance": 0,
+        "lisaMonthlyContribution": 0,
+        "giaBalance": 0,
+        "giaMonthlyContribution": 0,
+        "cashSavingsBalance": 65000,
+        "cashSavingsMonthlyContribution": 0,
+        "premiumBondsBalance": 50000,
+        "premiumBondsMonthlyContribution": 0
+      }
+    },
+    {
+      "id": "ts_07_db_pensions_deferred_sp_fixed_income",
+      "name": "[TS-07] Public-Sector DB Pensions — 3-Yr Deferred State Pension & Fixed Income Floor",
+      "updatedAt": "2026-12-14T03:45:00.000Z",
+      "profile": {
+        "dateOfBirth": "1970-04-18",
+        "currentAge": 56,
+        "targetRetirementAge": 60,
+        "targetRetirementDate": "2049-06-15",
+        "targetRetirementInputMode": "age",
+        "lifeExpectancyAge": 94,
+        "statePensionAge": 67,
+        "includeStatePension": true,
+        "enableTripleLock": true,
+        "statePensionAmountAnnual": 12547.6,
+        "fullStatePensionAmount": 12547.6,
+        "qualifyingYears": 35,
+        "grossAnnualSalary": 64000,
+        "isCouplePlanning": true,
+        "partnerName": "Beatrice Pendelton",
+        "partnerDateOfBirth": "1971-10-05",
+        "partnerCurrentAge": 55,
+        "partnerTargetRetirementAge": 60,
+        "partnerTargetRetirementDate": "2049-06-15",
+        "partnerTargetRetirementInputMode": "age",
+        "partnerStatePensionAge": 67,
+        "partnerIncludeStatePension": true,
+        "partnerEnableTripleLock": true,
+        "partnerStatePensionAmountAnnual": 12547.6,
+        "partnerFullStatePensionAmount": 12547.6,
+        "partnerQualifyingYears": 35,
+        "partnerGrossAnnualSalary": 48000,
+        "partnerPots": {
+          "workplacePensionBalance": 110000,
+          "workplacePensionMonthlyEmployee": 0,
+          "workplacePensionMonthlyEmployeeType": "percent",
+          "employerMatchPercentage": 0,
+          "sippBalance": 0,
+          "sippMonthlyContribution": 0,
+          "stocksAndSharesIsaBalance": 85000,
+          "stocksAndSharesIsaMonthlyContribution": 0,
+          "cashIsaBalance": 0,
+          "cashIsaMonthlyContribution": 0,
+          "lisaBalance": 0,
+          "lisaMonthlyContribution": 0,
+          "giaBalance": 0,
+          "giaMonthlyContribution": 0,
+          "cashSavingsBalance": 25000,
+          "cashSavingsMonthlyContribution": 0,
+          "premiumBondsBalance": 0,
+          "premiumBondsMonthlyContribution": 0
+        },
+        "taxRegion": "england_ni_wales",
+        "customTaxBands": {
+          "enabled": false,
+          "personalAllowance": 12570,
+          "paTaperThreshold": 100000,
+          "basicRatePercent": 20,
+          "basicRateThreshold": 37700,
+          "higherRatePercent": 40,
+          "higherRateThreshold": 125140,
+          "additionalRatePercent": 45,
+          "pensionAnnualAllowance": 60000,
+          "isaAnnualAllowance": 20000,
+          "lisaAnnualAllowance": 4000,
+          "scotStarterRatePercent": 19,
+          "scotStarterThreshold": 3967,
+          "scotBasicRatePercent": 20,
+          "scotBasicThreshold": 16956,
+          "scotIntermediateRatePercent": 21,
+          "scotIntermediateThreshold": 31092,
+          "scotHigherRatePercent": 42,
+          "scotHigherThreshold": 62430,
+          "scotAdvancedRatePercent": 45,
+          "scotAdvancedThreshold": 125140,
+          "scotTopRatePercent": 48
+        },
+        "pensionContributionMethod": "salary_sacrifice",
+        "employerNiPassThroughPercent": 0,
+        "employerNiRate": 0.15,
+        "annualAllowanceSchemePays": false,
+        "partnerAnnualAllowanceSchemePays": false,
+        "targetRetirementIncomeAnnual": 52000,
+        "essentialRetirementIncomeAnnual": 34000,
+        "spendingPhases": {
+          "enabled": false,
+          "goGoEndAge": 74,
+          "goGoIncomeAnnual": 35000,
+          "slowGoEndAge": 84,
+          "slowGoIncomeAnnual": 28000,
+          "noGoIncomeAnnual": 22000
+        },
+        "expectedInflationRate": 2.5,
+        "adjustForInflation": true,
+        "indexTaxBands": true,
+        "enableSalaryContributionEscalation": false,
+        "salaryEscalationMode": "inflation",
+        "customSalaryEscalationPercent": 2.5,
+        "expectedInvestmentReturn": 6.5,
+        "postRetirementReturn": 4.5,
+        "pclsLumpSumPercent": 25,
+        "takeLumpSumAtStart": false,
+        "crystallisationMode": "ufpls",
+        "crystallisationTranches": [],
+        "partnerCrystallisationMode": "ufpls",
+        "partnerCrystallisationTranches": [],
+        "lumpSumTiming": "access_age",
+        "lsaProtectionType": "standard",
+        "customLsaAllowance": 268275,
+        "drawdownStrategy": "pro_rata",
+        "incomeProductOption": "flexi_drawdown",
+        "annuityAllocationPercent": 50,
+        "annuityType": "inflation_linked_single",
+        "annuityRatePercent": 4.2,
+        "annuityDurationOption": "lifetime",
+        "annuityDurationUntilAge": 75,
+        "annuityTranches": [],
+        "partnerIncomeProductOption": "flexi_drawdown",
+        "partnerAnnuityAllocationPercent": 50,
+        "partnerAnnuityType": "inflation_linked_single",
+        "partnerAnnuityRatePercent": 4.2,
+        "partnerAnnuityDurationOption": "lifetime",
+        "partnerAnnuityDurationUntilAge": 75,
+        "partnerAnnuityTranches": [],
+        "dbPensions": [
+          {
+            "id": "db_nhs_pri",
+            "name": "NHS 1995/2015 Defined Benefit Scheme",
+            "owner": "primary",
+            "startAge": 60,
+            "durationOption": "lifetime",
+            "annualIncome": 24000,
+            "taxFreeLumpSum": 72000,
+            "targetPot": "cash_savings",
+            "inflationLinked": true,
+            "enabled": true
+          },
+          {
+            "id": "db_bridge_part",
+            "name": "Local Govt Bridge Supplement",
+            "owner": "partner",
+            "startAge": 60,
+            "durationOption": "until_age",
+            "endAge": 67,
+            "annualIncome": 8500,
+            "taxFreeLumpSum": 0,
+            "inflationLinked": true,
+            "enabled": true
+          }
+        ],
+        "fixedIncomeStreams": [
+          {
+            "id": "fi_btl",
+            "name": "Net Buy-to-Let Rental Income",
+            "owner": "primary",
+            "type": "taxable",
+            "annualAmount": 9600,
+            "startAge": 56,
+            "endAge": 80,
+            "inflationLinked": true,
+            "enabled": true
+          },
+          {
+            "id": "fi_taxfree",
+            "name": "Tax-Free Veterans Mobility Stipend",
+            "owner": "partner",
+            "type": "tax_free",
+            "annualAmount": 3600,
+            "startAge": 60,
+            "inflationLinked": true,
+            "enabled": true
+          }
+        ],
+        "oneOffContributions": [],
+        "decumulationLifeEvents": [],
+        "ihtSettings": {
+          "primaryResidenceValue": 450000,
+          "annualPropertyGrowthPercent": 3,
+          "otherTaxableAssets": 50000,
+          "includePensionsInEstate": true,
+          "passMainResidenceToDescendants": true,
+          "annualGiftingStrategy": 0,
+          "annualGiftingEnabled": false,
+          "nonPensionBeneficiary": "spouse",
+          "charityGiftingPercent": 0,
+          "businessReliefAssets": 0,
+          "businessReliefExemptionPercent": 50,
+          "lifeInsuranceInTrust": 0,
+          "petGifts": []
+        },
+        "potReturnOverrides": {
+          "enabled": false,
+          "workplacePensionReturn": 7,
+          "sippReturn": 7.5,
+          "stocksAndSharesIsaReturn": 7.5,
+          "cashIsaReturn": 4.2,
+          "lisaReturn": 6.5,
+          "giaReturn": 6.5,
+          "cashSavingsReturn": 3.5
+        },
+        "mortgage": {
+          "enabled": false,
+          "propertyName": "Primary Residence",
+          "propertyValue": 450000,
+          "currentBalance": 220000,
+          "interestRatePercent": 4.5,
+          "remainingTermYears": 20,
+          "remainingTermMonths": 0,
+          "repaymentType": "repayment",
+          "regularMonthlyOverpayment": 150,
+          "lumpSumOverpayments": [],
+          "payoffAtRetirement": false,
+          "payoffSourcePot": "pension_lump_sum",
+          "deductFromRetirementIncome": true
+        },
+        "assetAllocationSplit": {
+          "enabled": false,
+          "accumulation": {
+            "equity": 80,
+            "bond": 15,
+            "cash": 5
+          },
+          "decumulation": {
+            "equity": 40,
+            "bond": 50,
+            "cash": 10
+          },
+          "assetClassReturns": {
+            "equityReturn": 8,
+            "bondReturn": 4,
+            "cashReturn": 2
+          }
+        },
+        "investmentFees": {
+          "enabled": false,
+          "platformFeePercent": 0.25,
+          "fundFeePercent": 0.4,
+          "advisorFeePercent": 0,
+          "perPotFeesEnabled": false,
+          "primaryPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          },
+          "partnerPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          }
+        },
+        "monteCarloParams": {
+          "numSimulations": 10000,
+          "accumulationVolatility": 12,
+          "decumulationVolatility": 8,
+          "marketScenario": "standard",
+          "stressedReturnDropPercent": 2,
+          "crashDurationYears": 2,
+          "crashYearDropsPercent": [
+            30,
+            15
+          ],
+          "useCashBuffer": false,
+          "cashBufferYears": 2
+        },
+        "name": "Arthur Pendelton",
+        "statePensionDeferralYears": 3,
+        "partnerLifeExpectancyAge": 95,
+        "partnerWorkplacePensionBalance": 110000,
+        "partnerSippBalance": 0,
+        "partnerIsaBalance": 85000
+      },
+      "pots": {
+        "workplacePensionBalance": 140000,
+        "workplacePensionMonthlyEmployee": 6,
+        "workplacePensionMonthlyEmployeeType": "percent",
+        "employerMatchPercentage": 6,
+        "sippBalance": 0,
+        "sippMonthlyContribution": 0,
+        "stocksAndSharesIsaBalance": 110000,
+        "stocksAndSharesIsaMonthlyContribution": 0,
+        "cashIsaBalance": 0,
+        "cashIsaMonthlyContribution": 0,
+        "lisaBalance": 0,
+        "lisaMonthlyContribution": 0,
+        "giaBalance": 0,
+        "giaMonthlyContribution": 0,
+        "cashSavingsBalance": 40000,
+        "cashSavingsMonthlyContribution": 0,
+        "premiumBondsBalance": 30000,
+        "premiumBondsMonthlyContribution": 0
+      }
+    },
+    {
+      "id": "ts_08_hybrid_annuity_gilt_ladder",
+      "name": "[TS-08] Hybrid Multi-Tranche Annuities — Low-Coupon UK Gilt Ladder & Excess Reinvestment",
+      "updatedAt": "2026-12-14T03:45:00.000Z",
+      "profile": {
+        "dateOfBirth": "1969-08-22",
+        "currentAge": 57,
+        "targetRetirementAge": 60,
+        "targetRetirementDate": "2049-06-15",
+        "targetRetirementInputMode": "age",
+        "lifeExpectancyAge": 93,
+        "statePensionAge": 67,
+        "includeStatePension": true,
+        "enableTripleLock": true,
+        "statePensionAmountAnnual": 12547.6,
+        "fullStatePensionAmount": 12547.6,
+        "qualifyingYears": 35,
+        "grossAnnualSalary": 82000,
+        "isCouplePlanning": false,
+        "partnerName": "Partner",
+        "partnerDateOfBirth": "1989-06-15",
+        "partnerCurrentAge": 35,
+        "partnerTargetRetirementAge": 60,
+        "partnerTargetRetirementDate": "2049-06-15",
+        "partnerTargetRetirementInputMode": "age",
+        "partnerStatePensionAge": 67,
+        "partnerIncludeStatePension": true,
+        "partnerEnableTripleLock": true,
+        "partnerStatePensionAmountAnnual": 12547.6,
+        "partnerFullStatePensionAmount": 12547.6,
+        "partnerQualifyingYears": 35,
+        "partnerGrossAnnualSalary": 35000,
+        "partnerPots": {
+          "workplacePensionBalance": 0,
+          "workplacePensionMonthlyEmployee": 0,
+          "workplacePensionMonthlyEmployeeType": "percent",
+          "employerMatchPercentage": 0,
+          "sippBalance": 0,
+          "sippMonthlyContribution": 0,
+          "stocksAndSharesIsaBalance": 0,
+          "stocksAndSharesIsaMonthlyContribution": 0,
+          "cashIsaBalance": 0,
+          "cashIsaMonthlyContribution": 0,
+          "lisaBalance": 0,
+          "lisaMonthlyContribution": 0,
+          "giaBalance": 0,
+          "giaMonthlyContribution": 0,
+          "cashSavingsBalance": 0,
+          "cashSavingsMonthlyContribution": 0,
+          "premiumBondsBalance": 0,
+          "premiumBondsMonthlyContribution": 0
+        },
+        "taxRegion": "england_ni_wales",
+        "customTaxBands": {
+          "enabled": false,
+          "personalAllowance": 12570,
+          "paTaperThreshold": 100000,
+          "basicRatePercent": 20,
+          "basicRateThreshold": 37700,
+          "higherRatePercent": 40,
+          "higherRateThreshold": 125140,
+          "additionalRatePercent": 45,
+          "pensionAnnualAllowance": 60000,
+          "isaAnnualAllowance": 20000,
+          "lisaAnnualAllowance": 4000,
+          "scotStarterRatePercent": 19,
+          "scotStarterThreshold": 3967,
+          "scotBasicRatePercent": 20,
+          "scotBasicThreshold": 16956,
+          "scotIntermediateRatePercent": 21,
+          "scotIntermediateThreshold": 31092,
+          "scotHigherRatePercent": 42,
+          "scotHigherThreshold": 62430,
+          "scotAdvancedRatePercent": 45,
+          "scotAdvancedThreshold": 125140,
+          "scotTopRatePercent": 48
+        },
+        "pensionContributionMethod": "salary_sacrifice",
+        "employerNiPassThroughPercent": 0,
+        "employerNiRate": 0.15,
+        "annualAllowanceSchemePays": false,
+        "partnerAnnualAllowanceSchemePays": false,
+        "targetRetirementIncomeAnnual": 44000,
+        "essentialRetirementIncomeAnnual": 28000,
+        "spendingPhases": {
+          "enabled": false,
+          "goGoEndAge": 74,
+          "goGoIncomeAnnual": 35000,
+          "slowGoEndAge": 84,
+          "slowGoIncomeAnnual": 28000,
+          "noGoIncomeAnnual": 22000
+        },
+        "expectedInflationRate": 2.5,
+        "adjustForInflation": true,
+        "indexTaxBands": true,
+        "enableSalaryContributionEscalation": false,
+        "salaryEscalationMode": "inflation",
+        "customSalaryEscalationPercent": 2.5,
+        "expectedInvestmentReturn": 6.5,
+        "postRetirementReturn": 4.5,
+        "pclsLumpSumPercent": 25,
+        "takeLumpSumAtStart": false,
+        "crystallisationMode": "ufpls",
+        "crystallisationTranches": [],
+        "partnerCrystallisationMode": "ufpls",
+        "partnerCrystallisationTranches": [],
+        "lumpSumTiming": "access_age",
+        "lsaProtectionType": "standard",
+        "customLsaAllowance": 268275,
+        "drawdownStrategy": "cash_first",
+        "incomeProductOption": "hybrid",
+        "annuityAllocationPercent": 35,
+        "annuityType": "inflation_linked_single",
+        "annuityRatePercent": 4.8,
+        "annuityDurationOption": "lifetime",
+        "annuityDurationUntilAge": 75,
+        "annuityTranches": [
+          {
+            "id": "ann_1",
+            "name": "Fixed-Term Pre-SPA Bridge Annuity",
+            "owner": "primary",
+            "purchaseAge": 60,
+            "allocationPercent": 25,
+            "annuityRatePercent": 7.2,
+            "annuityType": "level_single",
+            "durationOption": "until_age",
+            "durationUntilAge": 67,
+            "enabled": true
+          },
+          {
+            "id": "ann_2",
+            "name": "Late-Life CPI Lifetime Floor Annuity",
+            "owner": "primary",
+            "purchaseAge": 70,
+            "allocationPercent": 40,
+            "annuityRatePercent": 5.8,
+            "annuityType": "inflation_linked_single",
+            "durationOption": "lifetime",
+            "enabled": true
+          }
+        ],
+        "partnerIncomeProductOption": "flexi_drawdown",
+        "partnerAnnuityAllocationPercent": 50,
+        "partnerAnnuityType": "inflation_linked_single",
+        "partnerAnnuityRatePercent": 4.2,
+        "partnerAnnuityDurationOption": "lifetime",
+        "partnerAnnuityDurationUntilAge": 75,
+        "partnerAnnuityTranches": [],
+        "dbPensions": [],
+        "fixedIncomeStreams": [],
+        "oneOffContributions": [],
+        "decumulationLifeEvents": [],
+        "ihtSettings": {
+          "primaryResidenceValue": 450000,
+          "annualPropertyGrowthPercent": 3,
+          "otherTaxableAssets": 50000,
+          "includePensionsInEstate": true,
+          "passMainResidenceToDescendants": true,
+          "annualGiftingStrategy": 0,
+          "annualGiftingEnabled": false,
+          "nonPensionBeneficiary": "spouse",
+          "charityGiftingPercent": 0,
+          "businessReliefAssets": 0,
+          "businessReliefExemptionPercent": 50,
+          "lifeInsuranceInTrust": 0,
+          "petGifts": []
+        },
+        "potReturnOverrides": {
+          "enabled": false,
+          "workplacePensionReturn": 7,
+          "sippReturn": 7.5,
+          "stocksAndSharesIsaReturn": 7.5,
+          "cashIsaReturn": 4.2,
+          "lisaReturn": 6.5,
+          "giaReturn": 6.5,
+          "cashSavingsReturn": 3.5
+        },
+        "mortgage": {
+          "enabled": false,
+          "propertyName": "Primary Residence",
+          "propertyValue": 450000,
+          "currentBalance": 220000,
+          "interestRatePercent": 4.5,
+          "remainingTermYears": 20,
+          "remainingTermMonths": 0,
+          "repaymentType": "repayment",
+          "regularMonthlyOverpayment": 150,
+          "lumpSumOverpayments": [],
+          "payoffAtRetirement": false,
+          "payoffSourcePot": "pension_lump_sum",
+          "deductFromRetirementIncome": true
+        },
+        "assetAllocationSplit": {
+          "enabled": false,
+          "accumulation": {
+            "equity": 80,
+            "bond": 15,
+            "cash": 5
+          },
+          "decumulation": {
+            "equity": 40,
+            "bond": 50,
+            "cash": 10
+          },
+          "assetClassReturns": {
+            "equityReturn": 8,
+            "bondReturn": 4,
+            "cashReturn": 2
+          }
+        },
+        "investmentFees": {
+          "enabled": false,
+          "platformFeePercent": 0.25,
+          "fundFeePercent": 0.4,
+          "advisorFeePercent": 0,
+          "perPotFeesEnabled": false,
+          "primaryPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          },
+          "partnerPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          }
+        },
+        "monteCarloParams": {
+          "numSimulations": 10000,
+          "accumulationVolatility": 12,
+          "decumulationVolatility": 8,
+          "marketScenario": "standard",
+          "stressedReturnDropPercent": 2,
+          "crashDurationYears": 2,
+          "crashYearDropsPercent": [
+            30,
+            15
+          ],
+          "useCashBuffer": false,
+          "cashBufferYears": 2
+        },
+        "name": "Martin Ashworth",
+        "annuityExcessReinvestOption": "stocks_and_shares_isa",
+        "giltLadderConfig": {
+          "enabled": true,
+          "owner": "primary",
+          "purchaseAge": 60,
+          "startAge": 60,
+          "endAge": 66,
+          "durationYears": 7,
+          "targetAnnualIncome": 18000,
+          "fundingSource": "gia",
+          "giltType": "low_coupon",
+          "strategyMode": "low_coupon_cgt",
+          "inflationLinked": false
+        },
+        "partnerWorkplacePensionBalance": 0,
+        "partnerSippBalance": 0,
+        "partnerIsaBalance": 0
+      },
+      "pots": {
+        "workplacePensionBalance": 460000,
+        "workplacePensionMonthlyEmployee": 10,
+        "workplacePensionMonthlyEmployeeType": "percent",
+        "employerMatchPercentage": 5,
+        "sippBalance": 140000,
+        "sippMonthlyContribution": 0,
+        "stocksAndSharesIsaBalance": 130000,
+        "stocksAndSharesIsaMonthlyContribution": 0,
+        "cashIsaBalance": 0,
+        "cashIsaMonthlyContribution": 0,
+        "lisaBalance": 0,
+        "lisaMonthlyContribution": 0,
+        "giaBalance": 190000,
+        "giaMonthlyContribution": 0,
+        "cashSavingsBalance": 45000,
+        "cashSavingsMonthlyContribution": 0,
+        "premiumBondsBalance": 0,
+        "premiumBondsMonthlyContribution": 0
+      }
+    },
+    {
+      "id": "ts_09_mortgage_overpayments_downsize",
+      "name": "[TS-09] Active Mortgage & Downsizing — Monthly/Lump-Sum Overpayments, ERCs & Equity Release",
+      "updatedAt": "2026-12-14T03:45:00.000Z",
+      "profile": {
+        "dateOfBirth": "1977-01-30",
+        "currentAge": 49,
+        "targetRetirementAge": 58,
+        "targetRetirementDate": "2049-06-15",
+        "targetRetirementInputMode": "age",
+        "lifeExpectancyAge": 92,
+        "statePensionAge": 67,
+        "includeStatePension": true,
+        "enableTripleLock": true,
+        "statePensionAmountAnnual": 12547.6,
+        "fullStatePensionAmount": 12547.6,
+        "qualifyingYears": 35,
+        "grossAnnualSalary": 74000,
+        "isCouplePlanning": false,
+        "partnerName": "Partner",
+        "partnerDateOfBirth": "1989-06-15",
+        "partnerCurrentAge": 35,
+        "partnerTargetRetirementAge": 60,
+        "partnerTargetRetirementDate": "2049-06-15",
+        "partnerTargetRetirementInputMode": "age",
+        "partnerStatePensionAge": 67,
+        "partnerIncludeStatePension": true,
+        "partnerEnableTripleLock": true,
+        "partnerStatePensionAmountAnnual": 12547.6,
+        "partnerFullStatePensionAmount": 12547.6,
+        "partnerQualifyingYears": 35,
+        "partnerGrossAnnualSalary": 35000,
+        "partnerPots": {
+          "workplacePensionBalance": 0,
+          "workplacePensionMonthlyEmployee": 0,
+          "workplacePensionMonthlyEmployeeType": "percent",
+          "employerMatchPercentage": 0,
+          "sippBalance": 0,
+          "sippMonthlyContribution": 0,
+          "stocksAndSharesIsaBalance": 0,
+          "stocksAndSharesIsaMonthlyContribution": 0,
+          "cashIsaBalance": 0,
+          "cashIsaMonthlyContribution": 0,
+          "lisaBalance": 0,
+          "lisaMonthlyContribution": 0,
+          "giaBalance": 0,
+          "giaMonthlyContribution": 0,
+          "cashSavingsBalance": 0,
+          "cashSavingsMonthlyContribution": 0,
+          "premiumBondsBalance": 0,
+          "premiumBondsMonthlyContribution": 0
+        },
+        "taxRegion": "england_ni_wales",
+        "customTaxBands": {
+          "enabled": false,
+          "personalAllowance": 12570,
+          "paTaperThreshold": 100000,
+          "basicRatePercent": 20,
+          "basicRateThreshold": 37700,
+          "higherRatePercent": 40,
+          "higherRateThreshold": 125140,
+          "additionalRatePercent": 45,
+          "pensionAnnualAllowance": 60000,
+          "isaAnnualAllowance": 20000,
+          "lisaAnnualAllowance": 4000,
+          "scotStarterRatePercent": 19,
+          "scotStarterThreshold": 3967,
+          "scotBasicRatePercent": 20,
+          "scotBasicThreshold": 16956,
+          "scotIntermediateRatePercent": 21,
+          "scotIntermediateThreshold": 31092,
+          "scotHigherRatePercent": 42,
+          "scotHigherThreshold": 62430,
+          "scotAdvancedRatePercent": 45,
+          "scotAdvancedThreshold": 125140,
+          "scotTopRatePercent": 48
+        },
+        "pensionContributionMethod": "salary_sacrifice",
+        "employerNiPassThroughPercent": 0,
+        "employerNiRate": 0.15,
+        "annualAllowanceSchemePays": false,
+        "partnerAnnualAllowanceSchemePays": false,
+        "targetRetirementIncomeAnnual": 38000,
+        "essentialRetirementIncomeAnnual": 25000,
+        "spendingPhases": {
+          "enabled": false,
+          "goGoEndAge": 74,
+          "goGoIncomeAnnual": 35000,
+          "slowGoEndAge": 84,
+          "slowGoIncomeAnnual": 28000,
+          "noGoIncomeAnnual": 22000
+        },
+        "expectedInflationRate": 2.5,
+        "adjustForInflation": true,
+        "indexTaxBands": true,
+        "enableSalaryContributionEscalation": false,
+        "salaryEscalationMode": "inflation",
+        "customSalaryEscalationPercent": 2.5,
+        "expectedInvestmentReturn": 6.5,
+        "postRetirementReturn": 4.5,
+        "pclsLumpSumPercent": 25,
+        "takeLumpSumAtStart": true,
+        "crystallisationMode": "upfront",
+        "crystallisationTranches": [],
+        "partnerCrystallisationMode": "ufpls",
+        "partnerCrystallisationTranches": [],
+        "lumpSumTiming": "access_age",
+        "lsaProtectionType": "standard",
+        "customLsaAllowance": 268275,
+        "drawdownStrategy": "pension_first",
+        "incomeProductOption": "flexi_drawdown",
+        "annuityAllocationPercent": 50,
+        "annuityType": "inflation_linked_single",
+        "annuityRatePercent": 4.2,
+        "annuityDurationOption": "lifetime",
+        "annuityDurationUntilAge": 75,
+        "annuityTranches": [],
+        "partnerIncomeProductOption": "flexi_drawdown",
+        "partnerAnnuityAllocationPercent": 50,
+        "partnerAnnuityType": "inflation_linked_single",
+        "partnerAnnuityRatePercent": 4.2,
+        "partnerAnnuityDurationOption": "lifetime",
+        "partnerAnnuityDurationUntilAge": 75,
+        "partnerAnnuityTranches": [],
+        "dbPensions": [],
+        "fixedIncomeStreams": [],
+        "oneOffContributions": [],
+        "decumulationLifeEvents": [],
+        "ihtSettings": {
+          "primaryResidenceValue": 750000,
+          "annualPropertyGrowthPercent": 3,
+          "otherTaxableAssets": 0,
+          "includePensionsInEstate": true,
+          "passMainResidenceToDescendants": true,
+          "annualGiftingStrategy": 0,
+          "annualGiftingEnabled": false,
+          "nonPensionBeneficiary": "descendants",
+          "charityGiftingPercent": 0,
+          "businessReliefAssets": 0,
+          "businessReliefExemptionPercent": 50,
+          "lifeInsuranceInTrust": 0,
+          "petGifts": []
+        },
+        "potReturnOverrides": {
+          "enabled": false,
+          "workplacePensionReturn": 7,
+          "sippReturn": 7.5,
+          "stocksAndSharesIsaReturn": 7.5,
+          "cashIsaReturn": 4.2,
+          "lisaReturn": 6.5,
+          "giaReturn": 6.5,
+          "cashSavingsReturn": 3.5
+        },
+        "mortgage": {
+          "enabled": true,
+          "propertyName": "Surrey Family Home",
+          "propertyValue": 750000,
+          "currentBalance": 220000,
+          "interestRatePercent": 4.35,
+          "remainingTermYears": 18,
+          "remainingTermMonths": 6,
+          "repaymentType": "repayment",
+          "regularMonthlyOverpayment": 300,
+          "lumpSumOverpayments": [
+            {
+              "id": "ovp_1",
+              "name": "Age 54 Savings Overpayment",
+              "age": 54,
+              "amount": 25000,
+              "source": "cash_savings",
+              "enabled": true
+            }
+          ],
+          "payoffAtRetirement": false,
+          "payoffSourcePot": "pension_lump_sum",
+          "deductFromRetirementIncome": true,
+          "ercEnabled": true,
+          "ercPercent": 2,
+          "ercThresholdPercent": 10
+        },
+        "assetAllocationSplit": {
+          "enabled": false,
+          "accumulation": {
+            "equity": 80,
+            "bond": 15,
+            "cash": 5
+          },
+          "decumulation": {
+            "equity": 40,
+            "bond": 50,
+            "cash": 10
+          },
+          "assetClassReturns": {
+            "equityReturn": 8,
+            "bondReturn": 4,
+            "cashReturn": 2
+          }
+        },
+        "investmentFees": {
+          "enabled": false,
+          "platformFeePercent": 0.25,
+          "fundFeePercent": 0.4,
+          "advisorFeePercent": 0,
+          "perPotFeesEnabled": false,
+          "primaryPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          },
+          "partnerPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          }
+        },
+        "monteCarloParams": {
+          "numSimulations": 10000,
+          "accumulationVolatility": 12,
+          "decumulationVolatility": 8,
+          "marketScenario": "standard",
+          "stressedReturnDropPercent": 2,
+          "crashDurationYears": 2,
+          "crashYearDropsPercent": [
+            30,
+            15
+          ],
+          "useCashBuffer": false,
+          "cashBufferYears": 2
+        },
+        "name": "Hannah Brooks",
+        "lumpSumTargetPot": "cash_savings",
+        "propertyDownsizePlan": {
+          "enabled": true,
+          "currentPropertyValue": 750000,
+          "expectedAnnualGrowthRate": 3,
+          "downsizeAge": 66,
+          "targetNewPropertyCostToday": 450000,
+          "sellingCostsPercent": 1.5,
+          "stampDutySecondHomeSurcharge": false,
+          "destinationPot": "gia"
+        },
+        "partnerWorkplacePensionBalance": 0,
+        "partnerSippBalance": 0,
+        "partnerIsaBalance": 0
+      },
+      "pots": {
+        "workplacePensionBalance": 280000,
+        "workplacePensionMonthlyEmployee": 8,
+        "workplacePensionMonthlyEmployeeType": "percent",
+        "employerMatchPercentage": 5,
+        "sippBalance": 75000,
+        "sippMonthlyContribution": 0,
+        "stocksAndSharesIsaBalance": 95000,
+        "stocksAndSharesIsaMonthlyContribution": 400,
+        "cashIsaBalance": 0,
+        "cashIsaMonthlyContribution": 0,
+        "lisaBalance": 0,
+        "lisaMonthlyContribution": 0,
+        "giaBalance": 0,
+        "giaMonthlyContribution": 0,
+        "cashSavingsBalance": 60000,
+        "cashSavingsMonthlyContribution": 0,
+        "premiumBondsBalance": 0,
+        "premiumBondsMonthlyContribution": 0
+      }
+    },
+    {
+      "id": "ts_10_retired_mpaa_complex_iht_estate",
+      "name": "[TS-10] Already-Retired MPAA & Complex IHT — £2m+ RNRB Taper, 36% Charity Rate, BPR & 7-Yr PETs",
+      "updatedAt": "2026-12-14T03:45:00.000Z",
+      "profile": {
+        "dateOfBirth": "1958-05-01",
+        "currentAge": 68,
+        "targetRetirementAge": 65,
+        "targetRetirementDate": "2049-06-15",
+        "targetRetirementInputMode": "age",
+        "lifeExpectancyAge": 95,
+        "statePensionAge": 66,
+        "includeStatePension": true,
+        "enableTripleLock": true,
+        "statePensionAmountAnnual": 12547.6,
+        "fullStatePensionAmount": 12547.6,
+        "qualifyingYears": 35,
+        "grossAnnualSalary": 0,
+        "isCouplePlanning": false,
+        "partnerName": "Partner",
+        "partnerDateOfBirth": "1989-06-15",
+        "partnerCurrentAge": 35,
+        "partnerTargetRetirementAge": 60,
+        "partnerTargetRetirementDate": "2049-06-15",
+        "partnerTargetRetirementInputMode": "age",
+        "partnerStatePensionAge": 67,
+        "partnerIncludeStatePension": true,
+        "partnerEnableTripleLock": true,
+        "partnerStatePensionAmountAnnual": 12547.6,
+        "partnerFullStatePensionAmount": 12547.6,
+        "partnerQualifyingYears": 35,
+        "partnerGrossAnnualSalary": 35000,
+        "partnerPots": {
+          "workplacePensionBalance": 0,
+          "workplacePensionMonthlyEmployee": 0,
+          "workplacePensionMonthlyEmployeeType": "percent",
+          "employerMatchPercentage": 0,
+          "sippBalance": 0,
+          "sippMonthlyContribution": 0,
+          "stocksAndSharesIsaBalance": 0,
+          "stocksAndSharesIsaMonthlyContribution": 0,
+          "cashIsaBalance": 0,
+          "cashIsaMonthlyContribution": 0,
+          "lisaBalance": 0,
+          "lisaMonthlyContribution": 0,
+          "giaBalance": 0,
+          "giaMonthlyContribution": 0,
+          "cashSavingsBalance": 0,
+          "cashSavingsMonthlyContribution": 0,
+          "premiumBondsBalance": 0,
+          "premiumBondsMonthlyContribution": 0
+        },
+        "taxRegion": "england_ni_wales",
+        "customTaxBands": {
+          "enabled": true,
+          "personalAllowance": 12570,
+          "paTaperThreshold": 100000,
+          "basicRatePercent": 20,
+          "basicRateThreshold": 37700,
+          "higherRatePercent": 40,
+          "higherRateThreshold": 125140,
+          "additionalRatePercent": 45,
+          "pensionAnnualAllowance": 60000,
+          "isaAnnualAllowance": 20000,
+          "lisaAnnualAllowance": 4000,
+          "scotStarterRatePercent": 19,
+          "scotStarterThreshold": 3967,
+          "scotBasicRatePercent": 20,
+          "scotBasicThreshold": 16956,
+          "scotIntermediateRatePercent": 21,
+          "scotIntermediateThreshold": 31092,
+          "scotHigherRatePercent": 42,
+          "scotHigherThreshold": 62430,
+          "scotAdvancedRatePercent": 45,
+          "scotAdvancedThreshold": 125140,
+          "scotTopRatePercent": 48
+        },
+        "pensionContributionMethod": "salary_sacrifice",
+        "employerNiPassThroughPercent": 0,
+        "employerNiRate": 0.15,
+        "annualAllowanceSchemePays": false,
+        "partnerAnnualAllowanceSchemePays": false,
+        "targetRetirementIncomeAnnual": 72000,
+        "essentialRetirementIncomeAnnual": 45000,
+        "spendingPhases": {
+          "enabled": false,
+          "goGoEndAge": 74,
+          "goGoIncomeAnnual": 35000,
+          "slowGoEndAge": 84,
+          "slowGoIncomeAnnual": 28000,
+          "noGoIncomeAnnual": 22000
+        },
+        "expectedInflationRate": 2.5,
+        "adjustForInflation": true,
+        "indexTaxBands": true,
+        "enableSalaryContributionEscalation": false,
+        "salaryEscalationMode": "inflation",
+        "customSalaryEscalationPercent": 2.5,
+        "expectedInvestmentReturn": 6.5,
+        "postRetirementReturn": 4.5,
+        "pclsLumpSumPercent": 25,
+        "takeLumpSumAtStart": false,
+        "crystallisationMode": "ufpls",
+        "crystallisationTranches": [],
+        "partnerCrystallisationMode": "ufpls",
+        "partnerCrystallisationTranches": [],
+        "lumpSumTiming": "access_age",
+        "lsaProtectionType": "standard",
+        "customLsaAllowance": 268275,
+        "drawdownStrategy": "tax_optimizer",
+        "incomeProductOption": "flexi_drawdown",
+        "annuityAllocationPercent": 50,
+        "annuityType": "inflation_linked_single",
+        "annuityRatePercent": 4.2,
+        "annuityDurationOption": "lifetime",
+        "annuityDurationUntilAge": 75,
+        "annuityTranches": [],
+        "partnerIncomeProductOption": "flexi_drawdown",
+        "partnerAnnuityAllocationPercent": 50,
+        "partnerAnnuityType": "inflation_linked_single",
+        "partnerAnnuityRatePercent": 4.2,
+        "partnerAnnuityDurationOption": "lifetime",
+        "partnerAnnuityDurationUntilAge": 75,
+        "partnerAnnuityTranches": [],
+        "dbPensions": [],
+        "fixedIncomeStreams": [],
+        "oneOffContributions": [],
+        "decumulationLifeEvents": [],
+        "ihtSettings": {
+          "primaryResidenceValue": 1150000,
+          "annualPropertyGrowthPercent": 3,
+          "otherTaxableAssets": 150000,
+          "includePensionsInEstate": true,
+          "passMainResidenceToDescendants": true,
+          "annualGiftingStrategy": 3000,
+          "annualGiftingEnabled": true,
+          "nonPensionBeneficiary": "descendants",
+          "charityGiftingPercent": 12,
+          "businessReliefAssets": 200000,
+          "businessReliefExemptionPercent": 50,
+          "lifeInsuranceInTrust": 150000,
+          "petGifts": [
+            {
+              "id": "pet_1",
+              "recipient": "Daughter Deposit",
+              "amount": 200000,
+              "yearsAgo": 2
+            },
+            {
+              "id": "pet_2",
+              "recipient": "Son Wedding Trust",
+              "amount": 250000,
+              "yearsAgo": 5
+            },
+            {
+              "id": "pet_3",
+              "recipient": "Grandchildren Bare Trust",
+              "amount": 100000,
+              "yearsAgo": 7
+            }
+          ]
+        },
+        "potReturnOverrides": {
+          "enabled": false,
+          "workplacePensionReturn": 7,
+          "sippReturn": 7.5,
+          "stocksAndSharesIsaReturn": 7.5,
+          "cashIsaReturn": 4.2,
+          "lisaReturn": 6.5,
+          "giaReturn": 6.5,
+          "cashSavingsReturn": 3.5
+        },
+        "mortgage": {
+          "enabled": false,
+          "propertyName": "Primary Residence",
+          "propertyValue": 450000,
+          "currentBalance": 220000,
+          "interestRatePercent": 4.5,
+          "remainingTermYears": 20,
+          "remainingTermMonths": 0,
+          "repaymentType": "repayment",
+          "regularMonthlyOverpayment": 150,
+          "lumpSumOverpayments": [],
+          "payoffAtRetirement": false,
+          "payoffSourcePot": "pension_lump_sum",
+          "deductFromRetirementIncome": true
+        },
+        "assetAllocationSplit": {
+          "enabled": false,
+          "accumulation": {
+            "equity": 80,
+            "bond": 15,
+            "cash": 5
+          },
+          "decumulation": {
+            "equity": 40,
+            "bond": 50,
+            "cash": 10
+          },
+          "assetClassReturns": {
+            "equityReturn": 8,
+            "bondReturn": 4,
+            "cashReturn": 2
+          }
+        },
+        "investmentFees": {
+          "enabled": false,
+          "platformFeePercent": 0.25,
+          "fundFeePercent": 0.4,
+          "advisorFeePercent": 0,
+          "perPotFeesEnabled": false,
+          "primaryPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          },
+          "partnerPots": {
+            "workplacePension": {
+              "platformFeePercent": 0.2,
+              "fundFeePercent": 0.2,
+              "advisorFeePercent": 0
+            },
+            "sipp": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "stocksAndSharesIsa": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            },
+            "cashIsa": {
+              "platformFeePercent": 0,
+              "fundFeePercent": 0,
+              "advisorFeePercent": 0
+            },
+            "gia": {
+              "platformFeePercent": 0.25,
+              "fundFeePercent": 0.4,
+              "advisorFeePercent": 0
+            }
+          }
+        },
+        "monteCarloParams": {
+          "numSimulations": 10000,
+          "accumulationVolatility": 12,
+          "decumulationVolatility": 8,
+          "marketScenario": "standard",
+          "stressedReturnDropPercent": 2,
+          "crashDurationYears": 2,
+          "crashYearDropsPercent": [
+            30,
+            15
+          ],
+          "useCashBuffer": false,
+          "cashBufferYears": 2
+        },
+        "name": "Lord Alistair Finch",
+        "hasTriggeredMpaa": true,
+        "taxBandFreezeMode": "frozen",
+        "partnerWorkplacePensionBalance": 0,
+        "partnerSippBalance": 0,
+        "partnerIsaBalance": 0
+      },
+      "pots": {
+        "workplacePensionBalance": 0,
+        "workplacePensionMonthlyEmployee": 0,
+        "workplacePensionMonthlyEmployeeType": "percent",
+        "employerMatchPercentage": 0,
+        "sippBalance": 780000,
+        "sippMonthlyContribution": 0,
+        "stocksAndSharesIsaBalance": 420000,
+        "stocksAndSharesIsaMonthlyContribution": 0,
+        "cashIsaBalance": 80000,
+        "cashIsaMonthlyContribution": 0,
+        "lisaBalance": 0,
+        "lisaMonthlyContribution": 0,
+        "giaBalance": 310000,
+        "giaMonthlyContribution": 0,
+        "cashSavingsBalance": 95000,
+        "cashSavingsMonthlyContribution": 0,
+        "premiumBondsBalance": 50000,
+        "premiumBondsMonthlyContribution": 0
+      }
+    }
+  ]
+}

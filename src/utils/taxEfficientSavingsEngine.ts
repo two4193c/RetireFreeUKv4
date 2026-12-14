@@ -164,7 +164,10 @@ export function calculateTaxEfficientSavingsCrossover(
 
   const yearsToRetire = Math.max(0, targetRetirementAge - currentAge);
 
-  if (isaBridgeYears > 0 && isaBridgeDeficit > 0) {
+  if (currentAge >= targetRetirementAge) {
+    crossoverAge = targetRetirementAge;
+    crossoverReason = `You have reached Target Retirement Age ${targetRetirementAge}; active salary accumulation has ended and focus shifts to tax-efficient decumulation.`;
+  } else if (isaBridgeYears > 0 && isaBridgeDeficit > 0) {
     // Need ISA savings to bridge early retirement gap
     const annualSavingsCapacity = 10000; // Default estimate
     const yearsNeededForBridge = Math.min(yearsToRetire, Math.ceil(isaBridgeDeficit / annualSavingsCapacity));
@@ -174,9 +177,6 @@ export function calculateTaxEfficientSavingsCrossover(
     // Pension and ISA have nearly identical tax efficiency (e.g. basic rate contributor drawing in basic rate without salary sacrifice)
     crossoverAge = currentAge;
     crossoverReason = `At Age ${currentAge}, Pension upfront relief matches future drawdown tax. ISA is recommended for higher liquidity and zero withdrawal tax.`;
-  } else if (currentAge >= targetRetirementAge) {
-    crossoverAge = targetRetirementAge;
-    crossoverReason = `You have reached Target Retirement Age ${targetRetirementAge}; active salary accumulation has ended and focus shifts to tax-efficient decumulation.`;
   } else {
     // Pension is strictly more beneficial right up until target retirement age
     crossoverAge = targetRetirementAge;
