@@ -106,8 +106,13 @@ describe('solveContributionIncrease', () => {
 
     const res = solveContributionIncrease(profile, pots, true);
     expect(res.hasSolution).toBe(true);
-    // SIPP is capped at 100% of eligible earnings (£60k/yr = £5k/mo), which cannot solve a 5-year horizon alone
-    expect(res.sippSolution).toBeNull();
+    // SIPP is capped at 100% of eligible earnings (£60k/yr = £5k/mo), which cannot solve a 5-year horizon alone,
+    // so it now offers a partial shortfall reduction solution up to the £5,000/mo statutory cap (matching ISA behavior).
+    expect(res.sippSolution).not.toBeNull();
+    expect(res.sippSolution?.monthlyGross).toBe(5000);
+    expect(res.sippSolution?.isSuccessful).toBe(false);
+    expect(res.sippSolution?.deficitEliminatedPct).toBeGreaterThan(0);
+    expect(res.sippSolution?.deficitEliminatedPct).toBeLessThan(100);
     // ISA limit is £20,000/yr (£1,666/mo); with £500/mo already used, remaining headroom is £1,166/mo.
     // ISA solution is offered up to the remaining ISA limit (£1,166/mo), with zero spillover to cash!
     expect(res.isaSolution).not.toBeNull();
@@ -399,6 +404,143 @@ describe('solveContributionIncrease', () => {
     expect(res.sippSolution?.isSuccessful).toBe(true);
     expect(res.workplaceSolution).not.toBeNull();
     expect(res.workplaceSolution?.isSuccessful).toBe(true);
+    expect(res.isaSolution).not.toBeNull();
+  });
+
+  it('deducts existing oneOffContributions monthly pension rules from caps and offers partial pension solutions (Glenn Rogers scenario)', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      dateOfBirth: '1980-12-12',
+      currentAge: 46,
+      targetRetirementAge: 60,
+      lifeExpectancyAge: 90,
+      statePensionAge: 67,
+      includeStatePension: true,
+      statePensionAmountAnnual: 0,
+      qualifyingYears: 0,
+      grossAnnualSalary: 30000,
+      pensionContributionMethod: 'salary_sacrifice',
+      targetRetirementIncomeAnnual: 30000,
+      expectedInflationRate: 2.5,
+      adjustForInflation: true,
+      indexTaxBands: true,
+      expectedInvestmentReturn: 6.5,
+      postRetirementReturn: 4.5,
+      protectedPensionAccessAge: 58,
+      pensionAccessAge: 58,
+      crystallisationMode: 'ufpls',
+      drawdownStrategy: 'isa_first',
+      oneOffContributions: [
+        {
+          id: 'wp_reg',
+          name: 'Workplace Pension Monthly Contribution',
+          owner: 'primary',
+          targetPot: 'workplace_pension',
+          frequency: 'regular_monthly',
+          grossAmount: 375,
+          employeeMonthlyAmount: 375,
+          workplaceContributionType: 'fixed',
+          startAge: 46,
+          endAge: 60,
+          enabled: true,
+        },
+        {
+          id: 'sipp_reg',
+          name: 'Regular Monthly SIPP Savings',
+          owner: 'primary',
+          targetPot: 'sipp',
+          frequency: 'regular_monthly',
+          grossAmount: 100, // £100/mo net -> £125/mo (£1,500/yr) gross
+          startAge: 46,
+          endAge: 60,
+          enabled: true,
+        },
+      ],
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      workplacePensionBalance: 18000,
+      workplacePensionMonthlyEmployee: 0,
+      workplacePensionMonthlyEmployeeType: 'percent',
+      employerMatchPercentage: 0,
+      sippBalance: 0,
+      sippMonthlyContribution: 0,
+      stocksAndSharesIsaBalance: 0,
+      stocksAndSharesIsaMonthlyContribution: 0,
+      cashIsaBalance: 12000,
+      cashIsaMonthlyContribution: 0,
+      cashSavingsBalance: 0,
+    };
+
+    const res = solveContributionIncrease(profile, pots, true);
+    expect(res.hasSolution).toBe(true);
+
+    // Workplace cap: £30,000 salary - £4,500 existing sacrifice = £25,500/yr (£2,125/mo)
+    expect(res.workplaceSolution).not.toBeNull();
+    expect(res.workplaceSolution?.monthlyGross).toBe(2125);
+    expect(res.workplaceSolution?.isSuccessful).toBe(false);
+    expect(res.workplaceSolution?.deficitEliminatedPct).toBeGreaterThan(50);
+
+    // SIPP cap: £25,500 post-sacrifice relevant earnings - £1,500 existing SIPP gross = £24,000/yr (£2,000/mo)
+    expect(res.sippSolution).not.toBeNull();
+    expect(res.sippSolution?.monthlyGross).toBe(2000);
+    expect(res.sippSolution?.isSuccessful).toBe(false);
+    expect(res.sippSolution?.deficitEliminatedPct).toBeGreaterThan(50);
+
+    // Verify applying max SIPP solution does not breach UK Relevant Earnings in ukTaxEngine
+    const afterSippTax = calculateUKTax(
+      {
+        ...profile,
+        oneOffContributions: [
+          ...profile.oneOffContributions,
+          {
+            id: 'contrib_gap_sipp',
+            name: 'Bridging the Gap - SIPP',
+            owner: 'primary',
+            targetPot: 'sipp',
+            frequency: 'regular_monthly',
+            grossAmount: res.sippSolution!.monthlyGross,
+            sippContributionType: 'gross',
+            startAge: 46,
+            endAge: 60,
+            enabled: true,
+          },
+        ],
+      },
+      pots
+    );
+    expect(afterSippTax.exceedsEligibleIncome).toBe(false);
+
+    // Best partial solution picks highest % of deficit eliminated (Workplace Pension at 56% > SIPP 52% > ISA 45%)
+    expect(res.bestSolution?.potType).toBe('workplace');
+    expect(res.bestSolution?.isSuccessful).toBe(false);
+  });
+
+  it('does not offer partial locked pension solution when shortfall is strictly in pre-NMPA bridge years', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      dateOfBirth: '1980-06-15',
+      currentAge: 46,
+      targetRetirementAge: 50, // 4 working years; bridge needed Ages 50-56 before NMPA 57
+      lifeExpectancyAge: 85,
+      pensionAccessAge: 57,
+      grossAnnualSalary: 60000,
+      targetRetirementIncomeAnnual: 45000,
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      // Plenty of pension for Age 57+, but zero accessible ISA/Cash bridge for Ages 50-56
+      sippBalance: 1500000,
+      workplacePensionBalance: 0,
+      stocksAndSharesIsaBalance: 0,
+      cashIsaBalance: 0,
+      cashSavingsBalance: 0,
+    };
+
+    const res = solveContributionIncrease(profile, pots, true);
+    // Locked pensions cannot reduce Ages 50-56 bridge shortfall at all, so only ISA should be offered
+    expect(res.sippSolution).toBeNull();
+    expect(res.workplaceSolution).toBeNull();
     expect(res.isaSolution).not.toBeNull();
   });
 });

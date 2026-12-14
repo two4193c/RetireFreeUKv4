@@ -1,6 +1,6 @@
 import { UserProfile, InvestmentPots, YearProjection } from '../types';
 import { generateProjections } from './projectionEngine';
-import { calculateUKTax } from './ukTaxEngine';
+import { calculateUKTax, isCurrentTaxYearContribution } from './ukTaxEngine';
 
 export interface ContributionSolution {
   potType: 'sipp' | 'isa' | 'workplace';
@@ -89,12 +89,71 @@ export function solveContributionIncrease(
   const salarySacrificeReliefRate = marginalTaxRate + niSavingsRate;
   // Whether the user has a salary / employer to contribute to workplace pension
   const hasWorkplaceSalary = grossSalary > 0;
-  const baseWorkplaceMonthly = activePots.workplacePensionMonthlyEmployeeType === 'percent'
-    ? (grossSalary * ((activePots.workplacePensionMonthlyEmployee || 0) / 100)) / 12
-    : (activePots.workplacePensionMonthlyEmployee || 0);
+
+  // Account for existing active primary contributions in profile.oneOffContributions
+  // (both regular_monthly rules and current-tax-year one-off pension contributions)
+  const currentCalYear = new Date().getFullYear();
+  let oneOffRegWorkplaceAnnual = 0;
+  let oneOffCurrYrWorkplaceAnnual = 0;
+  let oneOffRegSippGrossAnnual = 0;
+  let oneOffCurrYrSippGrossAnnual = 0;
+  let hasActiveRegWorkplaceInOneOff = false;
+
+  (profile.oneOffContributions || []).forEach((c) => {
+    if (!c.enabled) return;
+    if ((c.owner || 'primary') !== 'primary') return;
+
+    if (c.frequency === 'regular_monthly') {
+      let startAge = c.startAge;
+      if (startAge === undefined && c.date && c.date.trim() !== '') {
+        const parts = c.date.split('-');
+        if (parts.length >= 1) {
+          const yr = parseInt(parts[0], 10);
+          if (!isNaN(yr)) startAge = currentAge + (yr - currentCalYear);
+        }
+      }
+      const effectiveStartAge = startAge ?? currentAge;
+      const effectiveEndAge = c.endAge ?? retAge;
+      if (currentAge >= effectiveStartAge && currentAge <= effectiveEndAge && currentAge < retAge) {
+        if (c.targetPot === 'workplace_pension') {
+          hasActiveRegWorkplaceInOneOff = true;
+          if (c.workplaceContributionType === 'fixed') {
+            oneOffRegWorkplaceAnnual += (c.employeeMonthlyAmount ?? c.grossAmount ?? 0) * 12;
+          } else {
+            oneOffRegWorkplaceAnnual += grossSalary * ((c.employeePercent ?? 5) / 100);
+          }
+        } else if (c.targetPot === 'sipp') {
+          const rawAnnual = (c.grossAmount || 0) * 12;
+          oneOffRegSippGrossAnnual += c.sippContributionType === 'gross' ? rawAnnual : rawAnnual * 1.25;
+        }
+      }
+    } else if (isCurrentTaxYearContribution(c, currentAge, currentAge, currentCalYear)) {
+      const rawAmt = c.grossAmount || 0;
+      if (rawAmt > 0) {
+        if (c.targetPot === 'workplace_pension') {
+          oneOffCurrYrWorkplaceAnnual += rawAmt;
+        } else if (c.targetPot === 'sipp') {
+          oneOffCurrYrSippGrossAnnual += c.sippContributionType === 'gross' ? rawAmt : rawAmt * 1.25;
+        }
+      }
+    }
+  });
+
+  // Baseline monthly workplace amount stored in pots that calculateUKTax actually includes:
+  // When oneOffContributions already defines an active regular_monthly workplace_pension,
+  // calculateUKTax only adds pots.workplacePensionMonthlyEmployee when its type is 'fixed'.
+  const baseWorkplaceMonthly = hasActiveRegWorkplaceInOneOff
+    ? (activePots.workplacePensionMonthlyEmployeeType === 'fixed' ? (activePots.workplacePensionMonthlyEmployee || 0) : 0)
+    : (activePots.workplacePensionMonthlyEmployeeType === 'percent'
+        ? (grossSalary * ((activePots.workplacePensionMonthlyEmployee || 0) / 100)) / 12
+        : (activePots.workplacePensionMonthlyEmployee || 0));
+
+  const existingWorkplaceGrossAnnual = baseWorkplaceMonthly * 12 + oneOffRegWorkplaceAnnual + oneOffCurrYrWorkplaceAnnual;
+  const potsSippGrossAnnual = (activePots.sippMonthlyContribution || 0) * 12 * (activePots.sippContributionType === 'gross' ? 1 : 1.25);
+  const existingSippGrossAnnual = potsSippGrossAnnual + oneOffRegSippGrossAnnual + oneOffCurrYrSippGrossAnnual;
 
   // ISA limit headroom calculation:
-  // baseTax.isaAllowanceRemaining is the remaining ISA allowance for the current tax year.
+  // baseTax.isaAllowanceRemaining is the remaining ISA allowance for the current tax year (already includes oneOffContributions).
   // We only allow monthly contributions up to remaining ISA allowance / 12 so that contributions
   // never exceed the ISA limit and never spill over into cash/GIA.
   const remainingIsaAnnual = Math.max(0, baseTax.isaAllowanceRemaining ?? 0);
@@ -102,12 +161,24 @@ export function solveContributionIncrease(
   const canContributeIsa = maxMonthlyIsaIncrease >= 1;
 
   const remainingPensionAnnual = Math.max(0, baseTax.pensionAnnualAllowanceRemaining ?? 60000);
-  const maxMonthlyWorkplaceCap = Math.max(0, Math.floor(grossSalary / 12 - baseWorkplaceMonthly));
-  const existingSippGrossAnnual = (activePots.sippMonthlyContribution || 0) * 12 * (activePots.sippContributionType === 'gross' ? 1 : 1.25);
+
+  // Under salary sacrifice, post-sacrifice salary must remain >= existingSippGrossAnnual if existing SIPP exceeds £3,600 de minimis.
+  // Under net_pay / relief_at_source, employee workplace + personal SIPP share 100% of UK relevant earnings.
+  const minPostSacrificeForExistingSipp = existingSippGrossAnnual > 3600 ? existingSippGrossAnnual : 0;
+  const maxAnnualWorkplaceIncrease = isSalarySacrifice
+    ? Math.max(0, grossSalary - existingWorkplaceGrossAnnual - minPostSacrificeForExistingSipp)
+    : Math.max(0, grossSalary - existingWorkplaceGrossAnnual - existingSippGrossAnnual);
+  const maxMonthlyWorkplaceCap = Math.floor(maxAnnualWorkplaceIncrease / 12);
+
+  // Under salary sacrifice, UK relevant earnings for SIPP is post-sacrifice salary (floored at £3,600 HMRC de minimis).
+  const postSacrificeSalary = isSalarySacrifice
+    ? Math.max(0, grossSalary - existingWorkplaceGrossAnnual)
+    : grossSalary;
+  const eligibleEarningsForSipp = Math.max(3600, postSacrificeSalary);
   const existingEligiblePersonalPension = isSalarySacrifice
     ? existingSippGrossAnnual
-    : (baseWorkplaceMonthly * 12 + existingSippGrossAnnual);
-  const maxMonthlySippCap = Math.max(0, Math.floor((Math.max(3600, grossSalary) - existingEligiblePersonalPension) / 12));
+    : (existingWorkplaceGrossAnnual + existingSippGrossAnnual);
+  const maxMonthlySippCap = Math.max(0, Math.floor((eligibleEarningsForSipp - existingEligiblePersonalPension) / 12));
 
   function buildTestPots(potType: 'sipp' | 'isa' | 'workplace', monthlyGrossAmount: number): InvestmentPots {
     const sippPotDelta = potType === 'sipp'
@@ -219,10 +290,32 @@ export function solveContributionIncrease(
           : Math.max(1, Math.min(99, rawPct));
       }
     } else {
-      if (bestMid === null || bestMid <= 0.01) return null;
-      monthlyGross = Math.max(1, Math.ceil(bestMid));
-      isSuccessful = true;
-      deficitEliminatedPct = 100;
+      if (bestMid !== null && bestMid > 0.01) {
+        monthlyGross = Math.max(1, Math.ceil(bestMid));
+        isSuccessful = true;
+        deficitEliminatedPct = 100;
+      } else {
+        // Deficit exceeds single-wrapper capacity; offer partial shortfall reduction up to penalty-free AA & Relevant Earnings cap
+        if (aaMonthlyCap < 1) return null;
+        monthlyGross = aaMonthlyCap;
+        const maxPensionPots = buildTestPots(potType, monthlyGross);
+        const maxPensionTax = calculateUKTax(profile, maxPensionPots);
+        bestProjections = generateProjections(profile, maxPensionPots, maxPensionTax);
+        const initDeficit = baseShortfalls.reduce((sum, p) => sum + (p.incomeShortfall || 0), 0);
+        const newDeficit = bestProjections
+          .filter((p) => p.isRetired && p.age <= maxPlanAge)
+          .reduce((sum, p) => sum + (p.incomeShortfall || 0), 0);
+        // Do not suggest locked pension increase if shortfall is strictly in pre-NMPA bridge years (no deficit reduction)
+        if (initDeficit > 0 && initDeficit - newDeficit <= 25) return null;
+        isSuccessful = newDeficit <= 25;
+        const rawPct = initDeficit > 0
+          ? Math.round(((initDeficit - newDeficit) / initDeficit) * 100)
+          : 100;
+        if (!isSuccessful && rawPct < 1) return null;
+        deficitEliminatedPct = isSuccessful
+          ? 100
+          : Math.max(1, Math.min(99, rawPct));
+      }
     }
 
     const annualGross = monthlyGross * 12;
@@ -296,12 +389,21 @@ export function solveContributionIncrease(
   // Only run workplace bisection if user has a salary / employer relationship
   const workplaceSolution = hasWorkplaceSalary ? runBisection('workplace') : null;
 
-  // Select best solution: prioritize fully successful solutions (100% eliminated), picking lowest net cost
+  // Select best solution:
+  // 1. Prioritize fully successful solutions (100% eliminated), picking lowest net take-home cost.
+  // 2. When all options are partial (!isSuccessful), pick the one eliminating the highest % of deficit (tie-break: lowest net cost).
   const options = [workplaceSolution, sippSolution, isaSolution].filter(Boolean) as ContributionSolution[];
   const fullySuccessfulOptions = options.filter((o) => o.isSuccessful);
   const bestSolution = fullySuccessfulOptions.length > 0
     ? fullySuccessfulOptions.reduce((a, b) => a.monthlyNetCost <= b.monthlyNetCost ? a : b)
-    : (options.length > 0 ? options[0] : null);
+    : (options.length > 0
+        ? options.reduce((a, b) => {
+            if (b.deficitEliminatedPct !== a.deficitEliminatedPct) {
+              return b.deficitEliminatedPct > a.deficitEliminatedPct ? b : a;
+            }
+            return b.monthlyNetCost < a.monthlyNetCost ? b : a;
+          })
+        : null);
 
   const hasSolution = bestSolution !== null;
 

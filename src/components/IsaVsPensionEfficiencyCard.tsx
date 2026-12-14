@@ -132,7 +132,9 @@ export const IsaVsPensionEfficiencyCard: React.FC<IsaVsPensionEfficiencyCardProp
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-semibold">
             <span className="flex items-center gap-1.5">
               <Unlock className="w-4 h-4 text-amber-500" />
-              ISA Bridge (Age {targetRetirementAge}–{pensionAccessAge})
+              {isEarlyRetirement
+                ? `ISA Bridge (Age ${targetRetirementAge}–${pensionAccessAge})`
+                : `ISA Bridge (Retire Age ${targetRetirementAge})`}
             </span>
             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
               isEarlyRetirement && isaBridgeDeficit > 0

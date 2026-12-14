@@ -473,7 +473,9 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
         startAge: profile.currentAge,
         endAge: profile.targetRetirementAge,
         enabled: true,
-        description: `Monthly savings of £${solution.monthlyGross}/mo into ${potLabel} to eliminate retirement income deficit`,
+        description: solution.isSuccessful
+          ? `Monthly savings of £${solution.monthlyGross}/mo into ${potLabel} to eliminate retirement income deficit`
+          : `Monthly savings of £${solution.monthlyGross}/mo into ${potLabel} (closes ${solution.deficitEliminatedPct}% of retirement income deficit)`,
         ...(solution.potType === 'workplace' ? {
           workplaceContributionType: 'fixed' as const,
           employeeMonthlyAmount: solution.monthlyGross,
@@ -1221,58 +1223,149 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                   </div>
 
                   {contributionAnalysis?.bestSolution ? (
-                    <div className="bg-emerald-50/90 dark:bg-emerald-950/80 border-2 border-emerald-300 dark:border-emerald-700/80 rounded-xl p-3.5 text-emerald-950 dark:text-emerald-100 space-y-3 shadow-xs">
+                    <div
+                      className={
+                        contributionAnalysis.bestSolution.isSuccessful
+                          ? 'bg-emerald-50/90 dark:bg-emerald-950/80 border-2 border-emerald-300 dark:border-emerald-700/80 rounded-xl p-3.5 text-emerald-950 dark:text-emerald-100 space-y-3 shadow-xs'
+                          : 'bg-amber-50/90 dark:bg-amber-950/80 border-2 border-amber-300 dark:border-amber-700/80 rounded-xl p-3.5 text-amber-950 dark:text-amber-100 space-y-3 shadow-xs'
+                      }
+                    >
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="bg-emerald-600 text-white font-black text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-md">
-                            Plan Success Solution Found
+                          <span
+                            className={`text-white font-black text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                              contributionAnalysis.bestSolution.isSuccessful ? 'bg-emerald-600' : 'bg-amber-600'
+                            }`}
+                          >
+                            {contributionAnalysis.bestSolution.isSuccessful
+                              ? 'Plan Success Solution Found'
+                              : 'Partial Shortfall Reduction'}
                           </span>
-                          <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                            Contributing an additional £{contributionAnalysis.bestSolution.monthlyGross}/mo eliminates 100% of shortfall
-                          </span>
+                          {contributionAnalysis.bestSolution.isSuccessful ? (
+                            <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                              Contributing an additional £{contributionAnalysis.bestSolution.monthlyGross}/mo eliminates 100% of shortfall
+                            </span>
+                          ) : (
+                            <span className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                              Maxing {contributionAnalysis.bestSolution.potLabel} (+£{contributionAnalysis.bestSolution.monthlyGross}/mo) eliminates {contributionAnalysis.bestSolution.deficitEliminatedPct}% of shortfall
+                            </span>
+                          )}
                         </div>
-                        <p className="text-xs text-emerald-900 dark:text-emerald-100 leading-relaxed">
-                          By increasing monthly savings by <strong className="font-bold underline text-emerald-700 dark:text-emerald-300">£{contributionAnalysis.bestSolution.monthlyGross}/mo gross</strong> (an actual net cost of only <strong>£{contributionAnalysis.bestSolution.monthlyNetCost}/mo</strong> from your take-home pay after {Math.round(contributionAnalysis.bestSolution.taxReliefRate * 100)}% tax relief) over your remaining <strong>{contributionAnalysis.workingYearsRemaining} working years</strong>, your projected retirement pot reaches <strong>£{contributionAnalysis.bestSolution.projectedRetirementPot.toLocaleString()}</strong> at <strong className="font-bold">Age {profile.targetRetirementAge}</strong>, achieving <strong className="font-bold text-emerald-700 dark:text-emerald-300">100% plan success with £0 lifetime deficit</strong> through life expectancy on schedule.
-                        </p>
+                        {contributionAnalysis.bestSolution.isSuccessful ? (
+                          <p className="text-xs text-emerald-900 dark:text-emerald-100 leading-relaxed">
+                            By increasing monthly savings by <strong className="font-bold underline text-emerald-700 dark:text-emerald-300">£{contributionAnalysis.bestSolution.monthlyGross}/mo gross</strong> (an actual net cost of only <strong>£{contributionAnalysis.bestSolution.monthlyNetCost}/mo</strong> from your take-home pay after {Math.round(contributionAnalysis.bestSolution.taxReliefRate * 100)}% tax relief) over your remaining <strong>{contributionAnalysis.workingYearsRemaining} working years</strong>, your projected retirement pot reaches <strong>£{contributionAnalysis.bestSolution.projectedRetirementPot.toLocaleString()}</strong> at <strong className="font-bold">Age {profile.targetRetirementAge}</strong>, achieving <strong className="font-bold text-emerald-700 dark:text-emerald-300">100% plan success with £0 lifetime deficit</strong> through life expectancy on schedule.
+                          </p>
+                        ) : (
+                          <p className="text-xs text-amber-900 dark:text-amber-100 leading-relaxed">
+                            No single tax-advantaged wrapper has enough remaining statutory allowance or UK relevant earnings headroom to eliminate 100% of the shortfall alone. Contributing up to your maximum remaining cap of <strong className="font-bold underline text-amber-800 dark:text-amber-200">£{contributionAnalysis.bestSolution.monthlyGross}/mo gross</strong> (net take-home cost <strong>£{contributionAnalysis.bestSolution.monthlyNetCost}/mo</strong> after {Math.round(contributionAnalysis.bestSolution.taxReliefRate * 100)}% tax relief) over your remaining <strong>{contributionAnalysis.workingYearsRemaining} working years</strong> grows your retirement pot to <strong>£{contributionAnalysis.bestSolution.projectedRetirementPot.toLocaleString()}</strong> at <strong className="font-bold">Age {profile.targetRetirementAge}</strong> and closes <strong className="font-bold text-amber-800 dark:text-amber-200">{contributionAnalysis.bestSolution.deficitEliminatedPct}% of the lifetime deficit</strong>. Combine multiple wrappers below (e.g. Pension + ISA) or pair with delaying retirement to close the remaining gap.
+                          </p>
+                        )}
                       </div>
 
                       {/* Quick metric breakdown pills */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-emerald-200 dark:border-emerald-800/80 text-[11px]">
-                        <div className="bg-white/80 dark:bg-slate-900/80 p-2 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                      <div
+                        className={`grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t text-[11px] ${
+                          contributionAnalysis.bestSolution.isSuccessful
+                            ? 'border-emerald-200 dark:border-emerald-800/80'
+                            : 'border-amber-200 dark:border-amber-800/80'
+                        }`}
+                      >
+                        <div
+                          className={`bg-white/80 dark:bg-slate-900/80 p-2 rounded-lg border ${
+                            contributionAnalysis.bestSolution.isSuccessful
+                              ? 'border-emerald-200 dark:border-emerald-800'
+                              : 'border-amber-200 dark:border-amber-800'
+                          }`}
+                        >
                           <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold uppercase">Monthly Net Cost</div>
                           <div className="font-extrabold text-slate-800 dark:text-slate-100 mt-0.5">
                             £{contributionAnalysis.bestSolution.monthlyNetCost}/mo (Out of Pocket)
                           </div>
                         </div>
 
-                        <div className="bg-white/80 dark:bg-slate-900/80 p-2 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                        <div
+                          className={`bg-white/80 dark:bg-slate-900/80 p-2 rounded-lg border ${
+                            contributionAnalysis.bestSolution.isSuccessful
+                              ? 'border-emerald-200 dark:border-emerald-800'
+                              : 'border-amber-200 dark:border-amber-800'
+                          }`}
+                        >
                           <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold uppercase">HMRC Monthly Relief</div>
                           <div className="font-extrabold text-emerald-700 dark:text-emerald-300 mt-0.5">
                             +£{contributionAnalysis.bestSolution.monthlyTaxRelief}/mo ({Math.round(contributionAnalysis.bestSolution.taxReliefRate * 100)}% Bonus)
                           </div>
                         </div>
 
-                        <div className="bg-white/80 dark:bg-slate-900/80 p-2 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                        <div
+                          className={`bg-white/80 dark:bg-slate-900/80 p-2 rounded-lg border ${
+                            contributionAnalysis.bestSolution.isSuccessful
+                              ? 'border-emerald-200 dark:border-emerald-800'
+                              : 'border-amber-200 dark:border-amber-800'
+                          }`}
+                        >
                           <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold uppercase">Pot at Retirement</div>
                           <div className="font-extrabold text-emerald-700 dark:text-emerald-300 mt-0.5">
                             £{contributionAnalysis.bestSolution.projectedRetirementPot.toLocaleString()}
                           </div>
                         </div>
 
-                        <div className="bg-white/80 dark:bg-slate-900/80 p-2 rounded-lg border border-emerald-200 dark:border-emerald-800">
-                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold uppercase">Lifetime Deficit</div>
-                          <div className="font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                            £0 (100% On Track)
+                        <div
+                          className={`bg-white/80 dark:bg-slate-900/80 p-2 rounded-lg border ${
+                            contributionAnalysis.bestSolution.isSuccessful
+                              ? 'border-emerald-200 dark:border-emerald-800'
+                              : 'border-amber-200 dark:border-amber-800'
+                          }`}
+                        >
+                          <div
+                            className={`text-[10px] font-bold uppercase ${
+                              contributionAnalysis.bestSolution.isSuccessful
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            {contributionAnalysis.bestSolution.isSuccessful ? 'Lifetime Deficit' : 'Shortfall Closed'}
+                          </div>
+                          <div
+                            className={`font-extrabold mt-0.5 ${
+                              contributionAnalysis.bestSolution.isSuccessful
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {contributionAnalysis.bestSolution.isSuccessful
+                              ? '£0 (100% On Track)'
+                              : `${contributionAnalysis.bestSolution.deficitEliminatedPct}% Eliminated (Partial)`}
                           </div>
                         </div>
                       </div>
 
                       {/* ACCOUNT OPTIONS WITH 1-CLICK APPLY */}
-                      <div className="pt-2 border-t border-emerald-200 dark:border-emerald-800/80 space-y-2">
-                        <div className="text-[11px] font-bold text-emerald-950 dark:text-emerald-100 flex items-center justify-between">
+                      <div
+                        className={`pt-2 border-t space-y-2 ${
+                          contributionAnalysis.bestSolution.isSuccessful
+                            ? 'border-emerald-200 dark:border-emerald-800/80'
+                            : 'border-amber-200 dark:border-amber-800/80'
+                        }`}
+                      >
+                        <div
+                          className={`text-[11px] font-bold flex items-center justify-between ${
+                            contributionAnalysis.bestSolution.isSuccessful
+                              ? 'text-emerald-950 dark:text-emerald-100'
+                              : 'text-amber-950 dark:text-amber-100'
+                          }`}
+                        >
                           <span>Select where to direct your additional monthly contributions:</span>
-                          <span className="text-[10px] text-emerald-700 dark:text-emerald-300">Click to apply directly to plan</span>
+                          <span
+                            className={`text-[10px] ${
+                              contributionAnalysis.bestSolution.isSuccessful
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            Click to apply directly to plan
+                          </span>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -1286,7 +1379,9 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                                     <span>SIPP / Personal Pension</span>
                                   </span>
                                   <span className="bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[9px] font-black px-1.5 py-0.5 rounded-md">
-                                    Tax Relief
+                                    {contributionAnalysis.sippSolution.isSuccessful
+                                      ? 'Tax Relief'
+                                      : `Closes ${contributionAnalysis.sippSolution.deficitEliminatedPct}% (Max Cap)`}
                                   </span>
                                 </div>
                                 <div className="text-lg font-black text-slate-900 dark:text-slate-100">
@@ -1294,6 +1389,9 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                                 </div>
                                 <p className="text-[11px] text-slate-600 dark:text-slate-300">
                                   Net Take-Home Cost: <strong>£{contributionAnalysis.sippSolution.monthlyNetCost}/mo</strong> (HMRC adds <strong>+£{contributionAnalysis.sippSolution.monthlyTaxRelief}/mo</strong> free tax relief).
+                                  {!contributionAnalysis.sippSolution.isSuccessful && (
+                                    <> Maxes remaining relevant earnings/AA cap, closing <strong>{contributionAnalysis.sippSolution.deficitEliminatedPct}%</strong> of the deficit.</>
+                                  )}
                                 </p>
                               </div>
                               <button
@@ -1317,7 +1415,9 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                                     <span>{contributionAnalysis.workplaceSolution.potLabel}</span>
                                   </span>
                                   <span className="bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300 text-[9px] font-black px-1.5 py-0.5 rounded-md">
-                                    Tax + NI
+                                    {contributionAnalysis.workplaceSolution.isSuccessful
+                                      ? 'Tax + NI'
+                                      : `Closes ${contributionAnalysis.workplaceSolution.deficitEliminatedPct}% (Max Cap)`}
                                   </span>
                                 </div>
                                 <div className="text-lg font-black text-slate-900 dark:text-slate-100">
@@ -1325,6 +1425,9 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                                 </div>
                                 <p className="text-[11px] text-slate-600 dark:text-slate-300">
                                   Net Cost: <strong>£{contributionAnalysis.workplaceSolution.monthlyNetCost}/mo</strong> ({Math.round(contributionAnalysis.workplaceSolution.taxReliefRate * 100)}% combined income tax & NI savings).
+                                  {!contributionAnalysis.workplaceSolution.isSuccessful && (
+                                    <> Maxes remaining salary/AA cap, closing <strong>{contributionAnalysis.workplaceSolution.deficitEliminatedPct}%</strong> of the deficit.</>
+                                  )}
                                 </p>
                               </div>
                               <button
@@ -1348,7 +1451,7 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                                     <span>Stocks & Shares ISA</span>
                                   </span>
                                   <span className="bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-[9px] font-black px-1.5 py-0.5 rounded-md">
-                                    {contributionAnalysis.isaSolution.isSuccessful ? 'Tax-Free Exit' : 'Max ISA Limit'}
+                                    {contributionAnalysis.isaSolution.isSuccessful ? 'Tax-Free Exit' : `Closes ${contributionAnalysis.isaSolution.deficitEliminatedPct}% (Max ISA)`}
                                   </span>
                                 </div>
                                 <div className="text-lg font-black text-slate-900 dark:text-slate-100">
@@ -1357,7 +1460,7 @@ export const ProjectionChart: React.FC<ProjectionChartProps> = ({ projections, p
                                 <p className="text-[11px] text-slate-600 dark:text-slate-300">
                                   {contributionAnalysis.isaSolution.isSuccessful
                                     ? 'Funded from take-home pay; provides 100% tax-free flexible withdrawals in retirement without age lock.'
-                                    : `Contributes up to your remaining annual ISA limit (£20,000/yr), closing ${contributionAnalysis.isaSolution.deficitEliminatedPct}% of the deficit with 100% tax-free withdrawals.`}
+                                    : `Contributes up to your remaining annual ISA limit, closing ${contributionAnalysis.isaSolution.deficitEliminatedPct}% of the deficit with 100% tax-free withdrawals.`}
                                 </p>
                               </div>
                               <button

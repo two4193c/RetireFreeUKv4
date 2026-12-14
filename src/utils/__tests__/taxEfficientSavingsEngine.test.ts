@@ -21,7 +21,35 @@ describe('taxEfficientSavingsEngine', () => {
     expect(result.pensionAdvantagePercent).toBeGreaterThan(25);
     expect(result.pensionAccessAge).toBe(57);
     expect(result.isaBridgeYears).toBe(0); // Retirement at 60 >= pension access age 57
-    expect(result.crossoverAge).toBe(57); // Pension preferred until access age
+    expect(result.crossoverAge).toBe(60); // Pension preferred right up until target retirement age (not pension access age)
+    expect(result.crossoverReason).toContain('Target Retirement Age 60');
+  });
+
+  it('anchors crossoverAge to targetRetirementAge rather than pensionAccessAge (e.g. retire at 60 when pension access age is 58)', () => {
+    const profile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 46,
+      targetRetirementAge: 60,
+      protectedPensionAccessAge: 58,
+      pensionAccessAge: 58,
+      grossAnnualSalary: 30000,
+      pensionContributionMethod: 'salary_sacrifice' as const,
+      taxRegion: 'england_ni_wales' as const,
+    };
+
+    const result = calculateTaxEfficientSavingsCrossover(profile, DEFAULT_POTS);
+    expect(result.pensionAccessAge).toBe(58);
+    expect(result.targetRetirementAge).toBe(60);
+    expect(result.isaBridgeYears).toBe(0);
+    expect(result.crossoverAge).toBe(60);
+    expect(result.crossoverReason).toContain('Target Retirement Age 60');
+    // Ages 58 and 59 are still pre-retirement working years, so pension priority continues until Age 60
+    const age58Row = result.ageBreakdowns.find((r) => r.age === 58);
+    const age59Row = result.ageBreakdowns.find((r) => r.age === 59);
+    const age60Row = result.ageBreakdowns.find((r) => r.age === 60);
+    expect(age58Row?.recommendedFocus).toBe('pension');
+    expect(age59Row?.recommendedFocus).toBe('pension');
+    expect(age60Row?.recommendedFocus).toBe('drawdown');
   });
 
   it('detects ISA bridge necessity when retiring early before pension access age', () => {

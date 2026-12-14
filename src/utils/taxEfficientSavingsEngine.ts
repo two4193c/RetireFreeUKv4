@@ -169,10 +169,13 @@ export function calculateTaxEfficientSavingsCrossover(
     // Pension and ISA have nearly identical tax efficiency (e.g. basic rate contributor drawing in basic rate without salary sacrifice)
     crossoverAge = currentAge;
     crossoverReason = `At Age ${currentAge}, Pension upfront relief matches future drawdown tax. ISA is recommended for higher liquidity and zero withdrawal tax.`;
+  } else if (currentAge >= targetRetirementAge) {
+    crossoverAge = targetRetirementAge;
+    crossoverReason = `You have reached Target Retirement Age ${targetRetirementAge}; active salary accumulation has ended and focus shifts to tax-efficient decumulation.`;
   } else {
-    // Pension is strictly more beneficial until pension access age
-    crossoverAge = pensionAccessAge;
-    crossoverReason = `Pension savings remain ${pensionAdvantagePercent}% more tax-efficient than ISA from Age ${currentAge} up to Pension Access Age ${pensionAccessAge} due to ${Math.round(totalUpfrontReliefRate * 100)}% upfront tax relief.`;
+    // Pension is strictly more beneficial right up until target retirement age
+    crossoverAge = targetRetirementAge;
+    crossoverReason = `Pension savings remain ${pensionAdvantagePercent}% more tax-efficient than ISA from Age ${currentAge} up to Target Retirement Age ${targetRetirementAge} due to ${Math.round(totalUpfrontReliefRate * 100)}% upfront tax relief.`;
   }
 
   // 5. Recommended Monthly Contribution Split
@@ -209,18 +212,20 @@ export function calculateTaxEfficientSavingsCrossover(
     let focus: 'pension' | 'isa' | 'balanced' | 'drawdown' = 'pension';
     let reason = '';
 
+    const needsIsaBridgePriority = isaBridgeYears > 0 && isaBridgeDeficit > 0;
+
     if (isRetirementPhase) {
       focus = 'drawdown';
       reason = `Decumulation phase: Draw down tax-free PCLS & ISA first, then pension flexi-drawdown.`;
-    } else if (crossoverAge !== null && age >= crossoverAge && isPrePensionAccess) {
+    } else if (needsIsaBridgePriority && crossoverAge !== null && age >= crossoverAge) {
       focus = 'isa';
       reason = `Priority to ISA for early retirement liquidity prior to pension access at Age ${pensionAccessAge}.`;
     } else if (pensionAdvantagePercent > 10) {
       focus = 'pension';
-      reason = `Pension is ${pensionAdvantagePercent}% more tax-efficient (${Math.round(totalUpfrontReliefRate * 100)}% tax relief).`;
+      reason = `Pension is ${pensionAdvantagePercent}% more tax-efficient (${Math.round(totalUpfrontReliefRate * 100)}% tax relief) until retirement at Age ${targetRetirementAge}.`;
     } else {
       focus = 'balanced';
-      reason = `Balanced split: Utilize both Pension upfront relief and ISA liquidity.`;
+      reason = `Balanced split: Utilize both Pension upfront relief and ISA liquidity until retirement at Age ${targetRetirementAge}.`;
     }
 
     ageBreakdowns.push({
