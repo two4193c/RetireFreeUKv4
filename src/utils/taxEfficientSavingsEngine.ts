@@ -92,7 +92,12 @@ export function calculateTaxEfficientSavingsCrossover(
   const inflRate = (profile.expectedInflationRate ?? 2.5) / 100;
   let retirementMarginalTaxRate = 0.20; // Default basic rate
   if (projections && projections.length > 0) {
-    const retProj = projections.find((p) => p.age >= evalTaxAge) || projections[projections.length - 1];
+    // Prefer steady-state pension drawdown years (where pension draw >= temporary Year-1 ISA-first draw)
+    // so an initial Year-1 Cash/ISA depletion does not falsely report 0% marginal retirement tax.
+    const postAccessRows = projections.filter((p) => p.age >= evalTaxAge);
+    const activePensionRows = postAccessRows.filter((p) => (p.pensionDrawdown || 0) > 0);
+    const steadyPensionRow = activePensionRows.find((p) => (p.pensionDrawdown || 0) >= (p.isaDrawdown || 0));
+    const retProj = steadyPensionRow || activePensionRows[0] || postAccessRows[0] || projections[projections.length - 1];
     const yearsFromNow = Math.max(0, retProj.age - currentAge);
     const deflator = Math.pow(1 + inflRate, yearsFromNow);
     const taxablePensionDraw = retProj.pensionDrawdownTaxable !== undefined

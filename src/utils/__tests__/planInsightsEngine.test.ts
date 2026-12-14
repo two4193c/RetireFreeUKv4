@@ -221,5 +221,73 @@ describe('planInsightsEngine', () => {
     expect(spousalOpp?.status).toBe('recommended');
     expect(spousalOpp?.observation).toContain('no regular spousal pension contributions are currently configured');
   });
+
+  it('computes retirementRunwayYears, UFPLS milestone, and workplace-only NI-shielded amount accurately', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 46,
+      targetRetirementAge: 60,
+      lifeExpectancyAge: 90,
+      grossAnnualSalary: 30000,
+      pensionContributionMethod: 'salary_sacrifice',
+      targetRetirementIncomeAnnual: 30000,
+      includeStatePension: true,
+      qualifyingYears: 0,
+      statePensionAmountAnnual: 0,
+      crystallisationMode: 'ufpls',
+      takeLumpSumAtStart: false,
+      pensionAccessAge: 58,
+      oneOffContributions: [
+        {
+          id: 'wp',
+          name: 'Workplace Sacrifice',
+          owner: 'primary',
+          targetPot: 'workplace_pension',
+          frequency: 'regular_monthly',
+          grossAmount: 375,
+          employeeMonthlyAmount: 375,
+          workplaceContributionType: 'fixed',
+          startAge: 46,
+          endAge: 60,
+          enabled: true,
+        },
+        {
+          id: 'sipp',
+          name: 'Personal SIPP',
+          owner: 'primary',
+          targetPot: 'sipp',
+          frequency: 'regular_monthly',
+          grossAmount: 100,
+          startAge: 46,
+          endAge: 60,
+          enabled: true,
+        },
+      ],
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      workplacePensionBalance: 18000,
+      sippBalance: 0,
+      stocksAndSharesIsaBalance: 0,
+      cashIsaBalance: 12000,
+      cashSavingsBalance: 0,
+    };
+
+    const tax = calculateUKTax(profile, pots);
+    const projections = generateProjections(profile, pots, tax);
+    const insights = computePlanInsights(profile, pots, projections, tax);
+
+    expect(insights.scorecard.depletionAge).toBeDefined();
+    expect(insights.scorecard.runwayYears).toBe(insights.scorecard.depletionAge! - 46);
+    expect(insights.scorecard.retirementRunwayYears).toBe(insights.scorecard.depletionAge! - 60);
+
+    const crystMilestone = insights.milestones.find((m) => m.type === 'crystallisation');
+    expect(crystMilestone?.title).toContain('Dynamic UFPLS');
+    expect(crystMilestone?.age).toBe(60);
+
+    const salSacOpp = insights.opportunities.find((o) => o.id === 'salary_sacrifice_active_primary');
+    expect(salSacOpp?.observation).toContain('£4,500/yr');
+    expect(salSacOpp?.projectedBenefit).toContain('£360/yr');
+  });
 });
 

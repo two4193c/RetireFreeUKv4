@@ -157,7 +157,11 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
       riskNarrative += `Even in a conservative 10th percentile downturn scenario (p10), a residual portfolio balance of £${p10Final.toLocaleString()} is preserved. `;
     }
 
-    riskNarrative += `Under strong market performance (p90), the portfolio grows to £${p90Final.toLocaleString()}. Maintaining a dedicated cash buffer strategy helps protect growth assets from forced liquidation during market corrections.`;
+    if (p90Final <= 0) {
+      riskNarrative += `Even under strong 90th percentile market performance (p90), assets are depleted before age ${maxAge}, indicating a structural funding gap rather than sequence risk alone.`;
+    } else {
+      riskNarrative += `Under strong market performance (p90), the portfolio grows to £${p90Final.toLocaleString()}. Maintaining a dedicated cash buffer strategy helps protect growth assets from forced liquidation during market corrections.`;
+    }
   } else {
     riskNarrative = `Deterministic projections assume a steady investment return profile. Incorporating Monte Carlo simulation enables dynamic stress-testing against market corrections and inflation shocks during early decumulation.`;
   }
@@ -167,14 +171,15 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
   // ---------------------------------------------------------------------------
   let estateNarrative = '';
 
-  if (ihtState) {
-    const primaryRes = ihtState.primaryResidenceValue || 0;
+  const effIht = ihtState && 'includePensionsInEstate' in ihtState ? ihtState : (profile.ihtSettings || ihtState);
+  if (effIht) {
+    const primaryRes = effIht.primaryResidenceValue ?? ihtState?.propertyValue ?? 0;
     const baseNrb = isCouple ? 650000 : 325000;
-    const annualGifting = ihtState.annualGiftingStrategy || 0;
+    const annualGifting = effIht.annualGiftingStrategy || 0;
 
-    estateNarrative = `Estate planning evaluation incorporates current UK Inheritance Tax rules, including a combined Nil-Rate Band (NRB) of £${baseNrb.toLocaleString()}`;
+    estateNarrative = `Estate planning evaluation incorporates current UK Inheritance Tax rules, including ${isCouple ? 'a combined' : 'an individual'} Nil-Rate Band (NRB) of £${baseNrb.toLocaleString()}`;
 
-    if (ihtState.passMainResidenceToDescendants && primaryRes > 0) {
+    if (effIht.passMainResidenceToDescendants && primaryRes > 0) {
       const baseRnrb = isCouple ? 350000 : 175000;
       estateNarrative += ` and a Residence Nil-Rate Band (RNRB) of £${baseRnrb.toLocaleString()} for direct descendants. `;
     } else {
@@ -185,7 +190,7 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
       estateNarrative += `Your active gifting strategy of £${annualGifting.toLocaleString()}/year utilizes the HMRC £3,000 annual exemption, reducing your taxable gross estate over time. `;
     }
 
-    if (ihtState.includePensionsInEstate) {
+    if (effIht.includePensionsInEstate) {
       estateNarrative += `Calculations reflect the budget proposal to include unspent pension funds within the taxable estate from April 2027.`;
     } else {
       estateNarrative += `Uncrystallised pensions are currently excluded from the taxable estate under existing trust exemptions.`;

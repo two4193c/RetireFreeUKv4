@@ -1450,7 +1450,7 @@ export function computeCashFlowSankeyData(
           discretionarySpend: discretionaryLiving,
           reinvestedExcess: reinvestSurplus,
           mortgageSpend: totalMortgageAlloc,
-          shortfall: p.incomeShortfall || 0,
+          shortfall: (p.incomeShortfall || 0) * scale,
         },
       };
     }
@@ -1471,7 +1471,9 @@ export function computeCashFlowSankeyData(
     let downsizeInc = (p.propertyDownsizeEquityReleased || 0) * scale;
     let totalTaxPaid = (p.totalTaxPaid || 0) * scale;
     let netRetirementIncome = (p.netRetirementIncome || 0) * scale;
-    let shortfall = p.incomeShortfall || 0;
+    let shortfall = (activeViewMode === 'combined'
+      ? (p.incomeShortfall || 0)
+      : (isCouple ? ((p.incomeShortfall || 0) * 0.5) : (p.incomeShortfall || 0))) * scale;
 
     if (isCouple) {
       if (activeViewMode === 'primary') {

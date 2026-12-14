@@ -1339,7 +1339,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           label: 'Portfolio Runway',
           val: planInsights.scorecard.isFullyFunded ? `Age ${getProjectionEndAge(profile)}+` : `Age ${planInsights.scorecard.depletionAge}`,
           sub: (() => {
-            if (!planInsights.scorecard.isFullyFunded) return `${planInsights.scorecard.runwayYears} yrs runway`;
+            if (!planInsights.scorecard.isFullyFunded) return `${planInsights.scorecard.retirementRunwayYears ?? planInsights.scorecard.runwayYears} yrs retired runway`;
             const endAge = getProjectionEndAge(profile);
             const terminalAge = projections[projections.length - 1]?.age || endAge;
             const nomBal = planInsights.scorecard.finalPotBalance || 0;

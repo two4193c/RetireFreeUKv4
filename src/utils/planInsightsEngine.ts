@@ -1,5 +1,5 @@
 import { UserProfile, InvestmentPots, TaxCalculationResult, YearProjection } from '../types';
-import { getPensionAccessAge, getPartnerPensionAccessAge, getProjectedPensionAtTakeAge, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateMaxPcls, calculatePartnerMaxPcls, calculatePartnerUKTax, buildLsaAudit } from './ukTaxEngine';
+import { getPensionAccessAge, getPartnerPensionAccessAge, getProjectedPensionAtTakeAge, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getLsaLimit, calculateMaxPcls, calculatePartnerMaxPcls, calculatePartnerUKTax, buildLsaAudit } from './ukTaxEngine';
 import { sanitizePots, DEFAULT_POTS, DEFAULT_PARTNER_POTS } from './defaultData';
 import { solveMaximizedSpend } from './maximizedSpendSolver';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
@@ -8,6 +8,7 @@ import { getProjectionEndAge } from './projectionEngine';
 
 export interface PlanScorecard {
   runwayYears: number;
+  retirementRunwayYears: number;
   isFullyFunded: boolean;
   depletionAge?: number;
   finalPotBalance: number;
@@ -148,6 +149,10 @@ export function computePlanInsights(
   const runwayYears = isFullyFunded
     ? Math.max(0, horizonAge - currentAge)
     : Math.max(0, (depletionAge || targetAge) - currentAge);
+  const retStartAge = Math.max(currentAge, targetAge);
+  const retirementRunwayYears = isFullyFunded
+    ? Math.max(0, horizonAge - retStartAge)
+    : Math.max(0, (depletionAge || targetAge) - retStartAge);
 
   // ---------------------------------------------------------------------------
   // 2. Initial SWR & Pot at Retirement
@@ -270,6 +275,7 @@ export function computePlanInsights(
 
   const scorecard: PlanScorecard = {
     runwayYears,
+    retirementRunwayYears,
     isFullyFunded,
     depletionAge,
     finalPotBalance,
@@ -411,7 +417,8 @@ export function computePlanInsights(
   // Milestone D: Crystallisation & Tax-Free Cash Extraction
   const tranches = profile.crystallisationTranches || [];
   const activeTranches = tranches.filter((t) => t.enabled);
-  if (activeTranches.length > 0) {
+  const isUfplsOnly = profile.crystallisationMode === 'ufpls' && !profile.takeLumpSumAtStart;
+  if (activeTranches.length > 0 && profile.crystallisationMode === 'phased_tranches') {
     const firstTrancheAge = activeTranches[0]?.age || targetAge;
     const lastTrancheAge = activeTranches[activeTranches.length - 1]?.age || 75;
     milestones.push({
@@ -423,13 +430,26 @@ export function computePlanInsights(
       badge: `${activeTranches.length} Active Tranches`,
       badgeColor: 'purple',
     });
+  } else if (isUfplsOnly) {
+    const ufplsStartAge = Math.max(priAccessAge, targetAge);
+    const lsaCap = getLsaLimit(profile);
+    milestones.push({
+      type: 'crystallisation',
+      title: `Dynamic UFPLS Tax-Free Drawdown (${ageYearLabel(ufplsStartAge)})`,
+      age: ufplsStartAge,
+      summary: `25% of each pension withdrawal taken tax-free dynamically from ${ageYearLabel(ufplsStartAge)} under UFPLS (within £${lsaCap.toLocaleString()} LSA cap).`,
+      detail: `Uncrystallised pension funds remain 100% invested for tax-sheltered compounding growth, extracting the 25% tax-free slice alongside 75% taxable income as needed.`,
+      badge: 'UFPLS Dynamic 25%',
+      badgeColor: 'purple',
+    });
   } else {
-    const stdPclsAge = Math.max(priAccessAge, targetAge);
+    const stdPclsAge = getLumpSumTakeAge(profile);
+    const lsaCap = getLsaLimit(profile);
     milestones.push({
       type: 'crystallisation',
       title: `Standard Tax-Free Lump Sum (PCLS) Access (${ageYearLabel(stdPclsAge)})`,
       age: stdPclsAge,
-      summary: `25% Tax-Free Cash accessed from ${ageYearLabel(stdPclsAge)} under Lump Sum Allowance (LSA £268,275 cap).`,
+      summary: `25% Tax-Free Cash accessed from ${ageYearLabel(stdPclsAge)} under Lump Sum Allowance (LSA £${lsaCap.toLocaleString()} cap).`,
       detail: `Extracted tax-free cash can be directed to Stocks & Shares ISA, Cash Reserves, or clearing liabilities to establish a robust multi-pot decumulation buffer.`,
       badge: 'LSA Compliant',
       badgeColor: 'purple',
@@ -503,6 +523,10 @@ export function computePlanInsights(
   const evaluateSalarySacrifice = (ownerName: string, tRes: TaxCalculationResult | null | undefined, salary: number, method: string, ownerPrefix: string) => {
     const isSalarySacrifice = method === 'salary_sacrifice';
     const employeePensionContrib = tRes?.employeePensionContributionsAnnual || 0;
+    const workplaceSacrificed = Math.max(
+      0,
+      (tRes?.grossIncome || 0) - (tRes?.effectiveGrossIncomeAfterSacrifice ?? (tRes?.grossIncome || 0))
+    );
     if (!isSalarySacrifice && salary > 12570 && employeePensionContrib > 0) {
       const estNicSavings = Math.round(employeePensionContrib * (salary > 50270 ? 0.02 : 0.08));
       opportunities.push({
@@ -517,13 +541,14 @@ export function computePlanInsights(
         owner: ownerPrefix === 'primary' ? 'Primary' : 'Partner',
       });
     } else if (isSalarySacrifice && (tRes?.salarySacrificeNicSavedEmployee || 0) > 0) {
+      const niShieldedAmount = workplaceSacrificed > 0 ? workplaceSacrificed : employeePensionContrib;
       opportunities.push({
         id: `salary_sacrifice_active_${ownerPrefix}`,
         category: 'Tax Efficiency',
         title: `${ownerName}: Salary Sacrifice National Insurance Shield`,
         impactLevel: 'Strategic Value',
         status: 'already_optimised',
-        observation: `Salary Sacrifice is enabled on the workplace pension, shielding £${Math.round(employeePensionContrib).toLocaleString()}/yr from National Insurance.`,
+        observation: `Salary Sacrifice is enabled on the workplace pension, shielding £${Math.round(niShieldedAmount).toLocaleString()}/yr from National Insurance.`,
         actionableStep: `Continue channeling all regular salary increments and annual bonuses via salary sacrifice to maximize NI relief.`,
         projectedBenefit: `Saving £${Math.round(tRes?.salarySacrificeNicSavedEmployee || 0).toLocaleString()}/yr in employee National Insurance.`,
         owner: ownerPrefix === 'primary' ? 'Primary' : 'Partner',

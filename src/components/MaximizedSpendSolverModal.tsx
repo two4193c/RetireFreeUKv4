@@ -200,8 +200,11 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
     reinvestExcessDetails,
   } = solverResult || {};
 
-  // Format currency helpers
-  const fmt = (v: number) => `£${Math.round(v).toLocaleString()}`;
+  // Format currency helpers (places minus sign before £ for negative deltas)
+  const fmt = (v: number) => {
+    const rounded = Math.round(v);
+    return rounded < 0 ? `-£${Math.abs(rounded).toLocaleString()}` : `£${rounded.toLocaleString()}`;
+  };
 
   // Effective adjusted target income (defaults to maxAnnualIncome if not explicitly overridden)
   const effectiveDrawdownTarget = reinvestExcessDrawdown ? maxAnnualIncome : (customAdjustedTargetIncome !== null ? customAdjustedTargetIncome : maxAnnualIncome);
@@ -395,31 +398,99 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
               )}
             </div>
 
-            {/* KPI 2: ANNUAL BOOST */}
-            <div className="p-4 bg-primary-50 dark:bg-primary-950/30 rounded-2xl border border-primary-200 dark:border-primary-800/80 space-y-1 shadow-xs">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-primary-800 dark:text-primary-300 flex items-center justify-between">
-                <span>Annual Income Boost</span>
-                <TrendingUp className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400" />
+            {/* KPI 2: ANNUAL BOOST / SUSTAINABLE ADJUSTMENT */}
+            <div
+              className={`p-4 rounded-2xl border space-y-1 shadow-xs ${
+                extraAnnualSpend >= 0
+                  ? 'bg-primary-50 dark:bg-primary-950/30 border-primary-200 dark:border-primary-800/80'
+                  : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/80'
+              }`}
+            >
+              <div
+                className={`text-[10px] font-extrabold uppercase tracking-wider flex items-center justify-between ${
+                  extraAnnualSpend >= 0
+                    ? 'text-primary-800 dark:text-primary-300'
+                    : 'text-rose-800 dark:text-rose-300'
+                }`}
+              >
+                <span>{extraAnnualSpend >= 0 ? 'Annual Income Boost' : 'Required Spend Adjustment'}</span>
+                <TrendingUp
+                  className={`w-3.5 h-3.5 ${
+                    extraAnnualSpend >= 0
+                      ? 'text-primary-600 dark:text-primary-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                />
               </div>
-              <div className="text-2xl font-black text-primary-700 dark:text-primary-300">
+              <div
+                className={`text-2xl font-black ${
+                  extraAnnualSpend >= 0
+                    ? 'text-primary-700 dark:text-primary-300'
+                    : 'text-rose-700 dark:text-rose-300'
+                }`}
+              >
                 {extraAnnualSpend >= 0 ? `+${fmt(extraAnnualSpend)}` : fmt(extraAnnualSpend)}
-                <span className="text-xs font-semibold text-primary-600 dark:text-primary-400">/yr</span>
+                <span
+                  className={`text-xs font-semibold ${
+                    extraAnnualSpend >= 0
+                      ? 'text-primary-600 dark:text-primary-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  /yr
+                </span>
               </div>
-              <div className="text-[11px] font-bold text-primary-800 dark:text-primary-300">
+              <div
+                className={`text-[11px] font-bold ${
+                  extraAnnualSpend >= 0
+                    ? 'text-primary-800 dark:text-primary-300'
+                    : 'text-rose-800 dark:text-rose-300'
+                }`}
+              >
                 {boostPercentage >= 0 ? `+${boostPercentage}%` : `${boostPercentage}%`} vs Current ({fmt(originalAnnualIncome)}/yr)
               </div>
             </div>
 
-            {/* KPI 3: LIFETIME EXTRA CASH */}
-            <div className="p-4 bg-indigo-50 dark:bg-indigo-950/30 rounded-2xl border border-indigo-200 dark:border-indigo-800/80 space-y-1 shadow-xs">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-800 dark:text-indigo-300 flex items-center justify-between">
-                <span>Lifetime Extra Cash Unlocked</span>
-                <Flame className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            {/* KPI 3: LIFETIME EXTRA CASH / CUMULATIVE GAP */}
+            <div
+              className={`p-4 rounded-2xl border space-y-1 shadow-xs ${
+                extraLifetimeSpend >= 0
+                  ? 'bg-indigo-50 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800/80'
+                  : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/80'
+              }`}
+            >
+              <div
+                className={`text-[10px] font-extrabold uppercase tracking-wider flex items-center justify-between ${
+                  extraLifetimeSpend >= 0
+                    ? 'text-indigo-800 dark:text-indigo-300'
+                    : 'text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                <span>{extraLifetimeSpend >= 0 ? 'Lifetime Extra Cash Unlocked' : 'Lifetime Unfunded Target Gap'}</span>
+                <Flame
+                  className={`w-3.5 h-3.5 ${
+                    extraLifetimeSpend >= 0
+                      ? 'text-indigo-600 dark:text-indigo-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                />
               </div>
-              <div className="text-2xl font-black text-indigo-900 dark:text-indigo-200">
-                +{fmt(extraLifetimeSpend)}
+              <div
+                className={`text-2xl font-black ${
+                  extraLifetimeSpend >= 0
+                    ? 'text-indigo-900 dark:text-indigo-200'
+                    : 'text-amber-900 dark:text-amber-200'
+                }`}
+              >
+                {extraLifetimeSpend >= 0 ? `+${fmt(extraLifetimeSpend)}` : fmt(extraLifetimeSpend)}
               </div>
-              <div className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+              <div
+                className={`text-[11px] font-medium ${
+                  extraLifetimeSpend >= 0
+                    ? 'text-indigo-700 dark:text-indigo-300'
+                    : 'text-amber-700 dark:text-amber-300'
+                }`}
+              >
                 Across {targetEndAge - currentRetirementAge} retirement years
               </div>
             </div>

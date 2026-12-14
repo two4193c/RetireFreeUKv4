@@ -246,4 +246,44 @@ describe('planStressPlaybookEngine', () => {
     expect(saye.ukTaxYear).toBe('2028/29');
     expect(retire.ukTaxYear).toBe('2029/30');
   });
+
+  it('omits £0 State Pension from playbook and grades depleted (£0) portfolio years as Tight rather than 25y Strong', () => {
+    const underfundedProfile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 46,
+      targetRetirementAge: 60,
+      lifeExpectancyAge: 90,
+      includeStatePension: true,
+      qualifyingYears: 0,
+      statePensionAmountAnnual: 0,
+      grossAnnualSalary: 30000,
+      targetRetirementIncomeAnnual: 30000,
+      essentialRetirementIncomeAnnual: 0, // unset 0 should fall back to 65% (£19,500), not £0
+      crystallisationMode: 'ufpls',
+    };
+    const smallPots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      workplacePensionBalance: 18000,
+      sippBalance: 0,
+      stocksAndSharesIsaBalance: 0,
+      cashIsaBalance: 12000,
+      cashSavingsBalance: 0,
+    };
+
+    const report = computePlanStressPlaybookReport(underfundedProfile, smallPots);
+    // No phantom £11,973/yr State Pension row when statePensionAmountAnnual === 0
+    expect(report.playbookItems.some((i) => i.action.includes('State Pension'))).toBe(false);
+
+    // Essential floor falls back to 65% of £30,000 = £19,500/yr
+    expect(report.essentialFloorReal).toBe(19500);
+
+    // Post-depletion years (e.g. Age 66+) must be 0y Tight, never 25y Strong or Covered
+    const depletedRow = report.liquidityRunway.find((r) => r.age === 66)!;
+    expect(depletedRow).toBeDefined();
+    expect(depletedRow.runwayYears).toBe(0);
+    expect(depletedRow.status).toBe('Tight');
+    expect(depletedRow.essentialCoveredByGuaranteed).toBe(false);
+    expect(depletedRow.essentialRunwayYears).toBe(0);
+    expect(depletedRow.essentialStatus).toBe('Tight');
+  });
 });

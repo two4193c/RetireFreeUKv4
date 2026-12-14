@@ -256,7 +256,7 @@ export const PlanInsightsCard: React.FC<PlanInsightsCardProps> = ({
                 </span>
               ) : (
                 <span className="text-rose-600 dark:text-rose-400">
-                  {scorecard.runwayYears} yrs runway from now
+                  {scorecard.retirementRunwayYears} yrs retired ({scorecard.runwayYears}y from now)
                 </span>
               )}
             </div>

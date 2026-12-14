@@ -1652,7 +1652,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
             discretionarySpend: discretionaryLiving,
             reinvestedExcess: reinvestSurplus,
             mortgageSpend: totalMortgageAlloc,
-            shortfall: p.incomeShortfall || 0,
+            shortfall: (p.incomeShortfall || 0) * scale,
           },
         };
       }

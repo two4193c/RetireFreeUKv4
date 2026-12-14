@@ -439,7 +439,11 @@ export function buildLsaAudit(
   const currentAge = profile.currentAge || 35;
   const partnerAgeDelta = (profile.partnerCurrentAge ?? currentAge) - currentAge;
 
-  const priTakeAge = getLumpSumTakeAge(profile);
+  const priIsUfplsOnly = profile.crystallisationMode === 'ufpls' && !profile.takeLumpSumAtStart;
+  const priAccessAge = getPensionAccessAge(profile);
+  const priTakeAge = priIsUfplsOnly
+    ? Math.max(priAccessAge, profile.targetRetirementAge || priAccessAge)
+    : getLumpSumTakeAge(profile);
   const priTakeProj = projections.find((p) => p.age === priTakeAge);
   const priPensionAtTake = priTakeProj
     ? (priTakeProj.primaryPensionPotBeforePcls ??
@@ -483,7 +487,13 @@ export function buildLsaAudit(
     return { primary };
   }
 
-  const partTakeAge = getPartnerLumpSumTakeAge(profile);
+  const partMode = profile.partnerCrystallisationMode || profile.crystallisationMode;
+  const partIsUfplsOnly = partMode === 'ufpls' && !(profile.partnerTakeLumpSumAtStart ?? profile.takeLumpSumAtStart);
+  const partAccessAge = getPartnerPensionAccessAge(profile);
+  const partRetAge = profile.partnerTargetRetirementAge || profile.targetRetirementAge || partAccessAge;
+  const partTakeAge = partIsUfplsOnly
+    ? Math.max(partAccessAge, partRetAge)
+    : getPartnerLumpSumTakeAge(profile);
   const partTakeProj = projections.find((p) => p.age + partnerAgeDelta === partTakeAge);
   const partPensionAtTake = partTakeProj
     ? (partTakeProj.partnerPensionPotBeforePcls ??
@@ -498,7 +508,6 @@ export function buildLsaAudit(
   const partTranches = (profile.crystallisationTranches || []).filter(
     (t) => t.enabled !== false && t.owner === 'partner'
   );
-  const partMode = profile.partnerCrystallisationMode || profile.crystallisationMode;
   const partIsPhased = partMode === 'phased_tranches' && partTranches.length > 0;
   let partScheduledDcPcls = partPcls.maxDcPcls;
   if (partIsPhased) {

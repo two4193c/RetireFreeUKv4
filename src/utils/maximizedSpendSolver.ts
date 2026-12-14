@@ -752,23 +752,35 @@ export function solveMaximizedSpend(options: SolveMaximizedSpendOptions): SolveM
     bestFinalPot = finalResult.finalPot;
   }
 
-  // Calculate extra lifetime spend across retirement years
+  // Calculate extra lifetime spend across retirement years (in Today's Money when adjustForInflation is active,
+  // comparing solved sustainable spend against planned baseline target spend so underfunded plans report a negative adjustment)
   const origTax = calculateUKTax(evalProfile, evalPots);
   const originalProjections = generateProjections(evalProfile, evalPots, origTax);
-  
-  let origLifetimeIncome = 0;
+  const useRealTerms = evalProfile.adjustForInflation !== false;
+  const infRate = (evalProfile.expectedInflationRate ?? 2.5) / 100;
+  const baseAgeForInflation = evalProfile.currentAge || retAge;
+
+  let origPlannedLifetimeSpend = 0;
   let maxLifetimeIncome = 0;
 
   for (let age = retAge; age <= clampedEndAge; age++) {
     const origRow = originalProjections.find((p) => p.age === age);
     const maxRow = bestProjections.find((p) => p.age === age);
+    const deflator = useRealTerms ? Math.pow(1 + infRate, Math.max(0, age - baseAgeForInflation)) : 1;
 
-    if (origRow) origLifetimeIncome += origRow.netRetirementIncome || 0;
-    if (maxRow) maxLifetimeIncome += maxRow.netRetirementIncome || 0;
+    if (origRow) {
+      // Planned baseline spend = achieved net income + any unmet shortfall in that year
+      const plannedNominal = (origRow.netRetirementIncome || 0) + (origRow.incomeShortfall || 0);
+      origPlannedLifetimeSpend += plannedNominal / deflator;
+    }
+    if (maxRow) {
+      maxLifetimeIncome += (maxRow.netRetirementIncome || 0) / deflator;
+    }
   }
 
-  const extraLifetimeSpend = Math.round(Math.max(0, maxLifetimeIncome - origLifetimeIncome));
+  const rawLifetimeDelta = Math.round(maxLifetimeIncome - origPlannedLifetimeSpend);
   const extraAnnualSpend = Math.round(bestFeasibleIncome - originalAnnualIncome);
+  const extraLifetimeSpend = extraAnnualSpend >= 0 ? Math.max(0, rawLifetimeDelta) : Math.min(0, rawLifetimeDelta);
   const boostPercentage = originalAnnualIncome > 0
     ? Math.round(((bestFeasibleIncome - originalAnnualIncome) / originalAnnualIncome) * 100)
     : 0;

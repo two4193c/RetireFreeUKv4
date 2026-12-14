@@ -1,4 +1,5 @@
 import { InvestmentPots, UserProfile, YearProjection } from '../types';
+import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { generateProjections, getProjectionEndAge } from './projectionEngine';
 import { getPensionAccessAge, getPartnerPensionAccessAge } from './ukTaxEngine';
 
@@ -518,8 +519,9 @@ export function computeLiquidityRunway(
   const currentAge = profile.currentAge || 50;
   const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
   const baseEssentialReal =
-    profile.essentialRetirementIncomeAnnual ??
-    Math.round((profile.targetRetirementIncomeAnnual || 30000) * 0.65);
+    profile.essentialRetirementIncomeAnnual && profile.essentialRetirementIncomeAnnual > 0
+      ? profile.essentialRetirementIncomeAnnual
+      : Math.round((profile.targetRetirementIncomeAnnual || 30000) * 0.65);
   const windowRows = (projections || []).filter((p) => p.age >= retAge && p.age <= retAge + 12);
 
   const rows: LiquidityRunwayRow[] = windowRows.map((p) => {
@@ -532,7 +534,9 @@ export function computeLiquidityRunway(
     const spendablePenDraw = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0));
     const annualPortfolioDraw = spendablePenDraw + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
     const plannedCapitalOutflow = p.lifeEventsExpense || 0;
-    const totalAnnualCashNeed = annualPortfolioDraw + plannedCapitalOutflow;
+    // Include any unmet retirement income shortfall so depleted (£0) portfolios are never graded as 25y "Strong" runway
+    const unmetShortfall = Math.max(0, p.incomeShortfall || 0);
+    const totalAnnualCashNeed = annualPortfolioDraw + plannedCapitalOutflow + unmetShortfall;
 
     const runwayYears =
       totalAnnualCashNeed > 0
@@ -546,7 +550,10 @@ export function computeLiquidityRunway(
     const matchingStage = profile.spendingPhases?.enabled
       ? (profile.spendingPhases.customRanges || []).find((r) => p.age >= r.startAge && p.age <= r.endAge)
       : undefined;
-    const essentialRealForAge = matchingStage?.essentialIncomeFloor ?? baseEssentialReal;
+    const essentialRealForAge =
+      matchingStage?.essentialIncomeFloor && matchingStage.essentialIncomeFloor > 0
+        ? matchingStage.essentialIncomeFloor
+        : baseEssentialReal;
     const essentialNominalForAge = essentialRealForAge * Math.pow(1 + infRate, Math.max(0, p.age - currentAge));
     const guaranteedIncome =
       (p.statePensionReceived || 0) +
@@ -775,8 +782,13 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
       });
     });
 
-  // 8. State Pensions
-  if (profile.includeStatePension !== false) {
+  // 8. State Pensions (only emit when actual expected State Pension > £0)
+  const priDefBoost = 1 + 0.058 * (profile.statePensionDeferralYears || 0);
+  const priSpAnnual =
+    (profile.statePensionAmountAnnual !== undefined
+      ? profile.statePensionAmountAnnual
+      : (profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL)) * priDefBoost;
+  if (profile.includeStatePension !== false && priSpAnnual > 0) {
     const spAge = (profile.statePensionAge || 67) + (profile.statePensionDeferralYears || 0);
     const y = yearForPrimaryAge(spAge);
     items.push({
@@ -787,11 +799,16 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
       category: 'DB / State Pension',
       owner: primaryName,
       action: `${primaryName} UK State Pension Commences`,
-      amountLabel: `£${Math.round(profile.statePensionAmountAnnual || 11973).toLocaleString()}/yr`,
+      amountLabel: `£${Math.round(priSpAnnual).toLocaleString()}/yr`,
       notes: 'Claim online via GOV.UK ~4 months before State Pension Age. Review IHT gifting capacity once guaranteed floor activates.',
     });
   }
-  if (profile.isCouplePlanning && profile.partnerIncludeStatePension !== false) {
+  const partDefBoost = 1 + 0.058 * (profile.partnerStatePensionDeferralYears || 0);
+  const partSpAnnual =
+    (profile.partnerStatePensionAmountAnnual !== undefined
+      ? profile.partnerStatePensionAmountAnnual
+      : (profile.partnerFullStatePensionAmount ?? profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL)) * partDefBoost;
+  if (profile.isCouplePlanning && profile.partnerIncludeStatePension !== false && partSpAnnual > 0) {
     const pSpAge = (profile.partnerStatePensionAge || 67) + (profile.partnerStatePensionDeferralYears || 0);
     const priAgeAtPSp = pSpAge - (partnerCurrentAge - currentAge);
     const y = yearForPrimaryAge(priAgeAtPSp);
@@ -803,7 +820,7 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
       category: 'DB / State Pension',
       owner: partnerName,
       action: `${partnerName} UK State Pension Commences`,
-      amountLabel: `£${Math.round(profile.partnerStatePensionAmountAnnual || 11973).toLocaleString()}/yr`,
+      amountLabel: `£${Math.round(partSpAnnual).toLocaleString()}/yr`,
       notes: 'Dual State Pension floor now active; portfolio withdrawal rate drops materially.',
     });
   }
