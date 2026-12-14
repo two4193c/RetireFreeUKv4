@@ -181,6 +181,13 @@ describe('ExportSection Full PDF Generation Audit across All 10 Test Personas', 
       expect(totalPages).toBeGreaterThanOrEqual(12);
       expect(badStrings).toEqual([]);
       expect(capturedCoordIssues).toEqual([]);
+
+      if (_id === 'ts_14_pre_nmpa_bridge_only_and_earnings_cap') {
+        expect(capturedTexts.some((ev) => ev.text === 'Earnings Cap')).toBe(true);
+      }
+      if (_id === 'ts_11_pcls_recycling_pure_annuity') {
+        expect(capturedTexts.some((ev) => ev.text.includes('Schedule 29'))).toBe(true);
+      }
     },
     45_000
   );

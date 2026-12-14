@@ -32,10 +32,10 @@ const suitePayload = JSON.parse(fs.readFileSync(suitePath, 'utf8')) as {
   scenarios: PlannerScenario[];
 };
 
-describe('Comprehensive 10-Persona App & Output Audit Suite', () => {
-  it('loads all 10 test scenarios in valid v2 backup JSON schema', () => {
+describe('Comprehensive 15-Persona App & Output Audit Suite', () => {
+  it('loads all 15 test scenarios in valid v2 backup JSON schema', () => {
     expect(suitePayload.version).toBe('v2');
-    expect(suitePayload.scenarios.length).toBe(10);
+    expect(suitePayload.scenarios.length).toBe(15);
   });
 
   describe.each(suitePayload.scenarios.map((s) => [s.id, s.name, s] as const))(
@@ -162,7 +162,7 @@ describe('Comprehensive 10-Persona App & Output Audit Suite', () => {
 
         // 9. Plan Stress & Playbook Engine
         const stressReport = computePlanStressPlaybookReport(profile, pots, projections);
-        const expectedSensitivityCount = profile.currentAge >= profile.targetRetirementAge ? 8 : 9;
+        const expectedSensitivityCount = profile.targetRetirementAge - 1 <= profile.currentAge ? 8 : 9;
         expect(stressReport.sensitivityRows.length).toBe(expectedSensitivityCount);
         expect(stressReport.sensitivityByAge.length).toBe(5);
         expect(stressReport.survivorScenarios.length).toBe(profile.isCouplePlanning ? 3 : 0);
@@ -243,7 +243,7 @@ describe('Comprehensive 10-Persona App & Output Audit Suite', () => {
     }
   );
 
-  it('verifies persona-specific domain rules across [TS-01] through [TS-10]', () => {
+  it('verifies persona-specific domain rules across [TS-01] through [TS-15]', () => {
     const byId = new Map(suitePayload.scenarios.map((s) => [s.id, s]));
 
     // TS-01: Glenn underfunded £0 SP
@@ -387,6 +387,76 @@ describe('Comprehensive 10-Persona App & Output Audit Suite', () => {
       expect(iht68.applicableIhtRate).toBe(0.36);
       expect(iht68.failedPetTaxLiability).toBeGreaterThan(0);
       expect(iht68.insurancePayout).toBe(150000);
+    }
+
+    // TS-11: PCLS Recycling Risk, Custom PCLS Age 62 & 100% Pure Annuity
+    {
+      const s = byId.get('ts_11_pcls_recycling_pure_annuity')!;
+      const p = sanitizeProfile(s.profile);
+      const pots = sanitizePots(s.pots, ZERO_POTS);
+      const tax = calculateUKTax(p, pots);
+      expect(tax.isPclsRecyclingRisk).toBe(true);
+      const lsa = buildLsaAudit(p, pots);
+      expect(lsa.primary.takeAge).toBe(62);
+      const proj = generateProjections(p, pots, tax);
+      expect(proj.find((r) => r.age === 63)?.annuityIncomeReceived).toBeGreaterThan(20000);
+    }
+
+    // TS-12: Interest-Only Mortgage PCLS Payoff, Spousal IHT Exemption & Fixed 2014 / Individual 2016 LSA
+    {
+      const s = byId.get('ts_12_interest_only_payoff_spousal_iht')!;
+      const p = sanitizeProfile(s.profile);
+      const pots = sanitizePots(s.pots, ZERO_POTS);
+      const lsa = buildLsaAudit(p, pots);
+      expect(lsa.primary.pcls.lsaLimit).toBe(375000);
+      expect(lsa.partner?.pcls.lsaLimit).toBe(290000);
+      const mort = computeMortgageSchedule(p);
+      expect(mort.get(60)?.retirementPayoffAmount).toBe(140000);
+      const proj = generateProjections(p, pots);
+      const iht75 = calculateIhtAtAge(p, proj.find((r) => r.age === 75), 75);
+      expect(iht75.isSpouseTransfer).toBe(true);
+      expect(iht75.netIhtLiability).toBe(0);
+    }
+
+    // TS-13: 0% Inflation & 0% Return Nominal Stress + Excluded State Pension
+    {
+      const s = byId.get('ts_13_zero_inflation_zero_return_nominal')!;
+      const p = sanitizeProfile(s.profile);
+      const pots = sanitizePots(s.pots, ZERO_POTS);
+      expect(p.expectedInflationRate).toBe(0);
+      expect(p.expectedInvestmentReturn).toBe(0);
+      expect(p.postRetirementReturn).toBe(0);
+      const proj = generateProjections(p, pots);
+      expect(proj.every((r) => (r.statePensionReceived || 0) === 0)).toBe(true);
+      expect(proj[0].estimatedPotGrowth).toBe(0);
+    }
+
+    // TS-14: Pre-NMPA Bridge-Only Deficit (£900k Pension / £0 ISA) & Earnings Cap Breach
+    {
+      const s = byId.get('ts_14_pre_nmpa_bridge_only_and_earnings_cap')!;
+      const p = sanitizeProfile(s.profile);
+      const pots = sanitizePots(s.pots, ZERO_POTS);
+      const tax = calculateUKTax(p, pots);
+      expect(tax.exceedsEligibleIncome).toBe(true);
+      const solver = solveContributionIncrease(p, pots, true);
+      // Locked pension cannot solve pre-NMPA bridge deficit -> only ISA is offered
+      expect(solver.sippSolution).toBeNull();
+      expect(solver.workplaceSolution).toBeNull();
+      expect(solver.isaSolution).not.toBeNull();
+    }
+
+    // TS-15: 14-Year Age-Gap Couple, Partner Gilt Ladder, Partner MPAA & Mixed IHT Split
+    {
+      const s = byId.get('ts_15_age_gap_couple_partner_gilt_mpaa_mixed_iht')!;
+      const p = sanitizeProfile(s.profile);
+      const pots = sanitizePots(s.pots, ZERO_POTS);
+      const pTax = calculatePartnerUKTax(p, sanitizePots(p.partnerPots, ZERO_POTS));
+      expect(pTax.pensionAnnualAllowanceLimit).toBe(10000);
+      const pGilt = calculateGiltLadder(p.partnerGiltLadderConfig!, p, sanitizePots(p.partnerPots, ZERO_POTS));
+      expect(pGilt.rungs.length).toBe(6);
+      const proj = generateProjections(p, pots);
+      const iht75 = calculateIhtAtAge(p, proj.find((r) => r.age === 75), 75);
+      expect(iht75.isSpouseTransfer).toBe(false);
     }
   });
 });
