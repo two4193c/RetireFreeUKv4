@@ -827,7 +827,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         totalCurrentPartner = 0;
       }
 
-      const shortfallYears = (projections || []).filter((p) => p.isRetired && (p.incomeShortfall || 0) > 0);
+      const shortfallYears = (projections || []).filter((p) => p.isRetired && p.age <= horizonAge && (p.incomeShortfall || 0) > 25);
       const isPlanFeasible = shortfallYears.length === 0;
 
       // Yield main UI thread to update button state & render spinner
@@ -1273,7 +1273,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // =========================================================================
       // SECTION 1c: PLAN INSIGHTS & STRATEGIC OPPORTUNITIES (MIRRORING APP)
       // =========================================================================
-      const planInsights = computePlanInsights(profile, pots, projections, exportTaxResult as any);
+      const planInsights = computePlanInsights(profile, pots, projections, exportTaxResult as any, mcNormalPrelim);
 
       // Helper for pagination checks inside Section 1c
       const checkInsightsPageBreak = (neededH: number) => {
@@ -1875,7 +1875,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const iPct = Math.min(100, Math.round((isaUsed / isaLimit) * 100));
           doc.text(`£${Math.round(isaUsed).toLocaleString()} / ${iLimLabel} (${iPct}%)`, 155, tY + 3.5);
 
-          if (isTaxTrap) {
+          const exceedsEarnings = Boolean(
+            pTaxYr.exceedsEligibleIncome || (profile.isCouplePlanning && partTaxYr?.exceedsEligibleIncome)
+          );
+          const exceedsAa = Boolean(
+            (pTaxYr.annualAllowanceCharge || 0) > 0 || (profile.isCouplePlanning && (partTaxYr?.annualAllowanceCharge || 0) > 0)
+          );
+          if (exceedsEarnings) {
+            doc.setTextColor(190, 18, 60); // rose earnings cap breach
+            doc.setFont('helvetica', 'bold');
+            doc.text('Earnings Cap', 176, tY + 3.5);
+          } else if (exceedsAa) {
+            doc.setTextColor(190, 18, 60); // rose AA charge
+            doc.setFont('helvetica', 'bold');
+            doc.text('AA Breach', 178, tY + 3.5);
+          } else if (isTaxTrap) {
             doc.setTextColor(180, 83, 9); // amber 60% tax trap
             doc.setFont('helvetica', 'bold');
             doc.text('60% Trap', 178, tY + 3.5);
@@ -4130,7 +4144,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // 2.8% UK FIRE Benchmark (Indigo dashed)
       const y28Val = 2.8 <= swrYMax ? getSwrY(2.8) : null;
       const y35Val = 3.5 <= swrYMax ? getSwrY(3.5) : null;
+      const y50Val = 5.0 <= swrYMax ? getSwrY(5.0) : null;
       const swrLabelsTight = y28Val !== null && y35Val !== null && Math.abs(y28Val - y35Val) < 3.5;
+      const swrUpperTight = y35Val !== null && y50Val !== null && Math.abs(y50Val - y35Val) < 3.8;
 
       if (y28Val !== null) {
         const y28 = y28Val;
@@ -4142,7 +4158,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setTextColor(99, 102, 241);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(5.5);
-        doc.text('2.8% UK FIRE', 16, swrLabelsTight ? y28 + 2.6 : y28 + 1);
+        doc.text('2.8% UK FIRE', 16, swrLabelsTight ? y28 + 2.8 : y28 + 1);
       }
 
       // 3.5% UK Standard Safe Rate (Emerald dashed)
@@ -4156,12 +4172,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setTextColor(16, 185, 129);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(5.5);
-        doc.text('3.5% UK SWR', 16, swrLabelsTight ? y35 - 0.6 : y35 + 1);
+        const lbl35Y = swrUpperTight ? y35 + 0.5 : (swrLabelsTight ? y35 - 0.6 : y35 + 1);
+        doc.text('3.5% UK SWR', 16, lbl35Y);
       }
 
       // 5.0% Danger Zone (Rose dashed)
-      if (5.0 <= swrYMax) {
-        const y50 = getSwrY(5.0);
+      if (y50Val !== null) {
+        const y50 = y50Val;
         doc.setDrawColor(244, 63, 94);
         doc.setLineWidth(0.35);
         for (let dx = chartLeft; dx < chartRight; dx += 4) {
@@ -4169,8 +4186,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         }
         doc.setTextColor(225, 29, 72);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6);
-        doc.text('5.0% Danger', 16, y50 + 1);
+        doc.setFontSize(5.5);
+        doc.text('5.0% Danger', 16, swrUpperTight ? y50 - 1.5 : y50 + 1);
       }
 
       // X-Axis Age Ticks & Trajectory Curve
@@ -4887,14 +4904,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(fmtVal, 16, stepY + 1.5);
       });
 
-      // X-Axis Milestone Ticks (sorted + collision guard)
-      const milestoneAges = Array.from(new Set([currentAge, profile.pensionAccessAge || 57, targetAge, profile.statePensionAge || 67, 75, horizonAge])).sort((a, b) => a - b);
+      // X-Axis Milestone Ticks (aligned to full plotted projection span so ticks match curves pixel-for-pixel)
+      const diag2EndAge = (projections && projections.length > 0) ? projections[projections.length - 1].age : horizonAge;
+      const diag2Span = Math.max(1, diag2EndAge - currentAge);
+      const milestoneAges = Array.from(
+        new Set([currentAge, profile.pensionAccessAge || 57, targetAge, profile.statePensionAge || 67, 75, horizonAge, diag2EndAge])
+      )
+        .filter((a) => a >= currentAge && a <= diag2EndAge)
+        .sort((a, b) => a - b);
       let lastDiag2LabelX = -999;
       milestoneAges.forEach((mAge) => {
-        const pct = Math.max(0, Math.min(1, (mAge - currentAge) / (horizonAge - currentAge || 1)));
+        const pct = Math.max(0, Math.min(1, (mAge - currentAge) / diag2Span));
         const tickX = 32 + pct * 154;
         doc.line(tickX, graphBoxY + 66, tickX, graphBoxY + 68);
-        if (tickX - lastDiag2LabelX >= 14 || mAge === horizonAge) {
+        if (tickX - lastDiag2LabelX >= 14 || mAge === diag2EndAge) {
           doc.text(`Age ${mAge}`, tickX - 5, graphBoxY + 72);
           lastDiag2LabelX = tickX;
         }
@@ -5335,18 +5358,44 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       const d5BoxY = p6Y + 14;
 
-      // EXPLICIT Y-AXIS NUMERICAL SCALES (+£20k, +£10k, £0 Baseline, -£5k, -£10k)
+      // Compute real data-driven surplus / deficit values across 7 sampled retirement ages up to horizonAge
+      const diag5StartAge = Math.max(currentAge, targetAge);
+      const diag5EndAge = Math.max(diag5StartAge + 1, horizonAge);
+      const xAges = Array.from({ length: 7 }, (_, i) =>
+        Math.round(diag5StartAge + ((diag5EndAge - diag5StartAge) * i) / 6)
+      );
+
+      // For each sampled age, compute actual real-terms annual shortfall (<0) or sustainable buffer (>0)
+      const d5InfRate = (profile.expectedInflationRate ?? 2.5) / 100;
+      const d5Values = xAges.map((a) => {
+        const row = (projections || []).find((p) => p.age === a);
+        if (!row) return 0;
+        const defl = profile.adjustForInflation !== false ? Math.pow(1 + d5InfRate, Math.max(0, a - currentAge)) : 1;
+        const sf = (row.incomeShortfall || 0) / defl;
+        if (sf > 25) return -sf;
+        const excess = (row.annualIncomeExcess || 0) / defl;
+        if (excess > 50) return excess;
+        // Funded year with remaining capital: show annualized remaining pot buffer (>0)
+        const remYears = Math.max(1, diag5EndAge - a + 1);
+        return Math.max(0, ((row.totalPot || 0) / defl) / remYears);
+      });
+
+      const maxPosVal = Math.max(10000, ...d5Values.filter((v) => v > 0));
+      const maxNegVal = Math.max(10000, ...d5Values.filter((v) => v < 0).map((v) => Math.abs(v)));
+      const fmtD5Scale = (v: number, sign: '+' | '-') =>
+        v >= 1000000 ? `${sign}£${(v / 1000000).toFixed(1)}M` : `${sign}£${Math.round(v / 1000)}k`;
+
+      // EXPLICIT Y-AXIS NUMERICAL SCALES (dynamic to real data)
       doc.setDrawColor(226, 232, 240);
       doc.setFontSize(6.5);
       doc.setTextColor(100, 116, 139);
       doc.setFont('helvetica', 'bold');
 
-      // Grid lines for Y-axis scale
       doc.line(32, d5BoxY + 8, 186, d5BoxY + 8);
-      doc.text('+£20,000', 16, d5BoxY + 9.5);
+      doc.text(fmtD5Scale(maxPosVal, '+'), 16, d5BoxY + 9.5);
 
       doc.line(32, d5BoxY + 18, 186, d5BoxY + 18);
-      doc.text('+£10,000', 16, d5BoxY + 19.5);
+      doc.text(fmtD5Scale(maxPosVal / 2, '+'), 16, d5BoxY + 19.5);
 
       // ZERO BASELINE LINE (Solid Slate Line)
       doc.setDrawColor(71, 85, 105);
@@ -5359,44 +5408,29 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setLineWidth(0.2);
       doc.line(32, d5BoxY + 37, 186, d5BoxY + 37);
       doc.setTextColor(225, 29, 72);
-      doc.text('-£5,000', 16, d5BoxY + 38.5);
+      doc.text(fmtD5Scale(maxNegVal / 2, '-'), 16, d5BoxY + 38.5);
 
       doc.line(32, d5BoxY + 44, 186, d5BoxY + 44);
-      doc.text('-£10,000', 16, d5BoxY + 45.5);
+      doc.text(fmtD5Scale(maxNegVal, '-'), 16, d5BoxY + 45.5);
 
-      // EXPLICIT X-AXIS AGE SCALES (full projection horizon, e.g. 60..100)
-      const diag5EndAge = (projections && projections.length > 0) ? projections[projections.length - 1].age : horizonAge;
-      const diag5StartAge = Math.min(60, Math.max(targetAge, 55));
-      const xAges = Array.from({ length: 7 }, (_, i) =>
-        Math.round(diag5StartAge + ((diag5EndAge - diag5StartAge) * i) / 6)
-      );
       doc.setFontSize(6.5);
       doc.setTextColor(100, 116, 139);
       xAges.forEach((a, idx) => {
-        const xPos = 36 + idx * 24;
+        const xPos = 38 + idx * 24;
         doc.line(xPos, d5BoxY + 27, xPos, d5BoxY + 29);
-        doc.text(`Age ${a}`, xPos - 4, d5BoxY + 50);
+        doc.text(`Age ${a}`, xPos - 5, d5BoxY + 50);
+
+        const val = d5Values[idx];
+        if (val < -1) {
+          const barH = Math.max(2, Math.min(16, (Math.abs(val) / maxNegVal) * 16));
+          doc.setFillColor(225, 29, 72);
+          doc.rect(xPos - 4, d5BoxY + 28, 8, barH, 'F');
+        } else if (val > 1) {
+          const barH = Math.max(2, Math.min(20, (val / maxPosVal) * 20));
+          doc.setFillColor(16, 185, 129);
+          doc.rect(xPos - 4, d5BoxY + 28 - barH, 8, barH, 'F');
+        }
       });
-
-      // Visual Surplus Bars (Emerald) above £0 Baseline
-      doc.setFillColor(16, 185, 129);
-      doc.rect(34, d5BoxY + 10, 8, 18, 'F');
-      doc.rect(58, d5BoxY + 12, 8, 16, 'F');
-      doc.rect(82, d5BoxY + 14, 8, 14, 'F');
-      doc.rect(106, d5BoxY + 16, 8, 12, 'F');
-
-      if (!isPlanFeasible) {
-        // Visual Deficit Bars (Rose) below £0 Baseline
-        doc.setFillColor(225, 29, 72);
-        doc.rect(130, d5BoxY + 28, 8, 10, 'F');
-        doc.rect(154, d5BoxY + 28, 8, 14, 'F');
-        doc.rect(178, d5BoxY + 28, 8, 16, 'F');
-      } else {
-        doc.setFillColor(16, 185, 129);
-        doc.rect(130, d5BoxY + 18, 8, 10, 'F');
-        doc.rect(154, d5BoxY + 20, 8, 8, 'F');
-        doc.rect(178, d5BoxY + 22, 8, 6, 'F');
-      }
 
       // LEGEND ENTIRELY INSIDE ENCLOSING BOX 5
       let d5LgY = d5BoxY + 58;
@@ -6700,7 +6734,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'italic');
       doc.setFontSize(7.2);
       doc.setTextColor(100, 116, 139);
-      doc.text(`Baseline Final Real Wealth @ Age ${horizonAge}: £${stressPlaybook.baselineFinalRealWealth.toLocaleString()} (Today's £). Shown across milestone horizons (Ages 100 / 95 / 90 / 85 / 80).`, 14, spY);
+      const horizonBaselineReal =
+        stressPlaybook.sensitivityByAge?.find((t) => t.age === horizonAge)?.baselineRealWealth ??
+        stressPlaybook.baselineFinalRealWealth;
+      doc.text(`Baseline Final Real Wealth @ Age ${horizonAge}: £${horizonBaselineReal.toLocaleString()} (Today's £). Shown across milestone horizons (Ages 100 / 95 / 90 / 85 / 80).`, 14, spY);
       spY += 5;
 
       const sensitivityTables =
@@ -7091,9 +7128,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('Base Allowances (NRB + RNRB):', 110, mc3Y + 12);
       doc.setFont('helvetica', 'normal');
       const baseAllowances = ihtSettings.passMainResidenceToDescendants
-        ? (profile.isCouplePlanning ? '£650k NRB + up to £350k RNRB*' : '£325k NRB + up to £175k RNRB*')
+        ? (profile.isCouplePlanning ? '£650k NRB + £350k RNRB*' : '£325k NRB + £175k RNRB*')
         : (profile.isCouplePlanning ? '£650k NRB (RNRB N/A)' : '£325k NRB (RNRB N/A)');
-      doc.text(baseAllowances, 156, mc3Y + 12);
+      doc.text(baseAllowances, 192, mc3Y + 12, { align: 'right' });
 
       doc.setFont('helvetica', 'bold');
       doc.text('Property Upsize / Downsize:', 18, mc3Y + 18.5);
@@ -7623,10 +7660,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         // Legend with vector boxes instead of unicode symbols
         doc.setFontSize(6.5);
         const lgItems = [
-          { label: 'P10', color: [225, 29, 72] as [number, number, number], x: 120 },
-          { label: 'P25', color: [217, 119, 6] as [number, number, number], x: 135 },
-          { label: 'Median (P50)', color: [37, 99, 235] as [number, number, number], x: 150 },
-          { label: 'P90', color: [16, 185, 129] as [number, number, number], x: 175 },
+          { label: 'P10', color: [225, 29, 72] as [number, number, number], x: 102 },
+          { label: 'P25', color: [217, 119, 6] as [number, number, number], x: 117 },
+          { label: 'Median (P50)', color: [37, 99, 235] as [number, number, number], x: 132 },
+          { label: 'P75', color: [13, 148, 136] as [number, number, number], x: 159 },
+          { label: 'P90', color: [16, 185, 129] as [number, number, number], x: 174 },
         ];
         lgItems.forEach((lg) => {
           doc.setFillColor(lg.color[0], lg.color[1], lg.color[2]);

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { InvestmentPots, UserProfile, YearProjection } from '../types';
 import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngine';
+import { getProjectionEndAge } from '../utils/projectionEngine';
 import {
   Activity,
   ShieldAlert,
@@ -30,6 +31,11 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
     [profile, pots, projections]
   );
 
+  const horizonAge = getProjectionEndAge(profile);
+  const horizonBaselineReal =
+    report.sensitivityByAge.find((t) => t.age === horizonAge)?.baselineRealWealth ??
+    report.baselineFinalRealWealth;
+
   const tabs = [
     { id: 'sensitivity' as const, label: 'Sensitivity Matrix', icon: Activity, count: report.sensitivityRows.length },
     ...(profile.isCouplePlanning
@@ -53,7 +59,7 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
         </div>
         <div className="flex items-center gap-2 text-xs">
           <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-200">
-            Baseline Final Real: £{report.baselineFinalRealWealth.toLocaleString()}
+            Baseline Real @ {horizonAge}: £{horizonBaselineReal.toLocaleString()}
           </span>
           <span
             className={`px-2.5 py-1 rounded-full font-bold ${

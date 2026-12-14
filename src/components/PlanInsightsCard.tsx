@@ -252,7 +252,7 @@ export const PlanInsightsCard: React.FC<PlanInsightsCardProps> = ({
             <div className="text-[10px] font-bold">
               {scorecard.isFullyFunded ? (
                 <span className="text-primary-600 dark:text-primary-400">
-                  +£{(scorecard.finalPotBalance || 0).toLocaleString()} surplus at 90
+                  +£{(scorecard.finalPotBalance || 0).toLocaleString()} surplus at {getProjectionEndAge(profile)}
                 </span>
               ) : (
                 <span className="text-rose-600 dark:text-rose-400">

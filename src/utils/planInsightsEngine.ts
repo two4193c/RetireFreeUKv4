@@ -134,13 +134,13 @@ export function computePlanInsights(
   // ---------------------------------------------------------------------------
   // 1. Evaluate Projections & Decumulation Horizon
   // ---------------------------------------------------------------------------
-  const retiredProjections = projections.filter((p) => p.isRetired || p.age >= targetAge);
-  const shortfallYears = projections.filter((p) => p.isRetired && (p.incomeShortfall || 0) > 0);
+  const retiredProjections = projections.filter((p) => (p.isRetired || p.age >= targetAge) && p.age <= horizonAge);
+  const shortfallYears = projections.filter((p) => p.isRetired && p.age <= horizonAge && (p.incomeShortfall || 0) > 25);
   const isFullyFunded = shortfallYears.length === 0 && projections.length > 0;
   const firstShortfall = shortfallYears[0];
   const depletionAge = firstShortfall?.age;
 
-  const lastProj = projections[projections.length - 1];
+  const lastProj = projections.find((p) => p.age === horizonAge) || projections[projections.length - 1];
   const finalPotBalance = lastProj ? Math.round(lastProj.totalPot) : 0;
   const terminalAge = lastProj?.age || horizonAge;
   const terminalYears = Math.max(0, terminalAge - currentAge);
@@ -257,7 +257,10 @@ export function computePlanInsights(
   // ---------------------------------------------------------------------------
   // 5. Estimated Monte Carlo / Stochastic Resilience
   // ---------------------------------------------------------------------------
-  let monteCarloEstimatedSuccess = monteCarloResult?.successRateAge85 ?? monteCarloResult?.successRate;
+  let monteCarloEstimatedSuccess =
+    monteCarloResult?.successRate ??
+    monteCarloResult?.successRateTargetAge ??
+    monteCarloResult?.successRateAge85;
   if (monteCarloEstimatedSuccess === undefined) {
     if (!isFullyFunded) {
       const yearsToDepletion = (depletionAge || targetAge) - targetAge;
