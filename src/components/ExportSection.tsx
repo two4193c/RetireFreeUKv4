@@ -7189,10 +7189,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setTextColor(51, 65, 85);
         }
 
+        const fmtIhtGbp = (n: number) => {
+          const r = Math.round(n || 0);
+          return r < 0 ? `-£${Math.abs(r).toLocaleString()}` : `£${r.toLocaleString()}`;
+        };
         doc.text(row.label, 18, mc3Y + 3.8);
-        doc.text(`£${Math.round((row.a80) || 0).toLocaleString()}`, 115, mc3Y + 3.8, { align: 'right' });
-        doc.text(`£${Math.round((row.a90) || 0).toLocaleString()}`, 153, mc3Y + 3.8, { align: 'right' });
-        doc.text(`£${Math.round((row.a100) || 0).toLocaleString()}`, 192, mc3Y + 3.8, { align: 'right' });
+        doc.text(fmtIhtGbp(row.a80), 115, mc3Y + 3.8, { align: 'right' });
+        doc.text(fmtIhtGbp(row.a90), 153, mc3Y + 3.8, { align: 'right' });
+        doc.text(fmtIhtGbp(row.a100), 192, mc3Y + 3.8, { align: 'right' });
 
         mc3Y += row.isNet || row.isTax ? 5.5 : 5;
       });
@@ -8270,7 +8274,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               doc.text('Baseline', 160, mY + 4.2);
             } else {
               doc.setTextColor(gain > 0 ? 16 : 225, gain > 0 ? 185 : 29, gain > 0 ? 129 : 72); // emerald-600 or rose-600
-              doc.text(`${gain > 0 ? '+' : ''}£${Math.round(gain).toLocaleString()}`, 160, mY + 4.2);
+              doc.text(`${gain > 0 ? '+' : '-'}£${Math.abs(Math.round(gain)).toLocaleString()}`, 160, mY + 4.2);
             }
           };
           
