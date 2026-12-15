@@ -106,7 +106,7 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
       const scale = adjustInflation ? 1 / Math.pow(1 + inflationRate, yearOffset) : 1;
 
       totalGrowth += (p.estimatedPotGrowth || 0) * scale;
-      totalWithdrawals += (p.totalWithdrawalAmount || 0) * scale;
+      totalWithdrawals += Math.max(0, (p.totalWithdrawalAmount || 0) - (p.pclsReinvestedToPots || 0)) * scale;
       totalTaxWithdrawals += (p.taxOnWithdrawal || 0) * scale;
       totalContributions += (p.annualContributionTotal || 0) * scale;
     });
@@ -167,7 +167,7 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
         Math.round((p.cashGiaPot || 0) * scale),
         Math.round((p.giltLadderPot || 0) * scale),
         Math.round((p.estimatedPotGrowth || 0) * scale),
-        Math.round((p.totalWithdrawalAmount || 0) * scale),
+        Math.round(Math.max(0, (p.totalWithdrawalAmount || 0) - (p.pclsReinvestedToPots || 0)) * scale),
         Math.round((p.taxOnWithdrawal || 0) * scale),
         Math.round((p.netRetirementIncome || 0) * scale),
         Math.round((p.targetRetirementIncome || 0) * scale),
@@ -550,9 +550,9 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
                     <td className="py-3 px-3.5 text-right font-extrabold whitespace-nowrap">
                       {p.isRetired ? (
                         <div className="flex flex-col text-right">
-                          {p.totalWithdrawalAmount > 0 && (
+                          {Math.max(0, (p.totalWithdrawalAmount || 0) - (p.pclsReinvestedToPots || 0)) > 0 && (
                             <span className="text-indigo-600 dark:text-indigo-400">
-                              {formatCurrency(p.totalWithdrawalAmount, adjustInflation, yearOffset)}
+                              {formatCurrency(Math.max(0, (p.totalWithdrawalAmount || 0) - (p.pclsReinvestedToPots || 0)), adjustInflation, yearOffset)}
                             </span>
                           )}
                           {(p.annuityIncomeReceived || 0) > 0 && (
@@ -567,7 +567,7 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
                           )}
                           {(p.pclsTaxFreeDrawnThisYear || 0) > 0 && (
                             <span className="text-emerald-600 dark:text-emerald-400 text-[11px] font-bold">
-                              +{formatCurrency(p.pclsTaxFreeDrawnThisYear, adjustInflation, yearOffset)} (DC PCLS)
+                              +{formatCurrency(p.pclsTaxFreeDrawnThisYear, adjustInflation, yearOffset)} {(p.pclsReinvestedToPots || 0) >= (p.pclsTaxFreeDrawnThisYear || 0) ? '(PCLS → Pot Transfer)' : '(DC PCLS)'}
                             </span>
                           )}
                           {(p.dbTaxFreeLumpSumReceived || 0) > 0 && (
@@ -575,7 +575,7 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
                               +{formatCurrency(p.dbTaxFreeLumpSumReceived, adjustInflation, yearOffset)} (DB Lump Sum)
                             </span>
                           )}
-                          {p.totalWithdrawalAmount === 0 && (p.annuityIncomeReceived || 0) === 0 && (p.giltLadderIncomeReceived || 0) === 0 && (p.dbTaxFreeLumpSumReceived || 0) === 0 && (p.pclsTaxFreeDrawnThisYear || 0) === 0 && (
+                          {Math.max(0, (p.totalWithdrawalAmount || 0) - (p.pclsReinvestedToPots || 0)) === 0 && (p.annuityIncomeReceived || 0) === 0 && (p.giltLadderIncomeReceived || 0) === 0 && (p.dbTaxFreeLumpSumReceived || 0) === 0 && (p.pclsTaxFreeDrawnThisYear || 0) === 0 && (
                             <span className="text-slate-300 dark:text-slate-600">-</span>
                           )}
                         </div>

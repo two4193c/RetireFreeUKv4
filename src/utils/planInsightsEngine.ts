@@ -159,8 +159,11 @@ export function computePlanInsights(
   // ---------------------------------------------------------------------------
   const retProj = projections.find((p) => p.age === targetAge) || retiredProjections[0];
   const potAtRetirement = retProj ? retProj.totalPot : 0;
+  // Exclude internal PCLS->ISA/pot transfers from drawdown (they are wrapper transfers, not spending withdrawals)
   const privateDrawdownAtRet = retProj
-    ? (retProj.pensionDrawdown || 0) + (retProj.isaDrawdown || 0) + (retProj.cashDrawdown || 0)
+    ? Math.max(0, (retProj.pensionDrawdown || 0) - (retProj.pclsReinvestedToPots || 0)) +
+      (retProj.isaDrawdown || 0) +
+      (retProj.cashDrawdown || 0)
     : targetIncome;
 
   const initialSwr = potAtRetirement > 0
@@ -922,7 +925,7 @@ export function computePlanInsights(
             (retRowForBuf.giltLadderPot ?? 0)
           : 0;
         const cashNeedAtRetCheck = retRowForBuf
-          ? Math.max(0, (retRowForBuf.totalWithdrawalAmount ?? 0) + (retRowForBuf.lifeEventsExpense ?? 0))
+          ? Math.max(0, Math.max(0, (retRowForBuf.totalWithdrawalAmount ?? 0) - (retRowForBuf.pclsReinvestedToPots ?? 0)) + (retRowForBuf.lifeEventsExpense ?? 0))
           : 0;
         const runwayAtRetCheck =
           cashNeedAtRetCheck > 0 ? Math.round((lowRiskAtRetCheck / cashNeedAtRetCheck) * 10) / 10 : 99;
@@ -1033,7 +1036,7 @@ export function computePlanInsights(
       (firstRetiredProj.giltLadderPot ?? 0);
     const cashNeedAtRet = Math.max(
       0,
-      (firstRetiredProj.totalWithdrawalAmount ?? 0) + (firstRetiredProj.lifeEventsExpense ?? 0)
+      Math.max(0, (firstRetiredProj.totalWithdrawalAmount ?? 0) - (firstRetiredProj.pclsReinvestedToPots ?? 0)) + (firstRetiredProj.lifeEventsExpense ?? 0)
     );
     const runwayAtRet = cashNeedAtRet > 0 ? Math.round((lowRiskAtRet / cashNeedAtRet) * 10) / 10 : 99;
     if (cashNeedAtRet > 0 && runwayAtRet < 2.5) {

@@ -3786,7 +3786,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           ? (ihtEvalFinal.netIhtLiability / ihtEvalFinal.grossEstateValuation) * 100
           : 0;
       const ihtScore = Math.min(100, Math.max(0, Math.round(100 - effIhtSharePct * 2.5)));
-      const volScore = Math.min(100, Math.max(0, Math.round((3.5 / Math.max((optRetRows[0]?.totalWithdrawalAmount || 0) / (optRetRows[0]?.totalPot || 1) * 100, 0.1)) * 70)));
+      const firstRetActualOutflow = Math.max(0, (optRetRows[0]?.totalWithdrawalAmount || 0) - (optRetRows[0]?.pclsReinvestedToPots || 0));
+      const volScore = Math.min(100, Math.max(0, Math.round((3.5 / Math.max(firstRetActualOutflow / (optRetRows[0]?.totalPot || 1) * 100, 0.1)) * 70)));
       const retDbFloor = (profile.dbPensions || [])
         .filter((d) => d.enabled !== false && (profile.isCouplePlanning || d.owner !== 'partner'))
         .reduce((sum, d) => sum + (d.annualIncome || 0), 0);
@@ -3985,7 +3986,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           (aRow.partnerTaxFreeFixedIncomeReceived || 0) +
           (aRow.primaryAnnuityIncomeReceived || 0) +
           (aRow.partnerAnnuityIncomeReceived || 0);
-        const grossD = aRow.totalWithdrawalAmount || 0;
+        const grossD = Math.max(0, (aRow.totalWithdrawalAmount || 0) - (aRow.pclsReinvestedToPots || 0));
         const taxableIncomeD =
           (aRow.primaryStatePensionReceived || 0) +
           (aRow.partnerStatePensionReceived || 0) +
@@ -4054,7 +4055,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         let sp = (r.primaryStatePensionReceived || 0) + (r.partnerStatePensionReceived || 0);
         let isaDrawdown = (r.primaryIsaDrawdown || 0) + (r.partnerIsaDrawdown || 0);
         let cashWithdrawal = (r.primaryCashDrawdown || 0) + (r.partnerCashDrawdown || 0) + (r.primaryTaxFreeFixedIncomeReceived || 0) + (r.partnerTaxFreeFixedIncomeReceived || 0) + (r.primaryGiltLadderIncomeReceived || 0) + (r.partnerGiltLadderIncomeReceived || 0);
-        let pensionTaxFree = (r.primaryPensionDrawdownTaxFree || 0) + (r.partnerPensionDrawdownTaxFree || 0);
+        let pensionTaxFree = Math.max(0, ((r.primaryPensionDrawdownTaxFree || 0) + (r.partnerPensionDrawdownTaxFree || 0)) - (r.pclsReinvestedToPots || 0));
         const yrsFromNowS = Math.max(0, r.age - currentAge);
         const inflFS = Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowS);
         const bandIndexMultS = getTaxBandInflationMultiplier(profile, baseCalYrOpt + yrsFromNowS, inflFS, baseCalYrOpt);
@@ -4200,12 +4201,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const grossDrawdown = p.totalWithdrawalAmount > 0
           ? p.totalWithdrawalAmount
           : (p.pensionDrawdown || 0) + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
-        // Exclude one-off PCLS lump sums and reinvested excess surplus so EWR measures recurring lifestyle demand
+        // Exclude internal PCLS->ISA/pot transfers (not a drawdown) and one-off PCLS / reinvested excess surplus
+        const pclsReinvested = p.pclsReinvestedToPots || 0;
+        const actualPortfolioOutflow = Math.max(0, grossDrawdown - pclsReinvested);
         const recurringDrawdown = Math.max(
           0,
-          grossDrawdown - (p.pclsTaxFreeDrawnThisYear || 0) - (p.annualIncomeExcess || 0)
+          grossDrawdown - Math.max(p.pclsTaxFreeDrawnThisYear || 0, pclsReinvested) - (p.annualIncomeExcess || 0)
         );
-        const startingPortfolio = totalPortfolio + grossDrawdown;
+        // Reinvested PCLS remains inside totalPortfolio (moved from Pension to ISA/pots), so add back only actual outflow
+        const startingPortfolio = totalPortfolio + actualPortfolioOutflow;
         const effectiveSwr = startingPortfolio > 0
           ? Math.min(30, Math.max(0, (recurringDrawdown / startingPortfolio) * 100))
           : 0;
@@ -7697,7 +7701,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const yrsToEnd = Math.max(0, lastP.age - (profile.currentAge || 35));
           const defl = Math.pow(1 + cpiRate, yrsToEnd);
           const realEndPot = Math.round((lastP.totalPot || 0) / defl);
-          const nomEndDraw = (lastP.pensionDrawdown || 0) + (lastP.isaDrawdown || 0) + (lastP.cashDrawdown || 0);
+          const nomEndDraw = Math.max(0, (lastP.pensionDrawdown || 0) - (lastP.pclsReinvestedToPots || 0)) + (lastP.isaDrawdown || 0) + (lastP.cashDrawdown || 0);
           const realEndDraw = Math.round(nomEndDraw / defl);
           const realEndNet = Math.round((lastP.netRetirementIncome || 0) / defl);
 
@@ -7799,7 +7803,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const yrsToEnd = Math.max(0, lastP.age - (profile.currentAge || 35));
           const defl = Math.pow(1 + cpiRate, yrsToEnd);
           const realEndPot = Math.round((lastP.totalPot || 0) / defl);
-          const nomEndDraw = (lastP.pensionDrawdown || 0) + (lastP.isaDrawdown || 0) + (lastP.cashDrawdown || 0);
+          const nomEndDraw = Math.max(0, (lastP.pensionDrawdown || 0) - (lastP.pclsReinvestedToPots || 0)) + (lastP.isaDrawdown || 0) + (lastP.cashDrawdown || 0);
           const realEndDraw = Math.round(nomEndDraw / defl);
           const realEndNet = Math.round((lastP.netRetirementIncome || 0) / defl);
 

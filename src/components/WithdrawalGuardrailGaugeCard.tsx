@@ -54,8 +54,13 @@ export const WithdrawalGuardrailGaugeCard: React.FC<WithdrawalGuardrailGaugeCard
   let withdrawalNeeded = 0;
 
   if (currentAge < retAge && retRow) {
+    // Exclude internal PCLS->ISA/pot transfers (not a lifestyle drawdown; funds stay inside totalPot)
+    const netPortfolioWithdrawal = Math.max(
+      0,
+      (retRow.totalWithdrawalAmount || 0) - (retRow.pclsReinvestedToPots || 0)
+    );
     const rawStartingRetirementCapital = retRow.isRetired
-      ? (retRow.totalPot || 0) + (retRow.totalWithdrawalAmount || 0)
+      ? (retRow.totalPot || 0) + netPortfolioWithdrawal
       : (retRow.totalPot || 0);
 
     const yearOffset = Math.max(0, retAge - currentAge);
@@ -77,8 +82,8 @@ export const WithdrawalGuardrailGaugeCard: React.FC<WithdrawalGuardrailGaugeCard
       (retRow.taxFreeFixedIncomeReceived || 0);
     guaranteedIncomeAtRetirement = Math.round(nominalGuaranteed * scale);
 
-    if (retRow.isRetired && (retRow.totalWithdrawalAmount || 0) > 0) {
-      withdrawalNeeded = Math.round(retRow.totalWithdrawalAmount * scale);
+    if (retRow.isRetired && netPortfolioWithdrawal > 0) {
+      withdrawalNeeded = Math.round(netPortfolioWithdrawal * scale);
     } else {
       withdrawalNeeded = Math.max(0, targetIncome - guaranteedIncomeAtRetirement);
     }

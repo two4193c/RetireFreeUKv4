@@ -27,16 +27,20 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
       const totalPortfolio = p.totalPot || 0;
 
       // Use totalWithdrawalAmount (the authoritative engine-computed drawdown figure),
-      // excluding one-off PCLS lump sums and reinvested excess surplus so EWR tracks recurring lifestyle demand
+      // excluding internal PCLS->ISA/pot transfers (not a drawdown) and one-off PCLS / reinvested excess surplus
       const grossDrawdown = p.totalWithdrawalAmount > 0
         ? p.totalWithdrawalAmount
         : (p.pensionDrawdown || 0) + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
+      const pclsReinvested = p.pclsReinvestedToPots || 0;
+      const actualPortfolioOutflow = Math.max(0, grossDrawdown - pclsReinvested);
       const recurringDrawdown = Math.max(
         0,
-        grossDrawdown - (p.pclsTaxFreeDrawnThisYear || 0) - (p.annualIncomeExcess || 0)
+        grossDrawdown - Math.max(p.pclsTaxFreeDrawnThisYear || 0, pclsReinvested) - (p.annualIncomeExcess || 0)
       );
 
-      const startingPortfolio = totalPortfolio + grossDrawdown;
+      // Reinvested PCLS stays inside totalPortfolio (wrapper transfer from Pension to ISA/pots),
+      // so only actual net portfolio outflow is added back to reconstruct starting wealth.
+      const startingPortfolio = totalPortfolio + actualPortfolioOutflow;
       const effectiveSwr = startingPortfolio > 0 ? Math.min(30, Math.max(0, (recurringDrawdown / startingPortfolio) * 100)) : 0;
 
       return {

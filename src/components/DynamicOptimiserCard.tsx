@@ -233,7 +233,7 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
         sp = r.statePensionReceived || 0;
         isaDrawdown = r.isaDrawdown || 0;
         cashWithdrawal = (r.cashDrawdown || 0) + (r.taxFreeFixedIncomeReceived || 0) + (r.giltLadderIncomeReceived || 0);
-        pensionTaxFree = r.pensionDrawdownTaxFree || 0;
+        pensionTaxFree = Math.max(0, (r.pensionDrawdownTaxFree || 0) - (r.pclsReinvestedToPots || 0));
         paCap = isCouple ? effPA * 2 : effPA;
         basicCap = isCouple ? effBasicCeil * 2 : effBasicCeil;
         taxableRemaining = (r.dbPensionIncomeReceived || 0) + (r.taxableFixedIncomeReceived || 0) + (r.annuityIncomeReceived || 0) + (r.pensionDrawdownTaxable || 0);
@@ -241,7 +241,7 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
         sp = r.primaryStatePensionReceived || 0;
         isaDrawdown = r.primaryIsaDrawdown || 0;
         cashWithdrawal = (r.primaryCashDrawdown || 0) + (r.primaryTaxFreeFixedIncomeReceived || 0) + (r.primaryGiltLadderIncomeReceived || 0);
-        pensionTaxFree = r.primaryPensionDrawdownTaxFree || 0;
+        pensionTaxFree = Math.max(0, (r.primaryPensionDrawdownTaxFree || 0) - (r.primaryPclsReinvestedToPots || 0));
         paCap = effPA;
         basicCap = effBasicCeil;
         taxableRemaining = (r.primaryDbPensionIncomeReceived || 0) + (r.primaryTaxableFixedIncomeReceived || 0) + (r.primaryAnnuityIncomeReceived || 0) + (r.primaryPensionDrawdownTaxable || 0);
@@ -249,7 +249,7 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
         sp = r.partnerStatePensionReceived || 0;
         isaDrawdown = r.partnerIsaDrawdown || 0;
         cashWithdrawal = (r.partnerCashDrawdown || 0) + (r.partnerTaxFreeFixedIncomeReceived || 0) + (r.partnerGiltLadderIncomeReceived || 0);
-        pensionTaxFree = r.partnerPensionDrawdownTaxFree || 0;
+        pensionTaxFree = Math.max(0, (r.partnerPensionDrawdownTaxFree || 0) - (r.partnerPclsReinvestedToPots || 0));
         paCap = effPA;
         basicCap = effBasicCeil;
         taxableRemaining = (r.partnerDbPensionIncomeReceived || 0) + (r.partnerTaxableFixedIncomeReceived || 0) + (r.partnerAnnuityIncomeReceived || 0) + (r.partnerPensionDrawdownTaxable || 0);
@@ -294,14 +294,14 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
       if (viewMode === 'combined') {
         finalPot = retRows[retRows.length - 1]?.totalPot ?? 0;
         initialPot = retRows[0]?.totalPot ?? 1;
-        initialWithdrawal = retRows[0]?.totalWithdrawalAmount ?? 0;
+        initialWithdrawal = Math.max(0, (retRows[0]?.totalWithdrawalAmount ?? 0) - (retRows[0]?.pclsReinvestedToPots ?? 0));
         const dbFloor = (profile.dbPensions || []).filter(d => d.enabled !== false && (isCouple || d.owner !== 'partner')).reduce((s, d) => s + (d.annualIncome || 0), 0);
         const annFloor = Math.max(...retRows.map(r => r.annuityIncomeReceived || 0), 0);
         sp = (profile.includeStatePension !== false ? profile.statePensionAmountAnnual ?? 0 : 0) + (isCouple && profile.partnerIncludeStatePension !== false ? profile.partnerStatePensionAmountAnnual ?? 0 : 0) + dbFloor + annFloor;
       } else if (viewMode === 'primary') {
         finalPot = retRows[retRows.length - 1]?.primaryTotalPot ?? 0;
         initialPot = retRows[0]?.primaryTotalPot ?? 1;
-        initialWithdrawal = (retRows[0]?.primaryPensionDrawdown ?? 0) + (retRows[0]?.primaryIsaDrawdown ?? 0) + (retRows[0]?.primaryCashDrawdown ?? 0);
+        initialWithdrawal = Math.max(0, (retRows[0]?.primaryPensionDrawdown ?? 0) - (retRows[0]?.primaryPclsReinvestedToPots ?? 0)) + (retRows[0]?.primaryIsaDrawdown ?? 0) + (retRows[0]?.primaryCashDrawdown ?? 0);
         const dbFloor = (profile.dbPensions || []).filter(d => d.enabled !== false && d.owner !== 'partner').reduce((s, d) => s + (d.annualIncome || 0), 0);
         const annFloor = Math.max(...retRows.map(r => r.primaryAnnuityIncomeReceived || (!isCouple ? (r.annuityIncomeReceived || 0) : 0)), 0);
         sp = (profile.includeStatePension !== false ? profile.statePensionAmountAnnual ?? 0 : 0) + dbFloor + annFloor;
@@ -309,7 +309,7 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
       } else if (viewMode === 'partner') {
         finalPot = retRows[retRows.length - 1]?.partnerTotalPot ?? 0;
         initialPot = retRows[0]?.partnerTotalPot ?? 1;
-        initialWithdrawal = (retRows[0]?.partnerPensionDrawdown ?? 0) + (retRows[0]?.partnerIsaDrawdown ?? 0) + (retRows[0]?.partnerCashDrawdown ?? 0);
+        initialWithdrawal = Math.max(0, (retRows[0]?.partnerPensionDrawdown ?? 0) - (retRows[0]?.partnerPclsReinvestedToPots ?? 0)) + (retRows[0]?.partnerIsaDrawdown ?? 0) + (retRows[0]?.partnerCashDrawdown ?? 0);
         const dbFloor = (profile.dbPensions || []).filter(d => d.enabled !== false && d.owner === 'partner').reduce((s, d) => s + (d.annualIncome || 0), 0);
         const annFloor = Math.max(...retRows.map(r => r.partnerAnnuityIncomeReceived || 0), 0);
         sp = (isCouple && profile.partnerIncludeStatePension !== false ? profile.partnerStatePensionAmountAnnual ?? 0 : 0) + dbFloor + annFloor;
