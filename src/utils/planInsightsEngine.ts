@@ -908,6 +908,20 @@ export function computePlanInsights(
           owner: 'Household',
         });
       } else if (gkIsCuttingBaseline && gkSummary) {
+        const retRowForBuf = projections.find((p) => p.age >= targetAge);
+        const lowRiskAtRetCheck = retRowForBuf
+          ? (retRowForBuf.cashSavingsPot ?? 0) +
+            (retRowForBuf.premiumBondsPot ?? 0) +
+            (retRowForBuf.cashIsaPot ?? 0) +
+            (retRowForBuf.giltLadderPot ?? 0)
+          : 0;
+        const cashNeedAtRetCheck = retRowForBuf
+          ? Math.max(0, (retRowForBuf.totalWithdrawalAmount ?? 0) + (retRowForBuf.lifeEventsExpense ?? 0))
+          : 0;
+        const runwayAtRetCheck =
+          cashNeedAtRetCheck > 0 ? Math.round((lowRiskAtRetCheck / cashNeedAtRetCheck) * 10) / 10 : 99;
+        const hasCashBufferAlready = runwayAtRetCheck >= 2.5;
+
         opportunities.push({
           id: 'maximized_spend_calibrated',
           category: 'Decumulation & SWR',
@@ -915,7 +929,9 @@ export function computePlanInsights(
           impactLevel: 'High Impact',
           status: 'review_suggested',
           observation: `Although a straight-line deterministic projection leaves a terminal surplus, stochastic Monte Carlo Guyton-Klinger guardrails already deliver only ${gkDeliveryPct}% of your headline spending target (${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs trigger cuts).`,
-          actionableStep: `Do not increase baseline spending further; instead focus on smoothing Go-Go spending peaks or building a 3-year cash/gilt crash buffer so your current plan delivers closer to 100% of target.`,
+          actionableStep: hasCashBufferAlready
+            ? `Do not increase baseline spending further; maintain your existing ${runwayAtRetCheck >= 25 ? '25+' : runwayAtRetCheck}-year cash/gilt crash buffer and focus on smoothing Go-Go spending peaks so your current plan delivers closer to 100% of target.`
+            : `Do not increase baseline spending further; instead focus on smoothing Go-Go spending peaks or building a 3-year cash/gilt crash buffer so your current plan delivers closer to 100% of target.`,
           projectedBenefit: `Prevents over-committing lifestyle spending beyond what stochastic markets and the Stress Matrix can reliably sustain.`,
           owner: 'Household',
         });
