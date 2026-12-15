@@ -270,3 +270,97 @@ export function calculateIhtAtAge(
     isSpouseTransfer,
   };
 }
+
+export interface SpaSurplusSpendingCheckpoint {
+  evalAge: number;
+  spaStartAge: number;
+  windowEndAge: number;
+  windowYears: number;
+  isSecondDeathBasis: boolean;
+  finalIhtNominal: number;
+  finalIhtReal: number;
+  spendableIhtSurplusReal: number;
+  grossAnnualExtraReal: number;
+  netAnnualExtraSpendReal: number;
+  estTaxSavedReal: number;
+  pensionSharePct: number;
+  charityRateAlreadyUnlocked: boolean;
+}
+
+/**
+ * Evaluates whether an estate has material 2nd-death (or final) IHT exposure (>= £100k nominal)
+ * backed by spendable liquid financial wealth, and quantifies how much additional annual spending
+ * (in Today's £) could be safely unlocked once State Pensions begin (Ages SPA–85) — conditional
+ * on the portfolio being on/above plan at State Pension Age — to convert 52%–67% death-taxed
+ * pension/estate surplus into 20%-taxed lifestyle spending or exempt gifts.
+ */
+export function calculateSpaSurplusSpendingCheckpoint(
+  profile: UserProfile,
+  projections: YearProjection[],
+  preferredEvalAge?: number
+): SpaSurplusSpendingCheckpoint | null {
+  if (!projections || projections.length === 0) return null;
+
+  const currentAge = profile.currentAge || 35;
+  const maxProjAge = projections[projections.length - 1]?.age ?? 95;
+  const evalAge = Math.min(maxProjAge, preferredEvalAge ?? (maxProjAge >= 90 ? 90 : maxProjAge));
+  const pObj = projections.find((p) => p.age === evalAge) || projections[projections.length - 1];
+  if (!pObj) return null;
+
+  const baseRes = calculateIhtAtAge(profile, pObj, evalAge);
+  const ihtSettings = profile.ihtSettings || DEFAULT_IHT_SETTINGS;
+  const finalRes = baseRes.isSpouseTransfer
+    ? calculateIhtAtAge(
+        { ...profile, ihtSettings: { ...ihtSettings, nonPensionBeneficiary: 'descendants' } },
+        pObj,
+        evalAge
+      )
+    : baseRes;
+
+  if (finalRes.netIhtLiability < 100000 || finalRes.taxableSurplus <= 0) return null;
+
+  const liquidFinancialNominal = finalRes.pensionWealth + finalRes.grossNonPensionWealth;
+  const spendableIhtSurplusNominal = Math.min(finalRes.taxableSurplus, liquidFinancialNominal);
+  if (spendableIhtSurplusNominal < 50000) return null;
+
+  const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
+  const deflator = Math.pow(1 + infRate, Math.max(0, evalAge - currentAge));
+  const spendableIhtSurplusReal = Math.round(spendableIhtSurplusNominal / deflator);
+  const finalIhtReal = Math.round(finalRes.netIhtLiability / deflator);
+
+  if (spendableIhtSurplusReal < 30000) return null;
+
+  const priSpa = (profile.statePensionAge || 67) + (profile.statePensionDeferralYears || 0);
+  const spaStartAge = Math.max(profile.targetRetirementAge || 60, priSpa);
+  const windowEndAge = Math.max(spaStartAge + 10, Math.min(85, evalAge));
+  const windowYears = Math.max(10, windowEndAge - spaStartAge);
+
+  const pensionShare =
+    liquidFinancialNominal > 0 ? Math.min(1, Math.max(0, finalRes.pensionWealth / liquidFinancialNominal)) : 0;
+  const effectiveDrawTaxRate = pensionShare * 0.20; // Basic-rate drawdown while alive
+  const deathTaxRate =
+    finalRes.applicableIhtRate +
+    (ihtSettings.includePensionsInEstate ? pensionShare * (1 - finalRes.applicableIhtRate) * 0.20 : 0);
+
+  const grossAnnualExtraReal = Math.round(spendableIhtSurplusReal / windowYears);
+  const netAnnualExtraSpendReal = Math.round(grossAnnualExtraReal * (1 - effectiveDrawTaxRate));
+  const estTaxSavedReal = Math.max(0, Math.round(spendableIhtSurplusReal * Math.max(0, deathTaxRate - effectiveDrawTaxRate)));
+
+  if (netAnnualExtraSpendReal < 2000) return null;
+
+  return {
+    evalAge,
+    spaStartAge,
+    windowEndAge,
+    windowYears,
+    isSecondDeathBasis: baseRes.isSpouseTransfer,
+    finalIhtNominal: finalRes.netIhtLiability,
+    finalIhtReal,
+    spendableIhtSurplusReal,
+    grossAnnualExtraReal,
+    netAnnualExtraSpendReal,
+    estTaxSavedReal,
+    pensionSharePct: Math.round(pensionShare * 100),
+    charityRateAlreadyUnlocked: finalRes.isCharityRateUnlocked,
+  };
+}

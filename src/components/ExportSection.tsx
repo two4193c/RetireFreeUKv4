@@ -12,7 +12,7 @@ import { getRecommendedAllocationVolatility } from '../utils/monteCarloEngine';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
 import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
-import { calculateIhtAtAge } from '../utils/ihtCalculator';
+import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint } from '../utils/ihtCalculator';
 import { computePlanInsights } from '../utils/planInsightsEngine';
 import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngine';
 import {
@@ -7439,6 +7439,32 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         mc3Y += tipBoxH + 3;
       }
 
+      // State Pension Age (SPA) Surplus Spending & IHT Arbitrage Checkpoint
+      const spaIhtCheckpoint = calculateSpaSurplusSpendingCheckpoint(profile, projections);
+      if (spaIhtCheckpoint) {
+        const charityTip = !spaIhtCheckpoint.charityRateAlreadyUnlocked
+          ? ' (or leaving >=10% to charity to cut IHT from 40% to 36%)'
+          : '';
+        const spaText = `State Pension Age (Age ${spaIhtCheckpoint.spaStartAge}) Surplus Spending & IHT Arbitrage Checkpoint: Stay disciplined before State Pension Age while early sequence-of-returns risk is highest. Once State Pensions lock in at Age ${spaIhtCheckpoint.spaStartAge} — if your portfolio is at or above baseline — your Age ${spaIhtCheckpoint.evalAge} spendable IHT-exposed surplus (£${spaIhtCheckpoint.spendableIhtSurplusReal.toLocaleString()} Today's £; ${spaIhtCheckpoint.pensionSharePct}% DC pension) supports up to +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr (net Today's £) in extra lifestyle spending or IHT-exempt gifts across Ages ${spaIhtCheckpoint.spaStartAge}–${spaIhtCheckpoint.windowEndAge}${charityTip}, saving ~£${spaIhtCheckpoint.estTaxSavedReal.toLocaleString()} (Today's £) vs 40%–67% death taxes.`;
+        const spaLines = doc.splitTextToSize(spaText, 174);
+        const spaBoxH = spaLines.length * 3.5 + 5;
+        if (mc3Y + spaBoxH > 276) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Inheritance Tax & Estate Planning (Continued)', curPageNum);
+          mc3Y = 23;
+        }
+        doc.setFillColor(236, 253, 245);
+        doc.roundedRect(14, mc3Y, 182, spaBoxH, 2, 2, 'F');
+        doc.setDrawColor(16, 185, 129);
+        doc.roundedRect(14, mc3Y, 182, spaBoxH, 2, 2, 'D');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.9);
+        doc.setTextColor(6, 95, 70);
+        doc.text(spaLines, 18, mc3Y + 4.2);
+        mc3Y += spaBoxH + 3;
+      }
+
       // Benefit / PIP Reassessment Contingency Caveat (if PIP or lifetime non-indexed disability benefit is modeled)
       const pipStreams = (profile.fixedIncomeStreams || []).filter(
         (fi) => fi.enabled !== false && /\b(pip|personal independence|disability|dla|attendance allowance)\b/i.test(fi.name || '')
@@ -7448,6 +7474,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const pipNoteText = `Benefit Longevity Caveat: ${pipSummary} is modeled as a guaranteed lifetime income stream. Because UK disability benefits (such as PIP) can be subject to periodic DWP reassessments prior to State Pension age, maintain a contingency buffer in case this stream changes.`;
         const pipLines = doc.splitTextToSize(pipNoteText, 174);
         const pipBoxH = pipLines.length * 3.6 + 5;
+        if (mc3Y + pipBoxH > 276) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Inheritance Tax & Estate Planning (Continued)', curPageNum);
+          mc3Y = 23;
+        }
         doc.setFillColor(241, 245, 249);
         doc.roundedRect(14, mc3Y, 182, pipBoxH, 2, 2, 'F');
         doc.setDrawColor(148, 163, 184);

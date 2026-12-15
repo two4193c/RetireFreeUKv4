@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { UserProfile, InvestmentPots, YearProjection, PetGift } from '../types';
 import { DEFAULT_IHT_SETTINGS } from '../utils/defaultData';
-import { calculateIhtAtAge } from '../utils/ihtCalculator';
+import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint } from '../utils/ihtCalculator';
 import {
   Building2,
   ShieldAlert,
@@ -125,6 +125,11 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
   };
 
   const currentAge = profile.currentAge || 35;
+
+  const spaCheckpoint = useMemo(
+    () => calculateSpaSurplusSpendingCheckpoint(profile, projections),
+    [profile, projections]
+  );
 
   // Calculate estate valuation & IHT liability at milestone ages (80, 90, 100) via shared ihtCalculator
   const calculateMilestoneIht = (targetAge: number) => {
@@ -871,6 +876,63 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* State Pension Age (SPA) Surplus Spending & IHT Reduction Checkpoint */}
+        {spaCheckpoint && (
+          <div className="rounded-2xl bg-gradient-to-br from-emerald-50/90 via-teal-50/70 to-indigo-50/60 dark:from-emerald-950/30 dark:via-teal-950/20 dark:to-indigo-950/30 border border-emerald-200 dark:border-emerald-800/70 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <h4 className="font-extrabold text-slate-900 dark:text-white text-sm">
+                  State Pension Age (SPA) Surplus Spending &amp; IHT Arbitrage Checkpoint
+                </h4>
+              </div>
+              <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/70 text-emerald-800 dark:text-emerald-200">
+                Conditional @ Age {spaCheckpoint.spaStartAge}
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+              Your plan projects a {spaCheckpoint.isSecondDeathBasis ? '2nd-death' : 'final'} IHT bill of{' '}
+              <strong>£{spaCheckpoint.finalIhtNominal.toLocaleString()}</strong> (<strong>£{spaCheckpoint.finalIhtReal.toLocaleString()}</strong> Today&apos;s £) by Age {spaCheckpoint.evalAge}, backed by{' '}
+              <strong>£{spaCheckpoint.spendableIhtSurplusReal.toLocaleString()}</strong> (Today&apos;s £) of spendable liquid wealth above your tax-free allowances ({spaCheckpoint.pensionSharePct}% in DC pensions).
+              Stay disciplined through early retirement (pre-SPA sequence-risk window), then review at <strong>Age {spaCheckpoint.spaStartAge}</strong> once State Pensions lock in:
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/70 dark:border-emerald-800/50 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                  Extra Post-SPA Spending (Ages {spaCheckpoint.spaStartAge}–{spaCheckpoint.windowEndAge})
+                </div>
+                <div className="text-base font-black text-emerald-700 dark:text-emerald-400 mt-0.5">
+                  +£{spaCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Net Today&apos;s £ (if on/above plan @ Age {spaCheckpoint.spaStartAge})
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/70 dark:border-emerald-800/50 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                  Est. HMRC Tax Arbitrage Saved
+                </div>
+                <div className="text-base font-black text-indigo-700 dark:text-indigo-400 mt-0.5">
+                  £{spaCheckpoint.estTaxSavedReal.toLocaleString()}
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Today&apos;s £ (20% drawdown vs 40%–67% death tax)
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/70 dark:border-emerald-800/50 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                  Alternative Legacy Options
+                </div>
+                <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100 mt-1">
+                  Lifestyle Upgrades · Exempt Surplus Gifts{!spaCheckpoint.charityRateAlreadyUnlocked ? ' · 10% Charity (36% IHT)' : ''}
+                </div>
+              </div>
             </div>
           </div>
         )}
