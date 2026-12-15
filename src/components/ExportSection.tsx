@@ -4373,7 +4373,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const verdictDesc = isPeakSafe
         ? 'Drawdown demand remains sustainably within the 3.5% UK safe withdrawal corridor throughout retirement.'
         : isPeakModerate
-        ? 'Higher withdrawal intensity occurs prior to State Pension access. Post-State Pension, effective SWR steps down safely.'
+        ? peakSwrItem.age < primarySpaAge
+          ? 'Higher withdrawal intensity occurs prior to State Pension access. Post-State Pension, effective SWR steps down safely.'
+          : `Peak withdrawal intensity (${peakSwrItem.effectiveSwr}%) occurs post-State Pension (Age ${peakSwrItem.age}) as the portfolio naturally decumulates, rather than early-retirement sequence risk.`
         : isLateLifePeak
         ? `Peak withdrawal rate occurs late in retirement (Age ${peakSwrItem.age}) as the portfolio naturally decumulates, rather than early-retirement sequence risk.`
         : 'Peak rate exceeds 5.0% early in retirement. Recommend utilizing cash buffers or dynamic guardrails to mitigate sequence risk.';
@@ -7445,7 +7447,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const charityTip = !spaIhtCheckpoint.charityRateAlreadyUnlocked
           ? ' (or leaving >=10% to charity to cut IHT from 40% to 36%)'
           : '';
-        const spaText = `State Pension Age (Age ${spaIhtCheckpoint.spaStartAge}) Surplus Spending & IHT Arbitrage Checkpoint: Stay disciplined before State Pension Age while early sequence-of-returns risk is highest. Once State Pensions lock in at Age ${spaIhtCheckpoint.spaStartAge} — if your portfolio is at or above baseline — your Age ${spaIhtCheckpoint.evalAge} spendable IHT-exposed surplus (£${spaIhtCheckpoint.spendableIhtSurplusReal.toLocaleString()} Today's £; ${spaIhtCheckpoint.pensionSharePct}% DC pension) supports up to +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr (net Today's £) in extra lifestyle spending or IHT-exempt gifts across Ages ${spaIhtCheckpoint.spaStartAge}–${spaIhtCheckpoint.windowEndAge}${charityTip}, saving ~£${spaIhtCheckpoint.estTaxSavedReal.toLocaleString()} (Today's £) vs 40%–67% death taxes.`;
+        const capNote = spaIhtCheckpoint.wasBasicBandCapped ? ', capped within 20% basic-rate band headroom' : '';
+        const spaText = `State Pension Age (Age ${spaIhtCheckpoint.spaStartAge}) Surplus Spending & IHT Arbitrage Checkpoint: Stay disciplined before State Pension Age while early sequence-of-returns risk is highest. Once State Pensions lock in at Age ${spaIhtCheckpoint.spaStartAge} — if your portfolio is at or above baseline — your Age ${spaIhtCheckpoint.evalAge} unspent terminal IHT-exposed surplus (£${spaIhtCheckpoint.spendableIhtSurplusReal.toLocaleString()} Today's £; ${spaIhtCheckpoint.pensionSharePct}% DC pension) supports up to +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr (net Today's £, PV-discounted for lost compounding${capNote}) in extra lifestyle spending or IHT-exempt gifts across Ages ${spaIhtCheckpoint.spaStartAge}–${spaIhtCheckpoint.windowEndAge}${charityTip}, saving ~£${spaIhtCheckpoint.estTaxSavedReal.toLocaleString()} (Today's £) vs 40%–67% death taxes.`;
         const spaLines = doc.splitTextToSize(spaText, 174);
         const spaBoxH = spaLines.length * 3.5 + 5;
         if (mc3Y + spaBoxH > 276) {

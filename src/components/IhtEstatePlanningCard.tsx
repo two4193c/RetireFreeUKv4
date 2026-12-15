@@ -911,7 +911,7 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
                   +£{spaCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr
                 </div>
                 <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                  Net Today&apos;s £ (if on/above plan @ Age {spaCheckpoint.spaStartAge})
+                  Net Today&apos;s £ (PV-discounted for lost compounding{spaCheckpoint.wasBasicBandCapped ? ' & capped in 20% band' : ''})
                 </div>
               </div>
               <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/70 dark:border-emerald-800/50 p-3">

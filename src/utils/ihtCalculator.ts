@@ -1,6 +1,7 @@
 import { UserProfile, YearProjection } from '../types';
 import { DEFAULT_IHT_SETTINGS } from './defaultData';
 import { getRemainingMortgageAtAge } from './mortgageEngine';
+import { getEffectiveDecumulationReturn } from './assetAllocation';
 
 export interface IhtMilestoneResult {
   age: number;
@@ -285,14 +286,16 @@ export interface SpaSurplusSpendingCheckpoint {
   estTaxSavedReal: number;
   pensionSharePct: number;
   charityRateAlreadyUnlocked: boolean;
+  wasBasicBandCapped: boolean;
 }
 
 /**
  * Evaluates whether an estate has material 2nd-death (or final) IHT exposure (>= £100k nominal)
- * backed by spendable liquid financial wealth, and quantifies how much additional annual spending
- * (in Today's £) could be safely unlocked once State Pensions begin (Ages SPA–85) — conditional
- * on the portfolio being on/above plan at State Pension Age — to convert 52%–67% death-taxed
- * pension/estate surplus into 20%-taxed lifestyle spending or exempt gifts.
+ * backed by truly unspent terminal liquid financial wealth at the end of the planning horizon
+ * (so Ages 90–100 are fully funded first). Quantifies sustainable extra annual spending
+ * (in Today's £) across Ages SPA–85 using a present-value real compounding annuity factor
+ * (accounting for forgone real returns between SPA and horizon) and capping pension draws
+ * within remaining 20% basic-rate tax band headroom (with a safety margin for frozen HMRC bands).
  */
 export function calculateSpaSurplusSpendingCheckpoint(
   profile: UserProfile,
@@ -303,7 +306,8 @@ export function calculateSpaSurplusSpendingCheckpoint(
 
   const currentAge = profile.currentAge || 35;
   const maxProjAge = projections[projections.length - 1]?.age ?? 95;
-  const evalAge = Math.min(maxProjAge, preferredEvalAge ?? (maxProjAge >= 90 ? 90 : maxProjAge));
+  // Evaluate at horizon end (e.g. Age 100) so late-life spending (Ages 90–100) is fully funded first
+  const evalAge = Math.min(maxProjAge, preferredEvalAge ?? maxProjAge);
   const pObj = projections.find((p) => p.age === evalAge) || projections[projections.length - 1];
   if (!pObj) return null;
 
@@ -335,6 +339,21 @@ export function calculateSpaSurplusSpendingCheckpoint(
   const windowEndAge = Math.max(spaStartAge + 10, Math.min(85, evalAge));
   const windowYears = Math.max(10, windowEndAge - spaStartAge);
 
+  // Discount terminal surplus for lost real compounding across Ages spaStartAge -> windowEndAge -> evalAge:
+  // FV(evalAge) = G * [((1 + r)^n - 1) / r] * (1 + r)^m  =>  G = TerminalSurplus / fvFactor
+  const decumNomPct = getEffectiveDecumulationReturn(
+    profile.postRetirementReturn ?? profile.expectedInvestmentReturn ?? 6.0,
+    profile.assetAllocationSplit,
+    profile.investmentFees
+  );
+  const rawRealReturn = (1 + decumNomPct / 100) / Math.max(1e-6, 1 + infRate) - 1;
+  const rReal = Math.max(0.005, Math.min(0.06, rawRealReturn));
+  const postWindowYears = Math.max(0, evalAge - windowEndAge);
+  const fvFactor =
+    rReal > 0.0001
+      ? ((Math.pow(1 + rReal, windowYears) - 1) / rReal) * Math.pow(1 + rReal, postWindowYears)
+      : windowYears;
+
   const pensionShare =
     liquidFinancialNominal > 0 ? Math.min(1, Math.max(0, finalRes.pensionWealth / liquidFinancialNominal)) : 0;
   const effectiveDrawTaxRate = pensionShare * 0.20; // Basic-rate drawdown while alive
@@ -342,9 +361,41 @@ export function calculateSpaSurplusSpendingCheckpoint(
     finalRes.applicableIhtRate +
     (ihtSettings.includePensionsInEstate ? pensionShare * (1 - finalRes.applicableIhtRate) * 0.20 : 0);
 
-  const grossAnnualExtraReal = Math.round(spendableIhtSurplusReal / windowYears);
+  let grossAnnualExtraReal = Math.round(spendableIhtSurplusReal / Math.max(1, fvFactor));
+
+  // Cap extra gross taxable pension draw within remaining 20% Basic Rate band headroom (with 15% safety margin
+  // for frozen HMRC thresholds / Widow's Tax Trap) so we never recommend triggering the 40% tax cliff.
+  const isCouple = Boolean(profile.isCouplePlanning);
+  const spaRow =
+    projections.find((p) => p.age === spaStartAge + 1) ||
+    projections.find((p) => p.age === spaStartAge);
+  let wasBasicBandCapped = false;
+  if (spaRow && pensionShare > 0.1) {
+    const spaDeflator = Math.pow(1 + infRate, Math.max(0, spaRow.age - currentAge));
+    const existingTaxableReal =
+      ((spaRow.statePensionReceived || 0) +
+        (spaRow.dbPensionIncomeReceived || 0) +
+        (spaRow.annuityIncomeReceived || 0) +
+        (spaRow.taxableFixedIncomeReceived || 0) +
+        (spaRow.pensionDrawdownTaxable || (spaRow.pensionDrawdown || 0) * 0.75)) /
+      Math.max(1, spaDeflator);
+    const householdBasicCeiling = (isCouple ? 2 : 1) * 50270;
+    // Leave 15% headroom margin for frozen tax bands / 1st-death Widow's Tax Trap
+    const safeBasicHeadroomReal = Math.max(0, (householdBasicCeiling - existingTaxableReal) * 0.85);
+    const maxGrossBeforeCliff = Math.round(safeBasicHeadroomReal / Math.max(0.25, pensionShare));
+    if (grossAnnualExtraReal > maxGrossBeforeCliff && maxGrossBeforeCliff >= 3000) {
+      grossAnnualExtraReal = maxGrossBeforeCliff;
+      wasBasicBandCapped = true;
+    }
+  }
+
   const netAnnualExtraSpendReal = Math.round(grossAnnualExtraReal * (1 - effectiveDrawTaxRate));
-  const estTaxSavedReal = Math.max(0, Math.round(spendableIhtSurplusReal * Math.max(0, deathTaxRate - effectiveDrawTaxRate)));
+  // Tax arbitrage saved applies only to the actual cumulative real capital drawn down across the window
+  const actualRealDrawnCapital = Math.min(spendableIhtSurplusReal, Math.round(grossAnnualExtraReal * fvFactor));
+  const estTaxSavedReal = Math.max(
+    0,
+    Math.round(actualRealDrawnCapital * Math.max(0, deathTaxRate - effectiveDrawTaxRate))
+  );
 
   if (netAnnualExtraSpendReal < 2000) return null;
 
@@ -362,5 +413,6 @@ export function calculateSpaSurplusSpendingCheckpoint(
     estTaxSavedReal,
     pensionSharePct: Math.round(pensionShare * 100),
     charityRateAlreadyUnlocked: finalRes.isCharityRateUnlocked,
+    wasBasicBandCapped,
   };
 }
