@@ -371,6 +371,22 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
   const recommendedVol = useMemo(() => getRecommendedAllocationVolatility(profile), [profile]);
   const hasLowVolWarning = (localParams.decumulationVolatility ?? 8) < recommendedVol.decVol - 2.0;
 
+  // Dual Survival Benchmark: when GK guardrails are enabled, compute a fast No-Cut (Fixed-Plan)
+  // Monte Carlo survival score so the user always sees both "Portfolio Survival (With Cuts)" and
+  // "Full-Lifestyle Survival (No Cuts)" side by side.
+  const fixedPlanResult = useMemo(() => {
+    if (!taxResult || !profile.dynamicSpendingRules?.enabled) return null;
+    const fixedProfile: UserProfile = {
+      ...profile,
+      dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false },
+    };
+    return runMonteCarloSimulation(fixedProfile, pots, taxResult, {
+      ...params,
+      numSimulations: Math.min(2000, params.numSimulations || 2000),
+      iterationSeed,
+    });
+  }, [profile, pots, taxResult, params, iterationSeed]);
+
   const gkDeliveryInfo = useMemo(() => {
     const gk = mcResult?.dynamicSpendingSummary;
     if (!profile.dynamicSpendingRules?.enabled || !gk || gk.avgBaselineRealSpending <= 0) return null;
@@ -652,6 +668,11 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                 )}
               </div>
               <div className="text-3xl font-black">{mcResult.successRateAge85}%</div>
+              {fixedPlanResult && (
+                <div className="text-[11px] font-extrabold text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/50 rounded-lg px-2 py-0.5 w-fit">
+                  No-Cut Fixed Plan: {fixedPlanResult.successRateAge85}% @ 85 · {fixedPlanResult.successRate}% @ {params.maxAge}
+                </div>
+              )}
               <p className="text-[11px] font-medium opacity-90">
                 {mcResult.successRateAge85 >= 85
                   ? 'High confidence: Pot unlikely to deplete.'
@@ -724,6 +745,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                 <div className="font-extrabold">
                   Guardrail Spending Delivery Ratio: {gkDeliveryInfo.deliveryPct}% of Headline Plan
                   {' '}(P50 Median £{gkDeliveryInfo.avgP50.toLocaleString()}/yr vs £{gkDeliveryInfo.avgBase.toLocaleString()}/yr Target · First-15yr Go-Go Delivery: {gkDeliveryInfo.goGoDeliveryPct}%)
+                  {fixedPlanResult ? ` · Full-Lifestyle Survival (No Cuts @ Age ${params.maxAge}): ${fixedPlanResult.successRate}%` : ''}
                 </div>
                 {gkDeliveryInfo.needsWarning && (
                   <p className="text-[11px] opacity-90">

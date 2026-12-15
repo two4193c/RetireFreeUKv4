@@ -193,6 +193,17 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
     return workerSimSummary || runHistoricSimulation(profile, pots, taxResult, maxAge, effectiveAllocation, reverseSequence);
   }, [hasWebWorker, workerSimSummary, profile, pots, taxResult, effectiveAllocation, maxAge, reverseSequence]);
 
+  // Dual Survival Benchmark: when GK guardrails are enabled, compute No-Cut Fixed-Plan historic survival
+  // so the user sees both "Portfolio Survival (With Guardrails)" and "Full-Lifestyle Survival (No Cuts)".
+  const fixedHistoricSummary = useMemo(() => {
+    if (!profile.dynamicSpendingRules?.enabled) return null;
+    const fixedProfile: UserProfile = {
+      ...profile,
+      dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false },
+    };
+    return runHistoricSimulation(fixedProfile, pots, taxResult, maxAge, effectiveAllocation, reverseSequence);
+  }, [profile, pots, taxResult, maxAge, effectiveAllocation, reverseSequence]);
+
   // Set default selected start year once computed
   React.useEffect(() => {
     if (selectedStartYear === null && simSummary.worstStartYear) {
@@ -551,6 +562,11 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
           <div className="text-2xl font-black text-slate-800 dark:text-slate-100">
             {evaluatedSuccessRate}%
           </div>
+          {fixedHistoricSummary && (
+            <div className="text-[11px] font-extrabold text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/50 rounded-lg px-2 py-0.5 w-fit">
+              No-Cut Fixed Plan: {fixedHistoricSummary.successRate.toFixed(0)}% ({fixedHistoricSummary.successfulRuns}/{fixedHistoricSummary.totalRuns})
+            </div>
+          )}
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             {successfulRunsCount} of {simSummary.totalRuns} start years met success criteria (Min {formatCurrency(minSuccessWealth)})
           </p>

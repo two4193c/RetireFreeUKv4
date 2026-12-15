@@ -851,7 +851,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
         stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
       };
-      const [mcNormalPrelim, mcStressed, mcCrash, historicSim] = await Promise.all([
+      const [mcNormalPrelim, mcStressed, mcCrash, historicSim, mcFixedPlan, historicFixedSim] = await Promise.all([
         runMonteCarloAsync(profile, pots, exportTaxResult as any, {
           ...mcBaseParams,
           marketScenario: 'standard',
@@ -865,8 +865,35 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           marketScenario: 'early_crash',
         }),
         runHistoricAsync(profile, pots, exportTaxResult as any, horizonAge),
+        profile.dynamicSpendingRules?.enabled
+          ? runMonteCarloAsync(
+              { ...profile, dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false } },
+              pots,
+              exportTaxResult as any,
+              {
+                ...mcBaseParams,
+                numSimulations: Math.min(2500, pdfMcRuns),
+                marketScenario: 'standard',
+              }
+            )
+          : Promise.resolve(null),
+        profile.dynamicSpendingRules?.enabled
+          ? runHistoricAsync(
+              { ...profile, dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false } },
+              pots,
+              exportTaxResult as any,
+              horizonAge
+            )
+          : Promise.resolve(null),
       ]);
       const mcNormalSuccessRate = mcNormalPrelim?.successRate ?? mcNormalPrelim?.successRateTargetAge ?? 0;
+      const mcFixedSuccessRate = mcFixedPlan
+        ? (mcFixedPlan.successRate ?? mcFixedPlan.successRateTargetAge ?? 0)
+        : null;
+      const histFixedSuccessRate = historicFixedSim ? historicFixedSim.successRate : null;
+      const histFixedDepletedCount = historicFixedSim
+        ? (historicFixedSim.runResults || []).filter((r) => !r.isSuccess).length
+        : null;
       const mcStressedSuccessRate = mcStressed?.successRate ?? mcStressed?.successRateTargetAge ?? mcNormalSuccessRate;
       const mcCrashSuccessRate = mcCrash?.successRate ?? mcCrash?.successRateTargetAge ?? mcNormalSuccessRate;
       const histSuccessRate = historicSim?.successRate ?? mcNormalSuccessRate;
@@ -898,8 +925,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         );
       }
       if (hasGkCutCaveat && coverGkSum) {
+        const noCutParts: string[] = [];
+        if (mcFixedSuccessRate !== null) noCutParts.push(`MC ${mcFixedSuccessRate.toFixed(0)}%`);
+        if (histFixedSuccessRate !== null) noCutParts.push(`Hist ${histFixedSuccessRate.toFixed(0)}%`);
+        const noCutSuffix = noCutParts.length > 0 ? ` | No-Cut Fixed: ${noCutParts.join(' / ')}` : '';
         headlineCaveatParts.push(
-          `GK delivers ${coverGkDeliveryPct}% of planned spend (${coverGkSum.pctRunsWithAnyCut.toFixed(0)}% runs cut)`
+          `GK delivers ${coverGkDeliveryPct}% spend (${coverGkSum.pctRunsWithAnyCut.toFixed(0)}% cut)${noCutSuffix}`
         );
       }
       const headlineCaveatLine = headlineCaveatParts.join('  |  ');
@@ -6569,7 +6600,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         gkY += 23;
 
         if (gkNeedsLifestyleAlert) {
-          const alertText = `Spending Delivery Alert: Median (P50) real spending delivers ${gkDeliveryPct}% of your headline plan (First-15yr Go-Go Delivery: ${goGoDeliveryPct}%), with ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs triggering cuts (peak ${gkSummary.peakCutRate}% at Age ${gkSummary.peakCutAge}). High portfolio survival partly relies on lifestyle reductions rather than maintaining your full headline target.`;
+          const noCutNote =
+            mcFixedSuccessRate !== null
+              ? ` Without spending cuts (Fixed Plan), survival to Age ${horizonAge} is ${mcFixedSuccessRate.toFixed(1)}%.`
+              : '';
+          const alertText = `Spending Delivery Alert: Median (P50) real spending delivers ${gkDeliveryPct}% of your headline plan (First-15yr Go-Go Delivery: ${goGoDeliveryPct}%), with ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs triggering cuts (peak ${gkSummary.peakCutRate}% at Age ${gkSummary.peakCutAge}).${noCutNote}`;
           const alertLines = doc.splitTextToSize(alertText, 174);
           const alertH = alertLines.length * 3.5 + 4.5;
           doc.setFillColor(254, 243, 199);
@@ -7731,7 +7766,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
       doc.setTextColor(51, 65, 85);
-      doc.text(`• Success Rate: ${historicSim.successRate.toFixed(1)}% sustained (${histDepletedCount} of ${historicSim.runResults.length} sequences deplete before Age ${horizonAge})`, 18, hY + 13);
+      const histNoCutSuffix =
+        histFixedSuccessRate !== null && histFixedDepletedCount !== null
+          ? `  |  No-Cut Fixed Plan: ${histFixedSuccessRate.toFixed(1)}% (${histFixedDepletedCount}/${historicSim.runResults.length} deplete)`
+          : '';
+      doc.text(`• Success Rate: ${historicSim.successRate.toFixed(1)}% sustained (${histDepletedCount} of ${historicSim.runResults.length} deplete before Age ${horizonAge})${histNoCutSuffix}`, 18, hY + 13);
       doc.text(`• Median Final Real Wealth: £${Math.round(historicSim.medianFinalReal).toLocaleString()}`, 18, hY + 18);
       doc.text(`• Worst Start Year: ${historicSim.worstStartYear.startYear} (${historicSim.worstStartYear.startEvent}) — Final Real: £${Math.round(historicSim.worstStartYear.finalRealBalance).toLocaleString()}`, 18, hY + 23);
       doc.text(`• Best Start Year: ${historicSim.bestStartYear.startYear} (${historicSim.bestStartYear.startEvent}) — Final Real: £${Math.round(historicSim.bestStartYear.finalRealBalance).toLocaleString()}`, 18, hY + 28);
