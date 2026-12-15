@@ -415,6 +415,7 @@ function App() {
   const [isMaximizedSpendModalOpen, setIsMaximizedSpendModalOpen] = useState(false);
   const [planToDelete, setPlanToDelete] = useState<{ id: string; name: string } | null>(null);
   const [isManagePlansModalOpen, setIsManagePlansModalOpen] = useState(false);
+  const [pendingPdfExportNonce, setPendingPdfExportNonce] = useState(0);
   const [runTour, setRunTour] = useState(false);
   const [isWelcomeDismissed, setIsWelcomeDismissed] = useState<boolean>(() => {
     try {
@@ -1775,6 +1776,8 @@ function App() {
                         planName={activeScenario.name}
                         scenarios={scenarios}
                         onImportScenarios={handleImportScenarios}
+                        autoExportPdfNonce={pendingPdfExportNonce}
+                        onAutoExportPdfHandled={() => setPendingPdfExportNonce(0)}
                       />
                     </div>
                   </div>
@@ -1791,6 +1794,13 @@ function App() {
                     scenarios={scenarios}
                     activeScenarioId={activeScenarioId}
                     onSelectScenario={handleSelectScenario}
+                    onOutputPdfPlan={(id) => {
+                      if (id !== activeScenarioId) {
+                        handleSelectScenario(id);
+                      }
+                      setActiveTab('output');
+                      setPendingPdfExportNonce((n) => n + 1);
+                    }}
                     onSaveScenario={handleOpenSavePlanModal}
                     onNewScenario={handleOpenNewPlanModal}
                     onRequestDeleteScenario={(id, name) => setPlanToDelete({ id, name })}
@@ -2172,6 +2182,8 @@ function App() {
                     projections={projections}
                     taxResult={taxResult}
                     planName={activeScenario.name}
+                    autoExportPdfNonce={pendingPdfExportNonce}
+                    onAutoExportPdfHandled={() => setPendingPdfExportNonce(0)}
                   />
                 </div>
 
@@ -2646,6 +2658,13 @@ function App() {
         scenarios={scenarios}
         activeScenarioId={activeScenarioId}
         onSelectScenario={handleSelectScenario}
+        onOutputPdfPlan={(id) => {
+          if (id !== activeScenarioId) {
+            handleSelectScenario(id);
+          }
+          setActiveTab('output');
+          setPendingPdfExportNonce((n) => n + 1);
+        }}
         onRequestDeleteScenario={(id, name) => setPlanToDelete({ id, name })}
         onNewScenario={handleOpenNewPlanModal}
         onRenameScenario={handleRenameScenario}

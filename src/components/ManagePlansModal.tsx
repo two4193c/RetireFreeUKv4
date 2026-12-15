@@ -3,6 +3,7 @@ import {
   X,
   FolderKanban,
   FileJson,
+  FileText,
   Plus,
   Trash2,
   Check,
@@ -32,6 +33,7 @@ interface ManagePlansModalProps {
   scenarios: PlannerScenario[];
   activeScenarioId: string;
   onSelectScenario: (id: string) => void;
+  onOutputPdfPlan?: (id: string) => void;
   onRequestDeleteScenario: (id: string, name: string) => void;
   onNewScenario: () => void;
   onRenameScenario: (id: string, newName: string) => void;
@@ -47,6 +49,7 @@ export const ManagePlansModal: React.FC<ManagePlansModalProps> = ({
   scenarios,
   activeScenarioId,
   onSelectScenario,
+  onOutputPdfPlan,
   onRequestDeleteScenario,
   onNewScenario,
   onRenameScenario,
@@ -493,6 +496,21 @@ export const ManagePlansModal: React.FC<ManagePlansModalProps> = ({
                             <Check className="w-3 h-3" />
                             <span>Loaded</span>
                           </span>
+                        )}
+
+                        {onOutputPdfPlan && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onOutputPdfPlan(s.id);
+                              onClose();
+                            }}
+                            className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                            title={`Load "${s.name}" and generate its full PDF report`}
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>Output PDF Plan</span>
+                          </button>
                         )}
 
                         {onDuplicateScenario && (

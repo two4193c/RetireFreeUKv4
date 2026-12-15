@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   FileJson,
+  FileText,
   CheckCircle2,
 } from 'lucide-react';
 
@@ -24,6 +25,7 @@ interface PlanManagementCardProps {
   scenarios: PlannerScenario[];
   activeScenarioId: string;
   onSelectScenario: (id: string) => void;
+  onOutputPdfPlan?: (id: string) => void;
   onSaveScenario: () => void;
   onNewScenario: () => void;
   onRequestDeleteScenario: (id: string, name: string) => void;
@@ -36,6 +38,7 @@ export const PlanManagementCard: React.FC<PlanManagementCardProps> = ({
   scenarios,
   activeScenarioId,
   onSelectScenario,
+  onOutputPdfPlan,
   onSaveScenario,
   onNewScenario,
   onRequestDeleteScenario,
@@ -236,7 +239,7 @@ export const PlanManagementCard: React.FC<PlanManagementCardProps> = ({
                 </div>
 
                 {/* Plan Row Actions */}
-                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center flex-wrap justify-end">
                   {!isActive ? (
                     <button
                       onClick={() => onSelectScenario(s.id)}
@@ -250,6 +253,18 @@ export const PlanManagementCard: React.FC<PlanManagementCardProps> = ({
                       <Check className="w-3.5 h-3.5" />
                       <span>Loaded</span>
                     </span>
+                  )}
+
+                  {onOutputPdfPlan && (
+                    <button
+                      type="button"
+                      onClick={() => onOutputPdfPlan(s.id)}
+                      className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all cursor-pointer shadow-2xs flex items-center gap-1.5"
+                      title={`Load "${s.name}" and generate its full PDF report`}
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Output PDF Plan</span>
+                    </button>
                   )}
 
                   {scenarios.length > 1 && (

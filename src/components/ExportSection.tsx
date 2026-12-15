@@ -33,6 +33,8 @@ interface ExportSectionProps {
   onImportScenarios?: (scenarios: PlannerScenario[]) => void;
   variant?: 'all' | 'pdf_only' | 'data_only';
   appName?: string;
+  autoExportPdfNonce?: number;
+  onAutoExportPdfHandled?: () => void;
 }
 
 export const ExportSection: React.FC<ExportSectionProps> = ({
@@ -45,8 +47,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   onImportScenarios,
   variant = 'all',
   appName = 'RetireFree UK',
+  autoExportPdfNonce = 0,
+  onAutoExportPdfHandled,
 }) => {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const lastAutoExportNonceRef = useRef(0);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [exportSuccessMsg, setExportSuccessMsg] = useState<string | null>(null);
   const [exportErrorMsg, setExportErrorMsg] = useState<string | null>(null);
@@ -9679,6 +9684,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       setIsExportingPdf(false);
     }
   };
+
+  useEffect(() => {
+    if (
+      autoExportPdfNonce > 0 &&
+      lastAutoExportNonceRef.current !== autoExportPdfNonce &&
+      projections &&
+      projections.length > 0 &&
+      !isExportingPdf
+    ) {
+      lastAutoExportNonceRef.current = autoExportPdfNonce;
+      onAutoExportPdfHandled?.();
+      void handleExportPdfReport();
+    }
+  }, [autoExportPdfNonce, projections, isExportingPdf]);
 
   if (variant === 'pdf_only') {
     return (
