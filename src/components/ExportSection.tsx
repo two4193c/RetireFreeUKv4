@@ -876,6 +876,34 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const decisionGradeMax = Math.max(...riskRates);
       const decisionGradeRangeStr = `${Math.round(decisionGradeMin)}%–${Math.round(decisionGradeMax)}%`;
 
+      // Pre-compute executive caveats (low volatility assumption vs allocation, and GK spending cuts)
+      // so Cover (Page 1), Executive Summary (Page 3), and MC Section 15 never sedate the reader.
+      const coverRecVol = getRecommendedAllocationVolatility(profile);
+      const hasLowVolCaveat = (mcBaseParams.decumulationVolatility ?? 8.0) < coverRecVol.decVol - 2.0;
+      const coverGkSum = mcNormalPrelim?.dynamicSpendingSummary;
+      const coverGkDeliveryPct =
+        coverGkSum && coverGkSum.avgBaselineRealSpending > 0
+          ? Math.round((coverGkSum.avgLifetimeRealSpendingP50 / coverGkSum.avgBaselineRealSpending) * 1000) / 10
+          : 100;
+      const hasGkCutCaveat = Boolean(
+        profile.dynamicSpendingRules?.enabled &&
+          coverGkSum &&
+          (coverGkDeliveryPct < 90 || coverGkSum.pctRunsWithAnyCut > 50)
+      );
+      const hasHeadlineCaveats = hasLowVolCaveat || hasGkCutCaveat;
+      const headlineCaveatParts: string[] = [];
+      if (hasLowVolCaveat) {
+        headlineCaveatParts.push(
+          `MC vol ${mcBaseParams.decumulationVolatility.toFixed(1)}% vs ~${coverRecVol.decVol.toFixed(1)}% implied (${coverRecVol.equityPctDecum}% eq)`
+        );
+      }
+      if (hasGkCutCaveat && coverGkSum) {
+        headlineCaveatParts.push(
+          `GK delivers ${coverGkDeliveryPct}% of planned spend (${coverGkSum.pctRunsWithAnyCut.toFixed(0)}% runs cut)`
+        );
+      }
+      const headlineCaveatLine = headlineCaveatParts.join('  |  ');
+
       // Generate dynamic auto-narrative text
       const autoNarrative = generatePlanNarrative({
         profile,
@@ -946,10 +974,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       covY += 38;
 
       // Card 2: Key Executive Metrics Overview (Grid of 6 KPIs)
+      const card2H = hasHeadlineCaveats ? 66 : 60;
       doc.setFillColor(248, 250, 252);
-      doc.roundedRect(14, covY, 182, 60, 3, 3, 'F');
+      doc.roundedRect(14, covY, 182, card2H, 3, 3, 'F');
       doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(14, covY, 182, 60, 3, 3, 'D');
+      doc.roundedRect(14, covY, 182, card2H, 3, 3, 'D');
 
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
@@ -1022,21 +1051,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // Grid Row 3
       // KPI 5: Plan Feasibility & Stochastic Status (Full Width)
       doc.setFillColor(255, 255, 255);
-      doc.roundedRect(18, covY + 43, 174, 14, 2, 2, 'F');
+      doc.roundedRect(18, covY + 43, 174, hasHeadlineCaveats ? 20 : 14, 2, 2, 'F');
       doc.setFontSize(6.5);
       doc.setTextColor(100, 116, 139);
       doc.text('PLAN FEASIBILITY & STOCHASTIC STATUS', 22, covY + 47.5);
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
       if (isPlanFeasible) {
-        doc.setTextColor(22, 101, 52);
-        doc.text(`Deterministic: On Track | Risk Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
+        doc.setTextColor(hasHeadlineCaveats ? 180 : 22, hasHeadlineCaveats ? 83 : 101, hasHeadlineCaveats ? 9 : 52);
+        const covStatusLabel = hasHeadlineCaveats ? 'On Track (With Caveats)' : 'On Track';
+        doc.text(`Deterministic: ${covStatusLabel} | Risk Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
       } else {
         doc.setTextColor(225, 29, 72);
         doc.text(`Deterministic: Deficit | Risk Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
       }
+      if (hasHeadlineCaveats) {
+        doc.setFontSize(6.7);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(180, 83, 9);
+        doc.text(`Key Caveats: ${headlineCaveatLine}`, 22, covY + 59.5);
+      }
 
-      covY += 64;
+      covY += hasHeadlineCaveats ? 70 : 64;
 
       // Card 3: Executive Guidance & Document Purpose Box
       doc.setFillColor(240, 244, 255);
@@ -1174,15 +1210,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       // SECTION 1: SUMMARY & PLAN FEASIBILITY STATUS
       if (isPlanFeasible) {
-        doc.setFillColor(240, 253, 244);
-        doc.roundedRect(14, y, 182, 23, 3, 3, 'F');
-        doc.setDrawColor(187, 247, 208);
-        doc.roundedRect(14, y, 182, 23, 3, 3, 'D');
+        const s1BoxH = hasHeadlineCaveats ? 29 : 23;
+        doc.setFillColor(hasHeadlineCaveats ? 255 : 240, hasHeadlineCaveats ? 251 : 253, hasHeadlineCaveats ? 235 : 244);
+        doc.roundedRect(14, y, 182, s1BoxH, 3, 3, 'F');
+        doc.setDrawColor(hasHeadlineCaveats ? 245 : 187, hasHeadlineCaveats ? 158 : 247, hasHeadlineCaveats ? 11 : 208);
+        doc.roundedRect(14, y, 182, s1BoxH, 3, 3, 'D');
 
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(9.5);
-        doc.text(`1. Plan Feasibility Status — Deterministic: ON TRACK | Decision-Grade Survival Range: ${decisionGradeRangeStr}`, 18, y + 6.5);
+        const execStatusText = hasHeadlineCaveats ? 'ON TRACK (WITH CAVEATS)' : 'ON TRACK';
+        doc.text(`1. Plan Feasibility Status — Deterministic: ${execStatusText} | Survival Range: ${decisionGradeRangeStr}`, 18, y + 6.5);
 
         doc.setTextColor(22, 101, 52);
         doc.setFont('helvetica', 'bold');
@@ -1195,7 +1233,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setTextColor(51, 65, 85);
         doc.text(`Note: Headline ${mcNormalSuccessRate.toFixed(1)}% assumes standard returns; practical survival range is ${decisionGradeRangeStr} (${histDepletedCount} of ${historicSim?.runResults?.length || 75} historical sequences deplete before Age ${horizonAge}).`, 18, y + 18.5);
 
-        y += 28;
+        if (hasHeadlineCaveats) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7);
+          doc.setTextColor(180, 83, 9);
+          doc.text(`Executive Caveats: ${headlineCaveatLine}`, 18, y + 24.5);
+        }
+
+        y += s1BoxH + 5;
       } else {
         const firstItem = shortfallYears[0];
         const firstAge = firstItem?.age || targetAge;
@@ -1294,15 +1339,32 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(11);
       doc.text('Plan Insights & Strategic Opportunities', 14, y + 4);
 
-      const statusBadgeText = planInsights.scorecard.isFullyFunded ? '100% FUNDED ON TRACK' : `SHORTFALL ALERT (AGE ${planInsights.scorecard.depletionAge})`;
-      const badgeW = planInsights.scorecard.isFullyFunded ? 44 : 52;
-      doc.setFillColor(planInsights.scorecard.isFullyFunded ? 240 : 254, planInsights.scorecard.isFullyFunded ? 253 : 242, planInsights.scorecard.isFullyFunded ? 244 : 242);
+      const isFundedWithCaveats = planInsights.scorecard.isFullyFunded && hasHeadlineCaveats;
+      const statusBadgeText = !planInsights.scorecard.isFullyFunded
+        ? `SHORTFALL ALERT (AGE ${planInsights.scorecard.depletionAge})`
+        : isFundedWithCaveats
+        ? 'ON TRACK (SEE CAVEATS)'
+        : '100% FUNDED ON TRACK';
+      const badgeW = !planInsights.scorecard.isFullyFunded ? 52 : isFundedWithCaveats ? 48 : 44;
+      doc.setFillColor(
+        !planInsights.scorecard.isFullyFunded ? 254 : isFundedWithCaveats ? 254 : 240,
+        !planInsights.scorecard.isFullyFunded ? 242 : isFundedWithCaveats ? 243 : 253,
+        !planInsights.scorecard.isFullyFunded ? 242 : isFundedWithCaveats ? 199 : 244
+      );
       doc.roundedRect(196 - badgeW, y - 1, badgeW, 6.5, 2, 2, 'F');
-      doc.setDrawColor(planInsights.scorecard.isFullyFunded ? 187 : 254, planInsights.scorecard.isFullyFunded ? 247 : 205, planInsights.scorecard.isFullyFunded ? 208 : 205);
+      doc.setDrawColor(
+        !planInsights.scorecard.isFullyFunded ? 254 : isFundedWithCaveats ? 245 : 187,
+        !planInsights.scorecard.isFullyFunded ? 205 : isFundedWithCaveats ? 158 : 247,
+        !planInsights.scorecard.isFullyFunded ? 205 : isFundedWithCaveats ? 11 : 208
+      );
       doc.roundedRect(196 - badgeW, y - 1, badgeW, 6.5, 2, 2, 'D');
       doc.setFontSize(6.5);
       doc.setFont('helvetica', 'bold');
-      doc.setTextColor(planInsights.scorecard.isFullyFunded ? 22 : 159, planInsights.scorecard.isFullyFunded ? 101 : 18, planInsights.scorecard.isFullyFunded ? 52 : 57);
+      doc.setTextColor(
+        !planInsights.scorecard.isFullyFunded ? 159 : isFundedWithCaveats ? 146 : 22,
+        !planInsights.scorecard.isFullyFunded ? 18 : isFundedWithCaveats ? 64 : 101,
+        !planInsights.scorecard.isFullyFunded ? 57 : isFundedWithCaveats ? 14 : 52
+      );
       doc.text(statusBadgeText, 196 - badgeW + 3, y + 3.8);
 
       y += 8;
@@ -5514,8 +5576,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(100, 116, 139);
       doc.text('SUCCESS RATE TO AGE ' + horizonAge, 18, mcY + 5.5);
       doc.setFontSize(9);
-      doc.setTextColor(normSuccess >= 90 ? 16 : 225, normSuccess >= 90 ? 185 : 29, normSuccess >= 90 ? 129 : 72);
-      doc.text(`${normSuccess.toFixed(1)}% (${normSuccess >= 95 ? 'Extremely Robust' : normSuccess >= 80 ? 'Moderate Risk' : 'High Deficit Risk'})`, 18, mcY + 13);
+      const mcRobustLabel =
+        normSuccess >= 95
+          ? hasHeadlineCaveats
+            ? 'Robust — See Caveats'
+            : 'Extremely Robust'
+          : normSuccess >= 80
+          ? 'Moderate Risk'
+          : 'High Deficit Risk';
+      doc.setTextColor(
+        normSuccess >= 90 ? (hasHeadlineCaveats ? 180 : 16) : 225,
+        normSuccess >= 90 ? (hasHeadlineCaveats ? 83 : 185) : 29,
+        normSuccess >= 90 ? (hasHeadlineCaveats ? 9 : 129) : 72
+      );
+      doc.text(`${normSuccess.toFixed(1)}% (${mcRobustLabel})`, 18, mcY + 13);
 
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
@@ -7250,14 +7324,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const deflateIht = (nomVal: number, milestoneAge: number) =>
         Math.round(nomVal / Math.pow(1 + ihtInfRateDec, Math.max(0, milestoneAge - (profile.currentAge || 35))));
 
-      const post75PenTax80 = Math.round(iht80.pen * 0.60 * 0.20);
-      const post75PenTax90 = Math.round(iht90.pen * 0.60 * 0.20);
-      const post75PenTax100 = Math.round(iht100.pen * 0.60 * 0.20);
+      // For spousal 1st-death plans, evaluate ultimate heir inheritance on 2nd death
+      // (deducting 2nd-death 40% IHT AND post-75 beneficiary pension tax cleanly so 1st-death & 2nd-death math are never mixed).
+      const heirIht80 = iht80.isSpouse ? iht80.secondDeathIht : iht80.ihtTax;
+      const heirIht90 = iht90.isSpouse ? iht90.secondDeathIht : iht90.ihtTax;
+      const heirIht100 = iht100.isSpouse ? iht100.secondDeathIht : iht100.ihtTax;
+
+      const post75PenTax80 = Math.round(iht80.pen * (heirIht80 > 0 ? 0.60 : 1.0) * 0.20);
+      const post75PenTax90 = Math.round(iht90.pen * (heirIht90 > 0 ? 0.60 : 1.0) * 0.20);
+      const post75PenTax100 = Math.round(iht100.pen * (heirIht100 > 0 ? 0.60 : 1.0) * 0.20);
       const showPost75PenTax =
         ihtSettings.includePensionsInEstate && (post75PenTax80 > 0 || post75PenTax90 > 0 || post75PenTax100 > 0);
-      const trueNet80 = Math.max(0, iht80.netPassed - post75PenTax80);
-      const trueNet90 = Math.max(0, iht90.netPassed - post75PenTax90);
-      const trueNet100 = Math.max(0, iht100.netPassed - post75PenTax100);
+
+      const netEstateBeforePenTax80 = Math.max(0, iht80.grossEstate - iht80.cumGifting - heirIht80);
+      const netEstateBeforePenTax90 = Math.max(0, iht90.grossEstate - iht90.cumGifting - heirIht90);
+      const netEstateBeforePenTax100 = Math.max(0, iht100.grossEstate - iht100.cumGifting - heirIht100);
+
+      const trueNet80 = Math.max(0, netEstateBeforePenTax80 - (showPost75PenTax ? post75PenTax80 : 0));
+      const trueNet90 = Math.max(0, netEstateBeforePenTax90 - (showPost75PenTax ? post75PenTax90 : 0));
+      const trueNet100 = Math.max(0, netEstateBeforePenTax100 - (showPost75PenTax ? post75PenTax100 : 0));
 
       const ihtTableRows = [
         { label: 'Primary Residence Valuation', a80: iht80.prop, a90: iht90.prop, a100: iht100.prop },
@@ -7269,12 +7354,19 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           : []),
         { label: iht80.isSpouse ? 'Taxable Estate (1st Death, Spousal)' : 'Net Taxable Estate Before Allowances', a80: iht80.netGross, a90: iht90.netGross, a100: iht100.netGross },
         { label: 'Total Available Allowances (NRB + RNRB)', a80: iht80.totAllow, a90: iht90.totAllow, a100: iht100.totAllow },
-        { label: iht80.isSpouse ? 'Est. 40% IHT (1st Death, Spousal)' : 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
+        ...(iht80.isSpouse
+          ? [
+              { label: 'Est. 40% IHT (1st Death, Spousal Exempt)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax },
+              { label: 'Est. 40% IHT (2nd Death, Passing to Heirs)', a80: iht80.secondDeathIht, a90: iht90.secondDeathIht, a100: iht100.secondDeathIht, isTax: true },
+            ]
+          : [
+              { label: 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
+            ]),
         ...(showPost75PenTax
           ? [{ label: 'Est. Post-75 Beneficiary Pension Tax (20% Basic)*', a80: post75PenTax80, a90: post75PenTax90, a100: post75PenTax100, isTax: true }]
           : []),
-        { label: showPost75PenTax ? 'True Net Estate After IHT & Pension Tax (Nom.)' : 'Net Wealth Inherited by Heirs (Nominal £)', a80: showPost75PenTax ? trueNet80 : iht80.netPassed, a90: showPost75PenTax ? trueNet90 : iht90.netPassed, a100: showPost75PenTax ? trueNet100 : iht100.netPassed, isNet: true },
-        { label: showPost75PenTax ? "True Net Estate Inherited (Today's £ Real)" : "Net Wealth Inherited (Today's £ Real)", a80: deflateIht(showPost75PenTax ? trueNet80 : iht80.netPassed, 80), a90: deflateIht(showPost75PenTax ? trueNet90 : iht90.netPassed, 90), a100: deflateIht(showPost75PenTax ? trueNet100 : iht100.netPassed, 100) },
+        { label: iht80.isSpouse ? 'True Net Estate to Heirs (2nd Death, Nom.)' : showPost75PenTax ? 'True Net Estate After IHT & Pension Tax (Nom.)' : 'Net Wealth Inherited by Heirs (Nominal £)', a80: trueNet80, a90: trueNet90, a100: trueNet100, isNet: true },
+        { label: iht80.isSpouse ? "True Net Estate to Heirs (2nd Death, Today's £)" : showPost75PenTax ? "True Net Estate Inherited (Today's £ Real)" : "Net Wealth Inherited (Today's £ Real)", a80: deflateIht(trueNet80, 80), a90: deflateIht(trueNet90, 90), a100: deflateIht(trueNet100, 100) },
       ];
 
       ihtTableRows.forEach((row, rIdx) => {

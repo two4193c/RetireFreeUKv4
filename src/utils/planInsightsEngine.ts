@@ -876,12 +876,24 @@ export function computePlanInsights(
           : extraAnnual * retirementYearsEst
       );
 
-      if (extraAnnual > 500) {
+      const gkSummary = monteCarloResult?.dynamicSpendingSummary;
+      const gkDeliveryPct =
+        gkSummary && gkSummary.avgBaselineRealSpending > 0
+          ? Math.round((gkSummary.avgLifetimeRealSpendingP50 / gkSummary.avgBaselineRealSpending) * 1000) / 10
+          : 100;
+      const gkIsCuttingBaseline = Boolean(
+        profile.dynamicSpendingRules?.enabled &&
+          gkSummary &&
+          gkSummary.avgBaselineRealSpending > 0 &&
+          (gkDeliveryPct < 92 || gkSummary.pctRunsWithAnyCut > 50)
+      );
+
+      if (extraAnnual >= 2500 && !gkIsCuttingBaseline) {
         let actionableText = '';
         if (isProportional) {
-          actionableText = `The Max Spend Solver calculated that you can safely scale up your planned spending phases by +${boostPct}% (+£${extraAnnual.toLocaleString()}/yr, unlocking up to +£${extraLifetime.toLocaleString()} in extra lifetime spending), or retire earlier.`;
+          actionableText = `The Max Spend Solver calculated that you can scale up your planned spending phases by +${boostPct}% (+£${extraAnnual.toLocaleString()}/yr, unlocking up to +£${extraLifetime.toLocaleString()} in extra deterministic lifetime spending), or retire earlier — verify against the Stress Matrix before increasing fixed spending.`;
         } else {
-          actionableText = `The Max Spend Solver calculated that you can safely increase baseline spending from £${Math.round(targetIncome).toLocaleString()}/yr to £${maxIncome.toLocaleString()}/yr (+£${extraAnnual.toLocaleString()}/yr, a +${boostPct}% boost), or retire earlier.`;
+          actionableText = `The Max Spend Solver calculated that you can increase baseline spending from £${Math.round(targetIncome).toLocaleString()}/yr to £${maxIncome.toLocaleString()}/yr (+£${extraAnnual.toLocaleString()}/yr, a +${boostPct}% boost), or retire earlier — verify against the Stress Matrix before increasing fixed spending.`;
         }
 
         opportunities.push({
@@ -892,8 +904,20 @@ export function computePlanInsights(
           status: 'recommended',
           observation: `Your portfolio maintains full solvency with a projected surplus of £${finalPotBalance.toLocaleString()} (Nominal £) remaining at Age ${terminalAge}. Initial SWR is conservative (${initialSwr.toFixed(1)}%).`,
           actionableStep: actionableText,
-          projectedBenefit: `Safely unlocks up to +£${extraLifetime.toLocaleString()} in extra lifetime lifestyle spending during retirement without running out of capital.`,
-        owner: 'Household',
+          projectedBenefit: `Unlocks up to +£${extraLifetime.toLocaleString()} in extra lifetime lifestyle spending during retirement while maintaining deterministic solvency to Age ${horizonAge}.`,
+          owner: 'Household',
+        });
+      } else if (gkIsCuttingBaseline && gkSummary) {
+        opportunities.push({
+          id: 'maximized_spend_calibrated',
+          category: 'Decumulation & SWR',
+          title: 'Spending Headroom Constrained by Guardrail Cuts',
+          impactLevel: 'High Impact',
+          status: 'review_suggested',
+          observation: `Although a straight-line deterministic projection leaves a terminal surplus, stochastic Monte Carlo Guyton-Klinger guardrails already deliver only ${gkDeliveryPct}% of your headline spending target (${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs trigger cuts).`,
+          actionableStep: `Do not increase baseline spending further; instead focus on smoothing Go-Go spending peaks or building a 3-year cash/gilt crash buffer so your current plan delivers closer to 100% of target.`,
+          projectedBenefit: `Prevents over-committing lifestyle spending beyond what stochastic markets and the Stress Matrix can reliably sustain.`,
+          owner: 'Household',
         });
       } else {
         opportunities.push({
@@ -902,7 +926,7 @@ export function computePlanInsights(
           title: 'Spending Requirement Efficiently Calibrated',
           impactLevel: 'Strategic Value',
           status: 'already_optimised',
-          observation: `Your baseline target spending of £${Math.round(targetIncome).toLocaleString()}/yr closely matches your portfolio's maximum sustainable drawdown capacity.`,
+          observation: `Your baseline target spending of £${Math.round(targetIncome).toLocaleString()}/yr closely matches your portfolio's sustainable drawdown capacity (limited deterministic headroom of +£${Math.max(0, extraAnnual).toLocaleString()}/yr leaves minimal buffer for stress shocks).`,
           actionableStep: `Maintain your current spending and drawdown sequencing.`,
           projectedBenefit: `Ensures full lifetime financial independence through Age ${horizonAge}.`,
         owner: 'Household',

@@ -35,8 +35,43 @@ describe('planInsightsEngine', () => {
     const maxSpendOpp = insights.opportunities.find((o) => o.id === 'maximized_spend_potential');
     expect(maxSpendOpp).toBeDefined();
     expect(maxSpendOpp?.status).toBe('recommended');
-    expect(maxSpendOpp?.actionableStep).toContain('The Max Spend Solver calculated that you can safely increase baseline spending');
-    expect(maxSpendOpp?.projectedBenefit).toContain('Safely unlocks up to');
+    expect(maxSpendOpp?.actionableStep).toContain('The Max Spend Solver calculated that you can increase baseline spending');
+    expect(maxSpendOpp?.projectedBenefit).toContain('Unlocks up to');
+
+    // When GK guardrails are actively cutting median spend below baseline, suppress "scale up" advice
+    const gkProfile: UserProfile = {
+      ...profile,
+      dynamicSpendingRules: {
+        enabled: true,
+        capitalPreservationThresholdPercent: 20,
+        capitalPreservationCutPercent: 10,
+        prosperityThresholdPercent: 20,
+        prosperityIncreasePercent: 10,
+        skipInflationOnNegativeReturn: true,
+      },
+    };
+    const mockMcCutting: any = {
+      successRateAge85: 100,
+      dynamicSpendingSummary: {
+        avgLifetimeRealSpendingP25: 38000,
+        avgLifetimeRealSpendingP50: 45305,
+        avgLifetimeRealSpendingP75: 52000,
+        avgBaselineRealSpending: 52417,
+        pctRunsWithAnyCut: 92.3,
+        pctRunsWithAnyRaise: 55,
+        pctRunsWithFloorHit: 10,
+        avgCutsPerRun: 3.1,
+        avgRaisesPerRun: 1.5,
+        peakCutAge: 61,
+        peakCutRate: 57.6,
+        peakRaiseAge: 68,
+        peakRaiseRate: 40,
+      },
+    };
+    const gkInsights = computePlanInsights(gkProfile, pots, projections, taxResult, mockMcCutting);
+    expect(gkInsights.opportunities.find((o) => o.id === 'maximized_spend_potential')).toBeUndefined();
+    const constrainedOpp = gkInsights.opportunities.find((o) => o.id === 'maximized_spend_calibrated');
+    expect(constrainedOpp?.title).toContain('Constrained by Guardrail Cuts');
   });
 
   it('detects 60% tax trap when active and advises contribution', () => {

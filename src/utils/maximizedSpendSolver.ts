@@ -753,9 +753,10 @@ export function solveMaximizedSpend(options: SolveMaximizedSpendOptions): SolveM
   }
 
   // Calculate extra lifetime spend across retirement years (in Today's Money when adjustForInflation is active,
-  // comparing solved sustainable spend against planned baseline target spend so underfunded plans report a negative adjustment)
-  const origTax = calculateUKTax(evalProfile, evalPots);
-  const originalProjections = generateProjections(evalProfile, evalPots, origTax);
+  // comparing solved sustainable spend against planned baseline target spend at constant spending with GK suspended
+  // so guardrail cuts do not distort the baseline comparison)
+  const origTax = calculateUKTax(searchEvalProfile, evalPots);
+  const originalProjections = generateProjections(searchEvalProfile, evalPots, origTax);
   const useRealTerms = evalProfile.adjustForInflation !== false;
   const infRate = (evalProfile.expectedInflationRate ?? 2.5) / 100;
   const baseAgeForInflation = evalProfile.currentAge || retAge;
