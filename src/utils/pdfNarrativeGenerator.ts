@@ -64,11 +64,28 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
   let execNarrative = '';
   const mcSuccessRate = mcResult ? Math.round(mcResult.successRate ?? mcResult.successRateTargetAge ?? 0) : 0;
 
+  const gkSum = mcResult?.dynamicSpendingSummary;
+  const gkDelPct =
+    gkSum && gkSum.avgBaselineRealSpending > 0
+      ? Math.round((gkSum.avgLifetimeRealSpendingP50 / gkSum.avgBaselineRealSpending) * 1000) / 10
+      : 100;
+  const hasGkLifestyleCuts = Boolean(
+    profile.dynamicSpendingRules?.enabled &&
+      gkSum &&
+      gkSum.avgBaselineRealSpending > 0 &&
+      (gkDelPct < 92 || gkSum.pctRunsWithAnyCut > 50)
+  );
+
   if (isPlanFeasible) {
-    execNarrative = `Your financial plan demonstrates strong long-term sustainability. Based on retiring at age ${retAge} with ${spendingPhrase}, your portfolio is projected to fund your retirement through age ${maxAge} without income shortfalls.`;
-    if (mcResult) {
+    if (hasGkLifestyleCuts && mcResult && gkSum) {
       const simCount = mcResult.params?.numSimulations ?? mcResult.simulationsRun ?? 10000;
-      execNarrative += ` Under stochastic stress-testing across ${simCount} randomized market paths, your plan achieves a ${mcSuccessRate}% probability of success.`;
+      execNarrative = `On a deterministic (straight-line) basis, retiring at age ${retAge} with ${spendingPhrase} remains solvent through age ${maxAge}. However, under ${simCount.toLocaleString()} stochastic Monte Carlo paths, Guyton-Klinger guardrails preserve portfolio solvency in ${mcSuccessRate}% of runs by delivering a median ${gkDelPct}% of your headline spending target (${gkSum.pctRunsWithAnyCut.toFixed(0)}% of runs trigger cuts) — portfolio survival and full-lifestyle delivery are distinct outcomes.`;
+    } else {
+      execNarrative = `Your financial plan demonstrates strong long-term sustainability. Based on retiring at age ${retAge} with ${spendingPhrase}, your portfolio is projected to fund your retirement through age ${maxAge} without income shortfalls.`;
+      if (mcResult) {
+        const simCount = mcResult.params?.numSimulations ?? mcResult.simulationsRun ?? 10000;
+        execNarrative += ` Under stochastic stress-testing across ${simCount} randomized market paths, your plan achieves a ${mcSuccessRate}% probability of success.`;
+      }
     }
   } else {
     const shortfallAge = firstShortfall ? firstShortfall.age : retAge;

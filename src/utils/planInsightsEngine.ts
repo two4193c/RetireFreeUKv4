@@ -1085,9 +1085,24 @@ export function computePlanInsights(
   // 8. EXECUTIVE SUMMARY TEXT
   // ---------------------------------------------------------------------------
   let executiveSummary = '';
+  const execGkSum = monteCarloResult?.dynamicSpendingSummary;
+  const execGkDeliveryPct =
+    execGkSum && execGkSum.avgBaselineRealSpending > 0
+      ? Math.round((execGkSum.avgLifetimeRealSpendingP50 / execGkSum.avgBaselineRealSpending) * 1000) / 10
+      : 100;
+  const execHasGkCuts = Boolean(
+    profile.dynamicSpendingRules?.enabled &&
+      execGkSum &&
+      execGkSum.avgBaselineRealSpending > 0 &&
+      (execGkDeliveryPct < 92 || execGkSum.pctRunsWithAnyCut > 50)
+  );
   if (isFullyFunded) {
     const realSuffix = profile.adjustForInflation !== false ? `, £${finalPotRealBalance.toLocaleString()} in Today's £` : '';
-    executiveSummary = `Your retirement plan is in a strong, sustainable position. Based on a target retirement age of ${targetAge} and a desired net income of £${targetIncome.toLocaleString()}/yr, your portfolio supports full expenditure through age ${horizonAge} with a projected terminal surplus of £${finalPotBalance.toLocaleString()} (Nominal £ at Age ${terminalAge}${realSuffix}). Your initial Safe Withdrawal Rate of ${initialSwr.toFixed(1)}% and guaranteed floor coverage of ${guaranteedFloorCoveragePct}% provide robust protection against market sequence risk.`;
+    if (execHasGkCuts && execGkSum) {
+      executiveSummary = `On a deterministic basis, your portfolio remains solvent through age ${horizonAge} with a projected terminal surplus of £${finalPotBalance.toLocaleString()} (Nominal £ at Age ${terminalAge}${realSuffix}). However, under stochastic markets Guyton-Klinger guardrails preserve portfolio solvency by delivering a median ${execGkDeliveryPct}% of your headline spending target (${execGkSum.pctRunsWithAnyCut.toFixed(0)}% of runs trigger cuts) — portfolio survival and full-lifestyle delivery are distinct outcomes.`;
+    } else {
+      executiveSummary = `Your retirement plan is in a strong, sustainable position. Based on a target retirement age of ${targetAge} and a desired net income of £${targetIncome.toLocaleString()}/yr, your portfolio supports full expenditure through age ${horizonAge} with a projected terminal surplus of £${finalPotBalance.toLocaleString()} (Nominal £ at Age ${terminalAge}${realSuffix}). Your initial Safe Withdrawal Rate of ${initialSwr.toFixed(1)}% and guaranteed floor coverage of ${guaranteedFloorCoveragePct}% provide robust protection against market sequence risk.`;
+    }
   } else {
     executiveSummary = `Your retirement plan projects a capital shortfall starting at age ${depletionAge || targetAge} (${Math.max(0, (depletionAge || targetAge) - targetAge)} years post-retirement). While early retirement is funded, maintaining your net target of £${targetIncome.toLocaleString()}/yr requires strategic adjustments. Implementing salary sacrifice optimizations, spousal allowance equalisation, or adjusting spending phases can close this deficit and secure lifetime solvency.`;
   }

@@ -2638,15 +2638,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         });
       }
 
-      // Summary Drag & Compound Impact Footnote
+      // Summary Drag & Compound Impact Footnote — explicitly separate Direct Cash Fees Paid vs Foregone Compounding (Opportunity Cost)
+      const totalWealthFeeImpact = Math.round(terminalDragPounds > 0 ? terminalDragPounds : estimatedCompoundedDragPounds);
+      const foregoneCompoundingPounds = Math.max(0, totalWealthFeeImpact - Math.round(cumulativeFeesPaid));
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.6);
       doc.setTextColor(185, 28, 28);
-      doc.text(`• Total Initial Annual Fee Drag: £${totalAnnualFeeDragPounds.toLocaleString()}/yr (Weighted Avg: ${weightedAvgFeePercent.toFixed(2)}% p.a.)`, 18, fBoxY + 3.5);
+      doc.text(`• Initial Annual Fee: £${totalAnnualFeeDragPounds.toLocaleString()}/yr (${weightedAvgFeePercent.toFixed(2)}% avg) | Direct Cash Fees Paid: £${Math.round(cumulativeFeesPaid).toLocaleString()} | Foregone Growth: ~£${foregoneCompoundingPounds.toLocaleString()}`, 18, fBoxY + 3.5);
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.2);
+      doc.setFontSize(6.0);
       doc.setTextColor(100, 116, 139);
-      doc.text(`  Cumulative Fees Paid over Plan: £${cumulativeFeesPaid.toLocaleString()} | Est. Compounded Growth Drag (${yearsDrag}y): ~£${estimatedCompoundedDragPounds.toLocaleString()}.`, 18, fBoxY + 7);
+      doc.text(`  Total Compounded Wealth Impact (~£${totalWealthFeeImpact.toLocaleString()} over ${yearsDrag}y) = Direct Cash Fees Paid + Opportunity Cost of Foregone Compounding (not cash paid to providers).`, 18, fBoxY + 7);
 
       // =========================================================================
       // VECTOR CHART: COMPOUNDED WEALTH TRAJECTORY (GROSS VS NET OF FEES)
@@ -2672,8 +2674,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // Mini KPI badges strip inside chart
       const cKpiW = 56;
       const terminalKpi = terminalDragPounds > 0
-        ? { label: 'Terminal Wealth Drag', val: `-£${Math.round(terminalDragPounds).toLocaleString()} (-${terminalDragPct.toFixed(1)}%)`, col: [79, 70, 229] }
-        : { label: 'Cumulative Fees Paid', val: `£${Math.round(cumulativeFeesPaid).toLocaleString()}`, col: [79, 70, 229] };
+        ? { label: 'Impact (Fees+Growth)', val: `-£${Math.round(terminalDragPounds).toLocaleString()} (-${terminalDragPct.toFixed(1)}%)`, col: [79, 70, 229] }
+        : { label: 'Direct Fees Paid', val: `£${Math.round(cumulativeFeesPaid).toLocaleString()}`, col: [79, 70, 229] };
       const chartKpis = [
         { label: 'Initial Annual Drag', val: `£${totalAnnualFeeDragPounds.toLocaleString()}/yr`, col: [225, 29, 72] },
         { label: `Retirement Gap (Age ${targetAge})`, val: `-£${Math.round(retirementDragPounds).toLocaleString()} (-${retirementDragPct.toFixed(1)}%)`, col: [217, 119, 6] },
