@@ -162,7 +162,12 @@ describe('Comprehensive 15-Persona App & Output Audit Suite', () => {
 
         // 9. Plan Stress & Playbook Engine
         const stressReport = computePlanStressPlaybookReport(profile, pots, projections);
-        const expectedSensitivityCount = profile.targetRetirementAge - 1 <= profile.currentAge ? 8 : 9;
+        const hasActiveFixedIncome = (profile.fixedIncomeStreams || []).some(
+          (s) => s.enabled !== false && (s.annualAmount || 0) > 0
+        );
+        const expectedSensitivityCount =
+          (profile.targetRetirementAge - 1 <= profile.currentAge ? 8 : 9) +
+          (hasActiveFixedIncome ? 2 : 0);
         expect(stressReport.sensitivityRows.length).toBe(expectedSensitivityCount);
         expect(stressReport.sensitivityByAge.length).toBe(5);
         expect(stressReport.survivorScenarios.length).toBe(profile.isCouplePlanning ? 3 : 0);

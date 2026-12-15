@@ -110,6 +110,14 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
       {/* TAB 1: SENSITIVITY MATRIX */}
       {activeTab === 'sensitivity' && (
         <div className="space-y-4">
+          {report.evaluatedWithoutGuardrails && (
+            <div className="rounded-xl bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/70 px-3.5 py-2.5 text-xs text-indigo-900 dark:text-indigo-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+              <span>
+                <strong>Constant-Spending Stress Evaluation:</strong> Guyton-Klinger dynamic spending guardrails are temporarily suspended during these stress runs so negative shocks (e.g., State Pension cuts or delays) reflect their true capital impact rather than masking losses via hidden lifestyle cuts.
+              </span>
+            </div>
+          )}
           {report.sensitivityByAge.length > 1 && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
@@ -290,6 +298,16 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
               </div>
             </div>
           </div>
+
+          {report.recommendedBufferTopUp > 0 && (
+            <div className="rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800/70 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                <strong>3-Year Cash/Gilt Crash Buffer Recommendation:</strong> Your retirement-start low-risk runway is below 2.5 years. Consider shifting approx.{' '}
+                <strong>£{report.recommendedBufferTopUp.toLocaleString()}</strong> from equities (e.g., S&amp;S ISA) into a Cash ISA, short-dated UK Gilt ladder, or Premium Bonds before retiring at Age {profile.targetRetirementAge} to establish a full 3-year sequence-of-returns crash buffer.
+              </span>
+            </div>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left border-collapse">

@@ -977,6 +977,37 @@ export function computePlanInsights(
     });
   }
 
+  // Opportunity 8c: Quantified 3-Year Cash/Gilt Crash Buffer at Retirement Start
+  const firstRetiredProj = projections.find((p) => p.age >= targetAge);
+  if (firstRetiredProj) {
+    const lowRiskAtRet =
+      (firstRetiredProj.cashSavingsPot ?? 0) +
+      (firstRetiredProj.premiumBondsPot ?? 0) +
+      (firstRetiredProj.cashIsaPot ?? 0) +
+      (firstRetiredProj.giltLadderPot ?? 0);
+    const cashNeedAtRet = Math.max(
+      0,
+      (firstRetiredProj.totalWithdrawalAmount ?? 0) + (firstRetiredProj.lifeEventsExpense ?? 0)
+    );
+    const runwayAtRet = cashNeedAtRet > 0 ? Math.round((lowRiskAtRet / cashNeedAtRet) * 10) / 10 : 99;
+    if (cashNeedAtRet > 0 && runwayAtRet < 2.5) {
+      const topUpNeeded = Math.max(0, Math.round(3 * cashNeedAtRet - lowRiskAtRet));
+      if (topUpNeeded >= 5000) {
+        opportunities.push({
+          id: 'sequence_risk_cash_buffer',
+          category: 'Decumulation & SWR',
+          title: `Build a 3-Year Cash/Gilt Crash Buffer Before Age ${targetAge}`,
+          impactLevel: 'High Impact',
+          status: 'review_suggested',
+          observation: `At retirement (Age ${firstRetiredProj.age}), your low-risk liquid reserves (£${Math.round(lowRiskAtRet).toLocaleString()}) cover only ${runwayAtRet} years of your £${Math.round(cashNeedAtRet).toLocaleString()}/yr portfolio cash need — below the recommended 3-year sequence-of-returns crash buffer.`,
+          actionableStep: `Shift approx. £${topUpNeeded.toLocaleString()} from equities (e.g. S&S ISA) into a short-dated UK Gilt ladder, Cash ISA, or Premium Bonds before retiring at Age ${targetAge} so an early market downturn cannot force depressed equity sales.`,
+          projectedBenefit: `Lifts retirement-start crash runway from ${runwayAtRet} yrs to 3.0 yrs, protecting early bridge years against sequence-of-returns risk.`,
+          owner: 'Household',
+        });
+      }
+    }
+  }
+
   // Opportunity 9: Inheritance Tax & Estate Planning
   const totalAssetsNow =
     Object.values(cleanPots).reduce((sum, val) => (typeof val === 'number' ? sum + val : sum), 0) +
@@ -986,19 +1017,26 @@ export function computePlanInsights(
 
   if (totalAssetsNow > 650000 || finalPotBalance > 500000) {
     const highTerminalPot = finalPotBalance >= 1000000;
+    const hasGuardrailIhtParadox = highTerminalPot && Boolean(profile.dynamicSpendingRules?.enabled);
     opportunities.push({
       id: 'iht_estate_planning',
       category: 'Estate & IHT',
-      title: 'Post-April 2027 Pension IHT Integration & Estate Planning',
+      title: hasGuardrailIhtParadox
+        ? 'Guardrail-vs-IHT Paradox: Post-April 2027 Pension Double-Taxation'
+        : 'Post-April 2027 Pension IHT Integration & Estate Planning',
       impactLevel: highTerminalPot ? 'High Impact' : 'Strategic Value',
       status: 'review_suggested',
-      observation: highTerminalPot
-        ? `Under April 2027 IHT rules, leaving £${Math.round(finalPotBalance).toLocaleString()} unspent to Age ${terminalAge} exposes your estate to 40% IHT & RNRB taper.`
+      observation: hasGuardrailIhtParadox
+        ? `Under post-April 2027 rules, leaving £${Math.round(finalPotBalance).toLocaleString()} unspent to Age ${terminalAge} exposes unused post-75 pensions to a 52%–67% combined tax hit (40% IHT + 20%–40% beneficiary income tax) — even while Guyton-Klinger guardrails are cutting your 60s–70s lifestyle.`
+        : highTerminalPot
+        ? `Under April 2027 IHT rules, leaving £${Math.round(finalPotBalance).toLocaleString()} unspent to Age ${terminalAge} exposes your estate to 40% IHT, RNRB taper, and 20%–40% beneficiary income tax on post-75 pensions (52%–67% combined hit).`
         : `Under Autumn 2024 UK Budget legislation, unspent defined contribution pensions enter the scope of Inheritance Tax (IHT) from April 2027.`,
-      actionableStep: highTerminalPot
+      actionableStep: hasGuardrailIhtParadox
+        ? `Relax upper spending guardrails or accelerate pension drawdowns in ${isCouple ? "both spouses'" : 'your'} 20% band (60s–70s) to enjoy higher Go-Go spending or fund exempt gifts rather than hoarding surplus for HMRC.`
+        : highTerminalPot
         ? `Accelerate drawdowns in ${isCouple ? "both spouses'" : 'your'} 20% band (60s–70s) to fund higher spending or exempt gifts instead of hoarding to Age ${terminalAge}.`
         : `Model your IHT exposure in the Estate Planning tab, utilizing spousal exemptions, annual £3,000 gifting allowances, and normal expenditure from income rules.`,
-      projectedBenefit: `Replaces a 40% IHT charge on residual pensions with 20% basic-rate drawdown or exempt lifetime gifting.`,
+      projectedBenefit: `Replaces a 52%–67% post-75 pension double-tax hit with 20% basic-rate drawdown or exempt lifetime gifting.`,
       owner: 'Household',
     });
   }

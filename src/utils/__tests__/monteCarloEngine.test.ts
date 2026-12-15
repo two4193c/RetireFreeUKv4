@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { runMonteCarloSimulation, calculateCashBufferRequiredDetails } from '../monteCarloEngine';
+import { runMonteCarloSimulation, calculateCashBufferRequiredDetails, getRecommendedAllocationVolatility } from '../monteCarloEngine';
 import { DEFAULT_PROFILE, DEFAULT_POTS } from '../defaultData';
 import { calculateUKTax } from '../ukTaxEngine';
 
@@ -596,5 +596,34 @@ describe('monteCarloEngine - missing lines chunk 3', () => {
     expect(crashResult.params.marketScenario).toBe('early_crash');
     expect(crashResult.medianEndPot).toBeLessThanOrEqual(stdResult.medianEndPot);
     expect(crashResult.successRateAge85).toBeLessThanOrEqual(stdResult.successRateAge85);
+  });
+
+  it('computes allocation-linked recommended volatility and supports Student-t Fat-Tails simulation', () => {
+    const profile: any = {
+      ...DEFAULT_PROFILE,
+      currentAge: 55,
+      targetRetirementAge: 60,
+      assetAllocationSplit: {
+        enabled: true,
+        accumulation: { equity: 80, bond: 15, cash: 5 },
+        decumulation: { equity: 65, bond: 30, cash: 5 },
+        assetClassReturns: { equityReturn: 8.0, bondReturn: 4.0, cashReturn: 2.0 },
+      },
+    };
+    const rec = getRecommendedAllocationVolatility(profile);
+    expect(rec.source).toBe('allocation');
+    expect(rec.accumVol).toBeGreaterThanOrEqual(12.5);
+    expect(rec.decVol).toBeGreaterThanOrEqual(10.5);
+    expect(rec.decVol).toBeLessThanOrEqual(11.5);
+
+    const taxResult = calculateUKTax(profile, DEFAULT_POTS);
+    const fatTailRes = runMonteCarloSimulation(profile, DEFAULT_POTS, taxResult, {
+      numSimulations: 200,
+      maxAge: 85,
+      useFatTails: true,
+    });
+    expect(fatTailRes.params.useFatTails).toBe(true);
+    expect(Number.isFinite(fatTailRes.successRateAge85)).toBe(true);
+    expect(Number.isFinite(fatTailRes.medianEndPot)).toBe(true);
   });
 });

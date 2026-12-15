@@ -420,6 +420,7 @@ export interface MonteCarloParams {
   crashYearDropsPercent?: number[];
   useCashBuffer?: boolean;
   cashBufferYears?: number;
+  useFatTails?: boolean;
   iterationSeed?: number;
 }
 

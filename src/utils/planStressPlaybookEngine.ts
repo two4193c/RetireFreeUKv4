@@ -70,6 +70,7 @@ export interface ActionPlaybookItem {
 
 export interface PlanStressPlaybookReport {
   baselineFinalRealWealth: number;
+  evaluatedWithoutGuardrails: boolean;
   sensitivityRows: SensitivityRow[];
   sensitivityByAge: SensitivityAgeTable[];
   survivorScenarios: SurvivorScenarioResult[];
@@ -79,6 +80,7 @@ export interface PlanStressPlaybookReport {
   minEssentialRunwayYears: number;
   minEssentialRunwayAge: number;
   essentialFloorReal: number;
+  recommendedBufferTopUp: number;
   playbookItems: ActionPlaybookItem[];
 }
 
@@ -189,35 +191,52 @@ export function computeSensitivityMatrix(
   profile: UserProfile,
   pots: InvestmentPots,
   baselineProjections?: YearProjection[]
-): { baselineFinalRealWealth: number; rows: SensitivityRow[]; byAge: SensitivityAgeTable[] } {
-  const baseProj = baselineProjections && baselineProjections.length > 0 ? baselineProjections : generateProjections(profile, pots);
-  const baseStats = summarizeProjection(profile, baseProj);
+): { baselineFinalRealWealth: number; evaluatedWithoutGuardrails: boolean; rows: SensitivityRow[]; byAge: SensitivityAgeTable[] } {
+  // Suspend Guyton-Klinger guardrails during sensitivity stress tests so negative shocks (e.g. State Pension cut/delay)
+  // reflect their true capital cost at constant planned spending instead of appearing to increase wealth via hidden spending cuts.
+  const evaluatedWithoutGuardrails = Boolean(profile.dynamicSpendingRules?.enabled);
+  const evalProfile: UserProfile = evaluatedWithoutGuardrails
+    ? { ...profile, dynamicSpendingRules: { ...profile.dynamicSpendingRules!, enabled: false } }
+    : profile;
+  const baseProj =
+    !evaluatedWithoutGuardrails && baselineProjections && baselineProjections.length > 0
+      ? baselineProjections
+      : generateProjections(evalProfile, pots);
+  const baseStats = summarizeProjection(evalProfile, baseProj);
 
-  const curInf = profile.expectedInflationRate ?? 2.5;
-  const curRet = profile.targetRetirementAge || 60;
-  const curAge = profile.currentAge || 50;
-  const curSp = profile.statePensionAmountAnnual ?? 11973;
-  const curPartSp = profile.partnerStatePensionAmountAnnual ?? curSp;
+  const curInf = evalProfile.expectedInflationRate ?? 2.5;
+  const curRet = evalProfile.targetRetirementAge || 60;
+  const curAge = evalProfile.currentAge || 50;
+  const curSp = evalProfile.statePensionAmountAnnual ?? STATE_PENSION_FULL_ANNUAL;
+  const curPartSp = evalProfile.partnerStatePensionAmountAnnual ?? curSp;
+
+  const activeFixedStreams = (evalProfile.fixedIncomeStreams || []).filter(
+    (s) => s.enabled !== false && (s.annualAmount || 0) > 0 && ((s.owner || 'primary') !== 'partner' || evalProfile.isCouplePlanning)
+  );
+  const hasPipOrFixedIncome = activeFixedStreams.length > 0;
+  const pipLabel = activeFixedStreams.some((s) => /\bpip\b|independence/i.test(s.name || ''))
+    ? 'PIP / Fixed Income'
+    : 'Fixed Income Streams';
 
   const variants: Array<{ id: string; label: string; category: SensitivityRow['category']; mod: UserProfile }> = [
     {
       id: 'ret_minus_1',
       label: 'Investment Returns -1.0% p.a.',
       category: 'Returns',
-      mod: shiftProfileReturns(profile, -1.0),
+      mod: shiftProfileReturns(evalProfile, -1.0),
     },
     {
       id: 'ret_minus_15',
       label: 'Investment Returns -1.5% p.a.',
       category: 'Returns',
-      mod: shiftProfileReturns(profile, -1.5),
+      mod: shiftProfileReturns(evalProfile, -1.5),
     },
     {
       id: 'inf_plus_1',
       label: `Higher Inflation (+1.0% -> ${(curInf + 1.0).toFixed(1)}% CPI)`,
       category: 'Inflation',
       mod: {
-        ...profile,
+        ...evalProfile,
         expectedInflationRate: curInf + 1.0,
       },
     },
@@ -226,11 +245,11 @@ export function computeSensitivityMatrix(
       label: 'State Pension Cut by 25% (Policy Risk)',
       category: 'Policy',
       mod: {
-        ...profile,
+        ...evalProfile,
         statePensionAmountAnnual: curSp * 0.75,
-        fullStatePensionAmount: (profile.fullStatePensionAmount ?? curSp) * 0.75,
+        fullStatePensionAmount: (evalProfile.fullStatePensionAmount ?? curSp) * 0.75,
         partnerStatePensionAmountAnnual: curPartSp * 0.75,
-        partnerFullStatePensionAmount: (profile.partnerFullStatePensionAmount ?? curPartSp) * 0.75,
+        partnerFullStatePensionAmount: (evalProfile.partnerFullStatePensionAmount ?? curPartSp) * 0.75,
       },
     },
     {
@@ -238,11 +257,40 @@ export function computeSensitivityMatrix(
       label: 'State Pension Delayed +2 Years (Age 69)',
       category: 'Policy',
       mod: {
-        ...profile,
-        statePensionAge: (profile.statePensionAge || 67) + 2,
-        partnerStatePensionAge: (profile.partnerStatePensionAge || 67) + 2,
+        ...evalProfile,
+        statePensionAge: (evalProfile.statePensionAge || 67) + 2,
+        partnerStatePensionAge: (evalProfile.partnerStatePensionAge || 67) + 2,
       },
     },
+    ...(hasPipOrFixedIncome
+      ? [
+          {
+            id: 'fixed_inc_ends_spa',
+            label: `${pipLabel} Ends at State Pension Age`,
+            category: 'Policy' as const,
+            mod: {
+              ...evalProfile,
+              fixedIncomeStreams: (evalProfile.fixedIncomeStreams || []).map((s) => {
+                if (s.enabled === false) return s;
+                const spa = (s.owner || 'primary') === 'partner'
+                  ? (evalProfile.partnerStatePensionAge || 67)
+                  : (evalProfile.statePensionAge || 67);
+                const cappedEnd = s.endAge !== undefined ? Math.min(s.endAge, spa) : spa;
+                return { ...s, endAge: cappedEnd };
+              }),
+            },
+          },
+          {
+            id: 'fixed_inc_removed',
+            label: `${pipLabel} Removed (Without Benefit)`,
+            category: 'Policy' as const,
+            mod: {
+              ...evalProfile,
+              fixedIncomeStreams: (evalProfile.fixedIncomeStreams || []).map((s) => ({ ...s, enabled: false })),
+            },
+          },
+        ]
+      : []),
     ...(curRet > curAge + 1
       ? [
           {
@@ -250,7 +298,7 @@ export function computeSensitivityMatrix(
             label: `Retire 1 Year Earlier (Age ${curRet - 1})`,
             category: 'Timing' as const,
             mod: {
-              ...profile,
+              ...evalProfile,
               targetRetirementAge: curRet - 1,
             },
           },
@@ -261,7 +309,7 @@ export function computeSensitivityMatrix(
       label: `Retire 1 Year Later (Age ${curRet + 1})`,
       category: 'Timing',
       mod: {
-        ...profile,
+        ...evalProfile,
         targetRetirementAge: curRet + 1,
       },
     },
@@ -269,13 +317,13 @@ export function computeSensitivityMatrix(
       id: 'spend_plus_3k',
       label: 'Higher Spending (+£3,000/yr Real)',
       category: 'Spending',
-      mod: shiftSpendingTargets(profile, 3000),
+      mod: shiftSpendingTargets(evalProfile, 3000),
     },
     {
       id: 'spend_plus_5k',
       label: 'Higher Spending (+£5,000/yr Real)',
       category: 'Spending',
-      mod: shiftSpendingTargets(profile, 5000),
+      mod: shiftSpendingTargets(evalProfile, 5000),
     },
   ];
 
@@ -324,7 +372,7 @@ export function computeSensitivityMatrix(
     };
   });
 
-  return { baselineFinalRealWealth: terminalSummary.baselineRealWealth, rows: terminalSummary.rows, byAge };
+  return { baselineFinalRealWealth: terminalSummary.baselineRealWealth, evaluatedWithoutGuardrails, rows: terminalSummary.rows, byAge };
 }
 
 export function computeSurvivorStressTests(
@@ -834,7 +882,7 @@ export function computePlanStressPlaybookReport(
   projections?: YearProjection[]
 ): PlanStressPlaybookReport {
   const proj = projections && projections.length > 0 ? projections : generateProjections(profile, pots);
-  const { baselineFinalRealWealth, rows: sensitivityRows, byAge: sensitivityByAge } = computeSensitivityMatrix(profile, pots, proj);
+  const { baselineFinalRealWealth, evaluatedWithoutGuardrails, rows: sensitivityRows, byAge: sensitivityByAge } = computeSensitivityMatrix(profile, pots, proj);
   const survivorScenarios = computeSurvivorStressTests(profile, pots, proj);
   const {
     rows: liquidityRunway,
@@ -846,8 +894,16 @@ export function computePlanStressPlaybookReport(
   } = computeLiquidityRunway(profile, proj);
   const playbookItems = buildActionPlaybook(profile);
 
+  // Quantified 3-year low-risk crash buffer top-up at retirement start (if early-retirement runway < 2.5 yrs)
+  const firstRetRow = liquidityRunway[0];
+  const recommendedBufferTopUp =
+    firstRetRow && firstRetRow.runwayYears < 2.5 && firstRetRow.totalAnnualCashNeed > 0
+      ? Math.max(0, Math.round(firstRetRow.totalAnnualCashNeed * 3 - firstRetRow.totalLowRiskLiquid))
+      : 0;
+
   return {
     baselineFinalRealWealth,
+    evaluatedWithoutGuardrails,
     sensitivityRows,
     sensitivityByAge,
     survivorScenarios,
@@ -857,6 +913,7 @@ export function computePlanStressPlaybookReport(
     minEssentialRunwayYears,
     minEssentialRunwayAge,
     essentialFloorReal,
+    recommendedBufferTopUp,
     playbookItems,
   };
 }

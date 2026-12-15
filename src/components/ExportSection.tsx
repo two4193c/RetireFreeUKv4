@@ -8,6 +8,7 @@ import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, Arrow
 import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getTaxBandInflationMultiplier, buildLsaAudit } from '../utils/ukTaxEngine';
 import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '../utils/assetAllocation';
 import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
+import { getRecommendedAllocationVolatility } from '../utils/monteCarloEngine';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
 import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
@@ -6345,10 +6346,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       });
 
       mc3Y += 5;
+      const pdfRecVol = getRecommendedAllocationVolatility(profile);
+      const pdfHasLowVolWarning = (mcBaseParams.decumulationVolatility ?? 8.0) < pdfRecVol.decVol - 2.0;
+      const methBoxH = pdfHasLowVolWarning ? 45 : 34;
       doc.setFillColor(248, 250, 252);
-      doc.roundedRect(14, mc3Y, 182, 34, 3, 3, 'F');
+      doc.roundedRect(14, mc3Y, 182, methBoxH, 3, 3, 'F');
       doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(14, mc3Y, 182, 34, 3, 3, 'D');
+      doc.roundedRect(14, mc3Y, 182, methBoxH, 3, 3, 'D');
 
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
@@ -6358,12 +6362,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7);
       doc.setTextColor(100, 116, 139);
-      doc.text(`1. Stochastic Parameters: Accumulation volatility = ${mcBaseParams.accumulationVolatility.toFixed(1)}% p.a., Decumulation = ${mcBaseParams.decumulationVolatility.toFixed(1)}% p.a. (${pdfMcRuns} Gaussian runs).`, 18, mc3Y + 12.5);
+      const distLabel = mcBaseParams.useFatTails ? 'Student-t Fat-Tails (df=5)' : 'Gaussian';
+      doc.text(`1. Stochastic Parameters: Accumulation volatility = ${mcBaseParams.accumulationVolatility.toFixed(1)}% p.a., Decumulation = ${mcBaseParams.decumulationVolatility.toFixed(1)}% p.a. (${pdfMcRuns} ${distLabel} runs).`, 18, mc3Y + 12.5);
       doc.text(`2. Stressed Return Model: Reduces expected nominal returns by -${stressDragPct.toFixed(1)}% p.a. across the full horizon to test lower-growth regimes.`, 18, mc3Y + 18.5);
       doc.text('3. Sequence Risk Mitigation: Ring-fence major planned capital outflows (e.g. house moves) into short-dated UK Gilts/Cash 3-5 years prior.', 18, mc3Y + 24.5);
       doc.text('   Maintain 2-3 years of liquid cash/ISA buffers to avoid forced equity sales during early-retirement downturns.', 18, mc3Y + 29.5);
+      if (pdfHasLowVolWarning) {
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(180, 83, 9);
+        const volWarnLines = doc.splitTextToSize(
+          `Volatility Reality Check: Decumulation volatility (${mcBaseParams.decumulationVolatility.toFixed(1)}%) is materially below the ~${pdfRecVol.decVol.toFixed(1)}% implied by your ${pdfRecVol.equityPctDecum}% equity allocation. Low volatility can overstate Monte Carlo survival; consider syncing volatility or enabling Fat-Tails.`,
+          174
+        );
+        doc.text(volWarnLines, 18, mc3Y + 35.5);
+      }
 
-      mc3Y += 40;
+      mc3Y += methBoxH + 6;
 
       // =========================================================================
       // SECTION 15a: FLEXIBLE SPENDING & GUYTON-KLINGER GUARDRAILS (WHEN ENABLED)
@@ -6409,14 +6423,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         );
         gkY += 16;
 
-        // 4 Executive KPI Cards
+        // 4 Executive KPI Cards + Spending Delivery Ratio
+        const gkDeliveryPct =
+          gkSummary.avgBaselineRealSpending > 0
+            ? Math.round((gkSummary.avgLifetimeRealSpendingP50 / gkSummary.avgBaselineRealSpending) * 1000) / 10
+            : 100;
+        const goGoSlice = gkRows.slice(0, 15);
+        const goGoBaseSum = goGoSlice.reduce((s, r) => s + (r.baselineRealSpending ?? 0), 0);
+        const goGoP50Sum = goGoSlice.reduce((s, r) => s + (r.p50RealSpending ?? 0), 0);
+        const goGoDeliveryPct =
+          goGoBaseSum > 0 ? Math.round((goGoP50Sum / goGoBaseSum) * 1000) / 10 : gkDeliveryPct;
+        const gkNeedsLifestyleAlert =
+          gkDeliveryPct < 90 || goGoDeliveryPct < 85 || gkSummary.pctRunsWithAnyCut > 50;
+
         const kpiW = 43.5;
         const kpiGap = 2.66;
         const kpiCards = [
           {
             title: 'MEDIAN SPEND (P50)',
             value: `£${gkSummary.avgLifetimeRealSpendingP50.toLocaleString()}/yr`,
-            sub: `Baseline: £${gkSummary.avgBaselineRealSpending.toLocaleString()}/yr`,
+            sub: `Delivery: ${gkDeliveryPct}% of £${gkSummary.avgBaselineRealSpending.toLocaleString()}`,
             bg: [239, 246, 255],
             border: [191, 219, 254],
             accent: [29, 78, 216],
@@ -6464,7 +6490,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setTextColor(71, 85, 105);
           doc.text(c.sub, cx + 3, gkY + 17.5);
         });
-        gkY += 24;
+        gkY += 23;
+
+        if (gkNeedsLifestyleAlert) {
+          const alertText = `Spending Delivery Alert: Median (P50) real spending delivers ${gkDeliveryPct}% of your headline plan (First-15yr Go-Go Delivery: ${goGoDeliveryPct}%), with ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs triggering cuts (peak ${gkSummary.peakCutRate}% at Age ${gkSummary.peakCutAge}). High portfolio survival partly relies on lifestyle reductions rather than maintaining your full headline target.`;
+          const alertLines = doc.splitTextToSize(alertText, 174);
+          const alertH = alertLines.length * 3.5 + 4.5;
+          doc.setFillColor(254, 243, 199);
+          doc.setDrawColor(245, 158, 11);
+          doc.roundedRect(14, gkY, 182, alertH, 2, 2, 'FD');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.6);
+          doc.setTextColor(146, 64, 14);
+          doc.text(alertLines, 17, gkY + 4);
+          gkY += alertH + 3;
+        } else {
+          gkY += 1;
+        }
 
         // Chart 1: Dynamic Spending Fan Band (P10 / P25 / P50 / P75 / P90 + Baseline + Essential Floor)
         const c1H = 82;
@@ -6737,8 +6779,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const horizonBaselineReal =
         stressPlaybook.sensitivityByAge?.find((t) => t.age === horizonAge)?.baselineRealWealth ??
         stressPlaybook.baselineFinalRealWealth;
-      doc.text(`Baseline Final Real Wealth @ Age ${horizonAge}: £${horizonBaselineReal.toLocaleString()} (Today's £). Shown across milestone horizons (Ages 100 / 95 / 90 / 85 / 80).`, 14, spY);
-      spY += 5;
+      const sensSubText = stressPlaybook.evaluatedWithoutGuardrails
+        ? `Baseline Real Wealth @ Age ${horizonAge}: £${horizonBaselineReal.toLocaleString()} (Today's £). Evaluated at constant planned spending (GK guardrails suspended) so negative shocks reflect true capital impact.`
+        : `Baseline Final Real Wealth @ Age ${horizonAge}: £${horizonBaselineReal.toLocaleString()} (Today's £). Shown across milestone horizons (Ages 100 / 95 / 90 / 85 / 80).`;
+      const sensSubLines = doc.splitTextToSize(sensSubText, 182);
+      doc.text(sensSubLines, 14, spY);
+      spY += sensSubLines.length * 3.6 + 2;
 
       const sensitivityTables =
         stressPlaybook.sensitivityByAge && stressPlaybook.sensitivityByAge.length > 0
@@ -6880,6 +6926,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         rwY
       );
       rwY += 4.5;
+
+      if (stressPlaybook.recommendedBufferTopUp > 0) {
+        const bufText = `3-Year Cash/Gilt Crash Buffer Recommendation: Retirement-start low-risk runway is below 2.5 years. Consider shifting approx. £${stressPlaybook.recommendedBufferTopUp.toLocaleString()} from equities (e.g. S&S ISA) into a Cash ISA, short-dated UK Gilt ladder, or Premium Bonds before Age ${profile.targetRetirementAge} to establish a full 3-year sequence-risk buffer.`;
+        const bufLines = doc.splitTextToSize(bufText, 174);
+        const bufH = bufLines.length * 3.5 + 4.5;
+        doc.setFillColor(254, 243, 199);
+        doc.setDrawColor(245, 158, 11);
+        doc.roundedRect(14, rwY, 182, bufH, 2, 2, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.6);
+        doc.setTextColor(146, 64, 14);
+        doc.text(bufLines, 17, rwY + 4);
+        rwY += bufH + 3;
+      }
 
       // Runway Table Header
       doc.setFillColor(30, 41, 59);
@@ -7190,6 +7250,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const deflateIht = (nomVal: number, milestoneAge: number) =>
         Math.round(nomVal / Math.pow(1 + ihtInfRateDec, Math.max(0, milestoneAge - (profile.currentAge || 35))));
 
+      const post75PenTax80 = Math.round(iht80.pen * 0.60 * 0.20);
+      const post75PenTax90 = Math.round(iht90.pen * 0.60 * 0.20);
+      const post75PenTax100 = Math.round(iht100.pen * 0.60 * 0.20);
+      const showPost75PenTax =
+        ihtSettings.includePensionsInEstate && (post75PenTax80 > 0 || post75PenTax90 > 0 || post75PenTax100 > 0);
+      const trueNet80 = Math.max(0, iht80.netPassed - post75PenTax80);
+      const trueNet90 = Math.max(0, iht90.netPassed - post75PenTax90);
+      const trueNet100 = Math.max(0, iht100.netPassed - post75PenTax100);
+
       const ihtTableRows = [
         { label: 'Primary Residence Valuation', a80: iht80.prop, a90: iht90.prop, a100: iht100.prop },
         { label: 'Unused Pension Wealth (Post-April 2027)', a80: iht80.pen, a90: iht90.pen, a100: iht100.pen },
@@ -7201,8 +7270,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { label: iht80.isSpouse ? 'Taxable Estate (1st Death, Spousal)' : 'Net Taxable Estate Before Allowances', a80: iht80.netGross, a90: iht90.netGross, a100: iht100.netGross },
         { label: 'Total Available Allowances (NRB + RNRB)', a80: iht80.totAllow, a90: iht90.totAllow, a100: iht100.totAllow },
         { label: iht80.isSpouse ? 'Est. 40% IHT (1st Death, Spousal)' : 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
-        { label: 'Net Wealth Inherited by Heirs (Nominal £)', a80: iht80.netPassed, a90: iht90.netPassed, a100: iht100.netPassed, isNet: true },
-        { label: "Net Wealth Inherited (Today's £ Real)", a80: deflateIht(iht80.netPassed, 80), a90: deflateIht(iht90.netPassed, 90), a100: deflateIht(iht100.netPassed, 100) },
+        ...(showPost75PenTax
+          ? [{ label: 'Est. Post-75 Beneficiary Pension Tax (20% Basic)*', a80: post75PenTax80, a90: post75PenTax90, a100: post75PenTax100, isTax: true }]
+          : []),
+        { label: showPost75PenTax ? 'True Net Estate After IHT & Pension Tax (Nom.)' : 'Net Wealth Inherited by Heirs (Nominal £)', a80: showPost75PenTax ? trueNet80 : iht80.netPassed, a90: showPost75PenTax ? trueNet90 : iht90.netPassed, a100: showPost75PenTax ? trueNet100 : iht100.netPassed, isNet: true },
+        { label: showPost75PenTax ? "True Net Estate Inherited (Today's £ Real)" : "Net Wealth Inherited (Today's £ Real)", a80: deflateIht(showPost75PenTax ? trueNet80 : iht80.netPassed, 80), a90: deflateIht(showPost75PenTax ? trueNet90 : iht90.netPassed, 90), a100: deflateIht(showPost75PenTax ? trueNet100 : iht100.netPassed, 100) },
       ];
 
       ihtTableRows.forEach((row, rIdx) => {
@@ -7258,7 +7330,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       );
       if (maxProjIht > 100000 && ihtSettings.includePensionsInEstate) {
         mc3Y += 2;
-        const ihtTipText = `IHT Mitigation Strategy & Post-Age 75 Double-Taxation: Under post-April 2027 rules, unused DC pensions fall inside the estate for 40% IHT, and if death occurs at Age 75 or older, beneficiaries also pay Income Tax at their marginal rate (20%–45%) on withdrawals — a combined effective drag of ~52%–67%. Rather than preserving large unspent DC pensions, consider accelerating drawdowns within ${profile.isCouplePlanning ? "both spouses'" : 'your'} 20% basic rate band during your 60s and 70s — either to fund higher lifestyle spending or to make regular, IHT-exempt gifts out of surplus income to heirs.`;
+        const gkParadoxPrefix = profile.dynamicSpendingRules?.enabled
+          ? 'Guardrail-vs-IHT Paradox & Post-Age 75 Double-Taxation: Your Guyton-Klinger guardrails may cut your 60s–70s lifestyle while still leaving a large estate to HMRC. '
+          : 'IHT Mitigation Strategy & Post-Age 75 Double-Taxation: ';
+        const ihtTipText = `${gkParadoxPrefix}Under post-April 2027 rules, unused DC pensions fall inside the estate for 40% IHT, and if death occurs at Age 75+, beneficiaries also pay Income Tax (20%–45%) on withdrawals — a combined drag of 52%–67% (*table estimates 20% basic rate on post-IHT pension residual; 40%–45% higher-rate beneficiaries pay more). Consider accelerating drawdowns within ${profile.isCouplePlanning ? "both spouses'" : 'your'} 20% band during your 60s–70s for higher lifestyle spending or IHT-exempt gifts.`;
         const ihtTipLines = doc.splitTextToSize(ihtTipText, 174);
         const tipBoxH = ihtTipLines.length * 3.6 + 5;
         doc.setFillColor(254, 243, 199);

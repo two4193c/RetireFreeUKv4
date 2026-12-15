@@ -286,4 +286,53 @@ describe('planStressPlaybookEngine', () => {
     expect(depletedRow.essentialRunwayYears).toBe(0);
     expect(depletedRow.essentialStatus).toBe('Tight');
   });
+
+  it('suspends GK guardrails in sensitivity matrix, appends PIP/fixed-income stress rows, and computes 3-year cash buffer top-up', () => {
+    const { profile, pots } = makeCoupleProfile();
+    const gkPipProfile: UserProfile = {
+      ...profile,
+      dynamicSpendingRules: {
+        enabled: true,
+        capitalPreservationThresholdPercent: 20,
+        capitalPreservationCutPercent: 10,
+        prosperityThresholdPercent: 20,
+        prosperityIncreasePercent: 10,
+        skipInflationOnNegativeReturn: true,
+        phaseAwareGuardrails: true,
+        suspendCutsInLateRetirement: true,
+      },
+      fixedIncomeStreams: [
+        {
+          id: 'pip-1',
+          name: 'Personal Independence Payment (PIP)',
+          owner: 'partner',
+          type: 'tax_free',
+          annualAmount: 6000,
+          startAge: 50,
+          inflationLinked: false,
+          enabled: true,
+        },
+      ],
+    };
+    const lowCashPots: InvestmentPots = {
+      ...pots,
+      cashSavingsBalance: 10000,
+      cashIsaBalance: 0,
+      premiumBondsBalance: 0,
+    };
+
+    const report = computePlanStressPlaybookReport(gkPipProfile, lowCashPots);
+    expect(report.evaluatedWithoutGuardrails).toBe(true);
+    expect(report.sensitivityRows.length).toBe(11);
+
+    const byId = new Map(report.sensitivityRows.map((r) => [r.id, r]));
+    // Negative State Pension shocks must never make final wealth higher than baseline
+    expect(byId.get('sp_cut_25')!.deltaRealWealth).toBeLessThanOrEqual(0);
+    expect(byId.get('sp_delay_2y')!.deltaRealWealth).toBeLessThanOrEqual(0);
+    // PIP sensitivity rows must exist and reflect negative or zero delta
+    expect(byId.get('fixed_inc_ends_spa')!.label).toContain('PIP');
+    expect(byId.get('fixed_inc_removed')!.deltaRealWealth).toBeLessThanOrEqual(0);
+    // Low starting cash should trigger a quantified 3-year crash buffer top-up
+    expect(report.recommendedBufferTopUp).toBeGreaterThan(0);
+  });
 });

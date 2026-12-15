@@ -312,6 +312,73 @@ function randomNormal(mean = 0, stdDev = 1, prng?: () => number): number {
   return mean + z * stdDev;
 }
 
+// Variance-normalized Student-t (df=5) random shock for fat-tailed market crash modeling.
+// Has mean 0 and variance 1.0, matching volatility scale while producing ~5x more 3-sigma+ tail events.
+function randomFatTailShock(prng?: () => number, df = 5): number {
+  const z = randomNormal(0, 1, prng);
+  let chi2 = 0;
+  for (let i = 0; i < df; i++) {
+    const g = randomNormal(0, 1, prng);
+    chi2 += g * g;
+  }
+  const t = z / Math.sqrt(Math.max(1e-6, chi2 / df));
+  const varianceScale = Math.sqrt(df / Math.max(1, df - 2)); // sqrt(5/3) ≈ 1.291
+  return Math.max(-6.5, Math.min(6.5, t / varianceScale));
+}
+
+export interface RecommendedVolatilityResult {
+  accumVol: number;
+  decVol: number;
+  equityPctAccum: number;
+  equityPctDecum: number;
+  source: 'allocation' | 'implied_return';
+}
+
+/**
+ * Estimates realistic annual portfolio volatility (%) from either the user's configured
+ * Equity/Bond/Cash allocation split or (if disabled) the equity weight implied by their
+ * expected return assumptions (16% equity vol, 6% bond vol, 1% cash vol, 0.2 eq-bond corr).
+ */
+export function getRecommendedAllocationVolatility(profile: UserProfile): RecommendedVolatilityResult {
+  const calcVol = (eqPct: number, bondPct: number, cashPct: number): number => {
+    const total = Math.max(1, eqPct + bondPct + cashPct);
+    const wE = Math.max(0, eqPct) / total;
+    const wB = Math.max(0, bondPct) / total;
+    const wC = Math.max(0, cashPct) / total;
+    const sE = wE * 16.0;
+    const sB = wB * 6.0;
+    const sC = wC * 1.0;
+    const corrEB = 0.2;
+    const vol = Math.sqrt(sE * sE + sB * sB + sC * sC + 2 * corrEB * sE * sB);
+    return Math.round(vol * 10) / 10;
+  };
+
+  if (profile.assetAllocationSplit?.enabled) {
+    const acc = profile.assetAllocationSplit.accumulation || { equity: 80, bond: 15, cash: 5 };
+    const dec = profile.assetAllocationSplit.decumulation || { equity: 60, bond: 30, cash: 10 };
+    return {
+      accumVol: calcVol(acc.equity ?? 80, acc.bond ?? 15, acc.cash ?? 5),
+      decVol: calcVol(dec.equity ?? 60, dec.bond ?? 30, dec.cash ?? 10),
+      equityPctAccum: Math.round(acc.equity ?? 80),
+      equityPctDecum: Math.round(dec.equity ?? 60),
+      source: 'allocation',
+    };
+  }
+
+  // Fallback: infer implied equity weight from expected nominal returns (2% cash -> 8% equity)
+  const accRet = profile.expectedInvestmentReturn ?? 7.0;
+  const decRet = profile.postRetirementReturn ?? accRet;
+  const impEqAcc = Math.round(Math.max(0, Math.min(100, ((accRet - 2.0) / 6.0) * 100)));
+  const impEqDec = Math.round(Math.max(0, Math.min(100, ((decRet - 2.0) / 6.0) * 100)));
+  return {
+    accumVol: calcVol(impEqAcc, Math.max(0, 100 - impEqAcc - 5), 5),
+    decVol: calcVol(impEqDec, Math.max(0, 100 - impEqDec - 5), 5),
+    equityPctAccum: impEqAcc,
+    equityPctDecum: impEqDec,
+    source: 'implied_return',
+  };
+}
+
 // Quick percentile calculation from sorted array
 function getPercentile(sortedArr: number[], percentile: number): number {
   if (sortedArr.length === 0) return 0;
@@ -329,6 +396,7 @@ function getPercentile(sortedArr: number[], percentile: number): number {
 const SHOCK_MATRIX_MAX_SIMS = 10000;
 const SHOCK_MATRIX_MAX_YEARS = 100;
 let preGeneratedShockMatrix: Float32Array | null = null;
+let preGeneratedFatTailShockMatrix: Float32Array | null = null;
 
 export function getPreGeneratedShockMatrix(): Float32Array {
   if (!preGeneratedShockMatrix) {
@@ -342,6 +410,18 @@ export function getPreGeneratedShockMatrix(): Float32Array {
   return preGeneratedShockMatrix;
 }
 
+export function getPreGeneratedFatTailShockMatrix(): Float32Array {
+  if (!preGeneratedFatTailShockMatrix) {
+    const matrix = new Float32Array(SHOCK_MATRIX_MAX_SIMS * SHOCK_MATRIX_MAX_YEARS);
+    const rng = mulberry32(20260407);
+    for (let i = 0; i < matrix.length; i++) {
+      matrix[i] = randomFatTailShock(rng, 5);
+    }
+    preGeneratedFatTailShockMatrix = matrix;
+  }
+  return preGeneratedFatTailShockMatrix;
+}
+
 export function warmMonteCarloShockMatrix(): void {
   getPreGeneratedShockMatrix();
 }
@@ -353,8 +433,9 @@ function sampleLogNormalReturnFromZ(meanReturn: number, volatility: number, z: n
   return Math.exp(drift + safeVol * z) - 1;
 }
 
-function sampleLogNormalReturn(meanReturn: number, volatility: number, prng?: () => number): number {
-  return sampleLogNormalReturnFromZ(meanReturn, volatility, randomNormal(0, 1, prng));
+function sampleLogNormalReturn(meanReturn: number, volatility: number, prng?: () => number, useFatTails = false): number {
+  const z = useFatTails ? randomFatTailShock(prng, 5) : randomNormal(0, 1, prng);
+  return sampleLogNormalReturnFromZ(meanReturn, volatility, z);
 }
 
 export function runMonteCarloSimulation(
@@ -464,7 +545,10 @@ function parseAnnuityTypeConfig(type?: string) {
     iterSeed === 0 &&
     numSimulations <= SHOCK_MATRIX_MAX_SIMS &&
     numYears <= SHOCK_MATRIX_MAX_YEARS;
-  const shockMatrix = usePreGeneratedShocks ? getPreGeneratedShockMatrix() : null;
+  const useFatTails = Boolean(customParams?.useFatTails);
+  const shockMatrix = usePreGeneratedShocks
+    ? (useFatTails ? getPreGeneratedFatTailShockMatrix() : getPreGeneratedShockMatrix())
+    : null;
 
   // Matrix to hold results: simulations[simIndex][yearIndex]
   const simTotalPots: number[][] = Array.from({ length: numSimulations }, () => new Array(numYears).fill(0));
@@ -1471,8 +1555,8 @@ function parseAnnuityTypeConfig(type?: string) {
               shockMatrix[sim * SHOCK_MATRIX_MAX_YEARS + yr]
             )
           : isCrashYear
-          ? sampleLogNormalReturn(-crashDrop, accumulationVolatility, prng)
-          : sampleLogNormalReturn(meanAccumReturn, accumulationVolatility, prng);
+          ? sampleLogNormalReturn(-crashDrop, accumulationVolatility, prng, useFatTails)
+          : sampleLogNormalReturn(meanAccumReturn, accumulationVolatility, prng, useFatTails);
 
         // Existing equity pots earn full year randomReturn; Cash ISA & Cash Savings earn cash return.
         // During early_crash years, isolate the equity shock to each pot's equity weight (leaving bond/cash allocations unshocked).
@@ -1802,9 +1886,9 @@ function parseAnnuityTypeConfig(type?: string) {
             shockMatrix[sim * SHOCK_MATRIX_MAX_YEARS + yr]
           );
         } else if (isCrashYear) {
-          randomReturn = sampleLogNormalReturn(-crashDrop, decumulationVolatility, prng);
+          randomReturn = sampleLogNormalReturn(-crashDrop, decumulationVolatility, prng, useFatTails);
         } else {
-          randomReturn = sampleLogNormalReturn(meanDecumReturn, decumulationVolatility, prng);
+          randomReturn = sampleLogNormalReturn(meanDecumReturn, decumulationVolatility, prng, useFatTails);
         }
         simDecumReturns[sim].push(randomReturn);
 
@@ -2709,6 +2793,7 @@ function parseAnnuityTypeConfig(type?: string) {
       crashYearDropsPercent: Array.from({ length: crashDuration }, (_, i) => Math.round(getCrashDropForYearIndex(i) * 100)),
       useCashBuffer: customParams?.useCashBuffer ?? false,
       cashBufferYears: customParams?.cashBufferYears ?? crashDuration,
+      useFatTails,
       iterationSeed: iterSeed,
     },
     agePercentiles,

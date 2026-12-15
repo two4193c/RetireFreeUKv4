@@ -13,7 +13,7 @@ import {
   ReferenceLine,
 } from 'recharts';
 import { UserProfile, InvestmentPots, TaxCalculationResult, AppMode } from '../types';
-import { runMonteCarloSimulation, MonteCarloParams, MarketScenario, calculateCashBufferRequiredDetails, MonteCarloResult } from '../utils/monteCarloEngine';
+import { runMonteCarloSimulation, MonteCarloParams, MarketScenario, calculateCashBufferRequiredDetails, MonteCarloResult, getRecommendedAllocationVolatility } from '../utils/monteCarloEngine';
 import { runMonteCarloBundleAsync, MonteCarloBundleResult } from '../utils/simulationWorkerClient';
 import { getPensionAccessAge, getPartnerPensionAccessAge } from '../utils/ukTaxEngine';
 import { getProjectionEndAge } from '../utils/projectionEngine';
@@ -42,6 +42,7 @@ function areMonteCarloParamsEqual(a?: MonteCarloParams | null, b?: MonteCarloPar
     a.crashStartAge === b.crashStartAge &&
     a.crashDurationYears === b.crashDurationYears &&
     Boolean(a.useCashBuffer) === Boolean(b.useCashBuffer) &&
+    Boolean(a.useFatTails) === Boolean(b.useFatTails) &&
     a.cashBufferYears === b.cashBufferYears &&
     JSON.stringify(a.crashYearDropsPercent || []) === JSON.stringify(b.crashYearDropsPercent || [])
   );
@@ -71,6 +72,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
     crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
     useCashBuffer: profile.monteCarloParams?.useCashBuffer ?? false,
     cashBufferYears: profile.monteCarloParams?.cashBufferYears ?? 2,
+    useFatTails: profile.monteCarloParams?.useFatTails ?? false,
   }), [profile.monteCarloParams, targetHorizonAge, profile.targetRetirementAge]);
 
   const [params, setParams] = useState<MonteCarloParams>(initialParams);
@@ -303,6 +305,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
       (params.marketScenario || 'standard') === (precomputedResult.params.marketScenario || 'standard') &&
       localParams.accumulationVolatility === precomputedResult.params.accumulationVolatility &&
       localParams.decumulationVolatility === precomputedResult.params.decumulationVolatility &&
+      Boolean(localParams.useFatTails) === Boolean(precomputedResult.params.useFatTails) &&
       localParams.maxAge === precomputedResult.params.maxAge &&
       (params.marketScenario !== 'stressed' ||
         params.stressedReturnDropPercent === precomputedResult.params.stressedReturnDropPercent) &&
@@ -328,6 +331,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
       params.numSimulations === (precomputedResult.params.numSimulations ?? 10000) &&
       localParams.accumulationVolatility === (precomputedResult.params.accumulationVolatility ?? 12) &&
       localParams.decumulationVolatility === (precomputedResult.params.decumulationVolatility ?? 8) &&
+      Boolean(localParams.useFatTails) === Boolean(precomputedResult.params.useFatTails) &&
       localParams.maxAge === (precomputedResult.params.maxAge ?? targetHorizonAge) &&
       (precomputedResult.params.marketScenario || 'standard') === 'standard'
     ) {
@@ -363,6 +367,32 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
     const targetAgeData = crashResult.agePercentiles.find((p) => p.age === currentCrashStartAge);
     return targetAgeData?.p50CashGiaPot ?? 0;
   }, [crashResult, currentCrashStartAge]);
+
+  const recommendedVol = useMemo(() => getRecommendedAllocationVolatility(profile), [profile]);
+  const hasLowVolWarning = (localParams.decumulationVolatility ?? 8) < recommendedVol.decVol - 2.0;
+
+  const gkDeliveryInfo = useMemo(() => {
+    const gk = mcResult?.dynamicSpendingSummary;
+    if (!profile.dynamicSpendingRules?.enabled || !gk || gk.avgBaselineRealSpending <= 0) return null;
+    const deliveryPct = Math.round((gk.avgLifetimeRealSpendingP50 / gk.avgBaselineRealSpending) * 1000) / 10;
+    const retiredAges = (mcResult?.agePercentiles || []).filter(
+      (a) => a.isRetired && (a.baselineRealSpending ?? 0) > 0 && (a.p50RealSpending ?? 0) > 0
+    );
+    const goGoAges = retiredAges.slice(0, 15);
+    const goGoBase = goGoAges.reduce((s, a) => s + (a.baselineRealSpending || 0), 0);
+    const goGoP50 = goGoAges.reduce((s, a) => s + (a.p50RealSpending || 0), 0);
+    const goGoDeliveryPct = goGoBase > 0 ? Math.round((goGoP50 / goGoBase) * 1000) / 10 : deliveryPct;
+    return {
+      deliveryPct,
+      goGoDeliveryPct,
+      avgP50: Math.round(gk.avgLifetimeRealSpendingP50),
+      avgBase: Math.round(gk.avgBaselineRealSpending),
+      pctRunsWithAnyCut: gk.pctRunsWithAnyCut,
+      peakCutAge: gk.peakCutAge,
+      peakCutRate: gk.peakCutRate,
+      needsWarning: deliveryPct < 90 || goGoDeliveryPct < 85 || gk.pctRunsWithAnyCut > 50,
+    };
+  }, [mcResult, profile.dynamicSpendingRules?.enabled]);
 
   const cashBufferSummary = useMemo(() => {
     return calculateCashBufferRequiredDetails(
@@ -560,6 +590,53 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                 <p className="text-[10px] text-slate-400 dark:text-slate-500 font-normal mt-1">Target age model length</p>
               </div>
             </div>
+
+            {/* Fat-Tails Toggle & Allocation-Linked Volatility Reality Check */}
+            <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={Boolean(localParams.useFatTails)}
+                  onChange={(e) => updateLocalParams((prev) => ({ ...prev, useFatTails: e.target.checked }))}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                />
+                <span>Fat-Tailed Market Shocks (Student-t, df=5)</span>
+                <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500 hidden sm:inline">
+                  — Models realistic 3–5σ crash tails vs Gaussian bell curve
+                </span>
+              </label>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateLocalParams((prev) => ({
+                    ...prev,
+                    accumulationVolatility: Math.max(5, Math.min(25, Math.round(recommendedVol.accumVol))),
+                    decumulationVolatility: Math.max(2, Math.min(18, Math.round(recommendedVol.decVol))),
+                  }))
+                }
+                className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-extrabold hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors cursor-pointer"
+                title={`Syncs volatility to ${recommendedVol.accumVol}% accum / ${recommendedVol.decVol}% decum based on your ${recommendedVol.equityPctDecum}% decumulation equity allocation`}
+              >
+                Sync Vol to Allocation ({recommendedVol.accumVol}% / {recommendedVol.decVol}%)
+              </button>
+            </div>
+
+            {hasLowVolWarning && (
+              <div className="rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800/70 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Volatility Reality Check:</strong> Your decumulation volatility is set to{' '}
+                  <strong>{localParams.decumulationVolatility}%</strong>, which is materially below the{' '}
+                  <strong>~{recommendedVol.decVol}%</strong> implied by your{' '}
+                  {recommendedVol.source === 'allocation'
+                    ? `${recommendedVol.equityPctDecum}% equity decumulation allocation`
+                    : `${profile.postRetirementReturn ?? profile.expectedInvestmentReturn}% expected return (~${recommendedVol.equityPctDecum}% implied equity)`}
+                  . Low volatility can artificially inflate Monte Carlo success scores — click{' '}
+                  <strong>Sync Vol to Allocation</strong> or enable <strong>Fat-Tails</strong> to stress-test realistically.
+                </span>
+              </div>
+            )}
           </div>
 
           {/* KPI Highlight Bento Cards */}
@@ -629,6 +706,33 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
               </div>
             </div>
           </div>
+
+          {gkDeliveryInfo && (
+            <div
+              className={`rounded-2xl px-4 py-3 border text-xs flex items-start gap-2.5 ${
+                gkDeliveryInfo.needsWarning
+                  ? 'bg-amber-50/90 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800/70 text-amber-900 dark:text-amber-200'
+                  : 'bg-emerald-50/80 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200'
+              }`}
+            >
+              {gkDeliveryInfo.needsWarning ? (
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-0.5">
+                <div className="font-extrabold">
+                  Guardrail Spending Delivery Ratio: {gkDeliveryInfo.deliveryPct}% of Headline Plan
+                  {' '}(P50 Median £{gkDeliveryInfo.avgP50.toLocaleString()}/yr vs £{gkDeliveryInfo.avgBase.toLocaleString()}/yr Target · First-15yr Go-Go Delivery: {gkDeliveryInfo.goGoDeliveryPct}%)
+                </div>
+                {gkDeliveryInfo.needsWarning && (
+                  <p className="text-[11px] opacity-90">
+                    High portfolio survival is partly achieved by Guyton-Klinger spending cuts ({gkDeliveryInfo.pctRunsWithAnyCut}% of runs trigger a cut; peak {gkDeliveryInfo.peakCutRate}% at Age {gkDeliveryInfo.peakCutAge}). Review your headline Go-Go target or widen the upper guardrail if you prefer fewer lifestyle reductions.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
         </>
       )}
 
