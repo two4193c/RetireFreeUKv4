@@ -941,10 +941,10 @@ export function computeCashFlowSankeyData(
       let partSpendable = Math.max(0, partNetTotal - partMortgageAlloc);
       let totalSpendable = priSpendable + partSpendable;
 
-      // If a one-off decumulation life event was funded directly from pot capital outside regular income drawdown,
-      // add a flow-balanced Capital Draw (Life Event) source so 100% of Life Events Capital is shown accurately.
+      // One-off decumulation life events (e.g. £200k house purchase) are funded directly from pot capital
+      // IN ADDITION TO regular living income drawdown, so add the full capital draw to preserve living expenses.
       const rawLifeEventsExpense = (p.lifeEventsExpense || 0) * scale;
-      const lifeEventCapitalShortfall = Math.max(0, rawLifeEventsExpense - totalSpendable);
+      const lifeEventCapitalShortfall = Math.max(0, rawLifeEventsExpense);
       let priLifeEventCapDraw = 0;
       let partLifeEventCapDraw = 0;
       if (lifeEventCapitalShortfall > 0.5) {
@@ -1538,9 +1538,9 @@ export function computeCashFlowSankeyData(
     if (activeViewMode === 'primary') rawLifeEventsExpense = (p.primaryLifeEventsExpense !== undefined ? p.primaryLifeEventsExpense * scale : (isCouple ? rawLifeEventsExpense * 0.5 : rawLifeEventsExpense));
     if (activeViewMode === 'partner') rawLifeEventsExpense = (p.partnerLifeEventsExpense !== undefined ? p.partnerLifeEventsExpense * scale : (isCouple ? rawLifeEventsExpense * 0.5 : 0));
 
-    // If a one-off life event was funded directly from pot capital outside regular income drawdown,
-    // add a flow-balanced Capital Pot Draw source so 100% of Life Events Capital is shown accurately.
-    const lifeEventCapitalDraw = Math.max(0, rawLifeEventsExpense - spendableAfterMortgage);
+    // One-off life events are funded directly from pot capital IN ADDITION TO regular living income drawdown,
+    // so add the full capital draw to preserve Essential & Discretionary Living flows alongside Life Events Capital.
+    const lifeEventCapitalDraw = Math.max(0, rawLifeEventsExpense);
     if (lifeEventCapitalDraw > 0.5) {
       totalGrossRetirementInflows += lifeEventCapitalDraw;
       netRetirementIncome += lifeEventCapitalDraw;

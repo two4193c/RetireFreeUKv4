@@ -6,7 +6,7 @@ import { getTargetIncomeForAge, getActualSpendingTargetForAge } from './projecti
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT, LISA_ANNUAL_LIMIT } from '../config/ukTaxRates';
 import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn, getPotAssetAllocation } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, getReservedFutureCapitalForGk } from './simulationKernel';
+import { buildEscalatedTaxInputs, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
 
 export type { MarketScenario, MonteCarloParams };
@@ -2072,6 +2072,7 @@ function parseAnnuityTypeConfig(type?: string) {
             const prospInc = profile.dynamicSpendingRules.prosperityIncreasePercent / 100;
             const cutsSuspended = Boolean(profile.dynamicSpendingRules.suspendCutsInLateRetirement) && (age >= 80 || (effectiveMaxAge - age) <= 12);
 
+            const isMajorOutflowYear = hasMajorCapitalOutflowAtAge(profile, age);
             if (currentWithdrawalRate > (initialWithdrawalRate * presThresh)) {
               if (!cutsSuspended) {
                 gkMultiplier *= (1 - presCut);
@@ -2081,7 +2082,7 @@ function parseAnnuityTypeConfig(type?: string) {
                   totalCutsAcrossAllRuns++;
                 }
               }
-            } else if (currentWithdrawalRate < (initialWithdrawalRate * prospThresh)) {
+            } else if (!isMajorOutflowYear && currentWithdrawalRate < (initialWithdrawalRate * prospThresh)) {
               gkMultiplier *= (1 + prospInc);
               if (prosperityTriggerCounts) {
                 prosperityTriggerCounts[yr]++;

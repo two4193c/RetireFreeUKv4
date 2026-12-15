@@ -36,7 +36,7 @@ import {
 } from '../config/ukTaxRates';
 import { solveTaxOptimalAnnualDrawdown } from './taxOptimizerSolver';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, getReservedFutureCapitalForGk } from './simulationKernel';
+import { buildEscalatedTaxInputs, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
 
 export { getPensionAccessAge, getLsaLimit };
 
@@ -414,6 +414,8 @@ export function generateProjections(
   let gkInitialWithdrawalRate: number | null = null;
   let gkSpendingMultiplier = 1.0;
   let gkPreviousNominalSpending: number | null = null;
+  let gkPrevPhaseBaseTarget: number | null = null;
+  let gkPrevRealNetNeed: number | null = null;
 
   const isScottishTax = profile.taxRegion === 'scotland';
   const isPartnerScottishTax = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
@@ -3280,6 +3282,24 @@ function parseAnnuityTypeConfig(type?: string) {
         const totalWealthForGk = Math.max(0, rawWealthForGk - reservedCapForGk);
         const plannedBaseNominal = requiredNetIncomeTarget;
         const essentialFloorNominal = getEssentialFloorForAge(profile, age) * incomeIncreaseFactor + decumMortgageService;
+        const baseRealNeedForPhase = Math.max(0, plannedBaseNominal - netInitialIncomeSecured) / Math.max(0.01, incomeIncreaseFactor);
+        const phaseBaseTargetNow = getActualSpendingTargetForAge(profile, age);
+
+        if (
+          rules.phaseAwareGuardrails &&
+          gkInitialWithdrawalRate !== null &&
+          gkInitialWithdrawalRate > 0 &&
+          gkPrevRealNetNeed !== null &&
+          gkPrevRealNetNeed > 0
+        ) {
+          const needChangeRatio = Math.abs(baseRealNeedForPhase - gkPrevRealNetNeed) / Math.max(1000, gkPrevRealNetNeed);
+          if (needChangeRatio > 0.05 || (gkPrevPhaseBaseTarget !== null && phaseBaseTargetNow !== gkPrevPhaseBaseTarget)) {
+            const structuralRatio = Math.max(0.15, Math.min(2.0, baseRealNeedForPhase / gkPrevRealNetNeed));
+            gkInitialWithdrawalRate = Math.max(0.005, Math.min(0.065, gkInitialWithdrawalRate * structuralRatio));
+          }
+        }
+        gkPrevPhaseBaseTarget = phaseBaseTargetNow;
+        gkPrevRealNetNeed = baseRealNeedForPhase;
 
         if (gkInitialWithdrawalRate === null) {
           const initialNetPortfolioDraw = Math.max(0, plannedBaseNominal - netInitialIncomeSecured);
@@ -3312,11 +3332,12 @@ function parseAnnuityTypeConfig(type?: string) {
           const remainingYears = Math.max(0, effectiveMaxAge - age);
           const cutsSuspended = Boolean(rules.suspendCutsInLateRetirement) && (age >= 80 || remainingYears <= 12);
 
+          const isMajorOutflowYear = hasMajorCapitalOutflowAtAge(profile, age);
           if (gkInitialWithdrawalRate > 0 && currentWr > upperTrigger && !cutsSuspended) {
             const cutFactor = 1 - Math.max(0, Math.min(50, rules.capitalPreservationCutPercent ?? 10)) / 100;
             candidateSpend *= cutFactor;
             gkSpendingMultiplier *= cutFactor;
-          } else if (gkInitialWithdrawalRate > 0 && currentWr < lowerTrigger && totalWealthForGk > 0) {
+          } else if (!isMajorOutflowYear && gkInitialWithdrawalRate > 0 && currentWr < lowerTrigger && totalWealthForGk > 0) {
             const incFactor = 1 + Math.max(0, Math.min(50, rules.prosperityIncreasePercent ?? 10)) / 100;
             candidateSpend *= incFactor;
             gkSpendingMultiplier *= incFactor;

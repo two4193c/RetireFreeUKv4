@@ -848,7 +848,7 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
       owner: primaryName,
       action: `${primaryName} UK State Pension Commences`,
       amountLabel: `£${Math.round(priSpAnnual).toLocaleString()}/yr`,
-      notes: 'Claim online via GOV.UK ~4 months before State Pension Age. Review IHT gifting capacity once guaranteed floor activates.',
+      notes: 'Claim online via GOV.UK approx. 4 months before State Pension Age. Review IHT gifting capacity once guaranteed floor activates.',
     });
   }
   const partDefBoost = 1 + 0.058 * (profile.partnerStatePensionDeferralYears || 0);
@@ -873,7 +873,18 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
     });
   }
 
-  return items.sort((a, b) => a.sortKey - b.sortKey);
+  // Sort chronologically by (year, biological age when present, month/category priority)
+  const extractAgeNum = (ageLbl: string): number => {
+    const m = ageLbl.match(/\d+/);
+    return m ? Number(m[0]) : 999;
+  };
+  return items.sort((a, b) => {
+    if (a.year !== b.year) return a.year - b.year;
+    const ageA = extractAgeNum(a.ageLabel);
+    const ageB = extractAgeNum(b.ageLabel);
+    if (ageA !== ageB) return ageA - ageB;
+    return a.sortKey - b.sortKey;
+  });
 }
 
 export function computePlanStressPlaybookReport(

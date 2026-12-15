@@ -4,7 +4,7 @@ import { sanitizePots, DEFAULT_POTS, DEFAULT_PARTNER_POTS } from './defaultData'
 import { solveMaximizedSpend } from './maximizedSpendSolver';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { MonteCarloResult } from './monteCarloEngine';
-import { getProjectionEndAge } from './projectionEngine';
+import { getProjectionEndAge, getActualSpendingTargetForAge } from './projectionEngine';
 
 export interface PlanScorecard {
   runwayYears: number;
@@ -308,13 +308,16 @@ export function computePlanInsights(
     const isaBridgeEnd = Math.min(priAccessAge, priSpaAge);
     const isaBridgeYears = Math.max(0, isaBridgeEnd - targetAge);
     if (isaBridgeYears > 0) {
-      const isaBridgeSpend = isaBridgeYears * targetIncome;
+      let isaBridgeSpend = 0;
+      for (let a = targetAge; a < isaBridgeEnd; a++) {
+        isaBridgeSpend += getActualSpendingTargetForAge(profile, a);
+      }
       milestones.push({
         type: 'bridge',
         title: `Pre-Pension ISA/Cash Bridge (${isaBridgeYears} ${isaBridgeYears === 1 ? 'Year' : 'Years'}, ${ageYearLabel(targetAge)}–${isaBridgeEnd} (${yearAtPrimaryAge(isaBridgeEnd)}))`,
         age: targetAge,
         summary: `Ages ${targetAge} (${yearAtPrimaryAge(targetAge)}) to ${isaBridgeEnd} (${yearAtPrimaryAge(isaBridgeEnd)}): True inaccessible-pension bridge funded from ISAs & Cash before private pensions unlock at Age ${priAccessAge}.`,
-        detail: `Requires ~£${Math.round(isaBridgeSpend).toLocaleString()} from ISAs, Cash, and LISA/GIA buffers while DC pensions remain locked until NMPA Age ${priAccessAge} (${yearAtPrimaryAge(priAccessAge)}).`,
+        detail: `Requires approx. £${Math.round(isaBridgeSpend).toLocaleString()} from ISAs, Cash, and LISA/GIA buffers while DC pensions remain locked until NMPA Age ${priAccessAge} (${yearAtPrimaryAge(priAccessAge)}).`,
         badge: `${isaBridgeYears}-Yr ISA Bridge`,
         badgeColor: 'indigo',
       });
@@ -324,13 +327,16 @@ export function computePlanInsights(
     const sippBridgeStart = Math.max(targetAge, priAccessAge);
     const sippBridgeYears = Math.max(0, priSpaAge - sippBridgeStart);
     if (sippBridgeYears > 0) {
-      const sippBridgeSpend = sippBridgeYears * targetIncome;
+      let sippBridgeSpend = 0;
+      for (let a = sippBridgeStart; a < priSpaAge; a++) {
+        sippBridgeSpend += getActualSpendingTargetForAge(profile, a);
+      }
       milestones.push({
         type: 'bridge',
         title: `Pre-State-Pension Drawdown Phase (${sippBridgeYears} ${sippBridgeYears === 1 ? 'Year' : 'Years'}, ${ageYearLabel(sippBridgeStart)}–${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}))`,
         age: sippBridgeStart,
         summary: `Ages ${sippBridgeStart} (${yearAtPrimaryAge(sippBridgeStart)}) to ${priSpaAge} (${yearAtPrimaryAge(priSpaAge)}): Ordinary Pension & ISA drawdown prior to State Pension commencement at Age ${priSpaAge}.`,
-        detail: `Funds ~£${Math.round(sippBridgeSpend).toLocaleString()} of spending across ${sippBridgeYears} years using accessible DC pensions & ISAs, utilizing 0% Personal Allowances & 20% Basic Rate bands before State Pension starts.`,
+        detail: `Funds approx. £${Math.round(sippBridgeSpend).toLocaleString()} of spending across ${sippBridgeYears} years using accessible DC pensions & ISAs, utilizing 0% Personal Allowances & 20% Basic Rate bands before State Pension starts.`,
         badge: `${sippBridgeYears}-Yr Pre-SPA Drawdown`,
         badgeColor: 'indigo',
       });

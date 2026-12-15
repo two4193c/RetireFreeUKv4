@@ -769,9 +769,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         doc.setTextColor(255, 255, 255);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8.5);
         const leftHeaderRaw = `${appName} • ${reportFullTitle}`;
-        const leftHeader = leftHeaderRaw.length > 58 ? `${leftHeaderRaw.slice(0, 56)}...` : leftHeaderRaw;
+        doc.setFontSize(leftHeaderRaw.length > 52 ? 7.4 : 8.5);
+        let leftHeader = leftHeaderRaw;
+        if (leftHeader.length > 62) {
+          const cutIdx = leftHeader.lastIndexOf(' ', 60);
+          leftHeader = `${leftHeader.slice(0, cutIdx > 30 ? cutIdx : 58).trim()}...`;
+        }
         doc.text(leftHeader, 14, 8.5);
 
         doc.setFontSize(title.length > 44 ? 7.2 : 8);
@@ -1091,10 +1095,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       if (isPlanFeasible) {
         doc.setTextColor(hasHeadlineCaveats ? 180 : 22, hasHeadlineCaveats ? 83 : 101, hasHeadlineCaveats ? 9 : 52);
         const covStatusLabel = hasHeadlineCaveats ? 'On Track (With Caveats)' : 'On Track';
-        doc.text(`Deterministic: ${covStatusLabel} | Risk Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
+        doc.text(`Deterministic: ${covStatusLabel} | Survival Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
       } else {
         doc.setTextColor(225, 29, 72);
-        doc.text(`Deterministic: Deficit | Risk Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
+        doc.text(`Deterministic: Deficit | Survival Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
       }
       if (hasHeadlineCaveats) {
         doc.setFontSize(6.7);
@@ -1202,24 +1206,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       ];
 
       const tocRowPositions: Array<{ id: string; y: number }> = [];
+      const tocRowH = Math.min(9.2, Math.floor((244 / Math.max(1, tocItems.length)) * 10) / 10);
       tocItems.forEach((item, idx) => {
         if (idx % 2 === 1) {
           doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
-          doc.rect(14, tocY, 182, 9.3, 'F');
+          doc.rect(14, tocY, 182, tocRowH, 'F');
         }
 
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.8);
-        doc.text(item.section, 18, tocY + 3.6);
-        tocRowPositions.push({ id: item.id, y: tocY + 3.6 });
+        doc.setFontSize(tocRowH < 8.5 ? 7.3 : 7.8);
+        doc.text(item.section, 18, tocY + 3.4);
+        tocRowPositions.push({ id: item.id, y: tocY + 3.4 });
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.5);
+        doc.setFontSize(tocRowH < 8.5 ? 6.1 : 6.5);
         doc.setTextColor(100, 116, 139);
-        doc.text(item.desc, 18, tocY + 7.2);
+        doc.text(item.desc, 18, tocY + Math.min(7.0, tocRowH - 1.6));
 
-        tocY += 9.3;
+        tocY += tocRowH;
       });
 
       // =========================================================================
@@ -1470,8 +1475,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         {
           label: 'Stochastic Score',
           val: `${planInsights.scorecard.monteCarloEstimatedSuccess}%`,
-          sub: planInsights.scorecard.monteCarloEstimatedSuccess >= 85 ? 'High Resilience' : 'Review Guardrails',
-          color: [147, 51, 234],
+          sub:
+            mcFixedSuccessRate !== null && mcFixedSuccessRate < 75
+              ? `Guardrail-Dependent (${mcFixedSuccessRate.toFixed(0)}% Fixed)`
+              : planInsights.scorecard.monteCarloEstimatedSuccess >= 85
+              ? 'High Resilience'
+              : 'Review Guardrails',
+          color: mcFixedSuccessRate !== null && mcFixedSuccessRate < 75 ? [180, 83, 9] : [147, 51, 234],
         },
       ];
 
@@ -1553,9 +1563,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         y += 4.5;
 
         planInsights.opportunities.forEach((opp) => {
-          checkInsightsPageBreak(32);
+          const boxW = 86;
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.5);
+          const obsLines = doc.splitTextToSize(opp.observation, boxW - 5);
+          const actLines = doc.splitTextToSize(opp.actionableStep, boxW - 5);
+          doc.setFont('helvetica', 'bold');
+          const benLines = doc.splitTextToSize(`Projected Financial Benefit: ${opp.projectedBenefit}`, 171);
 
-          const cardH = 29;
+          const maxTextLines = Math.max(2, obsLines.length, actLines.length);
+          const boxH = 5.5 + maxTextLines * 2.7 + 1.8;
+          const benH = Math.max(5.5, benLines.length * 2.7 + 2.8);
+          const cardH = 6.5 + boxH + 1.5 + benH + 2.2;
+
+          checkInsightsPageBreak(cardH + 4);
+
           doc.setFillColor(248, 250, 252);
           doc.roundedRect(14, y, 182, cardH, 2.5, 2.5, 'F');
           doc.setDrawColor(226, 232, 240);
@@ -1583,10 +1605,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setTextColor(isOpt ? 6 : isRec ? 180 : 71, isOpt ? 95 : isRec ? 83 : 85, isOpt ? 70 : isRec ? 9 : 105);
           doc.text(isOpt ? 'ALREADY OPTIMISED' : isRec ? 'ACTION RECOMMENDED' : 'REVIEW SUGGESTED', 156, y + 4.2);
 
-          // Two Comparison Boxes (Observation & Action)
-          const boxW = 86;
-          const boxH = 14;
-
           // Box 1: Observation
           doc.setFillColor(255, 255, 255);
           doc.roundedRect(18, y + 6.5, boxW, boxH, 1.5, 1.5, 'F');
@@ -1599,8 +1617,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(5.5);
           doc.setTextColor(51, 65, 85);
-          const obsLines = doc.splitTextToSize(opp.observation, boxW - 5);
-          doc.text(obsLines.slice(0, 2), 20, y + 13);
+          doc.text(obsLines, 20, y + 12.6);
 
           // Box 2: Recommended Action
           doc.setFillColor(255, 255, 255);
@@ -1614,21 +1631,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(5.5);
           doc.setTextColor(51, 65, 85);
-          const actLines = doc.splitTextToSize(opp.actionableStep, boxW - 5);
-          doc.text(actLines.slice(0, 2), 109, y + 13);
+          doc.text(actLines, 109, y + 12.6);
 
           // Projected Financial Benefit Banner
+          const benY = y + 6.5 + boxH + 1.5;
           doc.setFillColor(236, 253, 245);
-          doc.roundedRect(18, y + 21.5, 175, 5.5, 1, 1, 'F');
+          doc.roundedRect(18, benY, 175, benH, 1, 1, 'F');
           doc.setDrawColor(167, 243, 208);
-          doc.roundedRect(18, y + 21.5, 175, 5.5, 1, 1, 'D');
+          doc.roundedRect(18, benY, 175, benH, 1, 1, 'D');
           doc.setFontSize(5.5);
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(6, 95, 70);
-          const benLines = doc.splitTextToSize(`Projected Financial Benefit: ${opp.projectedBenefit}`, 171);
-          doc.text(benLines.slice(0, 1), 21, y + 25.2);
+          doc.text(benLines, 21, benY + 3.6);
 
-          y += cardH + 4;
+          y += cardH + 3.5;
         });
       }
 
@@ -1965,9 +1981,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const pPct = pensionLimit > 0 ? Math.min(100, Math.round((pensionUsed / pensionLimit) * 100)) : 0;
           doc.text(`£${Math.round(pensionUsed).toLocaleString()} / ${pLimStr} (${pPct}%)`, 112, tY + 3.5);
 
-          const iLimLabel = profile.isCouplePlanning ? '£20k+£20k' : '£20k';
+          const iLimLabel = profile.isCouplePlanning ? '£40k' : '£20k';
           const iPct = Math.min(100, Math.round((isaUsed / isaLimit) * 100));
-          doc.text(`£${Math.round(isaUsed).toLocaleString()} / ${iLimLabel} (${iPct}%)`, 155, tY + 3.5);
+          doc.text(`£${Math.round(isaUsed).toLocaleString()}/${iLimLabel} (${iPct}%)`, 151, tY + 3.5);
 
           const exceedsEarnings = Boolean(
             pTaxYr.exceedsEligibleIncome || (profile.isCouplePlanning && partTaxYr?.exceedsEligibleIncome)
@@ -3750,7 +3766,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       const taxEffScore = optTotalGross > 0 ? Math.min(100, Math.max(0, Math.round((1 - optTotalTax / optTotalGross) * 100))) : 80;
       const longevityScore = optMcSuccess;
-      const ihtScore = Math.min(100, Math.max(0, Math.round((((optRetRows[optRetRows.length - 1]?.totalPot || 0) / (profile.isCouplePlanning ? 650000 : 325000)) * 60))));
+      const ihtEndRow = optRetRows[optRetRows.length - 1];
+      const ihtEndAge = ihtEndRow?.age ?? horizonAge;
+      const ihtEvalRaw = calculateIhtAtAge(profile, ihtEndRow, ihtEndAge);
+      const ihtEvalFinal = ihtEvalRaw.isSpouseTransfer
+        ? calculateIhtAtAge(
+            { ...profile, ihtSettings: { ...(profile.ihtSettings || {}), nonPensionBeneficiary: 'descendants' } as any },
+            ihtEndRow,
+            ihtEndAge
+          )
+        : ihtEvalRaw;
+      const effIhtSharePct =
+        ihtEvalFinal.grossEstateValuation > 0
+          ? (ihtEvalFinal.netIhtLiability / ihtEvalFinal.grossEstateValuation) * 100
+          : 0;
+      const ihtScore = Math.min(100, Math.max(0, Math.round(100 - effIhtSharePct * 2.5)));
       const volScore = Math.min(100, Math.max(0, Math.round((3.5 / Math.max((optRetRows[0]?.totalWithdrawalAmount || 0) / (optRetRows[0]?.totalPot || 1) * 100, 0.1)) * 70)));
       const retDbFloor = (profile.dbPensions || [])
         .filter((d) => d.enabled !== false && (profile.isCouplePlanning || d.owner !== 'partner'))
@@ -4377,11 +4407,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       p3Y += swrBoxH + 3.5;
 
       // Peak Trajectory Risk Verdict Pill
+      const earlyDangerCutoffAge = Math.max(primarySpaAge, targetAge + 15);
+      const earlyDangerPoints = swrChartData.filter(
+        (pt) => pt.age < earlyDangerCutoffAge && pt.effectiveSwr > 5.0
+      );
+      const hasEarlyDangerBreach = earlyDangerPoints.length > 0;
+      const earlyPeakItem = hasEarlyDangerBreach
+        ? earlyDangerPoints.reduce((max, curr) => (curr.effectiveSwr > max.effectiveSwr ? curr : max), earlyDangerPoints[0])
+        : null;
+
       const isPeakSafe = peakSwrItem.effectiveSwr <= 3.5;
       const isPeakModerate = peakSwrItem.effectiveSwr > 3.5 && peakSwrItem.effectiveSwr <= 5.0;
-      const vBg = isPeakSafe ? [240, 253, 244] : isPeakModerate ? [254, 243, 199] : [254, 242, 242];
-      const vBorder = isPeakSafe ? [187, 247, 208] : isPeakModerate ? [253, 230, 138] : [254, 202, 202];
-      const vText = isPeakSafe ? [5, 150, 105] : isPeakModerate ? [180, 83, 9] : [185, 28, 28];
+      const vBg = isPeakSafe ? [240, 253, 244] : isPeakModerate && !hasEarlyDangerBreach ? [254, 243, 199] : [254, 242, 242];
+      const vBorder = isPeakSafe ? [187, 247, 208] : isPeakModerate && !hasEarlyDangerBreach ? [253, 230, 138] : [254, 202, 202];
+      const vText = isPeakSafe ? [5, 150, 105] : isPeakModerate && !hasEarlyDangerBreach ? [180, 83, 9] : [185, 28, 28];
 
       doc.setFillColor(vBg[0], vBg[1], vBg[2]);
       doc.roundedRect(14, p3Y, 182, 9.5, 2, 2, 'F');
@@ -4391,9 +4430,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
       doc.setTextColor(vText[0], vText[1], vText[2]);
-      const isLateLifePeak = peakSwrItem.age > targetAge + 10;
+      const isLateLifePeak = peakSwrItem.age > targetAge + 10 && !hasEarlyDangerBreach;
       const verdictTitle = isPeakSafe
         ? `[OK] SWR Resilient: Peak withdrawal rate is ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
+        : hasEarlyDangerBreach && earlyPeakItem
+        ? `[!] Elevated Early-Retirement Sequence Risk: Early Peak ${earlyPeakItem.effectiveSwr}% @ Age ${earlyPeakItem.age} (Overall ${peakSwrItem.effectiveSwr}% @ Age ${peakSwrItem.age})`
         : isPeakModerate
         ? `[!] Moderate Peak SWR: Peak withdrawal rate reaches ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
         : isLateLifePeak
@@ -4405,6 +4446,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(6.5);
       const verdictDesc = isPeakSafe
         ? 'Drawdown demand remains sustainably within the 3.5% UK safe withdrawal corridor throughout retirement.'
+        : hasEarlyDangerBreach && earlyPeakItem
+        ? `Early-retirement withdrawal rates exceed the 5.0% danger threshold in ${earlyDangerPoints.length} year(s) before Age ${earlyDangerCutoffAge} (peak ${earlyPeakItem.effectiveSwr}% @ Age ${earlyPeakItem.age}). Use cash/gilt buffers or guardrails to manage sequence risk.`
         : isPeakModerate
         ? peakSwrItem.age < primarySpaAge
           ? 'Higher withdrawal intensity occurs prior to State Pension access. Post-State Pension, effective SWR steps down safely.'
@@ -5189,16 +5232,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const firstNomTarget = targetPointsNom[0]?.targetVal || 0;
       const allNomTargetsEqual = targetPointsNom.every((pt) => Math.abs(pt.targetVal - firstNomTarget) < 1);
 
-      doc.setTextColor(225, 29, 72);
-      doc.setFontSize(7);
-      doc.setFont('helvetica', 'bold');
-      if (allNomTargetsEqual) {
-        doc.text(`Target Requirement £${Math.round(firstNomTarget).toLocaleString()}/yr`, 120, Math.max(d3BoxY + 10, targetPointsNom[0].y - 2));
-      } else {
-        doc.text(`Target Requirement (Flexible / Age-Phased)`, 115, d3BoxY + 10);
-      }
-
-      // Stacked Income Layer Bars in Nominal £
+      // Stacked Income Layer Bars in Nominal £ (scaled to Net Spendable Income so bars match the Net Target line)
       d3Ages.forEach((item) => {
         const p = (projections || []).find((proj) => proj.age === item.age) || retirementYear;
         const pYear = p.year || (new Date().getFullYear() + (item.age - currentAge));
@@ -5208,12 +5242,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const annIncNom = p.annuityIncomeReceived || 0;
         const penDrawdownNom = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0));
         const isaCashDrawdownNom = (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
+        const grossBarSum = stateIncNom + dbIncNom + annIncNom + penDrawdownNom + isaCashDrawdownNom;
+        const spendableNom = p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0));
+        const netScale = grossBarSum > 0 && spendableNom > 0 ? Math.min(1, spendableNom / grossBarSum) : 1;
 
-        const hState = Math.min(40, (stateIncNom / (maxRetIncNom || 1)) * 40);
-        const hDb = Math.min(40, (dbIncNom / (maxRetIncNom || 1)) * 40);
-        const hAnn = Math.min(40, (annIncNom / (maxRetIncNom || 1)) * 40);
-        const hPenDrawdown = Math.min(40, (penDrawdownNom / (maxRetIncNom || 1)) * 40);
-        const hIsaDrawdown = Math.min(40, (isaCashDrawdownNom / (maxRetIncNom || 1)) * 40);
+        const hState = Math.min(40, ((stateIncNom * netScale) / (maxRetIncNom || 1)) * 40);
+        const hDb = Math.min(40, ((dbIncNom * netScale) / (maxRetIncNom || 1)) * 40);
+        const hAnn = Math.min(40, ((annIncNom * netScale) / (maxRetIncNom || 1)) * 40);
+        const hPenDrawdown = Math.min(40, ((penDrawdownNom * netScale) / (maxRetIncNom || 1)) * 40);
+        const hIsaDrawdown = Math.min(40, ((isaCashDrawdownNom * netScale) / (maxRetIncNom || 1)) * 40);
 
         const barBottomY = d3BoxY + 46;
         let currentY = barBottomY;
@@ -5252,6 +5289,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'normal');
         doc.text(`(${pYear})`, item.x - 6, d3BoxY + 53);
       });
+
+      // Draw Target Requirement Line & White-Pill Label ON TOP of bars
+      doc.setDrawColor(225, 29, 72);
+      doc.setLineWidth(0.9);
+      for (let i = 0; i < targetPointsNom.length - 1; i++) {
+        doc.line(targetPointsNom[i].x, targetPointsNom[i].y, targetPointsNom[i + 1].x, targetPointsNom[i + 1].y);
+      }
+      targetPointsNom.forEach((pt) => {
+        doc.setFillColor(225, 29, 72);
+        doc.circle(pt.x, pt.y, 1.2, 'F');
+      });
+      const d3LblText = allNomTargetsEqual
+        ? `Target Net £${Math.round(firstNomTarget).toLocaleString()}/yr`
+        : 'Target Net (Age-Phased Nominal)';
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(126, d3BoxY + 0.5, 62, 5, 1, 1, 'F');
+      doc.setTextColor(225, 29, 72);
+      doc.setFontSize(6.5);
+      doc.setFont('helvetica', 'bold');
+      doc.text(d3LblText, 128, d3BoxY + 4);
 
       // Legend Inside Box 3
       let d3LgY = d3BoxY + 58;
@@ -5342,15 +5399,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const firstRealTarget = targetPointsReal[0]?.targetVal || 0;
       const allRealTargetsEqual = targetPointsReal.every((pt) => Math.abs(pt.targetVal - firstRealTarget) < 1);
 
-      doc.setTextColor(225, 29, 72);
-      doc.setFontSize(7);
-      doc.setFont('helvetica', 'bold');
-      if (allRealTargetsEqual) {
-        doc.text(`Target Requirement £${Math.round(firstRealTarget).toLocaleString()}/yr (Real)`, 115, d4BoxY + 8);
-      } else {
-        doc.text(`Target Requirement (Flexible / Age-Phased Real)`, 115, d4BoxY + 10);
-      }
-
       d3Ages.forEach((item) => {
         const p = (projections || []).find((proj) => proj.age === item.age) || retirementYear;
         const pYear = p.year || (new Date().getFullYear() + (item.age - currentAge));
@@ -5361,12 +5409,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const annIncReal = (p.annuityIncomeReceived || 0) / infFact;
         const penDrawdownReal = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0)) / infFact;
         const isaCashDrawdownReal = ((p.isaDrawdown || 0) + (p.cashDrawdown || 0)) / infFact;
+        const grossRealSum = stateIncReal + dbIncReal + annIncReal + penDrawdownReal + isaCashDrawdownReal;
+        const spendableReal = (p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0))) / infFact;
+        const netRealScale = grossRealSum > 0 && spendableReal > 0 ? Math.min(1, spendableReal / grossRealSum) : 1;
 
-        const hState = Math.min(40, (stateIncReal / (maxRetIncReal || 1)) * 40);
-        const hDb = Math.min(40, (dbIncReal / (maxRetIncReal || 1)) * 40);
-        const hAnn = Math.min(40, (annIncReal / (maxRetIncReal || 1)) * 40);
-        const hPenDrawdown = Math.min(40, (penDrawdownReal / (maxRetIncReal || 1)) * 40);
-        const hIsaDrawdown = Math.min(40, (isaCashDrawdownReal / (maxRetIncReal || 1)) * 40);
+        const hState = Math.min(40, ((stateIncReal * netRealScale) / (maxRetIncReal || 1)) * 40);
+        const hDb = Math.min(40, ((dbIncReal * netRealScale) / (maxRetIncReal || 1)) * 40);
+        const hAnn = Math.min(40, ((annIncReal * netRealScale) / (maxRetIncReal || 1)) * 40);
+        const hPenDrawdown = Math.min(40, ((penDrawdownReal * netRealScale) / (maxRetIncReal || 1)) * 40);
+        const hIsaDrawdown = Math.min(40, ((isaCashDrawdownReal * netRealScale) / (maxRetIncReal || 1)) * 40);
 
         const barBottomY = d4BoxY + 46;
         let currentY = barBottomY;
@@ -5405,6 +5456,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'normal');
         doc.text(`(${pYear})`, item.x - 6, d4BoxY + 53);
       });
+
+      // Draw Real Target Line & White-Pill Label ON TOP of bars
+      doc.setDrawColor(225, 29, 72);
+      doc.setLineWidth(0.9);
+      for (let i = 0; i < targetPointsReal.length - 1; i++) {
+        doc.line(targetPointsReal[i].x, targetPointsReal[i].y, targetPointsReal[i + 1].x, targetPointsReal[i + 1].y);
+      }
+      targetPointsReal.forEach((pt) => {
+        doc.setFillColor(225, 29, 72);
+        doc.circle(pt.x, pt.y, 1.2, 'F');
+      });
+      const d4LblText = allRealTargetsEqual
+        ? `Target Net £${Math.round(firstRealTarget).toLocaleString()}/yr (Real)`
+        : 'Target Net (Age-Phased Real)';
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(126, d4BoxY + 0.5, 62, 5, 1, 1, 'F');
+      doc.setTextColor(225, 29, 72);
+      doc.setFontSize(6.5);
+      doc.setFont('helvetica', 'bold');
+      doc.text(d4LblText, 128, d4BoxY + 4);
 
       // Legend Inside Box 4
       let d4LgY = d4BoxY + 58;
@@ -6607,15 +6678,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               ? ` Without spending cuts (Fixed Plan), survival to Age ${horizonAge} is ${mcFixedSuccessRate.toFixed(1)}%.`
               : '';
           const alertText = `Spending Delivery Alert: Median (P50) real spending delivers ${gkDeliveryPct}% of your headline plan (First-15yr Go-Go Delivery: ${goGoDeliveryPct}%), with ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs triggering cuts (peak ${gkSummary.peakCutRate}% at Age ${gkSummary.peakCutAge}).${noCutNote}`;
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.3);
           const alertLines = doc.splitTextToSize(alertText, 174);
-          const alertH = alertLines.length * 3.5 + 4.5;
+          const alertH = alertLines.length * 3.4 + 4.5;
           doc.setFillColor(254, 243, 199);
           doc.setDrawColor(245, 158, 11);
           doc.roundedRect(14, gkY, 182, alertH, 2, 2, 'FD');
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(6.6);
           doc.setTextColor(146, 64, 14);
-          doc.text(alertLines, 17, gkY + 4);
+          doc.text(alertLines, 17, gkY + 3.8);
           gkY += alertH + 3;
         } else {
           gkY += 1;
@@ -7192,35 +7263,40 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       };
       renderPlaybookHeader();
 
-      doc.setFontSize(6.2);
+      doc.setFontSize(6.0);
       stressPlaybook.playbookItems.forEach((item, idx) => {
-        if (rwY > 272) {
+        doc.setFont('helvetica', 'bold');
+        const actLines = doc.splitTextToSize(item.action, 56);
+        doc.setFont('helvetica', 'normal');
+        const noteLines = doc.splitTextToSize(item.notes, 49);
+        const lineCount = Math.max(1, actLines.length, noteLines.length);
+        const rowH = Math.max(5.2, lineCount * 2.9 + 2.3);
+
+        if (rwY + rowH > 274) {
           doc.addPage();
           curPageNum++;
           renderPageHeader('Chronological Action Playbook (Continued)', curPageNum);
           rwY = 23;
           renderPlaybookHeader();
-          doc.setFontSize(6.2);
+          doc.setFontSize(6.0);
         }
         if (idx % 2 === 1) {
           doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
-          doc.rect(14, rwY, 182, 5.2, 'F');
+          doc.rect(14, rwY, 182, rowH, 'F');
         }
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(51, 65, 85);
-        doc.text(`${item.year} (${item.ukTaxYear})`, 16, rwY + 3.6);
+        doc.text(`${item.year} (${item.ukTaxYear})`, 16, rwY + 3.4);
         doc.setFont('helvetica', 'normal');
-        doc.text(`${item.ageLabel} • ${item.owner.slice(0, 8)}`, 41, rwY + 3.6);
-        const actTxt = item.action.length > 36 ? item.action.slice(0, 34) + '...' : item.action;
+        doc.text(`${item.ageLabel} • ${item.owner.slice(0, 8)}`, 41, rwY + 3.4);
         doc.setFont('helvetica', 'bold');
-        doc.text(actTxt, 67, rwY + 3.6);
+        doc.text(actLines, 67, rwY + 3.4);
         doc.setTextColor(22, 101, 52);
-        doc.text(item.amountLabel, 142, rwY + 3.6, { align: 'right' });
+        doc.text(item.amountLabel, 142, rwY + 3.4, { align: 'right' });
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(71, 85, 105);
-        const noteTxt = item.notes.length > 34 ? item.notes.slice(0, 32) + '...' : item.notes;
-        doc.text(noteTxt, 145, rwY + 3.6);
-        rwY += 5.2;
+        doc.text(noteLines, 145, rwY + 3.4);
+        rwY += rowH;
       });
 
       // Start Section 16 (IHT) cleanly on a fresh page after Section 15c
@@ -7485,7 +7561,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           ? ' (or leaving >=10% to charity to cut IHT from 40% to 36%)'
           : '';
         const capNote = spaIhtCheckpoint.wasBasicBandCapped ? ', capped within 20% basic-rate band headroom' : '';
-        const spaText = `State Pension Age (Age ${spaIhtCheckpoint.spaStartAge}) Surplus Spending & IHT Arbitrage Checkpoint: Stay disciplined before State Pension Age while early sequence-of-returns risk is highest. Once State Pensions lock in at Age ${spaIhtCheckpoint.spaStartAge} — if your portfolio is at or above baseline — your Age ${spaIhtCheckpoint.evalAge} unspent terminal IHT-exposed surplus (£${spaIhtCheckpoint.spendableIhtSurplusReal.toLocaleString()} Today's £; ${spaIhtCheckpoint.pensionSharePct}% DC pension) supports up to +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr (net Today's £, PV-discounted for lost compounding${capNote}) in extra lifestyle spending or IHT-exempt gifts across Ages ${spaIhtCheckpoint.spaStartAge}–${spaIhtCheckpoint.windowEndAge}${charityTip}, saving ~£${spaIhtCheckpoint.estTaxSavedReal.toLocaleString()} (Today's £) vs 40%–67% death taxes.`;
+        const spaText = `State Pension Age (Age ${spaIhtCheckpoint.spaStartAge}) Surplus Spending & IHT Arbitrage Checkpoint: Stay disciplined before State Pension Age while early sequence-of-returns risk is highest. Once State Pensions lock in at Age ${spaIhtCheckpoint.spaStartAge} — if your portfolio is at or above baseline — your Age ${spaIhtCheckpoint.evalAge} unspent terminal IHT-exposed surplus (£${spaIhtCheckpoint.spendableIhtSurplusReal.toLocaleString()} Today's £; ${spaIhtCheckpoint.pensionSharePct}% DC pension) supports up to +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr (net Today's £, PV-discounted for lost compounding${capNote}) in extra lifestyle spending or IHT-exempt gifts across Ages ${spaIhtCheckpoint.spaStartAge}–${spaIhtCheckpoint.windowEndAge}${charityTip}, saving approx. £${spaIhtCheckpoint.estTaxSavedReal.toLocaleString()} (Today's £) vs 40%–67% death taxes.`;
         const spaLines = doc.splitTextToSize(spaText, 174);
         const spaBoxH = spaLines.length * 3.5 + 5;
         if (mc3Y + spaBoxH > 276) {
@@ -7846,7 +7922,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
-      doc.text('Chart: Historical Percentile Wealth Trajectories (10th, 25th, Median, 75th, 90th)', 18, hY + 4.2);
+      doc.text("Chart: Historical Percentile Wealth Trajectories (Today's £ Real Terms — P10 to P90)", 18, hY + 4.2);
 
       hY += 6;
       const trajBoxH = 65;
@@ -7855,9 +7931,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setDrawColor(226, 232, 240);
       doc.rect(14, hY, 182, trajBoxH, 'D');
 
-      const trajData = historicSim.aggregateTrajectory;
+      const trajInfRate = (profile.expectedInflationRate ?? 2.5) / 100;
+      const trajData = (historicSim.aggregateTrajectory || []).map((d) => {
+        const def = Math.pow(1 + trajInfRate, Math.max(0, d.age - currentAge));
+        return {
+          ...d,
+          p10TotalPot: d.p10TotalPot / def,
+          p25TotalPot: d.p25TotalPot / def,
+          p50TotalPot: d.p50TotalPot / def,
+          p75TotalPot: d.p75TotalPot / def,
+          p90TotalPot: d.p90TotalPot / def,
+        };
+      });
       if (trajData && trajData.length > 0) {
-        const trajMaxVal = Math.max(...trajData.map((d) => d.p90TotalPot), 1000000);
+        const trajMaxVal = Math.max(...trajData.map((d) => d.p90TotalPot), 500000);
         const trajXStart = 24;
         const trajW = 182 - 28;
         const trajYBase = hY + trajBoxH - 12;
@@ -9356,46 +9443,65 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.text(`Age ${a}`, tX, tBoxY + 4.5, { align: 'center' });
         }
 
-        // Render each milestone pin staggered above/below
-        pdfMilestones.forEach(m => {
+        // Render each milestone pin staggered above/below with non-overlapping card X clamping
+        const placedBoxes: Array<{ x1: number; x2: number; y1: number; y2: number }> = [];
+        pdfMilestones.forEach((m, mIdx) => {
           const mX = axisStart + ((m.age - minAgeSpan) / totalSpanYears) * axisLen;
-          const isBelow = m.level % 2 === 1;
-          const tier = Math.floor(m.level / 2);
-          const stemH = 5.5 + tier * 7.5;
-          const cardY = isBelow ? axisLineY + stemH : axisLineY - stemH - 6;
+          const cardW = 26;
+          const cardH = 5.6;
+          const cardX = Math.max(tBoxX + 2, Math.min(tBoxX + tBoxW - cardW - 2, mX - cardW / 2));
+
+          // Find nearest non-overlapping vertical slot alternating above/below
+          let isBelow = mIdx % 2 === 1;
+          let cardY = isBelow ? axisLineY + 5.5 : axisLineY - 5.5 - cardH;
+          for (let attempt = 0; attempt < 8; attempt++) {
+            const tryBelow = (mIdx + attempt) % 2 === 1;
+            const tryTier = Math.floor(attempt / 2);
+            const tryStem = 5.0 + tryTier * 6.8;
+            const tryY = tryBelow ? axisLineY + tryStem : axisLineY - tryStem - cardH;
+            const overlaps = placedBoxes.some(
+              (b) => !(cardX + cardW + 1 < b.x1 || cardX - 1 > b.x2 || tryY + cardH + 0.8 < b.y1 || tryY - 0.8 > b.y2)
+            );
+            if (!overlaps && tryY >= tBoxY + 6 && tryY + cardH <= tBoxY + tBoxH - 2) {
+              isBelow = tryBelow;
+              cardY = tryY;
+              break;
+            }
+          }
+          placedBoxes.push({ x1: cardX, x2: cardX + cardW, y1: cardY, y2: cardY + cardH });
 
           // Stalk
           doc.setDrawColor(m.color[0], m.color[1], m.color[2]);
-          doc.setLineWidth(0.5);
-          doc.line(mX, axisLineY, mX, isBelow ? cardY : cardY + 6);
+          doc.setLineWidth(0.45);
+          doc.line(mX, axisLineY, mX, isBelow ? cardY : cardY + cardH);
           doc.setLineWidth(0.2);
 
-          // Card Tag (widened to 28mm so 14-16 char labels render without abbreviation)
+          // Card Tag
           doc.setFillColor(255, 255, 255);
-          doc.roundedRect(mX - 14, cardY, 28, 6, 1, 1, 'F');
+          doc.roundedRect(cardX, cardY, cardW, cardH, 1, 1, 'F');
           doc.setDrawColor(m.color[0], m.color[1], m.color[2]);
-          doc.roundedRect(mX - 14, cardY, 28, 6, 1, 1, 'D');
+          doc.roundedRect(cardX, cardY, cardW, cardH, 1, 1, 'D');
 
           // Colored dot
           doc.setFillColor(m.color[0], m.color[1], m.color[2]);
-          doc.circle(mX - 11.5, cardY + 3, 1, 'F');
+          doc.circle(cardX + 2.2, cardY + cardH / 2, 0.9, 'F');
 
           // Tag Text
-          doc.setFontSize(4.8);
+          doc.setFontSize(4.6);
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(30, 41, 59);
-          doc.text(m.shortLabel.length > 16 ? m.shortLabel.substring(0, 15) + '.' : m.shortLabel, mX - 9.5, cardY + 2.8);
+          doc.text(m.shortLabel.length > 15 ? m.shortLabel.substring(0, 14) + '.' : m.shortLabel, cardX + 4.2, cardY + 2.6);
 
-          doc.setFontSize(4.2);
+          doc.setFontSize(4.1);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(100, 116, 139);
-          doc.text(`Age ${m.displayAge ?? m.age}`, mX - 9.5, cardY + 5);
+          doc.text(`Age ${m.displayAge ?? m.age}`, cardX + 4.2, cardY + 4.8);
 
           // Node circle on axis
           doc.setFillColor(m.color[0], m.color[1], m.color[2]);
-          doc.circle(mX, axisLineY, 2, 'F');
+          doc.circle(mX, axisLineY, 1.8, 'F');
           doc.setFillColor(255, 255, 255);
-          doc.circle(mX, axisLineY, 0.8, 'F');
+          doc.circle(mX, axisLineY, 0.7, 'F');
         });
 
         tmY += tBoxH + 4;
@@ -9406,21 +9512,33 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const customPhases = profile.spendingPhases?.enabled && Array.isArray(profile.spendingPhases.customRanges) && profile.spendingPhases.customRanges.length >= 2
           ? profile.spendingPhases.customRanges
           : null;
-        const goGoEndResolved = customPhases
-          ? (customPhases[1]?.endAge ?? customPhases[0]?.endAge ?? 72)
-          : (profile.spendingPhases?.goGoEndAge ?? 72);
-        const slowGoEndResolved = customPhases
-          ? (customPhases[2]?.endAge ?? Math.max(goGoEndResolved + 10, 82))
-          : (profile.spendingPhases?.slowGoEndAge ?? 82);
-        const p2End = Math.min(maxLifeAge, Math.max(targetRetireAgeVal, goGoEndResolved));
-        const p3End = Math.min(maxLifeAge, Math.max(p2End, slowGoEndResolved));
 
-        const timelinePdfPhases = [
-          { title: 'Accumulation Phase', span: `Ages ${currentAge}–${targetRetireAgeVal}`, desc: 'Active savings, pension tax relief & compound growth', color: [2, 132, 199] },
-          { title: 'Go-Go Active Phase', span: `Ages ${targetRetireAgeVal}–${p2End}`, desc: 'Peak travel, hobbies, bucket list & higher spending', color: [16, 185, 129] },
-          { title: 'Slow-Go Leisure', span: `Ages ${Math.min(maxLifeAge, p2End + 1)}–${p3End}`, desc: 'Moderate local living, reduced travel & lower spend', color: [245, 158, 11] },
-          { title: 'No-Go Elder Care', span: `Ages ${Math.min(maxLifeAge, p3End + 1)}–${maxLifeAge}`, desc: 'Health, comfort, estate preservation & IHT planning', color: [168, 85, 247] },
-        ];
+        let timelinePdfPhases: Array<{ title: string; span: string; desc: string; color: [number, number, number] }>;
+        if (customPhases && customPhases.length >= 3) {
+          const sortedPh = [...customPhases].sort((a, b) => a.startAge - b.startAge);
+          const peakPhase = sortedPh.reduce((max, curr) => (curr.annualTargetIncome > max.annualTargetIncome ? curr : max), sortedPh[0]);
+          const lastPhase = sortedPh[sortedPh.length - 1];
+          const firstPhase = sortedPh[0];
+          const midStart = sortedPh.length >= 3 ? sortedPh[1].startAge : peakPhase.startAge;
+          const midEnd = sortedPh.length >= 4 ? sortedPh[sortedPh.length - 2].endAge ?? (lastPhase.startAge - 1) : peakPhase.endAge ?? (lastPhase.startAge - 1);
+          timelinePdfPhases = [
+            { title: 'Accumulation Phase', span: `Ages ${currentAge}–${targetRetireAgeVal}`, desc: 'Active savings, pension tax relief & compound growth', color: [2, 132, 199] },
+            { title: firstPhase.name.slice(0, 22), span: `Ages ${firstPhase.startAge}–${firstPhase.endAge ?? targetRetireAgeVal + 4}`, desc: `£${Math.round(firstPhase.annualTargetIncome).toLocaleString()}/yr Real (Early Retirement Bridge)`, color: [16, 185, 129] },
+            { title: 'Peak Active / SPA Years', span: `Ages ${midStart}–${midEnd}`, desc: `Up to £${Math.round(peakPhase.annualTargetIncome).toLocaleString()}/yr Real across active & SPA phases`, color: [245, 158, 11] },
+            { title: lastPhase.name.slice(0, 22), span: `Ages ${lastPhase.startAge}–${lastPhase.endAge ?? maxLifeAge}`, desc: `£${Math.round(lastPhase.annualTargetIncome).toLocaleString()}/yr Real (Later-life comfort & IHT planning)`, color: [168, 85, 247] },
+          ];
+        } else {
+          const goGoEndResolved = profile.spendingPhases?.goGoEndAge ?? 72;
+          const slowGoEndResolved = profile.spendingPhases?.slowGoEndAge ?? 82;
+          const p2End = Math.min(maxLifeAge, Math.max(targetRetireAgeVal, goGoEndResolved));
+          const p3End = Math.min(maxLifeAge, Math.max(p2End, slowGoEndResolved));
+          timelinePdfPhases = [
+            { title: 'Accumulation Phase', span: `Ages ${currentAge}–${targetRetireAgeVal}`, desc: 'Active savings, pension tax relief & compound growth', color: [2, 132, 199] },
+            { title: 'Go-Go Active Phase', span: `Ages ${targetRetireAgeVal}–${p2End}`, desc: 'Peak travel, hobbies, bucket list & higher spending', color: [16, 185, 129] },
+            { title: 'Slow-Go Leisure', span: `Ages ${Math.min(maxLifeAge, p2End + 1)}–${p3End}`, desc: 'Moderate local living, reduced travel & lower spend', color: [245, 158, 11] },
+            { title: 'No-Go Elder Care', span: `Ages ${Math.min(maxLifeAge, p3End + 1)}–${maxLifeAge}`, desc: 'Health, comfort, estate preservation & IHT planning', color: [168, 85, 247] },
+          ];
+        }
 
         timelinePdfPhases.forEach((ph, pIdx) => {
           const phX = 14 + pIdx * (phaseBoxW + 2.5);

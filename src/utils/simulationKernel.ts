@@ -359,3 +359,25 @@ export function getReservedFutureCapitalForGk(
   return Math.max(0, reserved);
 }
 
+/**
+ * Returns true if the profile has an enabled capital outflow >= `minAmount` (default £25,000)
+ * occurring at `evalAge`. Used by Guyton-Klinger guardrails to suppress Prosperity Raises
+ * in the exact year of a major capital withdrawal (e.g. a £200k house purchase).
+ */
+export function hasMajorCapitalOutflowAtAge(
+  profile: UserProfile,
+  evalAge: number,
+  minAmount: number = 25000
+): boolean {
+  const events = profile.decumulationLifeEvents;
+  if (!events || events.length === 0) return false;
+  return events.some(
+    (ev) =>
+      ev &&
+      ev.enabled !== false &&
+      (ev.type === 'expense' || (ev.type as string) === 'outflow') &&
+      ev.age === evalAge &&
+      (ev.amount || 0) >= minAmount
+  );
+}
+

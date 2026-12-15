@@ -7,7 +7,7 @@ import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD
 import { HISTORIC_MARKET_DATA, getHistoricSequence, HistoricYearData } from '../data/historicMarketData';
 import { getPotFeePercent } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, getReservedFutureCapitalForGk } from './simulationKernel';
+import { buildEscalatedTaxInputs, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
 
 function normalizeAssetAllocation(
@@ -1479,11 +1479,12 @@ export function runHistoricModelingSimulation(
               (age >= 80 || (maxAge - age) <= 10)
             );
 
+            const isMajorOutflowYear = hasMajorCapitalOutflowAtAge(profile, age);
             if (currentWithdrawalRate > (initialWithdrawalRate * presThresh)) {
               if (!suspendCuts) {
                 gkMultiplier *= (1 - presCut);
               }
-            } else if (currentWithdrawalRate < (initialWithdrawalRate * prospThresh)) {
+            } else if (!isMajorOutflowYear && currentWithdrawalRate < (initialWithdrawalRate * prospThresh)) {
               gkMultiplier *= (1 + prospInc);
             }
 
