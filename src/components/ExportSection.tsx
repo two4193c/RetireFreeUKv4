@@ -4213,10 +4213,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const effectiveSwr = startingPortfolio > 0
           ? Math.min(30, Math.max(0, (recurringDrawdown / startingPortfolio) * 100))
           : 0;
+        const potGrowth = p.estimatedPotGrowth || 0;
+        const netWealthChangePct = startingPortfolio > 0
+          ? Math.max(-25, Math.min(25, ((potGrowth - actualPortfolioOutflow) / startingPortfolio) * 100))
+          : 0;
         return {
           age: p.age,
           year: p.year,
           effectiveSwr: Number(effectiveSwr.toFixed(2)),
+          netWealthChangePct: Number(netWealthChangePct.toFixed(2)),
           totalPortfolio: Math.round(totalPortfolio),
           totalDrawdown: Math.round(recurringDrawdown),
         };
@@ -4227,18 +4232,30 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { age: targetAge, effectiveSwr: 0, year: new Date().getFullYear() }
       );
 
-      const swrYMax = Math.min(25, Math.max(8, Math.ceil((peakSwrItem.effectiveSwr * 1.3) / 2) * 2));
+      const swrGrowingYears = swrChartData.filter((d) => d.netWealthChangePct >= 0).length;
+      const swrAvgNetChange = swrChartData.length > 0
+        ? Number((swrChartData.reduce((s, d) => s + d.netWealthChangePct, 0) / swrChartData.length).toFixed(2))
+        : 0;
+      const minNetChangePctPdf = swrChartData.reduce((m, d) => Math.min(m, d.netWealthChangePct), 0);
+      const maxNetChangePctPdf = swrChartData.reduce((m, d) => Math.max(m, d.netWealthChangePct), 0);
+
+      const swrYMax = Math.min(25, Math.max(8, Math.ceil((Math.max(peakSwrItem.effectiveSwr, maxNetChangePctPdf) * 1.25) / 2) * 2));
+      const swrYMin = minNetChangePctPdf < 0 ? Math.max(-16, Math.floor((minNetChangePctPdf * 1.15) / 2) * 2) : 0;
 
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
       recordTocPage('s10b');
-      doc.text('10b. Effective Withdrawal Rate Trajectory Chart (Year-by-Year SWR % Overlay)', 14, p3Y);
+      doc.text('10b. Effective Withdrawal Rate & Net Wealth Change Trajectory (SWR % vs Growth)', 14, p3Y);
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
+      doc.setFontSize(7.2);
       doc.setTextColor(100, 116, 139);
-      doc.text('Tracks recurring lifestyle drawdown as a % of starting wealth (excl. one-off PCLS & reinvested surplus) vs. UK safe benchmarks.', 14, p3Y + 4.5);
+      doc.text(
+        `Tracks recurring drawdown % (excl. PCLS->ISA transfers) alongside Net Wealth Change % (Growth - Drawdown: avg ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr; pot grows in ${swrGrowingYears}/${swrChartData.length} yrs).`,
+        14,
+        p3Y + 4.5
+      );
 
       p3Y += 7.5;
 
@@ -4256,19 +4273,29 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const chartBottom = swrBoxY + 52;
       const chartHeight = chartBottom - chartTop;
 
+      const swrYRange = Math.max(1, swrYMax - swrYMin);
       const getSwrY = (val: number) => {
-        const norm = Math.max(0, Math.min(swrYMax, val)) / (swrYMax || 1);
+        const clamped = Math.max(swrYMin, Math.min(swrYMax, val));
+        const norm = (clamped - swrYMin) / swrYRange;
         return chartBottom - norm * chartHeight;
       };
 
-      // 0% Baseline (Solid line)
-      doc.setDrawColor(203, 213, 225);
-      doc.setLineWidth(0.3);
-      doc.line(chartLeft, chartBottom, chartRight, chartBottom);
-      doc.setFontSize(6.5);
+      // Bottom Axis Line & 0% Baseline
+      const yZero = getSwrY(0);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.35);
+      doc.line(chartLeft, yZero, chartRight, yZero);
+      doc.setFontSize(6.2);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(100, 116, 139);
-      doc.text('0.0%', 16, chartBottom + 1);
+      doc.text('0.0%', 16, yZero + 1);
+
+      if (swrYMin < 0) {
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.25);
+        doc.line(chartLeft, chartBottom, chartRight, chartBottom);
+        doc.text(`${swrYMin.toFixed(1)}%`, 16, chartBottom + 1);
+      }
 
       // Top Scale Line
       const topY = getSwrY(swrYMax);
@@ -4354,8 +4381,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(`Age ${tAge}`, tx - 5, chartBottom + 5.5);
       });
 
-      // Plot Trajectory Curve Line & Points
+      // Plot Trajectory Curve Lines & Points
       if (swrChartData.length > 1) {
+        // 1. Net Wealth Change % (Growth - Drawdown) Curve (Teal)
+        doc.setDrawColor(13, 148, 136);
+        doc.setLineWidth(0.7);
+        for (let i = 0; i < swrChartData.length - 1; i++) {
+          const p1 = swrChartData[i];
+          const p2 = swrChartData[i + 1];
+          doc.line(getAgeX(p1.age), getSwrY(p1.netWealthChangePct), getAgeX(p2.age), getSwrY(p2.netWealthChangePct));
+        }
+        swrChartData.forEach((pt) => {
+          doc.setFillColor(13, 148, 136);
+          doc.circle(getAgeX(pt.age), getSwrY(pt.netWealthChangePct), 0.55, 'F');
+        });
+
+        // 2. Effective Withdrawal Rate (SWR %) Curve (Indigo)
         doc.setDrawColor(99, 102, 241);
         doc.setLineWidth(0.85);
         for (let i = 0; i < swrChartData.length - 1; i++) {
@@ -4393,25 +4434,29 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       // Legend Strip
       const legY = swrBoxY + 60;
-      doc.setFontSize(6.5);
+      doc.setFontSize(6);
       doc.setFont('helvetica', 'bold');
-
-      doc.setFillColor(99, 102, 241);
-      doc.rect(20, legY, 6, 1.5, 'F');
       doc.setTextColor(71, 85, 105);
-      doc.text('Effective Drawdown Rate (%)', 28, legY + 1.5);
 
       doc.setFillColor(99, 102, 241);
-      doc.rect(74, legY, 6, 1, 'F');
-      doc.text('2.8% UK FIRE Longevity', 82, legY + 1.5);
+      doc.rect(17, legY, 5, 1.4, 'F');
+      doc.text('Effective SWR %', 23.5, legY + 1.4);
+
+      doc.setFillColor(13, 148, 136);
+      doc.rect(52, legY, 5, 1.4, 'F');
+      doc.text('Net Wealth Change % (Growth - Draw)', 58.5, legY + 1.4);
+
+      doc.setFillColor(99, 102, 241);
+      doc.rect(113, legY, 4.5, 0.9, 'F');
+      doc.text('2.8% FIRE', 119, legY + 1.4);
 
       doc.setFillColor(16, 185, 129);
-      doc.rect(126, legY, 6, 1, 'F');
-      doc.text('3.5% UK Safe Rate', 134, legY + 1.5);
+      doc.rect(138, legY, 4.5, 0.9, 'F');
+      doc.text('3.5% Safe', 144, legY + 1.4);
 
       doc.setFillColor(244, 63, 94);
-      doc.rect(164, legY, 6, 1, 'F');
-      doc.text('5% Danger Zone', 172, legY + 1.5);
+      doc.rect(164, legY, 4.5, 0.9, 'F');
+      doc.text('5% Danger', 170, legY + 1.4);
 
       p3Y += swrBoxH + 3.5;
 

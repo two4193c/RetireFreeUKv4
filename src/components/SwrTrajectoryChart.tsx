@@ -42,11 +42,19 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
       // so only actual net portfolio outflow is added back to reconstruct starting wealth.
       const startingPortfolio = totalPortfolio + actualPortfolioOutflow;
       const effectiveSwr = startingPortfolio > 0 ? Math.min(30, Math.max(0, (recurringDrawdown / startingPortfolio) * 100)) : 0;
+      const potGrowth = p.estimatedPotGrowth || 0;
+      const netWealthChangeAmt = potGrowth - actualPortfolioOutflow;
+      const netWealthChangePct = startingPortfolio > 0
+        ? Math.max(-25, Math.min(25, (netWealthChangeAmt / startingPortfolio) * 100))
+        : 0;
 
       return {
         age: p.age,
         year: p.year,
         effectiveSwr: Number(effectiveSwr.toFixed(2)),
+        netWealthChangePct: Number(netWealthChangePct.toFixed(2)),
+        netWealthChangeAmt: Math.round(netWealthChangeAmt),
+        potGrowth: Math.round(potGrowth),
         totalPortfolio: Math.round(totalPortfolio),
         totalDrawdown: Math.round(recurringDrawdown),
       };
@@ -58,8 +66,17 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
     { age: 0, effectiveSwr: 0 }
   );
 
-  // Compute a sensible Y-axis max (at least 10%, or 2× peak SWR rounded up)
-  const yAxisMax = Math.min(30, Math.max(10, Math.ceil((peakSwrItem.effectiveSwr * 1.3) / 2) * 2));
+  // Net wealth change summary (how many retired years the pot grows vs shrinks)
+  const growingYearsCount = chartData.filter((d) => d.netWealthChangePct >= 0).length;
+  const avgNetWealthChangePct = chartData.length > 0
+    ? Number((chartData.reduce((sum, d) => sum + d.netWealthChangePct, 0) / chartData.length).toFixed(2))
+    : 0;
+  const minNetChangePct = chartData.reduce((min, d) => Math.min(min, d.netWealthChangePct), 0);
+  const maxNetChangePct = chartData.reduce((max, d) => Math.max(max, d.netWealthChangePct), 0);
+
+  // Compute sensible Y-axis bounds to show both SWR % and Net Wealth Change % cleanly
+  const yAxisMax = Math.min(30, Math.max(10, Math.ceil((Math.max(peakSwrItem.effectiveSwr, maxNetChangePct) * 1.25) / 2) * 2));
+  const yAxisMin = minNetChangePct < 0 ? Math.max(-25, Math.floor((minNetChangePct * 1.2) / 2) * 2) : 0;
 
   return (
     <div id="card-swr-trajectory-chart" className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-xl space-y-6 transition-colors">
@@ -74,11 +91,11 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
             <h3 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
               <span>Effective Withdrawal Rate Trajectory Chart</span>
               <span className="text-[10px] font-bold uppercase tracking-wider bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300 px-2.5 py-1 rounded-full border border-indigo-200 dark:border-indigo-800">
-                Year-by-Year % Overlay
+                SWR &amp; Net Wealth Change %
               </span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Tracking how your effective portfolio withdrawal rate evolves throughout retirement
+              Compares portfolio withdrawal demand (SWR %) against net wealth change % (investment growth minus drawdown)
             </p>
           </div>
         </div>
@@ -92,7 +109,7 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
             <XAxis dataKey="age" tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
             <YAxis
               unit="%"
-              domain={[0, yAxisMax]}
+              domain={[yAxisMin, yAxisMax]}
               tickLine={false}
               tick={{ fontSize: 11, fill: '#64748b' }}
             />
@@ -100,12 +117,17 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
               content={({ active, payload }) => {
                 if (active && payload && payload.length) {
                   const data = payload[0].payload;
+                  const isGrowing = data.netWealthChangePct >= 0;
                   return (
                     <div className="bg-slate-900 text-white p-3 rounded-2xl shadow-xl text-xs space-y-1.5 border border-slate-700">
                       <p className="font-bold border-b border-slate-700 pb-1">Age {data.age} ({data.year})</p>
-                      <p className="text-primary-400 font-extrabold">Effective SWR: {data.effectiveSwr}%</p>
-                      <p className="text-slate-300">Portfolio Capital: £{data.totalPortfolio.toLocaleString()}</p>
+                      <p className="text-indigo-400 font-extrabold">Effective SWR: {data.effectiveSwr}%</p>
+                      <p className={`font-extrabold ${isGrowing ? 'text-teal-400' : 'text-rose-400'}`}>
+                        Net Wealth Change: {isGrowing ? '+' : ''}{data.netWealthChangePct}% ({isGrowing ? '+' : '-'}£{Math.abs(data.netWealthChangeAmt).toLocaleString()})
+                      </p>
+                      <p className="text-slate-300">Investment Growth: +£{data.potGrowth.toLocaleString()}</p>
                       <p className="text-slate-300">Annual Drawdown: £{data.totalDrawdown.toLocaleString()}</p>
+                      <p className="text-slate-300">Ending Portfolio: £{data.totalPortfolio.toLocaleString()}</p>
                     </div>
                   );
                 }
@@ -113,6 +135,11 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
               }}
             />
             <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
+
+            {/* 0% Growth vs Depletion Baseline */}
+            {yAxisMin < 0 && (
+              <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={1.5} />
+            )}
             
             {/* UK FIRE Reference Line (2.8%) */}
             <ReferenceLine y={2.8} label={{ value: '2.8% UK FIRE', fill: '#6366f1', fontSize: 10, position: 'right' }} stroke="#6366f1" strokeDasharray="4 4" />
@@ -132,19 +159,40 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
               dot={false}
               activeDot={{ r: 6 }}
             />
+            <Line
+              type="monotone"
+              dataKey="netWealthChangePct"
+              name="Net Wealth Change % (Growth − Drawdown)"
+              stroke="#0d9488"
+              strokeWidth={2.5}
+              strokeDasharray="6 3"
+              dot={false}
+              activeDot={{ r: 5 }}
+            />
           </ComposedChart>
         </ResponsiveContainer>
       </div>
 
-      {/* Peak Trajectory Warning */}
-      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between text-xs">
-        <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
-          <Info className="w-4 h-4 text-indigo-500 shrink-0" />
-          <span>Peak Effective Withdrawal Rate:</span>
+      {/* Peak Trajectory & Net Wealth Change Summary */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
+            <Info className="w-4 h-4 text-indigo-500 shrink-0" />
+            <span>Peak Effective SWR:</span>
+          </div>
+          <span className={`font-black px-3 py-1 rounded-lg whitespace-nowrap ${peakSwrItem.effectiveSwr > 6 ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' : 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300'}`}>
+            {peakSwrItem.effectiveSwr}% at Age {peakSwrItem.age}
+          </span>
         </div>
-        <span className={`font-black px-3 py-1 rounded-lg ${peakSwrItem.effectiveSwr > 6 ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' : 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300'}`}>
-          {peakSwrItem.effectiveSwr}% at Age {peakSwrItem.age}
-        </span>
+        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
+            <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+            <span>Net Wealth Change:</span>
+          </div>
+          <span className={`font-black px-3 py-1 rounded-lg whitespace-nowrap ${avgNetWealthChangePct >= 0 ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'}`}>
+            {avgNetWealthChangePct >= 0 ? '+' : ''}{avgNetWealthChangePct}%/yr avg ({growingYearsCount}/{chartData.length} yrs growing)
+          </span>
+        </div>
       </div>
 
     </div>
