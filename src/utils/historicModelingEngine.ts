@@ -7,7 +7,7 @@ import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD
 import { HISTORIC_MARKET_DATA, getHistoricSequence, HistoricYearData } from '../data/historicMarketData';
 import { getPotFeePercent } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs } from './simulationKernel';
+import { buildEscalatedTaxInputs, getReservedFutureCapitalForGk } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
 
 function normalizeAssetAllocation(
@@ -1444,7 +1444,9 @@ export function runHistoricModelingSimulation(
         // Target income calculations accounting for Guyton-Klinger guardrails (net portfolio withdrawal rate)
         const baseSpendingTarget = getActualSpendingTargetForAge(profile, age);
         if (profile.dynamicSpendingRules?.enabled) {
-          const totalWealth = pensionPot + isaPot + cashGiaPot + unmaturedGiltValue;
+          const rawTotalWealth = pensionPot + isaPot + cashGiaPot + unmaturedGiltValue;
+          const reservedFutureCapital = getReservedFutureCapitalForGk(profile, age, incomeIncreaseFactor, true);
+          const totalWealth = Math.max(0, rawTotalWealth - reservedFutureCapital);
           const nominalBaseTarget = baseSpendingTarget * incomeIncreaseFactor;
           const netBasePortfolioNeed = Math.max(0, nominalBaseTarget - netGuaranteedIncome);
           const currRealNetNeed = netBasePortfolioNeed / Math.max(0.01, incomeIncreaseFactor);
@@ -1462,11 +1464,12 @@ export function runHistoricModelingSimulation(
           prevPhaseBaseTarget = baseSpendingTarget;
           prevRealNetNeed = currRealNetNeed;
 
-          if (initialWithdrawalRate === 0 && totalWealth > 0) {
-            initialWithdrawalRate = netBasePortfolioNeed / totalWealth;
-          } else if (initialWithdrawalRate > 0 && totalWealth > 0) {
+          if (initialWithdrawalRate === 0 && rawTotalWealth > 0) {
+            const anchorWealth = totalWealth > 0 ? totalWealth : rawTotalWealth;
+            initialWithdrawalRate = netBasePortfolioNeed / anchorWealth;
+          } else if (initialWithdrawalRate > 0 && rawTotalWealth > 0) {
             const netCurrentPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedIncome);
-            const currentWithdrawalRate = netCurrentPortfolioNeed / totalWealth;
+            const currentWithdrawalRate = totalWealth > 0 ? netCurrentPortfolioNeed / totalWealth : (netCurrentPortfolioNeed > 0 ? 1 : 0);
             const presThresh = 1 + (profile.dynamicSpendingRules.capitalPreservationThresholdPercent / 100);
             const presCut = profile.dynamicSpendingRules.capitalPreservationCutPercent / 100;
             const prospThresh = 1 - (profile.dynamicSpendingRules.prosperityThresholdPercent / 100);

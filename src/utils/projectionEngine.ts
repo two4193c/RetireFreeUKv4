@@ -36,7 +36,7 @@ import {
 } from '../config/ukTaxRates';
 import { solveTaxOptimalAnnualDrawdown } from './taxOptimizerSolver';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs } from './simulationKernel';
+import { buildEscalatedTaxInputs, getReservedFutureCapitalForGk } from './simulationKernel';
 
 export { getPensionAccessAge, getLsaLimit };
 
@@ -3275,16 +3275,19 @@ function parseAnnuityTypeConfig(type?: string) {
       // Dynamic Spending Rules (Guyton-Klinger Guardrails) in decumulation
       if (profile.dynamicSpendingRules?.enabled) {
         const rules = profile.dynamicSpendingRules;
-        const totalWealthForGk = Math.max(0, pensionPot + isaPot + cashGiaPot + preDrawPriGiltBal + preDrawPartGiltBal);
+        const rawWealthForGk = Math.max(0, pensionPot + isaPot + cashGiaPot + preDrawPriGiltBal + preDrawPartGiltBal);
+        const reservedCapForGk = getReservedFutureCapitalForGk(profile, age, inflationFactor, false);
+        const totalWealthForGk = Math.max(0, rawWealthForGk - reservedCapForGk);
         const plannedBaseNominal = requiredNetIncomeTarget;
         const essentialFloorNominal = getEssentialFloorForAge(profile, age) * incomeIncreaseFactor + decumMortgageService;
 
         if (gkInitialWithdrawalRate === null) {
           const initialNetPortfolioDraw = Math.max(0, plannedBaseNominal - netInitialIncomeSecured);
+          const anchorWealthForGk = totalWealthForGk > 0 ? totalWealthForGk : rawWealthForGk;
           if (rules.targetStartingWithdrawalRate && rules.targetStartingWithdrawalRate > 0) {
             gkInitialWithdrawalRate = rules.targetStartingWithdrawalRate / 100;
           } else {
-            gkInitialWithdrawalRate = totalWealthForGk > 0 ? initialNetPortfolioDraw / totalWealthForGk : 0.04;
+            gkInitialWithdrawalRate = anchorWealthForGk > 0 ? initialNetPortfolioDraw / anchorWealthForGk : 0.04;
           }
           gkSpendingMultiplier = 1.0;
           gkPreviousNominalSpending = Math.max(essentialFloorNominal, plannedBaseNominal);

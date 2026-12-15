@@ -331,3 +331,31 @@ export function buildEscalatedTaxInputs(
   };
 }
 
+/**
+ * Computes the nominal capital reserve required at `evalAge` for upcoming planned
+ * decumulation capital outflows (e.g. a future house upsize). Subtracting this reserve
+ * from the portfolio denominator when evaluating Guyton-Klinger withdrawal rates prevents
+ * the "phantom wealth" illusion (overspending before a big purchase) AND eliminates the
+ * artificial post-purchase guardrail cut cliff once the earmarked capital leaves the pot.
+ */
+export function getReservedFutureCapitalForGk(
+  profile: UserProfile,
+  evalAge: number,
+  inflationFactor: number,
+  includeCurrentAge: boolean = false
+): number {
+  const events = profile.decumulationLifeEvents;
+  if (!events || events.length === 0) return 0;
+
+  let reserved = 0;
+  for (const ev of events) {
+    if (!ev || ev.enabled === false) continue;
+    const isOutflow = ev.type === 'expense' || (ev.type as string) === 'outflow';
+    if (!isOutflow || !(ev.amount > 0)) continue;
+    const isUpcoming = includeCurrentAge ? ev.age >= evalAge : ev.age > evalAge;
+    if (!isUpcoming) continue;
+    reserved += ev.inflationLinked !== false ? ev.amount * inflationFactor : ev.amount;
+  }
+  return Math.max(0, reserved);
+}
+
