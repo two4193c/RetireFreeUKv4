@@ -4236,10 +4236,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { age: targetAge, effectiveSwr: 0, year: new Date().getFullYear() }
       );
 
+      const swrTotalRetiredYears = swrChartData.length;
       const swrGrowingYears = swrChartData.filter((d) => d.netWealthChangePct >= 0).length;
-      const swrAvgNetChange = swrChartData.length > 0
-        ? Number((swrChartData.reduce((s, d) => s + d.netWealthChangePct, 0) / swrChartData.length).toFixed(2))
+      const swrNegativeYears = swrTotalRetiredYears - swrGrowingYears;
+      const swrAvgNetChange = swrTotalRetiredYears > 0
+        ? Number((swrChartData.reduce((s, d) => s + d.netWealthChangePct, 0) / swrTotalRetiredYears).toFixed(2))
         : 0;
+      let swrLongestNegStreak = 0;
+      let swrCurNegStreak = 0;
+      for (const d of swrChartData) {
+        if (d.netWealthChangePct < 0) {
+          swrCurNegStreak += 1;
+          if (swrCurNegStreak > swrLongestNegStreak) swrLongestNegStreak = swrCurNegStreak;
+        } else {
+          swrCurNegStreak = 0;
+        }
+      }
       const minNetChangePctPdf = swrChartData.reduce((m, d) => Math.min(m, d.netWealthChangePct), 0);
       const maxNetChangePctPdf = swrChartData.reduce((m, d) => Math.max(m, d.netWealthChangePct), 0);
 
@@ -4464,7 +4476,62 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       p3Y += swrBoxH + 3.5;
 
-      // Peak Trajectory Risk Verdict Pill
+      // Net Wealth Change Dashboard (4 KPI Tiles)
+      if (p3Y > 248) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Retirement Strategy & Withdrawal Rate Trajectory', curPageNum);
+        p3Y = 24;
+      }
+
+      const nwcKpiW = 43.25;
+      const nwcKpiGap = 3;
+      const nwcKpiH = 13.5;
+      const netChangeKpis = [
+        {
+          label: 'AVG NET WEALTH CHANGE',
+          val: `${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange.toFixed(2)}%/yr`,
+          color: swrAvgNetChange >= 0 ? [13, 148, 136] : [225, 29, 72],
+        },
+        {
+          label: 'POSITIVE GROWTH YEARS',
+          val: `${swrGrowingYears} / ${swrTotalRetiredYears}`,
+          color: [5, 150, 105],
+        },
+        {
+          label: 'NEGATIVE GROWTH YEARS',
+          val: `${swrNegativeYears} / ${swrTotalRetiredYears}`,
+          color: swrNegativeYears === 0 ? [5, 150, 105] : [180, 83, 9],
+        },
+        {
+          label: 'LONGEST NEGATIVE STREAK',
+          val: `${swrLongestNegStreak} ${swrLongestNegStreak === 1 ? 'year' : 'years'}`,
+          color: swrLongestNegStreak === 0 ? [5, 150, 105] : swrLongestNegStreak <= 3 ? [180, 83, 9] : [185, 28, 28],
+        },
+      ];
+
+      netChangeKpis.forEach((kpi, kIdx) => {
+        const kx = 14 + kIdx * (nwcKpiW + nwcKpiGap);
+        doc.setFillColor(248, 250, 252);
+        doc.roundedRect(kx, p3Y, nwcKpiW, nwcKpiH, 2, 2, 'F');
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(kx, p3Y, nwcKpiW, nwcKpiH, 2, 2, 'D');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(kpi.label, kx + 2.8, p3Y + 4.4);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(kpi.color[0], kpi.color[1], kpi.color[2]);
+        doc.text(kpi.val, kx + 2.8, p3Y + 10.6);
+      });
+
+      p3Y += nwcKpiH + 3.5;
+
+      // Peak Trajectory Risk Verdict Pill (Growth-Aware)
       const earlyDangerCutoffAge = Math.max(primarySpaAge, targetAge + 15);
       const earlyDangerPoints = swrChartData.filter(
         (pt) => pt.age < earlyDangerCutoffAge && pt.effectiveSwr > 5.0
@@ -4473,49 +4540,81 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const earlyPeakItem = hasEarlyDangerBreach
         ? earlyDangerPoints.reduce((max, curr) => (curr.effectiveSwr > max.effectiveSwr ? curr : max), earlyDangerPoints[0])
         : null;
+      const earlyPeakStillGrowing = !!earlyPeakItem && earlyPeakItem.netWealthChangePct >= 0;
 
       const isPeakSafe = peakSwrItem.effectiveSwr <= 3.5;
       const isPeakModerate = peakSwrItem.effectiveSwr > 3.5 && peakSwrItem.effectiveSwr <= 5.0;
-      const vBg = isPeakSafe ? [240, 253, 244] : isPeakModerate && !hasEarlyDangerBreach ? [254, 243, 199] : [254, 242, 242];
-      const vBorder = isPeakSafe ? [187, 247, 208] : isPeakModerate && !hasEarlyDangerBreach ? [253, 230, 138] : [254, 202, 202];
-      const vText = isPeakSafe ? [5, 150, 105] : isPeakModerate && !hasEarlyDangerBreach ? [180, 83, 9] : [185, 28, 28];
+      const useAmberForEarlyGrowth = hasEarlyDangerBreach && earlyPeakStillGrowing;
+      const vBg = isPeakSafe
+        ? [240, 253, 244]
+        : (isPeakModerate && !hasEarlyDangerBreach) || useAmberForEarlyGrowth
+        ? [254, 243, 199]
+        : [254, 242, 242];
+      const vBorder = isPeakSafe
+        ? [187, 247, 208]
+        : (isPeakModerate && !hasEarlyDangerBreach) || useAmberForEarlyGrowth
+        ? [253, 230, 138]
+        : [254, 202, 202];
+      const vText = isPeakSafe
+        ? [5, 150, 105]
+        : (isPeakModerate && !hasEarlyDangerBreach) || useAmberForEarlyGrowth
+        ? [180, 83, 9]
+        : [185, 28, 28];
 
-      doc.setFillColor(vBg[0], vBg[1], vBg[2]);
-      doc.roundedRect(14, p3Y, 182, 9.5, 2, 2, 'F');
-      doc.setDrawColor(vBorder[0], vBorder[1], vBorder[2]);
-      doc.roundedRect(14, p3Y, 182, 9.5, 2, 2, 'D');
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
-      doc.setTextColor(vText[0], vText[1], vText[2]);
       const isLateLifePeak = peakSwrItem.age > targetAge + 10 && !hasEarlyDangerBreach;
       const verdictTitle = isPeakSafe
         ? `[OK] SWR Resilient: Peak withdrawal rate is ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
+        : hasEarlyDangerBreach && earlyPeakItem && earlyPeakStillGrowing
+        ? `[!] Sequence-Risk Watch (Net Growing in Base Case): Early Peak ${earlyPeakItem.effectiveSwr}% @ Age ${earlyPeakItem.age} (Net +${earlyPeakItem.netWealthChangePct}%/yr)`
         : hasEarlyDangerBreach && earlyPeakItem
-        ? `[!] Elevated Early-Retirement Sequence Risk: Early Peak ${earlyPeakItem.effectiveSwr}% @ Age ${earlyPeakItem.age} (Overall ${peakSwrItem.effectiveSwr}% @ Age ${peakSwrItem.age})`
+        ? `[!] Elevated Early-Retirement Sequence Risk: Early Peak ${earlyPeakItem.effectiveSwr}% @ Age ${earlyPeakItem.age} (Net ${earlyPeakItem.netWealthChangePct}%/yr)`
         : isPeakModerate
         ? `[!] Moderate Peak SWR: Peak withdrawal rate reaches ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
         : isLateLifePeak
         ? `[i] Late-Life Peak SWR: Withdrawal rate reaches ${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age}`
         : `[!] Elevated Sequence Risk: Peak withdrawal rate exceeds 5.0% (${peakSwrItem.effectiveSwr}% at Age ${peakSwrItem.age})`;
-      doc.text(verdictTitle, 18, p3Y + 3.8);
 
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.5);
       const verdictDesc = isPeakSafe
-        ? 'Drawdown demand remains sustainably within the 3.5% UK safe withdrawal corridor throughout retirement.'
+        ? `Drawdown demand remains sustainably within the 3.5% UK safe corridor throughout retirement (avg net wealth change ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr; ${swrGrowingYears}/${swrTotalRetiredYears} yrs growing).`
+        : hasEarlyDangerBreach && earlyPeakItem && earlyPeakStillGrowing
+        ? `Gross withdrawal rates exceed 5.0% in ${earlyDangerPoints.length} yr(s) before Age ${earlyDangerCutoffAge} (peak ${earlyPeakItem.effectiveSwr}% @ Age ${earlyPeakItem.age}), but expected portfolio growth still keeps net wealth positive (+${earlyPeakItem.netWealthChangePct}%/yr at peak; avg ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr across ${swrGrowingYears}/${swrTotalRetiredYears} growing yrs). Risk is market-crash sequence risk rather than base-case depletion — maintain cash/gilt buffers or guardrails.`
         : hasEarlyDangerBreach && earlyPeakItem
-        ? `Early-retirement withdrawal rates exceed the 5.0% danger threshold in ${earlyDangerPoints.length} year(s) before Age ${earlyDangerCutoffAge} (peak ${earlyPeakItem.effectiveSwr}% @ Age ${earlyPeakItem.age}). Use cash/gilt buffers or guardrails to manage sequence risk.`
+        ? `Withdrawal rates exceed 5.0% in ${earlyDangerPoints.length} yr(s) before Age ${earlyDangerCutoffAge} (peak ${earlyPeakItem.effectiveSwr}% @ Age ${earlyPeakItem.age}, net wealth change ${earlyPeakItem.netWealthChangePct}%/yr after growth). Across retirement, net wealth averages ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr (${swrNegativeYears} negative yr(s), max streak ${swrLongestNegStreak} yr(s)) — use cash/gilt buffers or guardrails to protect net-depletion years.`
         : isPeakModerate
         ? peakSwrItem.age < primarySpaAge
-          ? 'Higher withdrawal intensity occurs prior to State Pension access. Post-State Pension, effective SWR steps down safely.'
-          : `Peak withdrawal intensity (${peakSwrItem.effectiveSwr}%) occurs post-State Pension (Age ${peakSwrItem.age}) as the portfolio naturally decumulates, rather than early-retirement sequence risk.`
+          ? `Higher withdrawal intensity occurs prior to State Pension access, then steps down safely (avg net wealth change ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr; ${swrGrowingYears}/${swrTotalRetiredYears} yrs growing).`
+          : `Peak withdrawal intensity (${peakSwrItem.effectiveSwr}%) occurs post-State Pension (Age ${peakSwrItem.age}) as the portfolio naturally decumulates (avg net wealth change ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr).`
         : isLateLifePeak
-        ? `Peak withdrawal rate occurs late in retirement (Age ${peakSwrItem.age}) as the portfolio naturally decumulates, rather than early-retirement sequence risk.`
-        : 'Peak rate exceeds 5.0% early in retirement. Recommend utilizing cash buffers or dynamic guardrails to mitigate sequence risk.';
-      doc.text(verdictDesc, 18, p3Y + 7.2);
+        ? `Peak withdrawal rate occurs late in retirement (Age ${peakSwrItem.age}) as the portfolio naturally decumulates (avg net wealth change ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr).`
+        : `Peak rate exceeds 5.0% early in retirement (avg net wealth change ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr). Recommend utilizing cash buffers or dynamic guardrails to mitigate sequence risk.`;
 
-      p3Y += 13;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.4);
+      const verdictDescLines = doc.splitTextToSize(verdictDesc, 174);
+      const verdictBoxH = Math.max(10.5, 6.2 + verdictDescLines.length * 3.1);
+
+      if (p3Y + verdictBoxH > 276) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Retirement Strategy & Withdrawal Rate Trajectory', curPageNum);
+        p3Y = 24;
+      }
+
+      doc.setFillColor(vBg[0], vBg[1], vBg[2]);
+      doc.roundedRect(14, p3Y, 182, verdictBoxH, 2, 2, 'F');
+      doc.setDrawColor(vBorder[0], vBorder[1], vBorder[2]);
+      doc.roundedRect(14, p3Y, 182, verdictBoxH, 2, 2, 'D');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(vText[0], vText[1], vText[2]);
+      doc.text(verdictTitle, 18, p3Y + 4.0);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.4);
+      doc.text(verdictDescLines, 18, p3Y + 7.4);
+
+      p3Y += verdictBoxH + 3.5;
 
       // Check if Section 11 needs a page break to prevent table/box clipping
       if (p3Y > 215) {

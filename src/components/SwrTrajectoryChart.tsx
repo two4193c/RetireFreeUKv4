@@ -66,11 +66,23 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
     { age: 0, effectiveSwr: 0 }
   );
 
-  // Net wealth change summary (how many retired years the pot grows vs shrinks)
+  // Net wealth change summary (how many retired years the pot grows vs shrinks + longest negative streak)
+  const totalRetiredYears = chartData.length;
   const growingYearsCount = chartData.filter((d) => d.netWealthChangePct >= 0).length;
-  const avgNetWealthChangePct = chartData.length > 0
-    ? Number((chartData.reduce((sum, d) => sum + d.netWealthChangePct, 0) / chartData.length).toFixed(2))
+  const negativeYearsCount = totalRetiredYears - growingYearsCount;
+  const avgNetWealthChangePct = totalRetiredYears > 0
+    ? Number((chartData.reduce((sum, d) => sum + d.netWealthChangePct, 0) / totalRetiredYears).toFixed(2))
     : 0;
+  let longestNegativeStreak = 0;
+  let currentNegStreak = 0;
+  for (const d of chartData) {
+    if (d.netWealthChangePct < 0) {
+      currentNegStreak += 1;
+      if (currentNegStreak > longestNegativeStreak) longestNegativeStreak = currentNegStreak;
+    } else {
+      currentNegStreak = 0;
+    }
+  }
   const minNetChangePct = chartData.reduce((min, d) => Math.min(min, d.netWealthChangePct), 0);
   const maxNetChangePct = chartData.reduce((max, d) => Math.max(max, d.netWealthChangePct), 0);
 
@@ -173,25 +185,49 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
         </ResponsiveContainer>
       </div>
 
-      {/* Peak Trajectory & Net Wealth Change Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
-            <Info className="w-4 h-4 text-indigo-500 shrink-0" />
-            <span>Peak Effective SWR:</span>
-          </div>
-          <span className={`font-black px-3 py-1 rounded-lg whitespace-nowrap ${peakSwrItem.effectiveSwr > 6 ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' : 'bg-primary-100 text-primary-800 dark:bg-primary-950 dark:text-primary-300'}`}>
-            {peakSwrItem.effectiveSwr}% at Age {peakSwrItem.age}
+      {/* Net Wealth Change Dashboard (4 KPI Tiles) */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Net Wealth Change Dashboard (Growth vs Drawdown)
+          </h4>
+          <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${peakSwrItem.effectiveSwr > 6 ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300'}`}>
+            Peak SWR: {peakSwrItem.effectiveSwr}% at Age {peakSwrItem.age}
           </span>
         </div>
-        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
-            <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-            <span>Net Wealth Change:</span>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Average Net Wealth Change
+            </p>
+            <p className={`text-lg font-black mt-1 ${avgNetWealthChangePct >= 0 ? 'text-teal-600 dark:text-teal-400' : 'text-rose-600 dark:text-rose-400'}`}>
+              {avgNetWealthChangePct >= 0 ? '+' : ''}{avgNetWealthChangePct}%/yr
+            </p>
           </div>
-          <span className={`font-black px-3 py-1 rounded-lg whitespace-nowrap ${avgNetWealthChangePct >= 0 ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'}`}>
-            {avgNetWealthChangePct >= 0 ? '+' : ''}{avgNetWealthChangePct}%/yr avg ({growingYearsCount}/{chartData.length} yrs growing)
-          </span>
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Positive Growth Years
+            </p>
+            <p className="text-lg font-black mt-1 text-emerald-600 dark:text-emerald-400">
+              {growingYearsCount} / {totalRetiredYears}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Negative Growth Years
+            </p>
+            <p className={`text-lg font-black mt-1 ${negativeYearsCount === 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+              {negativeYearsCount} / {totalRetiredYears}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Longest Negative Streak
+            </p>
+            <p className={`text-lg font-black mt-1 ${longestNegativeStreak === 0 ? 'text-emerald-600 dark:text-emerald-400' : longestNegativeStreak <= 3 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'}`}>
+              {longestNegativeStreak} {longestNegativeStreak === 1 ? 'year' : 'years'}
+            </p>
+          </div>
         </div>
       </div>
 
