@@ -658,6 +658,92 @@ export const CrystallisationTrancheManager: React.FC<CrystallisationTrancheManag
                             </div>
                           </div>
 
+                          {/* Multi-Pot Split Editor when targetPot === 'split' */}
+                          {tranche.targetPot === 'split' && (
+                            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                                  PCLS Multi-Pot Split Allocation
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const currentSplits = tranche.splits || [];
+                                    const nextSplit: LumpSumSplit = {
+                                      id: `tsplit_${Date.now()}`,
+                                      pot: currentSplits.some((s) => s.pot === 'stocks_and_shares_isa') ? 'partner_stocks_and_shares_isa' : 'stocks_and_shares_isa',
+                                      mode: 'amount',
+                                      value: 20000,
+                                    };
+                                    handleUpdateTranche(tranche.id, { splits: [...currentSplits, nextSplit] });
+                                  }}
+                                  className="px-2 py-0.5 text-[10px] font-bold rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-900 cursor-pointer"
+                                >
+                                  + Add Pot Split
+                                </button>
+                              </div>
+                              {(tranche.splits || []).map((sp) => (
+                                <div key={sp.id} className="grid grid-cols-12 gap-2 items-center">
+                                  <select
+                                    value={sp.pot}
+                                    onChange={(e) => {
+                                      const updated = (tranche.splits || []).map((s) =>
+                                        s.id === sp.id ? { ...s, pot: e.target.value as LumpSumSplit['pot'] } : s
+                                      );
+                                      handleUpdateTranche(tranche.id, { splits: updated });
+                                    }}
+                                    className="col-span-6 px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-semibold text-slate-800 dark:text-slate-100"
+                                  >
+                                    <option value="stocks_and_shares_isa">Primary S&amp;S ISA</option>
+                                    <option value="partner_stocks_and_shares_isa">Partner S&amp;S ISA (£20k Allowance)</option>
+                                    <option value="cash_isa">Primary Cash ISA</option>
+                                    <option value="partner_cash_isa">Partner Cash ISA (£20k Allowance)</option>
+                                    <option value="cash_savings">Cash Savings</option>
+                                    <option value="premium_bonds">Premium Bonds</option>
+                                    <option value="gia">GIA</option>
+                                    <option value="spend_clear_debt">Spend / Clear Debt</option>
+                                  </select>
+                                  <select
+                                    value={sp.mode}
+                                    onChange={(e) => {
+                                      const updated = (tranche.splits || []).map((s) =>
+                                        s.id === sp.id ? { ...s, mode: e.target.value as 'amount' | 'percentage' } : s
+                                      );
+                                      handleUpdateTranche(tranche.id, { splits: updated });
+                                    }}
+                                    className="col-span-2 px-1.5 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-semibold text-slate-800 dark:text-slate-100"
+                                  >
+                                    <option value="amount">£</option>
+                                    <option value="percentage">%</option>
+                                  </select>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={sp.value}
+                                    onChange={(e) => {
+                                      const updated = (tranche.splits || []).map((s) =>
+                                        s.id === sp.id ? { ...s, value: Math.max(0, Number(e.target.value)) } : s
+                                      );
+                                      handleUpdateTranche(tranche.id, { splits: updated });
+                                    }}
+                                    className="col-span-3 px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-bold text-slate-800 dark:text-slate-100 text-right"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const updated = (tranche.splits || []).filter((s) => s.id !== sp.id);
+                                      handleUpdateTranche(tranche.id, { splits: updated });
+                                    }}
+                                    className="col-span-1 text-rose-500 hover:text-rose-700 flex justify-center cursor-pointer"
+                                    title="Remove split"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
                           {/* Dynamic Sub-Pot & LSA Impact Bar for This Specific Tranche */}
                           <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-[11px] space-y-1 text-slate-600 dark:text-slate-400">
                             <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">

@@ -149,7 +149,7 @@ export interface CrystallisationTranche {
 
 export interface LumpSumSplit {
   id: string;
-  pot: 'stocks_and_shares_isa' | 'cash_isa' | 'cash_savings' | 'premium_bonds' | 'gia' | 'spend_clear_debt';
+  pot: 'stocks_and_shares_isa' | 'cash_isa' | 'partner_stocks_and_shares_isa' | 'partner_cash_isa' | 'cash_savings' | 'premium_bonds' | 'gia' | 'spend_clear_debt';
   mode: 'percentage' | 'amount';
   value: number;
 }

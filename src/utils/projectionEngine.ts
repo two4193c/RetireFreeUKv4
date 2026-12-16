@@ -807,7 +807,7 @@ function parseAnnuityTypeConfig(type?: string) {
     };
 
     const depositAllocatedPclsToPots = (
-      alloc: { toIsa: number; toSsIsa: number; toCashIsa: number; toGia: number; toCashSavings: number; toPremiumBonds?: number; spentOrDebt: number },
+      alloc: { toIsa: number; toSsIsa: number; toCashIsa: number; toPartnerSsIsa?: number; toPartnerCashIsa?: number; toGia: number; toCashSavings: number; toPremiumBonds?: number; spentOrDebt: number },
       isPartner: boolean
     ) => {
       if (alloc.toSsIsa > 0) {
@@ -815,6 +815,21 @@ function parseAnnuityTypeConfig(type?: string) {
       }
       if (alloc.toCashIsa > 0) {
         depositToIsaWithCap(alloc.toCashIsa, 'cash_isa', isPartner, 'cash_savings');
+      }
+      const canUseOtherSpouseIsa = profile.isCouplePlanning && !partnerDead;
+      if ((alloc.toPartnerSsIsa ?? 0) > 0) {
+        if (canUseOtherSpouseIsa) {
+          depositToIsaWithCap(alloc.toPartnerSsIsa!, 'stocks_and_shares_isa', !isPartner, 'gia');
+        } else {
+          depositToIsaWithCap(alloc.toPartnerSsIsa!, 'stocks_and_shares_isa', isPartner, 'gia');
+        }
+      }
+      if ((alloc.toPartnerCashIsa ?? 0) > 0) {
+        if (canUseOtherSpouseIsa) {
+          depositToIsaWithCap(alloc.toPartnerCashIsa!, 'cash_isa', !isPartner, 'cash_savings');
+        } else {
+          depositToIsaWithCap(alloc.toPartnerCashIsa!, 'cash_isa', isPartner, 'cash_savings');
+        }
       }
       if ((alloc.toPremiumBonds ?? 0) > 0) {
         depositPremiumBondsWithCap(alloc.toPremiumBonds!, isPartner);

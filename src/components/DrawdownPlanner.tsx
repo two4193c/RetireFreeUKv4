@@ -50,6 +50,8 @@ interface LumpSumSplitEditorProps {
 const POT_OPTIONS = [
   { value: 'stocks_and_shares_isa', label: 'Stocks & Shares ISA' },
   { value: 'cash_isa', label: 'Cash ISA' },
+  { value: 'partner_stocks_and_shares_isa', label: 'Partner Stocks & Shares ISA (£20k Spousal Allowance)' },
+  { value: 'partner_cash_isa', label: 'Partner Cash ISA (£20k Spousal Allowance)' },
   { value: 'cash_savings', label: 'Cash Savings Account' },
   { value: 'premium_bonds', label: 'NS&I Premium Bonds (Tax-Free £50k Cap)' },
   { value: 'gia', label: 'General Investment Account (GIA)' },

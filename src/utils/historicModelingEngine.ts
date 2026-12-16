@@ -634,6 +634,12 @@ export function runHistoricModelingSimulation(
           const alloc = allocateLumpSumToPots(pclsAmount, tranche.targetPot || profile.lumpSumTargetPot, tranche.splits || profile.lumpSumSplits);
           const trancheIsaSubType: 'ss_isa' | 'cash_isa' = (tranche.targetPot || profile.lumpSumTargetPot) === 'cash_isa' ? 'cash_isa' : 'ss_isa';
           depositToIsaWithCap(alloc.toIsa, false, false, undefined, true, trancheIsaSubType);
+          if ((alloc.toPartnerSsIsa ?? 0) > 0) {
+            depositToIsaWithCap(alloc.toPartnerSsIsa, profile.isCouplePlanning && !partnerDead ? true : false, false, undefined, true, 'ss_isa');
+          }
+          if ((alloc.toPartnerCashIsa ?? 0) > 0) {
+            depositToIsaWithCap(alloc.toPartnerCashIsa, profile.isCouplePlanning && !partnerDead ? true : false, false, undefined, true, 'cash_isa');
+          }
           addProRata('cashGia', alloc.toCashGia, false);
           spentOrDebtThisYear += alloc.spentOrDebt;
         }
@@ -673,6 +679,12 @@ export function runHistoricModelingSimulation(
           partnerCumulativeTaxFreeDrawn += pclsAmount;
           const alloc = allocateLumpSumToPots(pclsAmount, tranche.targetPot || profile.partnerLumpSumTargetPot || profile.lumpSumTargetPot, tranche.splits || profile.partnerLumpSumSplits || profile.lumpSumSplits);
           depositToIsaWithCap(alloc.toIsa, true, false);
+          if ((alloc.toPartnerSsIsa ?? 0) > 0) {
+            depositToIsaWithCap(alloc.toPartnerSsIsa, false, false, undefined, true, 'ss_isa');
+          }
+          if ((alloc.toPartnerCashIsa ?? 0) > 0) {
+            depositToIsaWithCap(alloc.toPartnerCashIsa, false, false, undefined, true, 'cash_isa');
+          }
           addProRata('cashGia', alloc.toCashGia, true);
           spentOrDebtThisYear += alloc.spentOrDebt;
         }
@@ -705,6 +717,12 @@ export function runHistoricModelingSimulation(
         pensionPot = primaryPensionPot + partnerPensionPot;
         const alloc = allocateLumpSumToPots(pclsAmount, profile.lumpSumTargetPot, profile.lumpSumSplits);
         depositToIsaWithCap(alloc.toIsa, false, false);
+        if ((alloc.toPartnerSsIsa ?? 0) > 0) {
+          depositToIsaWithCap(alloc.toPartnerSsIsa, profile.isCouplePlanning && !partnerDead ? true : false, false, undefined, true, 'ss_isa');
+        }
+        if ((alloc.toPartnerCashIsa ?? 0) > 0) {
+          depositToIsaWithCap(alloc.toPartnerCashIsa, profile.isCouplePlanning && !partnerDead ? true : false, false, undefined, true, 'cash_isa');
+        }
         addProRata('cashGia', alloc.toCashGia, false);
         spentOrDebtThisYear += alloc.spentOrDebt;
         pclsTaken = true;
@@ -736,6 +754,12 @@ export function runHistoricModelingSimulation(
         pensionPot = primaryPensionPot + partnerPensionPot;
         const alloc = allocateLumpSumToPots(partnerPclsAmount, profile.partnerLumpSumTargetPot || profile.lumpSumTargetPot, profile.partnerLumpSumSplits || profile.lumpSumSplits);
         depositToIsaWithCap(alloc.toIsa, true, false);
+        if ((alloc.toPartnerSsIsa ?? 0) > 0) {
+          depositToIsaWithCap(alloc.toPartnerSsIsa, false, false, undefined, true, 'ss_isa');
+        }
+        if ((alloc.toPartnerCashIsa ?? 0) > 0) {
+          depositToIsaWithCap(alloc.toPartnerCashIsa, false, false, undefined, true, 'cash_isa');
+        }
         addProRata('cashGia', alloc.toCashGia, true);
         spentOrDebtThisYear += alloc.spentOrDebt;
         partnerPclsTaken = true;

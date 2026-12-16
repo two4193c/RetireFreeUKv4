@@ -906,6 +906,12 @@ function parseAnnuityTypeConfig(type?: string) {
       ) => {
         if (alloc.toSsIsa > 0) depositIsaWithCap(alloc.toSsIsa, isPartner, false, false);
         if (alloc.toCashIsa > 0) depositIsaWithCap(alloc.toCashIsa, isPartner, true, true);
+        if ((alloc.toPartnerSsIsa ?? 0) > 0) {
+          depositIsaWithCap(alloc.toPartnerSsIsa!, (profile.isCouplePlanning && !partnerDead) ? !isPartner : isPartner, false, false);
+        }
+        if ((alloc.toPartnerCashIsa ?? 0) > 0) {
+          depositIsaWithCap(alloc.toPartnerCashIsa!, (profile.isCouplePlanning && !partnerDead) ? !isPartner : isPartner, true, true);
+        }
         if (alloc.toGia > 0) addProRata('cashGia', alloc.toGia, isPartner, 'gia');
         if (alloc.toCashSavings > 0) addProRata('cashGia', alloc.toCashSavings, isPartner, 'cash_savings');
         if ((alloc.toPremiumBonds ?? 0) > 0) addProRata('cashGia', alloc.toPremiumBonds!, isPartner, 'cash_savings');

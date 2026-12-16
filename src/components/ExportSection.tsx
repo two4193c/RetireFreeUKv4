@@ -2236,6 +2236,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const splitDescs = splits.map((s) => {
             const pLabel = s.pot === 'stocks_and_shares_isa' ? 'S&S ISA'
               : s.pot === 'cash_isa' ? 'Cash ISA'
+              : s.pot === 'partner_stocks_and_shares_isa' ? 'Partner S&S ISA'
+              : s.pot === 'partner_cash_isa' ? 'Partner Cash ISA'
               : s.pot === 'cash_savings' ? 'Cash'
               : s.pot === 'premium_bonds' ? 'Premium Bonds'
               : s.pot === 'gia' ? 'GIA'
@@ -3123,6 +3125,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const splitDescs = splits.map((s) => {
             const pLabel = s.pot === 'stocks_and_shares_isa' ? 'S&S ISA'
               : s.pot === 'cash_isa' ? 'Cash ISA'
+              : s.pot === 'partner_stocks_and_shares_isa' ? 'Partner S&S ISA'
+              : s.pot === 'partner_cash_isa' ? 'Partner Cash ISA'
               : s.pot === 'cash_savings' ? 'Cash'
               : s.pot === 'premium_bonds' ? 'Premium Bonds'
               : s.pot === 'gia' ? 'GIA'

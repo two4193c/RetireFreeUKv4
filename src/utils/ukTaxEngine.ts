@@ -270,6 +270,8 @@ export function allocateLumpSumToPots(
   toIsa: number;
   toSsIsa: number;
   toCashIsa: number;
+  toPartnerSsIsa: number;
+  toPartnerCashIsa: number;
   toGia: number;
   toCashSavings: number;
   toPremiumBonds: number;
@@ -278,6 +280,8 @@ export function allocateLumpSumToPots(
 } {
   let toSsIsa = 0;
   let toCashIsa = 0;
+  let toPartnerSsIsa = 0;
+  let toPartnerCashIsa = 0;
   let toIsa = 0;
   let toGia = 0;
   let toCashSavings = 0;
@@ -302,6 +306,10 @@ export function allocateLumpSumToPots(
       } else if (s.pot === 'cash_isa') {
         toCashIsa += allocated;
         toIsa += allocated;
+      } else if (s.pot === 'partner_stocks_and_shares_isa') {
+        toPartnerSsIsa += allocated;
+      } else if (s.pot === 'partner_cash_isa') {
+        toPartnerCashIsa += allocated;
       } else if (s.pot === 'gia') {
         toGia += allocated;
       } else if (s.pot === 'cash_savings') {
@@ -339,7 +347,7 @@ export function allocateLumpSumToPots(
   }
 
   const toCashGia = toGia + toCashSavings + toPremiumBonds;
-  return { toIsa, toSsIsa, toCashIsa, toGia, toCashSavings, toPremiumBonds, toCashGia, spentOrDebt };
+  return { toIsa, toSsIsa, toCashIsa, toPartnerSsIsa, toPartnerCashIsa, toGia, toCashSavings, toPremiumBonds, toCashGia, spentOrDebt };
 }
 
 export function calculateStandardNI(income: number): number {
