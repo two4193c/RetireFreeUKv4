@@ -4262,13 +4262,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
       recordTocPage('s10b');
-      doc.text('10b. Effective Withdrawal Rate & Net Wealth Change Trajectory (SWR % vs Growth)', 14, p3Y);
+      doc.text('10b. Effective Withdrawal Rate & Net Portfolio Change After Spending (%)', 14, p3Y);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.2);
       doc.setTextColor(100, 116, 139);
       doc.text(
-        `Tracks recurring drawdown % (excl. PCLS->ISA transfers) alongside Net Wealth Change % (Growth - Drawdown: avg ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr; pot grows in ${swrGrowingYears}/${swrChartData.length} yrs).`,
+        `Tracks recurring drawdown % (excl. PCLS->ISA transfers) alongside Net Portfolio Change After Spending % (avg ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr; pot grows in ${swrGrowingYears}/${swrChartData.length} yrs).`,
         14,
         p3Y + 4.5
       );
@@ -4459,20 +4459,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('Effective SWR %', 23.5, legY + 1.4);
 
       doc.setFillColor(13, 148, 136);
-      doc.rect(52, legY, 5, 1.4, 'F');
-      doc.text('Net Wealth Change % (Growth - Draw)', 58.5, legY + 1.4);
+      doc.rect(50, legY, 5, 1.4, 'F');
+      doc.text('Net Portfolio Change After Spending %', 56.5, legY + 1.4);
 
       doc.setFillColor(99, 102, 241);
-      doc.rect(113, legY, 4.5, 0.9, 'F');
-      doc.text('2.8% FIRE', 119, legY + 1.4);
+      doc.rect(116, legY, 4.5, 0.9, 'F');
+      doc.text('2.8% FIRE', 122, legY + 1.4);
 
       doc.setFillColor(16, 185, 129);
-      doc.rect(138, legY, 4.5, 0.9, 'F');
-      doc.text('3.5% Safe', 144, legY + 1.4);
+      doc.rect(141, legY, 4.5, 0.9, 'F');
+      doc.text('3.5% Safe', 147, legY + 1.4);
 
       doc.setFillColor(244, 63, 94);
-      doc.rect(164, legY, 4.5, 0.9, 'F');
-      doc.text('5% Danger', 170, legY + 1.4);
+      doc.rect(166, legY, 4.5, 0.9, 'F');
+      doc.text('5% Danger', 172, legY + 1.4);
 
       p3Y += swrBoxH + 3.5;
 
@@ -4489,7 +4489,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const nwcKpiH = 13.5;
       const netChangeKpis = [
         {
-          label: 'AVG NET WEALTH CHANGE',
+          label: 'AVG PORTFOLIO CHANGE / YR',
           val: `${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange.toFixed(2)}%/yr`,
           color: swrAvgNetChange >= 0 ? [13, 148, 136] : [225, 29, 72],
         },

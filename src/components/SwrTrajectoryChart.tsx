@@ -103,11 +103,11 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
             <h3 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
               <span>Effective Withdrawal Rate Trajectory Chart</span>
               <span className="text-[10px] font-bold uppercase tracking-wider bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300 px-2.5 py-1 rounded-full border border-indigo-200 dark:border-indigo-800">
-                SWR &amp; Net Wealth Change %
+                SWR &amp; Portfolio Change %
               </span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Compares portfolio withdrawal demand (SWR %) against net wealth change % (investment growth minus drawdown)
+              Compares portfolio withdrawal demand (SWR %) against net portfolio change after spending (%)
             </p>
           </div>
         </div>
@@ -135,7 +135,7 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
                       <p className="font-bold border-b border-slate-700 pb-1">Age {data.age} ({data.year})</p>
                       <p className="text-indigo-400 font-extrabold">Effective SWR: {data.effectiveSwr}%</p>
                       <p className={`font-extrabold ${isGrowing ? 'text-teal-400' : 'text-rose-400'}`}>
-                        Net Wealth Change: {isGrowing ? '+' : ''}{data.netWealthChangePct}% ({isGrowing ? '+' : '-'}£{Math.abs(data.netWealthChangeAmt).toLocaleString()})
+                        Net Portfolio Change After Spending: {isGrowing ? '+' : ''}{data.netWealthChangePct}% ({isGrowing ? '+' : '-'}£{Math.abs(data.netWealthChangeAmt).toLocaleString()})
                       </p>
                       <p className="text-slate-300">Investment Growth: +£{data.potGrowth.toLocaleString()}</p>
                       <p className="text-slate-300">Annual Drawdown: £{data.totalDrawdown.toLocaleString()}</p>
@@ -174,7 +174,7 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
             <Line
               type="monotone"
               dataKey="netWealthChangePct"
-              name="Net Wealth Change % (Growth − Drawdown)"
+              name="Net Portfolio Change After Spending (%)"
               stroke="#0d9488"
               strokeWidth={2.5}
               strokeDasharray="6 3"
@@ -185,11 +185,11 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
         </ResponsiveContainer>
       </div>
 
-      {/* Net Wealth Change Dashboard (4 KPI Tiles) */}
+      {/* Net Portfolio Change After Spending Dashboard (4 KPI Tiles) */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Net Wealth Change Dashboard (Growth vs Drawdown)
+            Net Portfolio Change After Spending Dashboard
           </h4>
           <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${peakSwrItem.effectiveSwr > 6 ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300'}`}>
             Peak SWR: {peakSwrItem.effectiveSwr}% at Age {peakSwrItem.age}
@@ -198,7 +198,7 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Average Net Wealth Change
+              Avg Portfolio Change / Yr
             </p>
             <p className={`text-lg font-black mt-1 ${avgNetWealthChangePct >= 0 ? 'text-teal-600 dark:text-teal-400' : 'text-rose-600 dark:text-rose-400'}`}>
               {avgNetWealthChangePct >= 0 ? '+' : ''}{avgNetWealthChangePct}%/yr
