@@ -1,6 +1,7 @@
 import { UserProfile, InvestmentPots, YearProjection, TaxCalculationResult } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 import { calculateGiltLadder } from './giltLadderEngine';
+import { getEffectiveRetirementAge } from './dateAgeUtils';
 import { parseTransferYear } from './potTransferUtils';
 import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn, getTotalFeePercent, getPotFeePercent, calculateWeightedAssetReturn, getPotGrossReturn } from './assetAllocation';
 import {
@@ -240,12 +241,11 @@ export function generateProjections(
   };
 
   const safeCurrentAge = Math.max(18, Math.min(100, Math.floor(toNum(rawProfile.currentAge, 30))));
-  const safeTargetRetirementAge = Math.max(18, Math.min(100, Math.floor(toNum(rawProfile.targetRetirementAge, 60))));
+  const safeTargetRetirementAge = getEffectiveRetirementAge(rawProfile, false);
   const safePartnerCurrentAge = Math.max(18, Math.min(100, Math.floor(toNum(rawProfile.partnerCurrentAge, safeCurrentAge))));
-  const safePartnerTargetRetirementAge = Math.max(
-    18,
-    Math.min(100, Math.floor(toNum(rawProfile.partnerTargetRetirementAge ?? rawProfile.partnerRetirementAge, safeTargetRetirementAge)))
-  );
+  const safePartnerTargetRetirementAge = rawProfile.isCouplePlanning
+    ? getEffectiveRetirementAge(rawProfile, true)
+    : safeTargetRetirementAge;
   const safeInflationRate = toNum(rawProfile.expectedInflationRate, 2.5);
   const safeExpectedInvestmentReturn = toNum(rawProfile.expectedInvestmentReturn, 6.5);
   const safePostRetirementReturn = toNum(rawProfile.postRetirementReturn, 4.5);

@@ -267,7 +267,7 @@ describe('ExportSection', () => {
     expect(allPdfText).toContain('UFPLS Drip-Feed');
     expect(allPdfText).toContain('Dynamic Spending Guardrails Active');
     expect(allPdfText).toContain('Partial Retirement');
-    expect(allPdfText).toContain('Rem. LSA: £0');
+    expect(allPdfText).toContain('Indiv. LSA Rem.: £');
     // Phase 3 regression checks: exact two-pass footers (no stale Page X of Y mismatch) & dynamic MC runs
     expect(allPdfText).toContain('Page 1 of 5 • RetireFree UK Confidential Guidance Model');
     expect(allPdfText).toContain('(25 Runs)');

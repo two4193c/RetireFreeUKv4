@@ -9,6 +9,7 @@ import { getPotFeePercent } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
 import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
+import { getEffectiveRetirementAge } from './dateAgeUtils';
 
 function normalizeAssetAllocation(
   raw: any,
@@ -252,8 +253,9 @@ export function runHistoricModelingSimulation(
     for (let yr = 0; yr < numYears; yr++) {
       const age = safeCurrentAge + yr;
       const partnerAge = age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge);
-      const isRetired = age >= profile.targetRetirementAge;
-      const partnerRetireAge = profile.partnerTargetRetirementAge ?? profile.targetRetirementAge;
+      const effRetAge = getEffectiveRetirementAge(profile, false);
+      const isRetired = age >= effRetAge;
+      const partnerRetireAge = profile.isCouplePlanning ? getEffectiveRetirementAge(profile, true) : effRetAge;
       const isPartnerRetired = profile.isCouplePlanning ? (partnerAge >= partnerRetireAge) : false;
       const isFullyRetired = profile.isCouplePlanning ? (isRetired && isPartnerRetired) : isRetired;
       const isPhasedPrimary = profile.crystallisationMode === 'phased_tranches';
@@ -2161,11 +2163,12 @@ export function runHistoricModelingSimulation(
   const p90FinalNominal = Math.round(getPercentile(sortedByNominalWealth.map((r) => r.finalNominalBalance), 90));
 
   // Build aggregate trajectory percentiles by year Index
+  const effRetAgeAgg = getEffectiveRetirementAge(profile, false);
   const aggregateTrajectory: HistoricAggregateYear[] = [];
   for (let yr = 0; yr < numYears; yr++) {
     const age = safeCurrentAge + yr;
     const calendarYear = new Date().getFullYear() + yr;
-    const isRetired = age >= profile.targetRetirementAge;
+    const isRetired = age >= effRetAgeAgg;
 
     const nominalPotsAtYr = runResults.map((r) => r.trajectory[yr]?.totalPot || 0).sort((a, b) => a - b);
     const realPotsAtYr = runResults.map((r) => r.trajectory[yr]?.totalPotReal || 0).sort((a, b) => a - b);

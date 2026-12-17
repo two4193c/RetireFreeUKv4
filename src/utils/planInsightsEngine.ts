@@ -5,6 +5,7 @@ import { solveMaximizedSpend } from './maximizedSpendSolver';
 import { STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT } from '../config/ukTaxRates';
 import { MonteCarloResult } from './monteCarloEngine';
 import { getProjectionEndAge, getActualSpendingTargetForAge } from './projectionEngine';
+import { getEffectiveRetirementAge } from './dateAgeUtils';
 
 export interface PlanScorecard {
   runwayYears: number;
@@ -118,7 +119,7 @@ export function computePlanInsights(
 ): ComprehensivePlanInsights {
   const isCouple = Boolean(profile.isCouplePlanning);
   const currentAge = profile.currentAge || 40;
-  const targetAge = profile.targetRetirementAge || 60;
+  const targetAge = getEffectiveRetirementAge(profile, false);
   const horizonAge = getProjectionEndAge(profile);
   const targetIncome = profile.targetRetirementIncomeAnnual || 35000;
   const priDefYears = profile.statePensionDeferralYears || 0;

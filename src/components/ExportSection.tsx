@@ -10,6 +10,7 @@ import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffect
 import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
 import { getRecommendedAllocationVolatility } from '../utils/monteCarloEngine';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
+import { getEffectiveRetirementAge } from '../utils/dateAgeUtils';
 import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
 import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint } from '../utils/ihtCalculator';
@@ -73,9 +74,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const effectivePlanName = (planName && planName.trim()) ? planName.trim() : (profile.name && profile.name.trim()) ? profile.name.trim() : 'Retirement_Plan';
   const fileNameSlug = effectivePlanName.replace(/[^a-zA-Z0-9_-]/g, '_');
 
+  const effRetAgeTop = getEffectiveRetirementAge(profile, false);
   const retirementYear = (projections && projections.length > 0)
-    ? (projections.find((p) => p.age === profile.targetRetirementAge) || projections[0])
-    : { totalPot: 0, pensionPot: 0, isaPot: 0, cashGiaPot: 0, targetRetirementIncome: 0, age: profile.targetRetirementAge, year: 2024 };
+    ? (projections.find((p) => p.age === effRetAgeTop) || projections[0])
+    : { totalPot: 0, pensionPot: 0, isaPot: 0, cashGiaPot: 0, targetRetirementIncome: 0, age: effRetAgeTop, year: 2024 };
 
   const endingYear = (projections && projections.length > 0)
     ? projections[projections.length - 1]
@@ -202,7 +204,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const activePlanName = planName || safeProfileName;
       const reportFullTitle = `${peopleLabel} - ${activePlanName}`;
 
-      const targetAge = profile.targetRetirementAge || 60;
+      const targetAge = getEffectiveRetirementAge(profile, false);
       const currentAge = profile.currentAge || 30;
       const horizonAge = getProjectionEndAge(profile);
 
@@ -870,7 +872,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       };
 
       const privateAccessYear = getSnapshotForAge(primaryAccessAge);
-      const retirementYear = getSnapshotForAge(profile.targetRetirementAge);
+      const retirementYear = getSnapshotForAge(targetAge);
       const statePensionYear = getSnapshotForAge(primarySpaAge);
 
       // Calculate totals for cover page & summary
@@ -1060,8 +1062,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(51, 65, 85);
       doc.text(`• Primary Member: ${primaryName} (Age ${currentAge})`, 18, covY + 14);
       const modelledRetCalYrCov = (projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge);
-      const retTimingCovStr = profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate)
-        ? `Age ${targetAge} (Modelled ${modelledRetCalYrCov}; Target Date ${profile.targetRetirementDate})`
+      const rawRetAgeCov = profile.targetRetirementAge || targetAge;
+      const hasDatedRetireCov = profile.targetRetirementInputMode === 'date' && Boolean(profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate));
+      const retTimingCovStr = hasDatedRetireCov
+        ? `Age ${rawRetAgeCov} (${profile.targetRetirementDate}; ${modelledRetCalYrCov}/${String((modelledRetCalYrCov + 1) % 100).padStart(2, '0')} Tax Yr)`
         : `Age ${targetAge} (${modelledRetCalYrCov})`;
       doc.text(`• Target Retirement Age: ${retTimingCovStr}`, 18, covY + 20);
       doc.text(`• Private Pension Access Age: Age ${primaryAccessAge}`, 18, covY + 26);
@@ -1789,8 +1793,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const priDefYrs = profile.statePensionDeferralYears || 0;
       const priSpaEff = (profile.statePensionAge || 67) + priDefYrs;
       const modelledRetCalYrSec1 = (projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge);
-      const retTimingSec1Str = profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate)
-        ? `${targetAge} (Modelled ${modelledRetCalYrSec1}; Target ${profile.targetRetirementDate})`
+      const rawRetAgeSec1 = profile.targetRetirementAge || targetAge;
+      const hasDatedRetireSec1 = profile.targetRetirementInputMode === 'date' && Boolean(profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate));
+      const retTimingSec1Str = hasDatedRetireSec1
+        ? `${rawRetAgeSec1} (${profile.targetRetirementDate}; ${modelledRetCalYrSec1}/${String((modelledRetCalYrSec1 + 1) % 100).padStart(2, '0')} TY)`
         : `${targetAge} (${modelledRetCalYrSec1})`;
       doc.text(`• Target Retirement Age: ${retTimingSec1Str} | State Pension Age: ${priSpaEff}${priDefYrs > 0 ? ` (Deferred +${priDefYrs}y)` : ''}`, 18, y + 35);
       doc.text(`• State Pension: ${profile.includeStatePension ? `Included (£${primaryProfileSpAnnual.toLocaleString()}/yr - ${priTripleLockStr}${priDefYrs > 0 ? ` +${(priDefYrs * 5.8).toFixed(1)}% deferral boost` : ''})` : 'Excluded'}`, 18, y + 41);
@@ -2504,24 +2510,35 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       }
 
       p2Y += boxH + 1.5;
-      // Valuation Basis Reconciliation (links Sec. 6 End-of-Year Real, Sec. 6a Pre-PCLS Opening Nominal, and Sec. 10 Post-Growth Pre-Tranche Nominal)
-      const priTakeRowRec = (projections || []).find((p) => p.age === primaryTakeAgePcls);
+      // Complete Valuation Bridge (links Sec. 6a Opening Pre-PCLS Nominal/Real, Sec. 10 Tranche + Net Growth, and Sec. 6 End-of-Year Balance Sheet)
+      const priTakeIdxRec = (projections || []).findIndex((p) => p.age === primaryTakeAgePcls);
+      const priTakeRowRec = priTakeIdxRec >= 0 ? projections[priTakeIdxRec] : undefined;
+      const priPrevRowRec = priTakeIdxRec > 0 ? projections[priTakeIdxRec - 1] : undefined;
       if (priTakeRowRec && primaryPensionAtTakePcls > 0) {
         const recCpi = Math.pow(1 + ((profile.expectedInflationRate ?? 2.5) / 100), Math.max(0, primaryTakeAgePcls - currentAge));
         const openNom = Math.round(primaryPensionAtTakePcls);
         const openReal = Math.round(openNom / Math.max(1, recCpi));
-        const preTrancheNom = Math.round((priTakeRowRec.primaryUncrystallisedPot || 0) + (priTakeRowRec.primaryCrystallisedThisYear || 0));
+        const prevCrystNom = Math.round(priPrevRowRec?.primaryCrystallisedPot || 0);
+        const pclsOutNom = Math.round((priTakeRowRec.primaryCrystallisedThisYear || 0) * ((profile.pclsLumpSumPercent ?? 25) / 100));
+        const taxableDrawNom = Math.max(0, Math.round((priTakeRowRec.primaryPensionDrawdown || 0) - pclsOutNom));
         const endNom = Math.round(priTakeRowRec.primaryPensionPot || 0);
         const endReal = Math.round(endNom / Math.max(1, recCpi));
+        const netGrowthNom = endNom - openNom + pclsOutNom + taxableDrawNom;
+        const growthSign = netGrowthNom >= 0 ? '+' : '-';
         doc.setFont('helvetica', 'italic');
-        doc.setFontSize(5.4);
-        doc.setTextColor(100, 116, 139);
+        doc.setFontSize(5.3);
+        doc.setTextColor(71, 85, 105);
         doc.text(
-          `${primaryName} Age ${primaryTakeAgePcls} (${priTakeRowRec.year}) Valuation Reconciliation: Start-of-Yr Pre-PCLS £${openNom.toLocaleString()} Nom. (£${openReal.toLocaleString()} Real) -> Post-Yr Growth Pre-Tranche (Sec. 10) £${preTrancheNom.toLocaleString()} Nom. -> End-of-Yr Post-PCLS (Sec. 6) £${endNom.toLocaleString()} Nom. (£${endReal.toLocaleString()} Real).`,
+          `${primaryName} Age ${primaryTakeAgePcls} (${priTakeRowRec.year}) Valuation Bridge: Opening Pre-PCLS £${openNom.toLocaleString()} Nom. (£${openReal.toLocaleString()} Real; Prior Cryst. £${prevCrystNom.toLocaleString()}, Contribs £0)`,
           14,
-          p2Y + 2.2
+          p2Y + 2.0
         );
-        p2Y += 5.0;
+        doc.text(
+          `  ${growthSign} Net Growth £${Math.abs(netGrowthNom).toLocaleString()} - PCLS to ISA/Cash £${pclsOutNom.toLocaleString()} - Taxable Draw £${taxableDrawNom.toLocaleString()} = End-of-Yr (Sec. 6) £${endNom.toLocaleString()} Nom. (£${endReal.toLocaleString()} Real).`,
+          14,
+          p2Y + 4.8
+        );
+        p2Y += 7.2;
       } else {
         p2Y += 4.5;
       }
@@ -3701,22 +3718,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         doc.setFillColor(30, 41, 59);
         doc.rect(14, p3Y, 182, 5.8, 'F');
-        doc.setFontSize(5.7);
+        doc.setFontSize(5.4);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(255, 255, 255);
-        doc.text('Age (Yr)', 16, p3Y + 4);
-        doc.text('Opening Uncryst.', 52, p3Y + 4, { align: 'right' });
-        doc.text('Crystallised', 76, p3Y + 4, { align: 'right' });
-        doc.text('PCLS (Tax-Free)', 101, p3Y + 4, { align: 'right' });
-        doc.text('To Drawdown', 125, p3Y + 4, { align: 'right' });
-        doc.text('Closing Uncryst.', 151, p3Y + 4, { align: 'right' });
-        doc.text('Indiv. LSA Used', 174, p3Y + 4, { align: 'right' });
-        doc.text('Indiv. LSA Rem.', 194.5, p3Y + 4, { align: 'right' });
+        doc.text('Age (Yr)', 15.5, p3Y + 4);
+        doc.text('Open Uncryst.', 48.5, p3Y + 4, { align: 'right' });
+        doc.text('Crystallised', 69, p3Y + 4, { align: 'right' });
+        doc.text('PCLS (Tax-Free)', 93, p3Y + 4, { align: 'right' });
+        doc.text('To Drawdown', 113.5, p3Y + 4, { align: 'right' });
+        doc.text('Net Growth', 133.5, p3Y + 4, { align: 'right' });
+        doc.text('Close Uncryst.', 156, p3Y + 4, { align: 'right' });
+        doc.text('LSA Used', 175.5, p3Y + 4, { align: 'right' });
+        doc.text('LSA Rem.', 194.5, p3Y + 4, { align: 'right' });
         p3Y += 5.8;
 
         let sumCryst = 0;
         let sumPcls = 0;
         let sumDraw = 0;
+        let sumGrowth = 0;
         let lastClosingUncryst = 0;
         let lastIndivLsaRem = mLsaCap;
 
@@ -3733,36 +3752,44 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const dbLumpThisYr = !isPartnerMember ? Math.round(ev.dbTaxFreeLumpSumReceived || 0) : 0;
           const toDrawdown = Math.max(0, crystAmt - pclsAmt);
           const closingUncryst = Math.max(0, Math.round(isPartnerMember ? (ev.partnerUncrystallisedPot ?? 0) : (ev.primaryUncrystallisedPot ?? 0)));
-          const openingUncryst = closingUncryst + crystAmt;
+          const evIdxInProj = (projections || []).findIndex((p) => p.age === ev.age);
+          const prevEvRow = evIdxInProj > 0 ? projections[evIdxInProj - 1] : null;
+          const openingUncryst = prevEvRow
+            ? Math.max(0, Math.round(isPartnerMember ? (prevEvRow.partnerUncrystallisedPot ?? prevEvRow.partnerPensionPot ?? 0) : (prevEvRow.primaryUncrystallisedPot ?? prevEvRow.primaryPensionPot ?? 0)))
+            : closingUncryst + crystAmt;
+          const uncrystNetGrowth = closingUncryst - (openingUncryst - crystAmt);
           const indivLsaUsed = Math.max(0, Math.round(mLsaCap - indivLsaRem));
 
           sumCryst += crystAmt;
           sumPcls += pclsAmt;
           sumDraw += toDrawdown;
+          sumGrowth += uncrystNetGrowth;
           lastClosingUncryst = closingUncryst;
           lastIndivLsaRem = indivLsaRem;
 
-          doc.setFontSize(5.7);
+          doc.setFontSize(5.4);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(51, 65, 85);
-          doc.text(`Age ${isPartnerMember ? (ev.partnerAge ?? ev.age) : ev.age} (${ev.year})`, 16, p3Y + 3.4);
-          doc.text(`£${openingUncryst.toLocaleString()}`, 52, p3Y + 3.4, { align: 'right' });
+          doc.text(`Age ${isPartnerMember ? (ev.partnerAge ?? ev.age) : ev.age} (${ev.year})`, 15.5, p3Y + 3.4);
+          doc.text(`£${openingUncryst.toLocaleString()}`, 48.5, p3Y + 3.4, { align: 'right' });
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(15, 23, 42);
-          doc.text(`£${crystAmt.toLocaleString()}`, 76, p3Y + 3.4, { align: 'right' });
+          doc.text(`£${crystAmt.toLocaleString()}`, 69, p3Y + 3.4, { align: 'right' });
           doc.setTextColor(5, 150, 105);
           doc.text(
             dbLumpThisYr > 0 ? `£${pclsAmt.toLocaleString()} (+£${Math.round(dbLumpThisYr / 1000)}k DB)` : `£${pclsAmt.toLocaleString()}`,
-            101,
+            93,
             p3Y + 3.4,
             { align: 'right' }
           );
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(79, 70, 229);
-          doc.text(`£${toDrawdown.toLocaleString()}`, 125, p3Y + 3.4, { align: 'right' });
+          doc.text(`£${toDrawdown.toLocaleString()}`, 113.5, p3Y + 3.4, { align: 'right' });
+          doc.setTextColor(uncrystNetGrowth >= 0 ? 5 : 185, uncrystNetGrowth >= 0 ? 122 : 28, uncrystNetGrowth >= 0 ? 85 : 28);
+          doc.text(`${uncrystNetGrowth >= 0 ? '+' : '-'}£${Math.abs(uncrystNetGrowth).toLocaleString()}`, 133.5, p3Y + 3.4, { align: 'right' });
           doc.setTextColor(51, 65, 85);
-          doc.text(`£${closingUncryst.toLocaleString()}`, 151, p3Y + 3.4, { align: 'right' });
-          doc.text(`£${indivLsaUsed.toLocaleString()}`, 174, p3Y + 3.4, { align: 'right' });
+          doc.text(`£${closingUncryst.toLocaleString()}`, 156, p3Y + 3.4, { align: 'right' });
+          doc.text(`£${indivLsaUsed.toLocaleString()}`, 175.5, p3Y + 3.4, { align: 'right' });
           doc.setTextColor(180, 83, 9);
           doc.text(`£${indivLsaRem.toLocaleString()}`, 194.5, p3Y + 3.4, { align: 'right' });
           p3Y += 4.8;
@@ -3771,27 +3798,29 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         // Authoritative Totals Row (reconciles 1:1 with Page 9 member strategy card)
         doc.setFillColor(241, 245, 249);
         doc.rect(14, p3Y, 182, 5.2, 'F');
-        doc.setFontSize(5.7);
+        doc.setFontSize(5.4);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(15, 23, 42);
-        doc.text('Total Executed', 16, p3Y + 3.6);
-        doc.text(`£${sumCryst.toLocaleString()}`, 76, p3Y + 3.6, { align: 'right' });
+        doc.text('Total Executed', 15.5, p3Y + 3.6);
+        doc.text(`£${sumCryst.toLocaleString()}`, 69, p3Y + 3.6, { align: 'right' });
         doc.setTextColor(5, 150, 105);
-        doc.text(`£${sumPcls.toLocaleString()}`, 101, p3Y + 3.6, { align: 'right' });
+        doc.text(`£${sumPcls.toLocaleString()}`, 93, p3Y + 3.6, { align: 'right' });
         doc.setTextColor(79, 70, 229);
-        doc.text(`£${sumDraw.toLocaleString()}`, 125, p3Y + 3.6, { align: 'right' });
+        doc.text(`£${sumDraw.toLocaleString()}`, 113.5, p3Y + 3.6, { align: 'right' });
+        doc.setTextColor(5, 122, 85);
+        doc.text(`${sumGrowth >= 0 ? '+' : '-'}£${Math.abs(sumGrowth).toLocaleString()}`, 133.5, p3Y + 3.6, { align: 'right' });
         doc.setTextColor(51, 65, 85);
-        doc.text(`£${lastClosingUncryst.toLocaleString()}`, 151, p3Y + 3.6, { align: 'right' });
-        doc.text(`£${Math.max(0, Math.round(mLsaCap - lastIndivLsaRem)).toLocaleString()}`, 174, p3Y + 3.6, { align: 'right' });
+        doc.text(`£${lastClosingUncryst.toLocaleString()}`, 156, p3Y + 3.6, { align: 'right' });
+        doc.text(`£${Math.max(0, Math.round(mLsaCap - lastIndivLsaRem)).toLocaleString()}`, 175.5, p3Y + 3.6, { align: 'right' });
         doc.setTextColor(180, 83, 9);
         doc.text(`£${lastIndivLsaRem.toLocaleString()}`, 194.5, p3Y + 3.6, { align: 'right' });
         p3Y += 5.4;
 
-        doc.setFontSize(5.3);
+        doc.setFontSize(5.2);
         doc.setFont('helvetica', 'italic');
         doc.setTextColor(100, 116, 139);
         doc.text(
-          `Ownership control: Balances strictly reflect ${mName}'s own uncrystallised Workplace + SIPP pots (excluding spouse pensions & already-crystallised drawdown) and ${mName}'s individual £${Math.round(mLsaCap).toLocaleString()} LSA (including any DB lump sum / prior LSA usage).`,
+          `Identity: Open Uncryst. - Crystallised + Net Growth = Close Uncryst. Balances strictly reflect ${mName}'s own uncrystallised Workplace + SIPP pots & individual £${Math.round(mLsaCap).toLocaleString()} LSA.`,
           14,
           p3Y + 2.6
         );
@@ -8401,10 +8430,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           appY += 5.5;
         });
 
-        const retDateTimingStr = profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate)
-          ? Number(profile.targetRetirementDate.slice(0, 4)) > ((projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge))
-            ? ` Timing: Engine conservatively stops salary at Age ${targetAge} (${(projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge)}); working to ${profile.targetRetirementDate} adds unmodelled final-yr upside.`
-            : ''
+        const retDateTimingStr = profile.targetRetirementInputMode === 'date' && profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate)
+          ? ` Retirement aligned to ${profile.targetRetirementDate} (${(projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge)}/${String((((projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge)) + 1) % 100).padStart(2, '0')} UK tax year).`
           : '';
         doc.setFontSize(5.2);
         doc.setFont('helvetica', 'italic');
@@ -9803,10 +9830,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           label: `${profile.name || 'Primary'} Target Retirement`,
           shortLabel: 'Retirement',
           age: targetAge,
+          displayAge: profile.targetRetirementAge || targetAge,
           year: baseYear + (targetAge - curAge),
           color: [139, 92, 246],
           category: 'Core',
-          impact: 'Active employment ceases; decumulation drawdown begins',
+          impact: profile.targetRetirementInputMode === 'date' && profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate)
+            ? `Employment ceases (${profile.targetRetirementDate}); decumulation begins`
+            : 'Active employment ceases; decumulation drawdown begins',
           owner: profile.name || 'Primary',
           level: 2,
         });

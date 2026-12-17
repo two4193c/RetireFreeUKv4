@@ -8,6 +8,7 @@ import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn, getPotA
 import { computeMortgageSchedule } from './mortgageEngine';
 import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
+import { getEffectiveRetirementAge } from './dateAgeUtils';
 
 export type { MarketScenario, MonteCarloParams };
 
@@ -560,11 +561,10 @@ function parseAnnuityTypeConfig(type?: string) {
   const depletionAges: number[] = [];
 
   const safePartnerCurrentAge = Math.max(18, Math.min(100, Number(profile.partnerCurrentAge) || safeCurrentAge));
-  const safeTargetRetirementAge = Math.max(18, Math.min(100, Number(profile.targetRetirementAge) || 60));
-  const safePartnerTargetRetirementAge = Math.max(
-    18,
-    Math.min(100, Number(profile.partnerTargetRetirementAge ?? profile.partnerRetirementAge) || 60)
-  );
+  const safeTargetRetirementAge = getEffectiveRetirementAge(profile, false);
+  const safePartnerTargetRetirementAge = profile.isCouplePlanning
+    ? getEffectiveRetirementAge(profile, true)
+    : safeTargetRetirementAge;
   const isaLimit = (profile.customTaxBands?.enabled && profile.customTaxBands?.isaAnnualAllowance !== undefined)
     ? profile.customTaxBands.isaAnnualAllowance
     : ISA_ANNUAL_LIMIT;

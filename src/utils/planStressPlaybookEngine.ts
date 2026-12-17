@@ -2,6 +2,7 @@ import { InvestmentPots, UserProfile, YearProjection } from '../types';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { generateProjections, getProjectionEndAge } from './projectionEngine';
 import { getPensionAccessAge, getPartnerPensionAccessAge } from './ukTaxEngine';
+import { getEffectiveRetirementAge } from './dateAgeUtils';
 
 export interface SensitivityRow {
   id: string;
@@ -205,7 +206,7 @@ export function computeSensitivityMatrix(
   const baseStats = summarizeProjection(evalProfile, baseProj);
 
   const curInf = evalProfile.expectedInflationRate ?? 2.5;
-  const curRet = evalProfile.targetRetirementAge || 60;
+  const curRet = getEffectiveRetirementAge(evalProfile, false);
   const curAge = evalProfile.currentAge || 50;
   const curSp = evalProfile.statePensionAmountAnnual ?? STATE_PENSION_FULL_ANNUAL;
   const curPartSp = evalProfile.partnerStatePensionAmountAnnual ?? curSp;
@@ -300,6 +301,7 @@ export function computeSensitivityMatrix(
             mod: {
               ...evalProfile,
               targetRetirementAge: curRet - 1,
+              targetRetirementInputMode: 'age' as const,
             },
           },
         ]
@@ -311,6 +313,7 @@ export function computeSensitivityMatrix(
       mod: {
         ...evalProfile,
         targetRetirementAge: curRet + 1,
+        targetRetirementInputMode: 'age' as const,
       },
     },
     {
@@ -563,7 +566,7 @@ export function computeLiquidityRunway(
   minEssentialRunwayAge: number;
   essentialFloorReal: number;
 } {
-  const retAge = profile.targetRetirementAge || 60;
+  const retAge = getEffectiveRetirementAge(profile, false);
   const currentAge = profile.currentAge || 50;
   const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
   const baseEssentialReal =
@@ -748,9 +751,9 @@ export function buildActionPlaybook(profile: UserProfile, projections?: YearProj
       });
     });
 
-  // 3. Target Retirement Milestone (preserves exact targetRetirementDate & reconciles with annual Age-indexed calendar year)
-  const retAge = profile.targetRetirementAge || 60;
-  const retDateStr = profile.targetRetirementDate;
+  // 3. Target Retirement Milestone (preserves exact targetRetirementDate when in date mode)
+  const retAge = getEffectiveRetirementAge(profile, false);
+  const retDateStr = profile.targetRetirementInputMode === 'date' ? profile.targetRetirementDate : undefined;
   const modelledRetYear = yearForPrimaryAge(retAge);
   const retYear = retDateStr && /^\d{4}-\d{2}-\d{2}/.test(retDateStr) ? Number(retDateStr.slice(0, 4)) : modelledRetYear;
   const retAgeLabel = getPrimaryAgeOnDate(retDateStr, retAge, retYear);

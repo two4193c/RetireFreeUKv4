@@ -142,3 +142,69 @@ export function calculateAgeFromRetirementDate(
     formattedDate,
   };
 }
+
+/**
+ * Return the starting calendar year of the UK tax year (6 April – 5 April) containing `date`.
+ * E.g. 2026-12-17 -> 2026 (2026/27); 2029-04-06 -> 2029 (2029/30); 2029-04-05 -> 2028 (2028/29).
+ */
+export function getUkTaxYearStart(date: Date = new Date()): number {
+  const y = date.getFullYear();
+  const m = date.getMonth() + 1;
+  const d = date.getDate();
+  return m > 4 || (m === 4 && d >= 6) ? y : y - 1;
+}
+
+/**
+ * Resolve the effective first-retired model age so dated retirement targets
+ * (e.g. targetRetirementInputMode === 'date', targetRetirementDate === '2029-04-06')
+ * align with UK tax-year cash flows instead of stopping employment a year early.
+ *
+ * When input mode is 'age' (default), returns the integer targetRetirementAge unchanged.
+ */
+export function getEffectiveRetirementAge(
+  profile: {
+    currentAge?: number;
+    targetRetirementAge?: number;
+    targetRetirementDate?: string;
+    targetRetirementInputMode?: 'age' | 'date';
+    partnerCurrentAge?: number;
+    partnerTargetRetirementAge?: number;
+    partnerRetirementAge?: number;
+    partnerTargetRetirementDate?: string;
+    partnerTargetRetirementInputMode?: 'age' | 'date';
+  },
+  isPartner: boolean = false,
+  now: Date = new Date()
+): number {
+  const curAge = Math.max(
+    18,
+    Math.min(100, Math.floor(Number(isPartner ? (profile.partnerCurrentAge ?? profile.currentAge) : profile.currentAge) || 35))
+  );
+  const rawAge = Math.max(
+    18,
+    Math.min(
+      100,
+      Math.floor(
+        Number(
+          isPartner
+            ? (profile.partnerTargetRetirementAge ?? profile.partnerRetirementAge ?? profile.targetRetirementAge)
+            : profile.targetRetirementAge
+        ) || 60
+      )
+    )
+  );
+  const mode = isPartner ? profile.partnerTargetRetirementInputMode : profile.targetRetirementInputMode;
+  const dateStr = isPartner ? profile.partnerTargetRetirementDate : profile.targetRetirementDate;
+
+  if (mode === 'date' && dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [retY, retM, retD] = dateStr.split('-').map(Number);
+    if (!isNaN(retY) && !isNaN(retM) && !isNaN(retD)) {
+      const retTaxYearStart = retM > 4 || (retM === 4 && retD >= 6) ? retY : retY - 1;
+      const curTaxYearStart = getUkTaxYearStart(now);
+      const taxYearAlignedAge = curAge + Math.max(0, retTaxYearStart - curTaxYearStart);
+      return Math.max(18, Math.min(100, Math.floor(taxYearAlignedAge)));
+    }
+  }
+
+  return rawAge;
+}
