@@ -2397,10 +2397,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setTextColor(30, 41, 59);
         doc.text(`Primary: ${profile.name || 'Primary'} (Age ${primaryTakeAgePcls})`, 21, subY + 4.5);
 
+        const priCpiAtTake = Math.pow(1 + ((profile.expectedInflationRate ?? 2.5) / 100), Math.max(0, primaryTakeAgePcls - currentAge));
+        const priPotRealAtTake = Math.round(primaryPensionAtTakePcls / Math.max(1, priCpiAtTake));
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.5);
+        doc.setFontSize(6.2);
         doc.setTextColor(71, 85, 105);
-        doc.text(`• Pension Pot @ Crystallisation: £${Math.round(primaryPensionAtTakePcls).toLocaleString()}`, 21, subY + 8.5);
+        doc.text(`• Pot @ Age ${primaryTakeAgePcls}: £${Math.round(primaryPensionAtTakePcls).toLocaleString()} Nom. (£${priPotRealAtTake.toLocaleString()} Real)`, 21, subY + 8.5);
+        doc.setFontSize(6.5);
         doc.text(`• Strategy: ${primaryCrystMode} (${primaryMaxPcls.pclsPercent}%)`, 21, subY + 12.5);
 
         doc.setFont('helvetica', 'bold');
@@ -2439,10 +2442,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           : `Partner: ${profile.partnerName || 'Partner'} (Age ${partnerTakeAgePcls})`;
         doc.text(partnerTakeLabel, partColX + 3, subY + 4.5);
 
+        const partCpiAtTake = Math.pow(1 + ((profile.expectedInflationRate ?? 2.5) / 100), Math.max(0, partnerTakePrimaryAge - currentAge));
+        const partPotRealAtTake = Math.round(partnerPensionAtTakePcls / Math.max(1, partCpiAtTake));
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.5);
+        doc.setFontSize(6.2);
         doc.setTextColor(71, 85, 105);
-        doc.text(`• Pension Pot @ Crystallisation: £${Math.round(partnerPensionAtTakePcls).toLocaleString()}`, partColX + 3, subY + 8.5);
+        doc.text(`• Pot @ Age ${partnerTakeAgePcls}: £${Math.round(partnerPensionAtTakePcls).toLocaleString()} Nom. (£${partPotRealAtTake.toLocaleString()} Real)`, partColX + 3, subY + 8.5);
+        doc.setFontSize(6.5);
         doc.text(`• Strategy: ${partnerCrystMode} (${partnerMaxPcls.pclsPercent}%)`, partColX + 3, subY + 12.5);
 
         doc.setFont('helvetica', 'bold');
@@ -3201,8 +3207,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.8);
         doc.setTextColor(6, 95, 70);
-        const fullLine = `Protected Cash Buffer Active (Outside Drawdown & Waterfall): ${bufText}`;
-        doc.text(fullLine.length > 130 ? fullLine.substring(0, 127) + '...' : fullLine, 17, p3Y + 3);
+        const retRowForRes = (projections || []).find((p) => p.age >= targetAge);
+        let resAuditSuffix = '';
+        if (retRowForRes) {
+          const resDefl = Math.pow(1 + ((profile.expectedInflationRate ?? 2.5) / 100), Math.max(0, retRowForRes.age - currentAge));
+          const cashSavR = Math.round((retRowForRes.cashSavingsPot ?? 0) / Math.max(1, resDefl));
+          const eligCashR = Math.round(((retRowForRes.cashSavingsPot ?? 0) + (retRowForRes.premiumBondsPot ?? 0) + (retRowForRes.cashIsaPot ?? 0)) / Math.max(1, resDefl));
+          resAuditSuffix = ` | Age ${retRowForRes.age} Audit (Today's £): Cash Savings £${cashSavR.toLocaleString()}, Total Cash/ISA £${eligCashR.toLocaleString()}`;
+        }
+        const fullLine = `Protected Cash Reserve: ${bufText}${resAuditSuffix}`;
+        doc.text(fullLine.length > 138 ? fullLine.substring(0, 135) + '...' : fullLine, 17, p3Y + 3);
         p3Y += 9;
       }
 

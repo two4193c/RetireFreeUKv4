@@ -814,13 +814,15 @@ export function computePlanInsights(
     const priPhasedReconcile = priAudit.isPhased
       ? ` (executed nominal phased tranches extract £${execPriDcPcls.toLocaleString()} DC PCLS, leaving £${execPriLsaHeadroom.toLocaleString()} individual LSA headroom)`
       : `, leaving £${Math.round(priHeadroom).toLocaleString()} of Lump Sum Allowance headroom`;
+    const priTakeCpiFactor = Math.pow(1 + ((profile.expectedInflationRate ?? 2.5) / 100), Math.max(0, priAudit.takeAge - currentAge));
+    const priPensionAtTakeReal = Math.round(priPensionAtTake / Math.max(1, priTakeCpiFactor));
     opportunities.push({
       id: 'lsa_cap_monitoring_primary',
       category: 'Tax Efficiency',
       title: 'Lump Sum Allowance (£268,275 LSA Cap) Headroom Review',
       impactLevel: 'Strategic Value',
       status: 'already_optimised',
-      observation: `Age ${priAudit.takeAge} pension pots (£${Math.round(priPensionAtTake).toLocaleString()} Today's £) yield £${priRawPcls.toLocaleString()} (25% Real)${priDbNote}${priPhasedReconcile}.`,
+      observation: `Age ${priAudit.takeAge} pension pots (£${Math.round(priPensionAtTake).toLocaleString()} Nominal / £${priPensionAtTakeReal.toLocaleString()} Today's £) yield £${priRawPcls.toLocaleString()} (25% Nominal)${priDbNote}${priPhasedReconcile}.`,
       actionableStep: `Your projected pension size remains securely below the LSA threshold. No immediate action required.`,
       projectedBenefit: `Ensures all available tax-free cash can be withdrawn without incurring marginal tax penalties.`,
         owner: 'Primary',
@@ -1155,6 +1157,39 @@ export function computePlanInsights(
           projectedBenefit: `Lifts retirement-start crash runway from ${runwayAtRet} yrs to 3.0 yrs, protecting early bridge years against sequence-of-returns risk.`,
           owner: 'Household',
         });
+      }
+    }
+
+    // Protected Cash Reserve Audit: reconcile required protected reserve vs available Cash Savings & eligible Cash/ISA/PB
+    if (profile.protectedCashBuffer?.enabled && (profile.protectedCashBuffer.ranges || []).length > 0) {
+      const activeRangeAtRet = (profile.protectedCashBuffer.ranges || []).find(
+        (r) => firstRetiredProj.age >= r.startAge && (!r.endAge || firstRetiredProj.age <= r.endAge)
+      );
+      if (activeRangeAtRet && (activeRangeAtRet.amount || 0) > 0) {
+        const retInflFactor = Math.pow(1 + ((profile.expectedInflationRate ?? 2.5) / 100), Math.max(0, firstRetiredProj.age - currentAge));
+        const reqReserveReal = Math.round(activeRangeAtRet.amount || 0);
+        const cashSavingsReal = Math.round((firstRetiredProj.cashSavingsPot ?? 0) / Math.max(1, retInflFactor));
+        const eligibleCashReal = Math.round(
+          ((firstRetiredProj.cashSavingsPot ?? 0) + (firstRetiredProj.premiumBondsPot ?? 0) + (firstRetiredProj.cashIsaPot ?? 0)) /
+          Math.max(1, retInflFactor)
+        );
+        if (cashSavingsReal < reqReserveReal - 250) {
+          const cashGap = reqReserveReal - cashSavingsReal;
+          const coveredByIsaPb = eligibleCashReal >= reqReserveReal;
+          opportunities.push({
+            id: 'protected_cash_reserve_audit',
+            category: 'Decumulation & SWR',
+            title: `Protected Cash Reserve Audit (Age ${firstRetiredProj.age})`,
+            impactLevel: coveredByIsaPb ? 'Strategic Value' : 'Medium Impact',
+            status: coveredByIsaPb ? 'already_optimised' : 'review_suggested',
+            observation: `Target protected cash reserve is £${reqReserveReal.toLocaleString()} (Today's £), while Age ${firstRetiredProj.age} Cash Savings alone are £${cashSavingsReal.toLocaleString()} (gap £${cashGap.toLocaleString()}). Total eligible cash reserves (Cash Savings + Cash ISA + Premium Bonds) are £${eligibleCashReal.toLocaleString()} Today's £.`,
+            actionableStep: coveredByIsaPb
+              ? `No immediate cash shortfall: Cash ISA / Premium Bonds cover the £${cashGap.toLocaleString()} gap above Cash Savings, though Cash Savings alone remain below the £${reqReserveReal.toLocaleString()} ring-fence.`
+              : `Top up Cash Savings / Cash ISA by £${Math.round(reqReserveReal - eligibleCashReal).toLocaleString()} before Age ${firstRetiredProj.age} so eligible reserves meet your £${reqReserveReal.toLocaleString()} protected floor.`,
+            projectedBenefit: `Ensures your protected emergency reserve reconciles transparently against actual eligible cash accounts.`,
+            owner: 'Household',
+          });
+        }
       }
     }
   }
