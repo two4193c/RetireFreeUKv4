@@ -492,19 +492,36 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             scheduleDisplay = `Tax Year ${year}/${(year + 1).toString().slice(2)}`;
           }
 
+          const ownerAgeAtTx = curAge + Math.max(0, year - currentYear);
+          const isPostApril2027Restricted =
+            t.sourcePot === 'stocks_and_shares_isa' &&
+            t.destinationPot === 'cash_isa' &&
+            ownerAgeAtTx < 65 &&
+            (t.transferDate && /^\d{4}-\d{2}-\d{2}/.test(t.transferDate) ? t.transferDate >= '2027-04-06' : year >= 2028);
+          const isIsaDst =
+            t.destinationPot === 'stocks_and_shares_isa' ||
+            t.destinationPot === 'cash_isa' ||
+            t.destinationPot === 'lisa';
+          const hasStalePensionCopy =
+            isIsaDst && Boolean(t.description && /\b(gross|tax relief|annual allowance)\b/i.test(t.description));
+
           items.push({
-            name: t.name || 'Pot Transfer',
-            category: 'Pot Transfer',
+            name: isPostApril2027Restricted ? `[EXCLUDED — HMRC Apr 2027] ${t.name || 'Pot Transfer'}` : (t.name || 'Pot Transfer'),
+            category: isPostApril2027Restricted ? 'Transfer (Blocked)' : 'Pot Transfer',
             ownerName,
             sourcePot: t.sourcePot,
             targetPot: t.destinationPot,
-            grossAnnual: t.amount || 0,
+            grossAnnual: isPostApril2027Restricted ? 0 : (t.amount || 0),
             isMonthly: false,
             startYear: year,
             endYear: year,
-            scheduleDisplay,
+            scheduleDisplay: isPostApril2027Restricted ? `${scheduleDisplay} [Blocked]` : scheduleDisplay,
             dateSortKey,
-            description: t.description || '',
+            description: isPostApril2027Restricted
+              ? 'Excluded by engine under post-6 Apr 2027 UK ISA rules (under Age 65 S&S ISA -> Cash ISA restricted).'
+              : hasStalePensionCopy
+                ? `ISA subscription: £${Math.round(t.amount || 0).toLocaleString()} invested net (no pension tax-relief gross-up).`
+                : (t.description || ''),
           });
         });
 
@@ -3372,22 +3389,30 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             .reduce((sum, db) => sum + (db.taxFreeLumpSum || 0), 0);
           let remLsaRunning = Math.max(0, lsaLimitVal - memberDbLumpSumForTable);
 
+          let lastExecutedTrProj: YearProjection | undefined;
           activePhasedTranches.forEach((t, idx) => {
             const trAge = t.age;
             const trYear = curYear + Math.max(0, trAge - memberCurAge);
-            const grossAmt = t.amount || 0;
+            const trProj = (projections || []).find((p) => (isPartner ? (p.partnerAge ?? p.age) : p.age) === trAge);
+            const projCrystAmt = trProj
+              ? (isPartner ? (trProj.partnerCrystallisedThisYear ?? 0) : (trProj.primaryCrystallisedThisYear ?? 0))
+              : undefined;
+            const scheduledAmt = t.amount || 0;
+            const grossAmt = projCrystAmt !== undefined ? projCrystAmt : scheduledAmt;
+            if (trProj) lastExecutedTrProj = trProj;
             const pclsPctVal = t.pclsPercent ?? 25;
             const rawPclsCash = Math.round(grossAmt * (pclsPctVal / 100));
             const pclsCash = Math.min(rawPclsCash, remLsaRunning);
             remLsaRunning = Math.max(0, remLsaRunning - pclsCash);
-            const ddPot = grossAmt - pclsCash;
+            const ddPot = Math.max(0, grossAmt - pclsCash);
             const destLabel = formatDestPotLabel(t.targetPot, t.splits);
 
             totalGross += grossAmt;
             totalPcls += pclsCash;
             totalDrawdown += ddPot;
 
-            const tName = t.name || `Tranche #${idx + 1}`;
+            const wasCapped = projCrystAmt !== undefined && scheduledAmt > 0 && projCrystAmt < scheduledAmt - 10;
+            const tName = (t.name || `Tranche #${idx + 1}`) + (wasCapped ? ' [LSA/Pot Cap]' : '');
             const tNameLines = doc.splitTextToSize(tName, 30);
             const destLines = doc.splitTextToSize(destLabel, 26);
             const trRowH = Math.max(5.4, Math.max(tNameLines.length, destLines.length) * 3.0 + 2.2);
@@ -3417,13 +3442,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             curY += trRowH;
           });
 
-          // Summary Metrics Strip
+          // Summary Metrics Strip (synchronised with actual executed projection & individual member balances)
           curY += 1;
-          const uncrystPot = Math.max(0, basePensionPot - totalGross);
+          const uncrystPot = lastExecutedTrProj
+            ? Math.max(0, Math.round(isPartner ? (lastExecutedTrProj.partnerUncrystallisedPot ?? 0) : (lastExecutedTrProj.primaryUncrystallisedPot ?? 0)))
+            : Math.max(0, basePensionPot - totalGross);
           const memberDbLumpSum = (profile.dbPensions || [])
             .filter((db) => db.enabled !== false && (isPartner ? db.owner === 'partner' : (db.owner || 'primary') !== 'partner'))
             .reduce((sum, db) => sum + (db.taxFreeLumpSum || 0), 0);
-          const remLsa = Math.max(0, lsaLimitVal - totalPcls - memberDbLumpSum);
+          const remLsa = lastExecutedTrProj && (isPartner ? lastExecutedTrProj.partnerLsaRemaining : lastExecutedTrProj.primaryLsaRemaining) !== undefined
+            ? Math.max(0, Math.round((isPartner ? lastExecutedTrProj.partnerLsaRemaining : lastExecutedTrProj.primaryLsaRemaining) || 0))
+            : Math.max(0, lsaLimitVal - totalPcls - memberDbLumpSum);
 
           doc.setFillColor(248, 250, 252);
           doc.roundedRect(18, curY, 174, 7.5, 1.5, 1.5, 'F');
@@ -3440,9 +3469,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setTextColor(79, 70, 229);
           doc.text(`In Drawdown: £${Math.round(totalDrawdown).toLocaleString()}`, 88, curY + 4.8);
           doc.setTextColor(51, 65, 85);
-          doc.text(`Uncrystallised: £${Math.round(uncrystPot).toLocaleString()}`, 124, curY + 4.8);
+          doc.text(`Uncryst. Rem.: £${Math.round(uncrystPot).toLocaleString()}`, 123, curY + 4.8);
           doc.setTextColor(180, 83, 9);
-          doc.text(`Rem. LSA: £${Math.round(remLsa).toLocaleString()}`, 160, curY + 4.8);
+          doc.text(`Indiv. LSA Rem.: £${Math.round(remLsa).toLocaleString()}`, 158, curY + 4.8);
 
           curY += 8.5;
         } else if (crystMode === 'upfront' || (!crystMode && takeLumpSumAtStart)) {
@@ -3540,31 +3569,37 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         );
       }
 
-      // Year-by-Year Pension Crystallisation & LSA Balance Reconciliation Ledger
-      const crystEvents = (projections || []).filter(
-        (p) => (p.crystallisedThisYear || 0) > 10 || (p.pclsTaxFreeDrawnThisYear || 0) > 10
-      );
-      if (crystEvents.length > 0) {
-        const displayCrystRows = crystEvents.slice(0, 14);
-        const ledgerNeededH = 14 + displayCrystRows.length * 4.8 + 4;
+      // Year-by-Year Individual Member Pension Crystallisation & LSA Balance Reconciliation Ledger
+      const renderMemberCrystAuditTable = (isPartnerMember: boolean) => {
+        const mName = isPartnerMember ? (partnerName || 'Partner') : primaryName;
+        const mLsaCap = isPartnerMember ? (partnerMaxPcls.lsaLimit || 268275) : (primaryMaxPcls.lsaLimit || 268275);
+        const mCrystEvents = (projections || []).filter((p) =>
+          isPartnerMember
+            ? (p.partnerCrystallisedThisYear || 0) > 10
+            : (p.primaryCrystallisedThisYear || 0) > 10
+        );
+        if (mCrystEvents.length === 0) return;
+
+        const displayCrystRows = mCrystEvents.slice(0, 14);
+        const ledgerNeededH = 18 + displayCrystRows.length * 4.8 + 6;
         if (p3Y + ledgerNeededH > 272) {
           doc.addPage();
           curPageNum++;
-          renderPageHeader('Section 10 — Year-by-Year Pension Crystallisation & LSA Audit', curPageNum);
+          renderPageHeader(`Section 10 — ${mName} Pension Crystallisation & Individual LSA Audit`, curPageNum);
           p3Y = 24;
         } else {
           p3Y += 2;
         }
 
-        doc.setFontSize(8.2);
+        doc.setFontSize(8.0);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(15, 23, 42);
-        doc.text('Year-by-Year Pension Crystallisation & Uncrystallised Balance Reconciliation (Nominal £)', 14, p3Y + 3);
-        p3Y += 5.5;
+        doc.text(`${mName} — Individual Uncrystallised Pension & LSA Reconciliation (Nominal £, Indiv. Cap £${Math.round(mLsaCap).toLocaleString()})`, 14, p3Y + 3);
+        p3Y += 5.2;
 
         doc.setFillColor(30, 41, 59);
         doc.rect(14, p3Y, 182, 5.8, 'F');
-        doc.setFontSize(5.8);
+        doc.setFontSize(5.7);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(255, 255, 255);
         doc.text('Age (Yr)', 16, p3Y + 4);
@@ -3573,35 +3608,41 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text('PCLS (Tax-Free)', 101, p3Y + 4, { align: 'right' });
         doc.text('To Drawdown', 125, p3Y + 4, { align: 'right' });
         doc.text('Closing Uncryst.', 151, p3Y + 4, { align: 'right' });
-        doc.text('Cumul. LSA Used', 174, p3Y + 4, { align: 'right' });
-        doc.text('LSA Rem.', 194, p3Y + 4, { align: 'right' });
+        doc.text('Indiv. LSA Used', 174, p3Y + 4, { align: 'right' });
+        doc.text('Indiv. LSA Rem.', 194.5, p3Y + 4, { align: 'right' });
         p3Y += 5.8;
 
-        const householdDbLsa = (profile.dbPensions || [])
-          .filter((db) => db.enabled !== false)
-          .reduce((s, db) => s + (db.taxFreeLumpSum || 0), 0);
-        let runningLsaUsed = householdDbLsa;
-        const householdLsaCap = (primaryMaxPcls.lsaLimit || 268275) + (profile.isCouplePlanning ? (partnerMaxPcls.lsaLimit || 268275) : 0);
+        let sumCryst = 0;
+        let sumPcls = 0;
+        let sumDraw = 0;
+        let lastClosingUncryst = 0;
+        let lastIndivLsaRem = mLsaCap;
 
         displayCrystRows.forEach((ev, idx) => {
           if (idx % 2 === 1) {
             doc.setFillColor(248, 250, 252);
             doc.rect(14, p3Y, 182, 4.8, 'F');
           }
-          const crystAmt = Math.round(ev.crystallisedThisYear || 0);
-          const pclsAmt = Math.round(ev.pclsTaxFreeDrawnThisYear || 0);
+          const crystAmt = Math.round(isPartnerMember ? (ev.partnerCrystallisedThisYear || 0) : (ev.primaryCrystallisedThisYear || 0));
+          const pclsPctM = isPartnerMember ? (profile.partnerPclsLumpSumPercent ?? profile.pclsLumpSumPercent ?? 25) : (profile.pclsLumpSumPercent ?? 25);
+          const indivLsaRemRaw = isPartnerMember ? ev.partnerLsaRemaining : ev.primaryLsaRemaining;
+          const indivLsaRem = indivLsaRemRaw !== undefined ? Math.max(0, Math.round(indivLsaRemRaw)) : Math.max(0, Math.round(lastIndivLsaRem - Math.round(crystAmt * (pclsPctM / 100))));
+          const pclsAmt = Math.min(Math.round(crystAmt * (pclsPctM / 100)), Math.max(0, Math.round(mLsaCap - indivLsaRem)));
           const toDrawdown = Math.max(0, crystAmt - pclsAmt);
-          const closingUncryst = Math.round(ev.uncrystallisedPot || 0);
+          const closingUncryst = Math.max(0, Math.round(isPartnerMember ? (ev.partnerUncrystallisedPot ?? 0) : (ev.primaryUncrystallisedPot ?? 0)));
           const openingUncryst = closingUncryst + crystAmt;
-          runningLsaUsed += pclsAmt;
-          const lsaRem = ev.totalLsaRemaining !== undefined
-            ? Math.round(ev.totalLsaRemaining)
-            : Math.max(0, Math.round(householdLsaCap - runningLsaUsed));
+          const indivLsaUsed = Math.max(0, Math.round(mLsaCap - indivLsaRem));
 
-          doc.setFontSize(5.8);
+          sumCryst += crystAmt;
+          sumPcls += pclsAmt;
+          sumDraw += toDrawdown;
+          lastClosingUncryst = closingUncryst;
+          lastIndivLsaRem = indivLsaRem;
+
+          doc.setFontSize(5.7);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(51, 65, 85);
-          doc.text(`Age ${ev.age} (${ev.year})`, 16, p3Y + 3.4);
+          doc.text(`Age ${isPartnerMember ? (ev.partnerAge ?? ev.age) : ev.age} (${ev.year})`, 16, p3Y + 3.4);
           doc.text(`£${openingUncryst.toLocaleString()}`, 52, p3Y + 3.4, { align: 'right' });
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(15, 23, 42);
@@ -3613,21 +3654,45 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.text(`£${toDrawdown.toLocaleString()}`, 125, p3Y + 3.4, { align: 'right' });
           doc.setTextColor(51, 65, 85);
           doc.text(`£${closingUncryst.toLocaleString()}`, 151, p3Y + 3.4, { align: 'right' });
-          doc.text(`£${Math.round(runningLsaUsed).toLocaleString()}`, 174, p3Y + 3.4, { align: 'right' });
+          doc.text(`£${indivLsaUsed.toLocaleString()}`, 174, p3Y + 3.4, { align: 'right' });
           doc.setTextColor(180, 83, 9);
-          doc.text(`£${lsaRem.toLocaleString()}`, 194, p3Y + 3.4, { align: 'right' });
+          doc.text(`£${indivLsaRem.toLocaleString()}`, 194.5, p3Y + 3.4, { align: 'right' });
           p3Y += 4.8;
         });
 
-        doc.setFontSize(5.4);
+        // Authoritative Totals Row (reconciles 1:1 with Page 9 member strategy card)
+        doc.setFillColor(241, 245, 249);
+        doc.rect(14, p3Y, 182, 5.2, 'F');
+        doc.setFontSize(5.7);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(15, 23, 42);
+        doc.text('Total Executed', 16, p3Y + 3.6);
+        doc.text(`£${sumCryst.toLocaleString()}`, 76, p3Y + 3.6, { align: 'right' });
+        doc.setTextColor(5, 150, 105);
+        doc.text(`£${sumPcls.toLocaleString()}`, 101, p3Y + 3.6, { align: 'right' });
+        doc.setTextColor(79, 70, 229);
+        doc.text(`£${sumDraw.toLocaleString()}`, 125, p3Y + 3.6, { align: 'right' });
+        doc.setTextColor(51, 65, 85);
+        doc.text(`£${lastClosingUncryst.toLocaleString()}`, 151, p3Y + 3.6, { align: 'right' });
+        doc.text(`£${Math.max(0, Math.round(mLsaCap - lastIndivLsaRem)).toLocaleString()}`, 174, p3Y + 3.6, { align: 'right' });
+        doc.setTextColor(180, 83, 9);
+        doc.text(`£${lastIndivLsaRem.toLocaleString()}`, 194.5, p3Y + 3.6, { align: 'right' });
+        p3Y += 5.4;
+
+        doc.setFontSize(5.3);
         doc.setFont('helvetica', 'italic');
         doc.setTextColor(100, 116, 139);
         doc.text(
-          `Reconciles Opening Uncrystallised - Crystallised = Closing Uncrystallised for each tranche year (DB lump sum LSA offset: £${Math.round(householdDbLsa).toLocaleString()}).${crystEvents.length > 14 ? ` Showing first 14 of ${crystEvents.length} crystallisation years.` : ''}`,
+          `Ownership control: Balances strictly reflect ${mName}'s own uncrystallised Workplace + SIPP pots (excluding spouse pensions & already-crystallised drawdown) and ${mName}'s individual £${Math.round(mLsaCap).toLocaleString()} LSA (including any DB lump sum / prior LSA usage).`,
           14,
-          p3Y + 2.8
+          p3Y + 2.6
         );
         p3Y += 5.5;
+      };
+
+      renderMemberCrystAuditTable(false);
+      if (profile.isCouplePlanning) {
+        renderMemberCrystAuditTable(true);
       }
 
       // Check PCLS Recycling Risk
@@ -3847,7 +3912,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       // 1. KPI Strip (5 Pill Boxes)
       const optKpis = [
-        { label: 'Lifetime Tax Saved', val: `£${Math.round(optTaxSaved).toLocaleString()}`, sub: 'vs 20% flat baseline', color: [245, 158, 11] },
+        { label: 'Lifetime Tax Saved', val: `£${Math.round(optTaxSaved).toLocaleString()}`, sub: 'vs naive 20% flat gross*', color: [245, 158, 11] },
         { label: 'Avg Effective Tax Rate', val: `${optAvgRate.toFixed(1)}%`, sub: 'across retirement', color: [14, 165, 233] },
         { label: 'PA Capture Rate', val: `${optPaRate.toFixed(1)}%`, sub: '£12,570 utilized', color: [16, 185, 129] },
         { label: profile.isCouplePlanning ? 'Couple Income Balance' : 'Tax Bracket Smoothing', val: profile.isCouplePlanning ? `±${(optCoupleBalance ?? 0).toFixed(1)}%` : 'Optimized', sub: profile.isCouplePlanning ? 'deviation from 50/50' : '40% cliff bypass', color: [139, 92, 246] },
@@ -8107,6 +8172,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const origTargetVal = p.isRetired ? Math.round(p.originalTargetRetirementIncome ?? p.targetRetirementIncome ?? 0) : 0;
           const gkAdjVal = p.isRetired ? Math.round(p.gkSpendingAdjustment ?? 0) : 0;
           const netSpendableRow = Math.round(p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0)));
+          // Exclude any annualIncomeExcess automatically reinvested back to ISA/Cash so Orig Target + GK Adj === Actual Spend + Shortfall
+          const actualSpentVal = p.isRetired
+            ? Math.max(0, Math.min(origTargetVal + gkAdjVal, netSpendableRow - Math.round(p.annualIncomeExcess || 0)))
+            : netSpendableRow;
 
           doc.setTextColor(51, 65, 85);
           doc.text(`${p.age} (${p.year})${p.isRetired ? '' : '*'}`, 15.5, appY + 3.9);
@@ -8138,7 +8207,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           doc.setTextColor(hasShortfall ? 225 : 15, hasShortfall ? 29 : 23, hasShortfall ? 72 : 42);
           doc.setFont('helvetica', 'bold');
-          doc.text(`£${netSpendableRow.toLocaleString()}`, 176, appY + 3.9, { align: 'right' });
+          doc.text(`£${actualSpentVal.toLocaleString()}`, 176, appY + 3.9, { align: 'right' });
 
           if (hasShortfall) {
             doc.setTextColor(225, 29, 72);
@@ -8152,6 +8221,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           appY += 5.5;
         });
+
+        doc.setFontSize(5.3);
+        doc.setFont('helvetica', 'italic');
+        doc.setTextColor(100, 116, 139);
+        doc.text(
+          '*Accumulation year. Identity: Orig Target + GK Adj = Actual Spend + Shortfall (any minor guaranteed-income / tax-credit surplus above target is reinvested to ISA/Cash pots).',
+          14,
+          appY + 2.8
+        );
 
         if (pIdx === totalDecumPages - 1 && projections && projections.length > 0) {
           const lastP = projections[projections.length - 1];
