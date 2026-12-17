@@ -25,8 +25,8 @@ describe('AdvancedSettingsCard', () => {
     expect(screen.getByText('Default HMRC Tax Bands')).toBeInTheDocument();
     expect(screen.getByText('Flat Growth Rate')).toBeInTheDocument();
 
-    // Click Frozen (Fiscal Drag) button
-    const frozenBtn = screen.getByRole('button', { name: /Frozen \(Fiscal Drag\)/i });
+    // Click Frozen button
+    const frozenBtn = screen.getByRole('button', { name: /^Frozen$/i });
     fireEvent.click(frozenBtn);
 
     expect(onChange).toHaveBeenCalledWith(
@@ -35,8 +35,8 @@ describe('AdvancedSettingsCard', () => {
       })
     );
 
-    // Click Indexed (Default) button
-    const indexedBtn = screen.getByRole('button', { name: /Indexed \(Default\)/i });
+    // Click Indexed button
+    const indexedBtn = screen.getByRole('button', { name: /^Indexed$/i });
     fireEvent.click(indexedBtn);
 
     expect(onChange).toHaveBeenCalledWith(

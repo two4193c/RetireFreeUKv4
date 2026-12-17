@@ -159,7 +159,7 @@ describe('pdfNarrativeGenerator - generatePlanNarrative', () => {
     });
 
     expect(narrative.stochasticRisk).toContain('Deterministic projections assume a steady investment return profile');
-    expect(narrative.estateTaxSummary).toContain('Inheritance tax analysis projects total estate wealth transfer');
+    expect(narrative.estateTaxSummary).toContain('Estate planning evaluation incorporates current UK Inheritance Tax rules');
   });
 
   it('reflects spending phases, couple distinct strategies, and LSA-capped phased crystallisation + DB lump sum', () => {

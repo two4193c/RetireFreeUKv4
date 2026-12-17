@@ -46,11 +46,11 @@ describe('SwrTrajectoryChart', () => {
     );
 
     expect(screen.getByText('Effective Withdrawal Rate Trajectory Chart')).toBeInTheDocument();
-    expect(screen.getByText('Year-by-Year % Overlay')).toBeInTheDocument();
-    expect(screen.getByText('Peak Effective Withdrawal Rate:')).toBeInTheDocument();
+    expect(screen.getByText('SWR & Portfolio Change %')).toBeInTheDocument();
+    expect(screen.getByText('Net Portfolio Change After Spending Dashboard')).toBeInTheDocument();
 
     // Peak rate is at age 70: 30000 / (400000 + 30000) * 100 = ~6.98%
-    expect(screen.getByText(/at Age 70/i)).toBeInTheDocument();
+    expect(screen.getByText(/Peak SWR:.*at Age 70/i)).toBeInTheDocument();
   });
 
   it('handles empty retired projections without throwing', () => {

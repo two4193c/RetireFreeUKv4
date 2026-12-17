@@ -48,7 +48,7 @@ function makeCoupleProfile(): { profile: UserProfile; pots: InvestmentPots } {
     postRetirementReturn: 5,
     expectedInflationRate: 2.5,
     takeLumpSumAtStart: true,
-    taxFreeLumpSumPercent: 25,
+    pclsLumpSumPercent: 25,
     lumpSumTargetPot: 'cash_savings',
     potTransfers: [
       {

@@ -15,6 +15,7 @@ import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
 import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint } from '../utils/ihtCalculator';
 import { computePlanInsights } from '../utils/planInsightsEngine';
 import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngine';
+import { parseAndValidateImportJson, MAX_IMPORT_FILE_BYTES } from '../utils/importValidation';
 import {
   computeCashFlowSankeyData,
   computeSankeyLayout,
@@ -10166,11 +10167,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
+                    if (file.size > MAX_IMPORT_FILE_BYTES) {
+                      showExportError(`Import file is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is 5 MB.`);
+                      e.target.value = '';
+                      return;
+                    }
                     const reader = new FileReader();
                     reader.onload = (evt) => {
                       try {
                         const content = evt.target?.result as string;
-                        const parsed = JSON.parse(content);
+                        const validated = parseAndValidateImportJson(content, file.size);
+                        if (!validated.ok) {
+                          showExportError(validated.error);
+                          return;
+                        }
+                        const parsed = validated.data;
                         let imported: PlannerScenario[] = [];
                         if (Array.isArray(parsed)) {
                           imported = parsed;
@@ -10375,11 +10386,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
+                  if (file.size > MAX_IMPORT_FILE_BYTES) {
+                    showExportError(`Import file is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is 5 MB.`);
+                    e.target.value = '';
+                    return;
+                  }
                   const reader = new FileReader();
                   reader.onload = (evt) => {
                     try {
                       const content = evt.target?.result as string;
-                      const parsed = JSON.parse(content);
+                      const validated = parseAndValidateImportJson(content, file.size);
+                      if (!validated.ok) {
+                        showExportError(validated.error);
+                        return;
+                      }
+                      const parsed = validated.data;
                       let imported: PlannerScenario[] = [];
                       if (Array.isArray(parsed)) {
                         imported = parsed;

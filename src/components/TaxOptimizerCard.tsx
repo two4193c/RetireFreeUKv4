@@ -71,12 +71,14 @@ export const TaxOptimizerCard: React.FC<TaxOptimizerCardProps> = ({
       const pPotsThisYear = proj ? {
         ...pPots,
         cashSavingsBalance: proj.primaryCashSavingsPot ?? pPots.cashSavingsBalance,
+        premiumBondsBalance: proj.primaryPremiumBondsPot ?? pPots.premiumBondsBalance,
         giaBalance: proj.primaryGiaPot ?? pPots.giaBalance,
       } : pPots;
 
       const partnerPotsThisYear = proj ? {
         ...partnerPots,
         cashSavingsBalance: proj.partnerCashSavingsPot ?? partnerPots.cashSavingsBalance,
+        premiumBondsBalance: proj.partnerPremiumBondsPot ?? partnerPots.premiumBondsBalance,
         giaBalance: proj.partnerGiaPot ?? partnerPots.giaBalance,
       } : partnerPots;
 

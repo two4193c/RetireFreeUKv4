@@ -38,6 +38,15 @@ async function startServer() {
   const app = express();
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
   app.use(express.json({ limit: '1mb' }));
 
   // Health check
@@ -56,8 +65,9 @@ async function startServer() {
         });
       }
 
-      // Use custom API key from request body if provided, otherwise fall back to env
-      const apiKey = req.body.customApiKey || process.env.GEMINI_API_KEY;
+      // Use custom API key from header (preferred) or request body if provided, otherwise fall back to env
+      const headerApiKey = typeof req.headers['x-gemini-api-key'] === 'string' ? req.headers['x-gemini-api-key'].trim() : '';
+      const apiKey = headerApiKey || req.body?.customApiKey || process.env.GEMINI_API_KEY;
       if (!apiKey) {
         return res.status(400).json({
           error: 'No API key available. Please set GEMINI_API_KEY environment variable or provide a custom API key.',
@@ -87,10 +97,10 @@ async function startServer() {
       const partnerIsa = isCouple
         ? (pp.stocksAndSharesIsaBalance ?? profile?.partnerIsaBalance ?? 0) + (pp.cashIsaBalance ?? 0) + (pp.lisaBalance ?? 0)
         : 0;
-      const partnerCashGia = isCouple ? (pp.giaBalance ?? 0) + (pp.cashSavingsBalance ?? 0) : 0;
+      const partnerCashGia = isCouple ? (pp.giaBalance ?? 0) + (pp.cashSavingsBalance ?? 0) + (pp.premiumBondsBalance ?? 0) : 0;
 
       const prompt = `You are a top UK Chartered Financial Planner and UK Tax Advisor.
-Analyze the following UK retirement plan and provide an actionable, highly practical summary with tax efficiency advice based on UK 2024/25 & 2025/26 tax rules.
+Analyze the following UK retirement plan and provide an actionable, highly practical summary with tax efficiency advice based on UK 2026/27 & post-April 2027 tax rules.
 
 User Profile:
 - Planning Mode: ${profile?.isCouplePlanning ? 'COUPLE / JOINT HOUSEHOLD' : 'SINGLE INDIVIDUAL'}
@@ -99,14 +109,14 @@ User Profile:
 - UK Tax Region: ${s(profile?.taxRegion)}
 - Pension Method: ${s(profile?.pensionContributionMethod)}
 - Target Annual Retirement Income: £${s(profile?.targetRetirementIncomeAnnual)} (today's value)
-- State Pension Included: ${profile?.includeStatePension ? 'Yes (£' + s(profile?.statePensionAmountAnnual ?? 11973) + '/yr at age ' + s(profile?.statePensionAge) + ')' : 'No'}
+- State Pension Included: ${profile?.includeStatePension ? 'Yes (£' + s(profile?.statePensionAmountAnnual ?? 12547.6) + '/yr at age ' + s(profile?.statePensionAge) + ')' : 'No'}
 ${profile?.isCouplePlanning ? `- Partner: ${s(profile?.partnerName) || 'Partner'} (Age ${s(profile?.partnerCurrentAge)}, Retire Age ${s(profile?.partnerTargetRetirementAge)}, Salary £${s(profile?.partnerGrossAnnualSalary)}, Partner State Pension: £${s(profile?.partnerStatePensionAmountAnnual)}/yr)
 - Dual Household Personal Allowance in Drawdown: £25,140/yr tax-free` : ''}
 
 Current Balances & Contributions:
 - Pension Pot: £${s(pots ? ((pots.workplacePensionBalance || 0) + (pots.sippBalance || 0) + partnerPension) : 'N/A')} (Contrib: £${s(taxResult?.totalPensionContributionsAnnual)}/yr including employer match)
 - ISA Pot: £${s(pots ? ((pots.stocksAndSharesIsaBalance || 0) + (pots.cashIsaBalance || 0) + (pots.lisaBalance || 0) + partnerIsa) : 'N/A')} (Contrib: £${s(taxResult?.totalIsaContributionsAnnual)}/yr)
-- Cash/GIA Pot: £${s(pots ? ((pots.giaBalance || 0) + (pots.cashSavingsBalance || 0) + partnerCashGia) : 'N/A')}
+- Cash/GIA/Premium Bonds Pot: £${s(pots ? ((pots.giaBalance || 0) + (pots.cashSavingsBalance || 0) + (pots.premiumBondsBalance || 0) + partnerCashGia) : 'N/A')}
 
 Tax Calculations:
 - Marginal Tax Rate: ${s(taxResult?.marginalTaxRate)}%

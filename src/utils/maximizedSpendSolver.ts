@@ -169,6 +169,7 @@ export function getScopeEvaluationInputs(
       lisaBalance: 0,
       giaBalance: 0,
       cashSavingsBalance: 0,
+      premiumBondsBalance: 0,
       sippMonthlyContribution: 0,
       sippContributionType: 'net',
       stocksAndSharesIsaMonthlyContribution: 0,
@@ -176,6 +177,8 @@ export function getScopeEvaluationInputs(
       lisaMonthlyContribution: 0,
       giaMonthlyContribution: 0,
       cashSavingsMonthlyContribution: 0,
+      premiumBondsMonthlyContribution: 0,
+      subAccounts: undefined,
     };
     evalProfile.partnerWorkplacePensionBalance = 0;
     evalProfile.partnerSippBalance = 0;
@@ -222,6 +225,7 @@ export function getScopeEvaluationInputs(
     evalPots.lisaBalance = pPots.lisaBalance || 0;
     evalPots.giaBalance = pPots.giaBalance || 0;
     evalPots.cashSavingsBalance = pPots.cashSavingsBalance || 0;
+    evalPots.premiumBondsBalance = pPots.premiumBondsBalance || 0;
     evalPots.workplacePensionMonthlyEmployee = pPots.workplacePensionMonthlyEmployee || 0;
     evalPots.workplacePensionMonthlyEmployeeType = pPots.workplacePensionMonthlyEmployeeType || 'percent';
     evalPots.employerMatchPercentage = pPots.employerMatchPercentage || 0;
@@ -232,6 +236,8 @@ export function getScopeEvaluationInputs(
     evalPots.lisaMonthlyContribution = pPots.lisaMonthlyContribution || 0;
     evalPots.giaMonthlyContribution = pPots.giaMonthlyContribution || 0;
     evalPots.cashSavingsMonthlyContribution = pPots.cashSavingsMonthlyContribution || 0;
+    evalPots.premiumBondsMonthlyContribution = pPots.premiumBondsMonthlyContribution || 0;
+    evalPots.subAccounts = pPots.subAccounts ? JSON.parse(JSON.stringify(pPots.subAccounts)) : undefined;
 
     evalProfile.partnerPots = {
       workplacePensionBalance: 0,
@@ -244,6 +250,7 @@ export function getScopeEvaluationInputs(
       lisaBalance: 0,
       giaBalance: 0,
       cashSavingsBalance: 0,
+      premiumBondsBalance: 0,
       sippMonthlyContribution: 0,
       sippContributionType: 'net',
       stocksAndSharesIsaMonthlyContribution: 0,
@@ -251,6 +258,8 @@ export function getScopeEvaluationInputs(
       lisaMonthlyContribution: 0,
       giaMonthlyContribution: 0,
       cashSavingsMonthlyContribution: 0,
+      premiumBondsMonthlyContribution: 0,
+      subAccounts: undefined,
     };
     evalProfile.partnerWorkplacePensionBalance = 0;
     evalProfile.partnerSippBalance = 0;
@@ -683,6 +692,7 @@ export function solveMaximizedSpend(options: SolveMaximizedSpendOptions): SolveM
     (evalPots.lisaBalance || 0) +
     (evalPots.giaBalance || 0) +
     (evalPots.cashSavingsBalance || 0) +
+    (evalPots.premiumBondsBalance || 0) +
     (evalProfile.partnerPots ? (
       (evalProfile.partnerPots.workplacePensionBalance || 0) +
       (evalProfile.partnerPots.sippBalance || 0) +
@@ -690,7 +700,8 @@ export function solveMaximizedSpend(options: SolveMaximizedSpendOptions): SolveM
       (evalProfile.partnerPots.cashIsaBalance || 0) +
       (evalProfile.partnerPots.lisaBalance || 0) +
       (evalProfile.partnerPots.giaBalance || 0) +
-      (evalProfile.partnerPots.cashSavingsBalance || 0)
+      (evalProfile.partnerPots.cashSavingsBalance || 0) +
+      (evalProfile.partnerPots.premiumBondsBalance || 0)
     ) : 0);
 
   let high = Math.max(2_000_000, totalPots * 2);

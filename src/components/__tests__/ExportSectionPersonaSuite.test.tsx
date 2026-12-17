@@ -191,4 +191,60 @@ describe('ExportSection Full PDF Generation Audit across All 10 Test Personas', 
     },
     45_000
   );
+
+  it(
+    'generates PDF cleanly without crashing when plan includes S&S ISA -> Cash ISA pot transfer (regression for E01 currentYear ReferenceError)',
+    async () => {
+      const baseScenario = suitePayload.scenarios[0];
+      const profile = sanitizeProfile({
+        ...baseScenario.profile,
+        currentAge: 51,
+        targetRetirementAge: 53,
+        potTransfers: [
+          {
+            id: 'isa_crash_buffer_2028',
+            name: 'Pre-Retirement Cash ISA Crash Buffer',
+            owner: 'primary',
+            sourcePot: 'stocks_and_shares_isa',
+            destinationPot: 'cash_isa',
+            amount: 65000,
+            transferDate: '2028-10-01',
+            enabled: true,
+          },
+        ],
+        monteCarloParams: {
+          ...(baseScenario.profile.monteCarloParams || {}),
+          numSimulations: 100,
+          iterationSeed: 42,
+        },
+      });
+      const pots = sanitizePots({ ...baseScenario.pots, stocksAndSharesIsaBalance: 150000 }, ZERO_POTS);
+      const tax = calculateUKTax(profile, pots);
+      const projections = generateProjections(profile, pots, tax);
+
+      render(
+        <ExportSection
+          profile={profile}
+          pots={pots}
+          projections={projections}
+          scenarios={[{ ...baseScenario, profile, pots }]}
+          activeScenarioName="ISA Transfer Regression Plan"
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /Export PDF Report/i }));
+
+      await waitFor(
+        () => {
+          expect(pdfSaveMock).toHaveBeenCalledTimes(1);
+        },
+        { timeout: 30_000 }
+      );
+
+      expect(totalPages).toBeGreaterThanOrEqual(12);
+      expect(capturedCoordIssues).toEqual([]);
+      expect(capturedTexts.some((ev) => ev.text.includes('April 2027'))).toBe(true);
+    },
+    45_000
+  );
 });

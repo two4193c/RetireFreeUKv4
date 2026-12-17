@@ -24,9 +24,9 @@ describe('MacroSettingsCard', () => {
 
     expect(screen.getByText('Investment Returns & Macroeconomic Settings')).toBeInTheDocument();
     expect(screen.getByText(/Real Pre-Retire:/i)).toBeInTheDocument();
-    expect(screen.getByText('+4.0%')).toBeInTheDocument(); // 6.5 - 2.5 = 4.0
+    expect(screen.getByText('+3.9%')).toBeInTheDocument(); // Fisher: ((1.065 / 1.025) - 1) * 100 = 3.9%
     expect(screen.getByText(/Real Post-Retire:/i)).toBeInTheDocument();
-    expect(screen.getByText('+2.0%')).toBeInTheDocument(); // 4.5 - 2.5 = 2.0
+    expect(screen.getByText('+2.0%')).toBeInTheDocument(); // Fisher: ((1.045 / 1.025) - 1) * 100 = 2.0%
   });
 
   it('applies quick macroeconomic presets correctly', () => {

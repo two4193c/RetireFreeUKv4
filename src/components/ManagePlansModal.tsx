@@ -23,6 +23,7 @@ import {
   Save,
 } from 'lucide-react';
 import { PlannerScenario } from '../types';
+import { MAX_IMPORT_FILE_BYTES, parseAndValidateImportJson } from '../utils/importValidation';
 
 export type PlanSortOption = 'updated_desc' | 'updated_asc' | 'name_asc' | 'name_desc' | 'custom';
 export type ManagePlansTab = 'overview' | 'json_backup';
@@ -182,36 +183,37 @@ export const ManagePlansModal: React.FC<ManagePlansModalProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const processJsonText = (text: string) => {
-    try {
-      const parsed = JSON.parse(text);
-      let imported: PlannerScenario[] = [];
-
-      if (Array.isArray(parsed)) {
-        imported = parsed;
-      } else if (parsed && Array.isArray(parsed.scenarios)) {
-        imported = parsed.scenarios;
-      } else if (parsed && parsed.profile && parsed.pots) {
-        imported = [parsed];
-      }
-
-      if (imported.length > 0 && onImportScenarios) {
-        onImportScenarios(imported);
-        setImportStatusMsg({
-          type: 'success',
-          message: `Loaded ${imported.length} scenario(s). Opening import & merge preview...`,
-        });
-      } else {
-        setImportStatusMsg({
-          type: 'error',
-          message: 'Invalid JSON file: No valid retirement scenario definitions found.',
-        });
-      }
-    } catch (err) {
-      console.error('Failed to parse JSON file:', err);
+  const processJsonText = (text: string, fileSizeBytes?: number) => {
+    const validation = parseAndValidateImportJson(text, fileSizeBytes);
+    if (!validation.ok) {
       setImportStatusMsg({
         type: 'error',
-        message: 'Failed to parse JSON file. Please ensure the file contains valid JSON data.',
+        message: validation.error,
+      });
+      return;
+    }
+
+    const parsed = validation.data;
+    let imported: PlannerScenario[] = [];
+
+    if (Array.isArray(parsed)) {
+      imported = parsed;
+    } else if (parsed && Array.isArray(parsed.scenarios)) {
+      imported = parsed.scenarios;
+    } else if (parsed && parsed.profile && parsed.pots) {
+      imported = [parsed];
+    }
+
+    if (imported.length > 0 && onImportScenarios) {
+      onImportScenarios(imported);
+      setImportStatusMsg({
+        type: 'success',
+        message: `Loaded ${imported.length} scenario(s). Opening import & merge preview...`,
+      });
+    } else {
+      setImportStatusMsg({
+        type: 'error',
+        message: 'Invalid JSON file: No valid retirement scenario definitions found.',
       });
     }
   };
@@ -219,10 +221,18 @@ export const ManagePlansModal: React.FC<ManagePlansModalProps> = ({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      setImportStatusMsg({
+        type: 'error',
+        message: `Import file is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is 5 MB.`,
+      });
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (event) => {
       const text = event.target?.result as string;
-      processJsonText(text);
+      processJsonText(text, file.size);
     };
     reader.readAsText(file);
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -242,10 +252,17 @@ export const ManagePlansModal: React.FC<ManagePlansModalProps> = ({
     setIsDragOver(false);
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      setImportStatusMsg({
+        type: 'error',
+        message: `Import file is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is 5 MB.`,
+      });
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (event) => {
       const text = event.target?.result as string;
-      processJsonText(text);
+      processJsonText(text, file.size);
     };
     reader.readAsText(file);
   };

@@ -212,7 +212,7 @@ export const DETAILED_STRATEGY_INFO: Record<string, StrategyDetails> = {
     drawdownSequence: 'Pension (0% PA Fill) ➔ Pension (20% Basic Rate Band) ➔ Cash / GIA (Tax drag clearance) ➔ ISAs (Tax-Free Shelter) ➔ Higher Bands (if required)'
   },
   tax_free_bracket: {
-    howItWorks: 'Draws pension income each tax year up to your annual Personal Allowance threshold (£12,570 for 2025/26) minus any taxable fixed income (such as State Pension, DB pensions, and annuities). Because this is within your 0% tax bracket, zero UK income tax is paid on pension withdrawals. Any additional income required for your spending target is automatically drawn from tax-free ISAs or Cash savings.',
+    howItWorks: 'Draws pension income each tax year up to your annual Personal Allowance threshold (£12,570 for 2026/27) minus any taxable fixed income (such as State Pension, DB pensions, and annuities). Because this is within your 0% tax bracket, zero UK income tax is paid on pension withdrawals. Any additional income required for your spending target is automatically drawn from tax-free ISAs or Cash savings.',
     keyBenefits: [
       '100% Tax-Free income extraction from your pension pot up to Personal Allowance (offsetting guaranteed income).',
       'Eliminates income tax drag in early retirement years.',
@@ -225,7 +225,7 @@ export const DETAILED_STRATEGY_INFO: Record<string, StrategyDetails> = {
     drawdownSequence: 'Pension (up to PA ceiling minus fixed income @ 0% tax) ➔ ISAs ➔ Cash / Taxable ➔ Pension (Excess)'
   },
   basic_rate_bracket: {
-    howItWorks: 'Draws pension taxable income up to the top of the UK Basic Rate Tax threshold (£50,270 for 2025/26) minus any taxable fixed income (such as State Pension, DB pensions, and annuities). The first £12,570 is tax-free (0%), and amounts between £12,570 and £50,270 are taxed at 20%. Any spending requirement above £50,270 is funded from ISAs or Cash.',
+    howItWorks: 'Draws pension taxable income up to the top of the UK Basic Rate Tax threshold (£50,270 for 2026/27) minus any taxable fixed income (such as State Pension, DB pensions, and annuities). The first £12,570 is tax-free (0%), and amounts between £12,570 and £50,270 are taxed at 20%. Any spending requirement above £50,270 is funded from ISAs or Cash.',
     keyBenefits: [
       'Maximizes annual pension income while capping tax strictly at the 20% Basic Rate ceiling.',
       'Prevents pushing pension withdrawals into the 40% Higher Rate tax bracket.',

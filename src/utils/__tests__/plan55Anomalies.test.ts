@@ -26,14 +26,17 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
       statePensionAge: 67,
       partnerStatePensionAge: 67,
       targetRetirementIncomeAnnual: 55000,
+      partnerPots: {
+        ...DEFAULT_POTS,
+        workplacePensionBalance: 150000,
+        stocksAndSharesIsaBalance: 100000,
+      },
     };
     const pots: InvestmentPots = {
       ...DEFAULT_POTS,
       workplacePensionBalance: 250000,
       sippBalance: 250000,
       stocksAndSharesIsaBalance: 150000,
-      partnerWorkplacePensionBalance: 150000,
-      partnerStocksAndSharesIsaBalance: 100000,
     };
     const projs = generateProjections(profile, pots);
 
@@ -60,7 +63,7 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
       isCouplePlanning: true,
       partnerCurrentAge: 50,
       partnerTargetRetirementAge: 59,
-      lumpSumTargetPot: 'cash',
+      lumpSumTargetPot: 'cash_savings',
       adjustForInflation: false,
       targetRetirementIncomeAnnual: 55000,
     };
@@ -131,7 +134,7 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
       currentAge: 55,
       targetRetirementAge: 60,
       lifeExpectancyAge: 95,
-      expectedReturnRate: 6,
+      expectedInvestmentReturn: 6,
       pclsLumpSumPercent: 25,
     };
     const pots: InvestmentPots = {
@@ -275,17 +278,20 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
           name: 'Countryside House Upsize',
           age: 60,
           amount: 220000,
-          type: 'outflow',
+          type: 'expense',
           inflationLinked: true,
           enabled: true,
         },
       ],
+      partnerPots: {
+        ...DEFAULT_POTS,
+        workplacePensionBalance: 250000,
+      },
     };
     const pots: InvestmentPots = {
       ...DEFAULT_POTS,
       sippBalance: 700000,
       stocksAndSharesIsaBalance: 200000,
-      partnerWorkplacePensionBalance: 250000,
     };
     const tax = calculateUKTax(profile, pots);
     const projs = generateProjections(profile, pots);
@@ -297,7 +303,7 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
 
     const ihtOpp = insights.opportunities.find((o) => o.id === 'iht_estate_planning');
     expect(ihtOpp).toBeDefined();
-    expect(ihtOpp!.actionableStep).toContain('20% basic rate band');
+    expect(ihtOpp!.actionableStep).toContain('20% band');
   });
 
   it('8. Strategic Milestones include Early Retirement ISA Bridge, SIPP Bridge, and calendar years next to ages', () => {
@@ -323,9 +329,8 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
     const insights = computePlanInsights(profile, pots, projs, tax);
 
     const titles = insights.milestones.map((m) => m.title);
-    expect(titles.some((t) => t.includes('Early Retirement Bridge Phase (14 Years') && t.includes(`(${curYear + 2})`))).toBe(true);
-    expect(titles.some((t) => t.includes('Early Retirement ISA Bridge Phase (4 Years') && t.includes(`(${curYear + 6})`))).toBe(true);
-    expect(titles.some((t) => t.includes('Early Retirement SIPP Bridge Phase (10 Years') && t.includes(`(${curYear + 16})`))).toBe(true);
+    expect(titles.some((t) => t.includes('Pre-Pension ISA/Cash Bridge (4 Years') && t.includes(`(${curYear + 2})`) && t.includes(`(${curYear + 6})`))).toBe(true);
+    expect(titles.some((t) => t.includes('Pre-State-Pension Drawdown Phase (10 Years') && t.includes(`(${curYear + 6})`) && t.includes(`(${curYear + 16})`))).toBe(true);
 
     // Every milestone title should include a 4-digit calendar year next to the age
     for (const m of insights.milestones) {
@@ -359,7 +364,7 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
           name: 'Countryside House Upsize',
           age: 60,
           amount: 220000,
-          type: 'outflow',
+          type: 'expense',
           inflationLinked: true,
           enabled: true,
         },
@@ -400,7 +405,7 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
           name: 'Countryside House Upsize (£200k + SDLT/Fees)',
           age: 60,
           amount: 220000,
-          type: 'outflow',
+          type: 'expense',
           inflationLinked: true,
           enabled: true,
         },

@@ -3,6 +3,7 @@ import {
   estimateGiltPrice,
   getGiltForYear,
   getCouponTaxRate,
+  solveGiltLadderIRR,
   calculateGiltLadder,
   getDefaultGiltLadderConfig,
   UK_GILT_DATABASE,
@@ -92,6 +93,60 @@ describe('giltLadderEngine comprehensive tests', () => {
       expect(getCouponTaxRate('gia', 'auto', 35000)).toBe(0.20); // basic
       expect(getCouponTaxRate('gia', 'auto', 75000)).toBe(0.40); // higher
       expect(getCouponTaxRate('gia', 'auto', 140000)).toBe(0.45); // additional
+    });
+
+    it('uses post-retirement income instead of pre-retirement salary when retired', () => {
+      // Pre-retirement salary £150k (additional rate), but retired with £30k income (basic rate)
+      expect(
+        getCouponTaxRate('gia', 'auto', 150000, {
+          isRetired: true,
+          estimatedRetirementIncome: 30000,
+        })
+      ).toBe(0.20);
+
+      // Retired with default estimated income (basic rate)
+      expect(getCouponTaxRate('gia', 'auto', 150000, { isRetired: true })).toBe(0.20);
+    });
+
+    it('factors in Personal Savings Allowance (£1000 basic / £500 higher / £0 additional)', () => {
+      // Basic rate: £800 coupons <= £1,000 PSA -> 0% effective tax
+      expect(
+        getCouponTaxRate('gia', 'basic', 40000, { estimatedAnnualCouponIncome: 800 })
+      ).toBe(0);
+      // Basic rate: £2,000 coupons -> £1,000 taxable -> 10% effective tax
+      expect(
+        getCouponTaxRate('gia', 'basic', 40000, { estimatedAnnualCouponIncome: 2000 })
+      ).toBeCloseTo(0.10, 6);
+      // Higher rate: £500 coupons <= £500 PSA -> 0% effective tax
+      expect(
+        getCouponTaxRate('gia', 'higher', 80000, { estimatedAnnualCouponIncome: 500 })
+      ).toBe(0);
+      // Higher rate: £1,000 coupons -> £500 taxable -> 20% effective tax
+      expect(
+        getCouponTaxRate('gia', 'higher', 80000, { estimatedAnnualCouponIncome: 1000 })
+      ).toBeCloseTo(0.20, 6);
+      // Additional rate: £0 PSA -> full 45%
+      expect(
+        getCouponTaxRate('gia', 'additional', 150000, { estimatedAnnualCouponIncome: 500 })
+      ).toBeCloseTo(0.45, 6);
+    });
+  });
+
+  describe('solveGiltLadderIRR', () => {
+    it('solves exact annual IRR for multi-year cashflows', () => {
+      // Present value of £10,000/yr for 5 years at exactly 5% p.a.
+      const r = 0.05;
+      const cashflows = [10000, 10000, 10000, 10000, 10000];
+      const pv = cashflows.reduce((sum, cf, i) => sum + cf / Math.pow(1 + r, i + 1), 0);
+      expect(solveGiltLadderIRR(pv, cashflows)).toBeCloseTo(0.05, 5);
+    });
+
+    it('handles edge cases cleanly when cost <= 0, profit <= 0, or empty cashflows', () => {
+      expect(solveGiltLadderIRR(0, [10000])).toBe(0);
+      expect(solveGiltLadderIRR(-100, [10000])).toBe(0);
+      expect(solveGiltLadderIRR(10000, [])).toBe(0);
+      expect(solveGiltLadderIRR(10000, [10000])).toBe(0);
+      expect(solveGiltLadderIRR(12000, [10000])).toBe(0);
     });
   });
 

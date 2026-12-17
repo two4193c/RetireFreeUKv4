@@ -90,10 +90,11 @@ describe('Tax-Band Freeze (Current Law 2031) & Couple Tax-Band Optimisation', ()
           id: 'db1',
           name: 'Primary DB',
           owner: 'primary',
-          annualAmount: 38000,
+          annualIncome: 38000,
+          taxFreeLumpSum: 0,
           startAge: 60,
           inflationLinked: true,
-          spouseContinuationPercent: 50,
+          enabled: true,
         },
       ],
       partnerPots: {

@@ -125,7 +125,8 @@ export function computeMortgageSchedule(
 
     // Payoff at retirement (at start of retirement year, unless downsizing already cleared it above)
     if (m.payoffAtRetirement && age === retireAge && balance > 0) {
-      if (m.ercEnabled && (m.ercPercent ?? 0) > 0) {
+      const ercActive = m.ercEndAge === undefined || age <= m.ercEndAge;
+      if (m.ercEnabled && ercActive && (m.ercPercent ?? 0) > 0) {
         const allowance = openingBalance * ((m.ercThresholdPercent ?? 10) / 100);
         const excess = Math.max(0, balance - allowance);
         ercPenaltyPaid += excess * ((m.ercPercent ?? 0) / 100);
@@ -213,7 +214,8 @@ export function computeMortgageSchedule(
       }
     }
 
-    if (m.ercEnabled && (m.ercPercent ?? 0) > 0 && annualExtraOverpayment > 0) {
+    const ercActive = m.ercEndAge === undefined || age <= m.ercEndAge;
+    if (m.ercEnabled && ercActive && (m.ercPercent ?? 0) > 0 && annualExtraOverpayment > 0) {
       const allowance = openingBalance * ((m.ercThresholdPercent ?? 10) / 100);
       const excess = Math.max(0, annualExtraOverpayment - allowance);
       ercPenaltyPaid += excess * ((m.ercPercent ?? 0) / 100);

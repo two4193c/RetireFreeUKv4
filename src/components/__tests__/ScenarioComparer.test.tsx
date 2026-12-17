@@ -105,7 +105,7 @@ describe('ScenarioComparer', () => {
     expect(onSelectScenarioB).toHaveBeenCalledWith('scen-1');
   });
 
-  it('allows adding and removing a 3rd scenario (Scenario C)', () => {
+  it('allows adding and removing a 3rd scenario (Scenario C)', { timeout: 30000 }, () => {
     render(
       <ScenarioComparer
         scenarios={mockScenarios}

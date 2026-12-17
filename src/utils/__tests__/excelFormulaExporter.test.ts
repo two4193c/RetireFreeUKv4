@@ -180,7 +180,7 @@ describe('excelFormulaExporter - comprehensive formula regression suite', () => 
         deductFromRetirementIncome: true,
       },
       decumulationLifeEvents: [
-        { id: 'e1', name: 'New Car', age: 60, amount: 25000, type: 'outflow', inflationLinked: false, enabled: true },
+        { id: 'e1', name: 'New Car', age: 60, amount: 25000, type: 'expense', inflationLinked: false, enabled: true },
       ],
     };
 
@@ -234,9 +234,12 @@ describe('excelFormulaExporter - comprehensive formula regression suite', () => 
       mortgage: {
         enabled: true,
         propertyName: 'Family Home',
+        propertyValue: 350000,
         currentBalance: 120000,
         interestRatePercent: 4.5,
         remainingTermYears: 10,
+        repaymentType: 'repayment',
+        regularMonthlyOverpayment: 0,
         deductFromRetirementIncome: true,
         payoffAtRetirement: true,
         lumpSumOverpayments: [
@@ -292,5 +295,104 @@ describe('excelFormulaExporter - comprehensive formula regression suite', () => 
       pots
     );
     expect(wbNoTriple.getWorksheet('Settings')!.getCell('B15').value).toBeCloseTo(0.02, 6);
+  });
+
+  it('exports Scottish 6-band tax formulas, Premium Bonds balances, LSA Protection + DB/UFPLS LSA caps, and Real (Today\'s £) columns', async () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      isCouplePlanning: true,
+      currentAge: 55,
+      targetRetirementAge: 57,
+      partnerCurrentAge: 54,
+      partnerTargetRetirementAge: 57,
+      taxRegion: 'scotland',
+      partnerTaxRegion: 'england_ni_wales',
+      lsaProtectionType: 'fixed_2016',
+      crystallisationMode: 'upfront',
+      partnerCrystallisationMode: 'ufpls',
+      expectedInflationRate: 2.5,
+      dbPensions: [
+        { id: 'db1', name: 'DB Primary', owner: 'primary', startAge: 60, annualIncome: 6000, taxFreeLumpSum: 50000, inflationLinked: true, enabled: true, targetPot: 'spend_clear_debt' },
+      ],
+      partnerPots: {
+        ...DEFAULT_PARTNER_POTS,
+        sippBalance: 300000,
+        cashSavingsBalance: 10000,
+        premiumBondsBalance: 25000,
+      },
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      sippBalance: 1500000,
+      cashSavingsBalance: 20000,
+      premiumBondsBalance: 50000,
+    };
+
+    const { wb } = await buildWorkbook(profile, pots, 'Scottish & LSA Parity');
+
+    // 1. Inputs & Setup includes Premium Bonds in Row 18, Total Liquid Assets (Row 19), and Cash & GIA Total (Row 24)
+    const wsInputs = wb.getWorksheet('Inputs & Setup')!;
+    expect(wsInputs.getCell('A18').value).toContain('Premium Bonds');
+    expect(wsInputs.getCell('B18').value).toBe(50000);
+    expect(wsInputs.getCell('C18').value).toBe(25000);
+    expect((wsInputs.getCell('C24').value as any).formula).toBe('B16+B17+B18');
+    expect((wsInputs.getCell('C24').value as any).result).toBe(70000);
+    expect((wsInputs.getCell('D24').value as any).result).toBe(35000);
+
+    // 2. Settings!B8 respects Fixed Protection 2016 (£312,500) and exports Scottish 6-band thresholds (B27..B34)
+    const wsSettings = wb.getWorksheet('Settings')!;
+    expect(wsSettings.getCell('B8').value).toBe(312500);
+    expect(wsSettings.getCell('B27').value).toBe('Scotland (6-Band)');
+    expect(wsSettings.getCell('B28').value).toBe('England, Wales & NI (rUK)');
+    expect(wsSettings.getCell('B29').value).toBe(3967);
+    expect(wsSettings.getCell('B30').value).toBe(16956);
+    expect(wsSettings.getCell('B31').value).toBe(31092);
+    expect(wsSettings.getCell('B32').value).toBe(62430);
+    expect(wsSettings.getCell('B33').value).toBe(125140);
+    expect(wsSettings.getCell('B34').value).toBe(268275);
+
+    // 3. Upfront PCLS subtracts DB lump sum (£50,000) from Primary LSA (£312,500 - £50,000 = £262,500)
+    const wsPcls = wb.getWorksheet('Tax Free Lump Sums')!;
+    const primaryUpfrontRow = wsPcls.getRow(4);
+    expect(primaryUpfrontRow.getCell('B').value).toBe('Primary Tax-Free Cash (PCLS)');
+    expect(primaryUpfrontRow.getCell('J').value).toBe(262500);
+
+    // 4. Ledger: Scottish 6-band formula for Primary (Col S), rUK 3-band formula for Partner (Col T)
+    const wsLedger = wb.getWorksheet('Ledger')!;
+    const r6 = wsLedger.getRow(6); // Age 58/57 (Retirement)
+    const fS6 = String((r6.getCell('S').value as any).formula);
+    const fT6 = String((r6.getCell('T').value as any).formula);
+    expect(fS6).toContain("*0.19");
+    expect(fS6).toContain("*0.21");
+    expect(fS6).toContain("*0.42");
+    expect(fS6).toContain("*0.45");
+    expect(fS6).toContain("*0.48");
+    expect(fS6).toContain("'Settings'!$B$29");
+    expect(fS6).toContain("'Settings'!$B$33");
+    expect(fT6).toContain("*0.2");
+    expect(fT6).toContain("*0.4");
+    expect(fT6).toContain("*0.45");
+    expect(fT6).not.toContain("*0.42");
+
+    // 5. Dynamic UFPLS PCLS capped against remaining LSA in Col U & Col V
+    const fU6 = String((r6.getCell('U').value as any).formula);
+    const fV6 = String((r6.getCell('V').value as any).formula);
+    expect(fU6).toContain("'Settings'!$B$8");
+    expect(fV6).toContain("'Settings'!$B$34");
+
+    // 6. Real (Today's £) columns AL/AM/AN, title merge A1:AN1, and Col 37..40 formatting
+    const headerRow = wsLedger.getRow(2);
+    expect(headerRow.getCell(37).value).toBe('Reinvested Surplus (£)');
+    expect(headerRow.getCell(38).value).toBe('CPI Deflator');
+    expect(headerRow.getCell(39).value).toBe('Real Household Net Income (£)');
+    expect(headerRow.getCell(40).value).toBe('Real Total Wealth (£)');
+    expect((r6.getCell(38).value as any).formula).toBe("(1 + 'Settings'!$B$11)^(3)");
+    expect((r6.getCell(39).value as any).formula).toBe('W6 / AL6');
+    expect((r6.getCell(40).value as any).formula).toBe('AJ6 / AL6');
+    expect(r6.getCell(37).numFmt).toBe('£#,##0');
+    expect(r6.getCell(38).numFmt).toBe('0.0000');
+    expect(r6.getCell(39).numFmt).toBe('£#,##0');
+    expect(r6.getCell(40).numFmt).toBe('£#,##0');
+    expect(wsLedger.getCell('AN1').isMerged).toBe(true);
   });
 });

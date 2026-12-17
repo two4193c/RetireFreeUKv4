@@ -95,13 +95,23 @@ export function computeDecumulationMarriageAllowanceCredit(
     : (useOverrides ? (customTaxBands?.basicRateThreshold ?? RUK_BASIC_THRESHOLD) : RUK_BASIC_THRESHOLD)) * bandMult);
 
   const maTransfer = Math.ceil((paBase * 0.1) / 10) * 10; // £1,260 under HMRC rules
-  const maxCredit = Math.round(maTransfer * 0.2 * bandMult); // £252 in base terms
+  const scaledTransfer = maTransfer * bandMult;
+  const maxCredit = Math.round(scaledTransfer * 0.2); // £252 in base terms
 
   if (primaryTaxableIncome < pa && partnerTaxableIncome > pa && partnerTaxableIncome <= partBasicTop) {
-    return { primaryCredit: 0, partnerCredit: maxCredit };
+    // Giver's PA is reduced by scaledTransfer; compute extra tax incurred by giver so net household credit is exact
+    const giverReducedPa = Math.max(0, pa - scaledTransfer);
+    const giverTaxableExcess = Math.max(0, primaryTaxableIncome - giverReducedPa);
+    const giverExtraTax = Math.round(giverTaxableExcess * (isPrimaryScottish ? SCOT_STARTER_RATE : RUK_BASIC_RATE));
+    const netCredit = Math.max(0, maxCredit - giverExtraTax);
+    return { primaryCredit: 0, partnerCredit: netCredit };
   }
   if (partnerTaxableIncome < pa && primaryTaxableIncome > pa && primaryTaxableIncome <= priBasicTop) {
-    return { primaryCredit: maxCredit, partnerCredit: 0 };
+    const giverReducedPa = Math.max(0, pa - scaledTransfer);
+    const giverTaxableExcess = Math.max(0, partnerTaxableIncome - giverReducedPa);
+    const giverExtraTax = Math.round(giverTaxableExcess * (isPartnerScottish ? SCOT_STARTER_RATE : RUK_BASIC_RATE));
+    const netCredit = Math.max(0, maxCredit - giverExtraTax);
+    return { primaryCredit: netCredit, partnerCredit: 0 };
   }
   return { primaryCredit: 0, partnerCredit: 0 };
 }
@@ -1301,9 +1311,9 @@ export function calculateUKTax(
   // Total workplace pension employee gross contribution including one-off
   const totalWorkplacePensionGross = workplaceEmployeeAnnual + oneOffWorkplacePensionGross;
 
-  // NI relief on salary sacrifice
+  // NI relief on salary sacrifice (exclude non-salary pot transfers from GIA/Cash, and cap at grossSalary)
   const niReliefEligibleSacrifice = profile.pensionContributionMethod === 'salary_sacrifice'
-    ? totalWorkplacePensionGross
+    ? Math.min(grossSalary, Math.max(0, totalWorkplacePensionGross - transferWorkplacePensionGross))
     : 0;
 
   // Statutory Class 1 Employee NI ceases at State Pension Age (SSCBA 1992 s.6(3))
@@ -1325,7 +1335,10 @@ export function calculateUKTax(
     }
 
     const empNiRate = profile.employerNiRate ?? EMPLOYER_NI_RATE;
-    salarySacrificeNicSavedEmployer = niReliefEligibleSacrifice * empNiRate;
+    const EMPLOYER_NI_SECONDARY_THRESHOLD = 5_000; // UK 2025/26 & 2026/27 Employer NI Secondary Threshold
+    const empNiBefore = Math.max(0, grossSalary - EMPLOYER_NI_SECONDARY_THRESHOLD) * empNiRate;
+    const empNiAfter = Math.max(0, Math.max(0, grossSalary - niReliefEligibleSacrifice) - EMPLOYER_NI_SECONDARY_THRESHOLD) * empNiRate;
+    salarySacrificeNicSavedEmployer = Math.max(0, empNiBefore - empNiAfter);
 
     const passThroughPct = Math.max(
       0,
@@ -1338,7 +1351,9 @@ export function calculateUKTax(
     );
     if (passThroughPct > 0) {
       const totalRebate = salarySacrificeNicSavedEmployer * (passThroughPct / 100);
-      employerNiRebateRegularAnnual = workplaceEmployeeAnnual * empNiRate * (passThroughPct / 100);
+      const regularEmpNiAfter = Math.max(0, Math.max(0, grossSalary - Math.min(grossSalary, workplaceEmployeeAnnual)) - EMPLOYER_NI_SECONDARY_THRESHOLD) * empNiRate;
+      const regularEmpNiSaved = Math.max(0, empNiBefore - regularEmpNiAfter);
+      employerNiRebateRegularAnnual = regularEmpNiSaved * (passThroughPct / 100);
       employerMatchAnnual += totalRebate;
     }
   }
@@ -2090,7 +2105,7 @@ export function calculateCapitalGainsTax(
   }
 
   cgtTax = Math.round(cgtTax);
-  const cgtRate = taxableIncome >= basicRateCeiling ? higherRate : basicRate;
+  const cgtRate = taxableGain > 0 ? cgtTax / taxableGain : 0;
   return {
     annualExemptAmount,
     taxableGain,

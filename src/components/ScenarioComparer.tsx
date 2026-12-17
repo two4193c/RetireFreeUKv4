@@ -3,7 +3,7 @@ import { PlannerScenario, UserProfile, YearProjection, InvestmentPots } from '..
 import { calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getProjectedPensionAtTakeAge } from '../utils/ukTaxEngine';
 import { generateProjections, getTargetIncomeForAge, getProjectionEndAge } from '../utils/projectionEngine';
 import { calculateIhtAtAge } from '../utils/ihtCalculator';
-import { DEFAULT_IHT_SETTINGS, DEFAULT_POTS, sanitizePots, sanitizeProfile } from '../utils/defaultData';
+import { DEFAULT_IHT_SETTINGS, DEFAULT_POTS, getPotTotals, sanitizePots, sanitizeProfile } from '../utils/defaultData';
 import {
   ResponsiveContainer,
   LineChart,
@@ -535,17 +535,11 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
   };
 
   const getInitialWealthBreakdown = (scenario: PlannerScenario) => {
-    const p = scenario.pots;
-    const pp = scenario.profile.isCouplePlanning ? sanitizePots(scenario.profile.partnerPots) : null;
-    const pensions =
-      (p.workplacePensionBalance || 0) + (p.sippBalance || 0) +
-      (pp ? (pp.workplacePensionBalance || 0) + (pp.sippBalance || 0) : 0);
-    const isas =
-      (p.stocksAndSharesIsaBalance || 0) + (p.cashIsaBalance || 0) + (p.lisaBalance || 0) +
-      (pp ? (pp.stocksAndSharesIsaBalance || 0) + (pp.cashIsaBalance || 0) + (pp.lisaBalance || 0) : 0);
-    const cashGia =
-      (p.giaBalance || 0) + (p.cashSavingsBalance || 0) +
-      (pp ? (pp.giaBalance || 0) + (pp.cashSavingsBalance || 0) : 0);
+    const p = getPotTotals(scenario.pots);
+    const pp = scenario.profile.isCouplePlanning ? getPotTotals(sanitizePots(scenario.profile.partnerPots)) : null;
+    const pensions = p.pension + (pp ? pp.pension : 0);
+    const isas = p.isa + (pp ? pp.isa : 0);
+    const cashGia = p.cashGia + (pp ? pp.cashGia : 0);
     return { total: pensions + isas + cashGia, pensions, isas, cashGia };
   };
 

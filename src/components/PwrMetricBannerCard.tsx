@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Percent, ShieldCheck, Calendar } from 'lucide-react';
 import { UserProfile, InvestmentPots, YearProjection } from '../types';
 import { getPensionAccessAge, getActualSpendingTargetForAge } from '../utils/projectionEngine';
+import { getPotTotals } from '../utils/defaultData';
 
 interface PwrMetricBannerCardProps {
   profile: UserProfile;
@@ -21,24 +22,10 @@ export const PwrMetricBannerCard: React.FC<PwrMetricBannerCardProps> = ({ profil
   const statePensionAge = (profile.statePensionAge || 67) + (profile.statePensionDeferralYears || 0);
 
   // --- Total Invested Assets Today ---
-  let todayAssets =
-    (pots.workplacePensionBalance || 0) +
-    (pots.sippBalance || 0) +
-    (pots.stocksAndSharesIsaBalance || 0) +
-    (pots.cashIsaBalance || 0) +
-    (pots.lisaBalance || 0) +
-    (pots.giaBalance || 0) +
-    (pots.cashSavingsBalance || 0);
+  let todayAssets = getPotTotals(pots).total;
 
   if (profile.isCouplePlanning && profile.partnerPots) {
-    todayAssets +=
-      (profile.partnerPots.workplacePensionBalance || 0) +
-      (profile.partnerPots.sippBalance || 0) +
-      (profile.partnerPots.stocksAndSharesIsaBalance || 0) +
-      (profile.partnerPots.cashIsaBalance || 0) +
-      (profile.partnerPots.lisaBalance || 0) +
-      (profile.partnerPots.giaBalance || 0) +
-      (profile.partnerPots.cashSavingsBalance || 0);
+    todayAssets += getPotTotals(profile.partnerPots).total;
   }
 
   // Guaranteed income streams currently active today (if currentAge >= SPA or DB start)

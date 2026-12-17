@@ -39,6 +39,7 @@ interface LifeEventsDecumulationCardProps {
 
 const POT_TARGET_OPTIONS: { value: LifeEventPotTarget; label: string }[] = [
   { value: 'cash_savings', label: 'Cash Savings Account' },
+  { value: 'premium_bonds', label: 'Premium Bonds (NS&I)' },
   { value: 'stocks_and_shares_isa', label: 'Stocks & Shares ISA' },
   { value: 'cash_isa', label: 'Cash ISA' },
   { value: 'sipp', label: 'SIPP / Pension Pot' },
@@ -58,6 +59,7 @@ export interface PotBalanceBreakdown {
 const getPotLabel = (target: LifeEventPotTarget): string => {
   switch (target) {
     case 'cash_savings': return 'Cash Savings Account';
+    case 'premium_bonds': return 'Premium Bonds (NS&I)';
     case 'stocks_and_shares_isa': return 'Stocks & Shares ISA';
     case 'cash_isa': return 'Cash ISA';
     case 'sipp': return 'SIPP / Pension Pot';
@@ -90,6 +92,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
 
     // Current Pot Balances Today
     const primaryCash = pots?.cashSavingsBalance ?? 0;
+    const primaryPb = pots?.premiumBondsBalance ?? 0;
     const primarySsIsa = pots?.stocksAndSharesIsaBalance ?? 0;
     const primaryCashIsa = pots?.cashIsaBalance ?? 0;
     const primarySipp = (pots?.sippBalance ?? 0) + (pots?.workplacePensionBalance ?? 0);
@@ -97,6 +100,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
 
     const partnerPots = profile.partnerPots;
     const partnerCash = partnerPots?.cashSavingsBalance ?? 0;
+    const partnerPb = partnerPots?.premiumBondsBalance ?? 0;
     const partnerSsIsa = partnerPots?.stocksAndSharesIsaBalance ?? (profile.partnerIsaBalance ?? 0);
     const partnerCashIsa = partnerPots?.cashIsaBalance ?? 0;
     const partnerSipp = (partnerPots?.sippBalance ?? (profile.partnerSippBalance ?? 0)) +
@@ -106,12 +110,14 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
     let currentBalance = 0;
     if (isPartner) {
       if (targetPot === 'cash_savings') currentBalance = partnerCash;
+      else if (targetPot === 'premium_bonds') currentBalance = partnerPb;
       else if (targetPot === 'stocks_and_shares_isa') currentBalance = partnerSsIsa;
       else if (targetPot === 'cash_isa') currentBalance = partnerCashIsa;
       else if (targetPot === 'sipp') currentBalance = partnerSipp;
       else if (targetPot === 'gia') currentBalance = partnerGia;
     } else {
       if (targetPot === 'cash_savings') currentBalance = primaryCash;
+      else if (targetPot === 'premium_bonds') currentBalance = primaryPb;
       else if (targetPot === 'stocks_and_shares_isa') currentBalance = primarySsIsa;
       else if (targetPot === 'cash_isa') currentBalance = primaryCashIsa;
       else if (targetPot === 'sipp') currentBalance = primarySipp;
@@ -119,8 +125,8 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
     }
 
     const allLiquidCurrent = isPartner
-      ? (partnerCash + partnerSsIsa + partnerCashIsa + partnerGia)
-      : (primaryCash + primarySsIsa + primaryCashIsa + primaryGia);
+      ? (partnerCash + partnerPb + partnerSsIsa + partnerCashIsa + partnerGia)
+      : (primaryCash + primaryPb + primarySsIsa + primaryCashIsa + primaryGia);
 
     // Projected Balance at Target Age
     const primaryCurrentAge = profile.currentAge || 50;
@@ -136,6 +142,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
 
     if (projRow) {
       let projCash = isPartner ? (projRow.partnerCashSavingsPot ?? 0) : (projRow.primaryCashSavingsPot ?? projRow.cashSavingsPot ?? 0);
+      let projPb = isPartner ? (projRow.partnerPremiumBondsPot ?? 0) : (projRow.primaryPremiumBondsPot ?? projRow.premiumBondsPot ?? 0);
       let projSsIsa = isPartner ? (projRow.partnerStocksAndSharesIsaPot ?? 0) : (projRow.primaryStocksAndSharesIsaPot ?? (projRow.stocksAndSharesIsaPot ?? 0));
       let projCashIsa = isPartner ? (projRow.partnerCashIsaPot ?? 0) : (projRow.primaryCashIsaPot ?? (projRow.cashIsaPot ?? 0));
       let projSipp = isPartner ? (projRow.partnerPensionPot ?? 0) : (projRow.primaryPensionPot ?? (projRow.pensionPot ?? 0));
@@ -144,13 +151,15 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
       const coupleAllLiquid = isCouple
         ? (projRow.primaryCashSavingsPot ?? 0) +
           (projRow.partnerCashSavingsPot ?? 0) +
+          (projRow.primaryPremiumBondsPot ?? 0) +
+          (projRow.partnerPremiumBondsPot ?? 0) +
           (projRow.primaryStocksAndSharesIsaPot ?? 0) +
           (projRow.partnerStocksAndSharesIsaPot ?? 0) +
           (projRow.primaryCashIsaPot ?? 0) +
           (projRow.partnerCashIsaPot ?? 0) +
           (projRow.primaryGiaPot ?? 0) +
           (projRow.partnerGiaPot ?? 0)
-        : (projCash + projSsIsa + projCashIsa + projGia);
+        : (projCash + projPb + projSsIsa + projCashIsa + projGia);
 
       let totalLiquidAtAge = coupleAllLiquid;
 
@@ -162,6 +171,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
           const addBack = Number(existingEvt.amount) || 0;
           const evtPot = existingEvt.targetPot || 'cash_savings';
           if (evtPot === 'cash_savings') projCash = Math.max(projCash + addBack, prevRow ? (isPartner ? (prevRow.partnerCashSavingsPot ?? 0) : (prevRow.primaryCashSavingsPot ?? prevRow.cashSavingsPot ?? 0)) : 0);
+          else if (evtPot === 'premium_bonds') projPb = Math.max(projPb + addBack, prevRow ? (isPartner ? (prevRow.partnerPremiumBondsPot ?? 0) : (prevRow.primaryPremiumBondsPot ?? prevRow.premiumBondsPot ?? 0)) : 0);
           else if (evtPot === 'stocks_and_shares_isa') projSsIsa += addBack;
           else if (evtPot === 'cash_isa') projCashIsa += addBack;
           else if (evtPot === 'sipp') projSipp += addBack;
@@ -171,6 +181,8 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
             ? (isCouple
                 ? (prevRow.primaryCashSavingsPot ?? 0) +
                   (prevRow.partnerCashSavingsPot ?? 0) +
+                  (prevRow.primaryPremiumBondsPot ?? 0) +
+                  (prevRow.partnerPremiumBondsPot ?? 0) +
                   (prevRow.primaryStocksAndSharesIsaPot ?? 0) +
                   (prevRow.partnerStocksAndSharesIsaPot ?? 0) +
                   (prevRow.primaryCashIsaPot ?? 0) +
@@ -178,6 +190,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
                   (prevRow.primaryGiaPot ?? 0) +
                   (prevRow.partnerGiaPot ?? 0)
                 : ((prevRow.primaryCashSavingsPot ?? prevRow.cashSavingsPot ?? 0) +
+                   (prevRow.primaryPremiumBondsPot ?? prevRow.premiumBondsPot ?? 0) +
                    (prevRow.primaryStocksAndSharesIsaPot ?? prevRow.stocksAndSharesIsaPot ?? 0) +
                    (prevRow.primaryCashIsaPot ?? prevRow.cashIsaPot ?? 0) +
                    (prevRow.primaryGiaPot ?? prevRow.giaPot ?? 0)))
@@ -187,6 +200,7 @@ export const LifeEventsDecumulationCard: React.FC<LifeEventsDecumulationCardProp
       }
 
       if (targetPot === 'cash_savings') projectedBalance = projCash;
+      else if (targetPot === 'premium_bonds') projectedBalance = projPb;
       else if (targetPot === 'stocks_and_shares_isa') projectedBalance = projSsIsa;
       else if (targetPot === 'cash_isa') projectedBalance = projCashIsa;
       else if (targetPot === 'sipp') projectedBalance = projSipp;

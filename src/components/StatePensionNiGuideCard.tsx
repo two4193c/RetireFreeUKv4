@@ -41,15 +41,15 @@ export const StatePensionNiGuideCard: React.FC = () => {
       {/* Core Baseline Numbers */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
         <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60 space-y-1.5">
-          <span className="text-slate-500 dark:text-slate-400 font-medium">Full New State Pension (2024/25)</span>
-          <div className="text-xl font-black text-slate-900 dark:text-white">£221.20 <span className="text-xs font-normal text-slate-500">/ week</span></div>
-          <p className="text-[11px] text-slate-600 dark:text-slate-400">Equivalent to <strong>£11,502.40 per year</strong> tax-free at source (though counts toward personal allowance).</p>
+          <span className="text-slate-500 dark:text-slate-400 font-medium">Full New State Pension (2026/27)</span>
+          <div className="text-xl font-black text-slate-900 dark:text-white">£241.30 <span className="text-xs font-normal text-slate-500">/ week</span></div>
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">Equivalent to <strong>£12,547.60 per year</strong> tax-free at source (though counts toward personal allowance).</p>
         </div>
 
         <div className="p-4 rounded-xl bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/80 space-y-1.5">
           <span className="text-amber-900 dark:text-amber-300 font-medium">Qualifying Years Required</span>
           <div className="text-xl font-black text-amber-950 dark:text-amber-200">35 Years</div>
-          <p className="text-[11px] text-slate-600 dark:text-slate-400">Need at least <strong>10 years</strong> to receive any State Pension. Each year adds ~£328.64/yr income for life.</p>
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">Need at least <strong>10 years</strong> to receive any State Pension. Each year adds ~£358.50/yr income for life.</p>
         </div>
 
         <div className="p-4 rounded-xl bg-primary-50/60 dark:bg-primary-950/30 border border-primary-200/80 dark:border-primary-800/80 space-y-1.5">

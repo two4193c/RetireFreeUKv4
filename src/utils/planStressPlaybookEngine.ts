@@ -391,8 +391,8 @@ export function computeSurvivorStressTests(
   const ageDelta = partnerCurrentAge - currentAge;
   const horizonAge = getProjectionEndAge(profile);
 
-  const primarySp = profile.includeStatePension !== false ? (profile.statePensionAmountAnnual ?? 11973) : 0;
-  const partnerSp = profile.partnerIncludeStatePension !== false ? (profile.partnerStatePensionAmountAnnual ?? 11973) : 0;
+  const primarySp = profile.includeStatePension !== false ? (profile.statePensionAmountAnnual ?? STATE_PENSION_FULL_ANNUAL) : 0;
+  const partnerSp = profile.partnerIncludeStatePension !== false ? (profile.partnerStatePensionAmountAnnual ?? STATE_PENSION_FULL_ANNUAL) : 0;
   const primaryDbAnnual = (profile.dbPensions || [])
     .filter((d) => d.enabled !== false && (d.owner || 'primary') !== 'partner')
     .reduce((s, d) => s + (d.annualIncome || 0), 0);

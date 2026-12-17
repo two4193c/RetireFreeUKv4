@@ -357,6 +357,7 @@ describe('sankeyEngine - additional view modes and edge cases', () => {
     const profile = {
       ...DEFAULT_PROFILE,
       targetRetirementAge: 60,
+      adjustForInflation: false,
     };
     const fakeProjections = [{
       ...generateProjections(profile, DEFAULT_POTS)[0],

@@ -991,7 +991,7 @@ export function computePlanInsights(
 
   // Opportunity 8b: Early-Retirement Capital Outflow Sequence-of-Returns Ring-Fence Check
   const earlyMajorOutflows = (profile.decumulationLifeEvents || []).filter(
-    (e) => e.enabled !== false && e.type === 'outflow' && (e.amount || 0) >= 50000 && e.age >= targetAge && e.age <= targetAge + 10
+    (e) => e.enabled !== false && e.type === 'expense' && (e.amount || 0) >= 50000 && e.age >= targetAge && e.age <= targetAge + 10
   );
   if (earlyMajorOutflows.length > 0) {
     const primaryEvent = earlyMajorOutflows.sort((a, b) => (b.amount || 0) - (a.amount || 0))[0];
@@ -1030,12 +1030,18 @@ export function computePlanInsights(
   }
 
   // Opportunity 8d: HMRC April 2027 Under-65 S&S ISA -> Cash ISA Transfer Restriction Check
+  const insightsCurrentYear = projections[0]?.year ?? new Date().getFullYear();
   const restrictedIsaTransfers = (profile.potTransfers || []).filter((pt) => {
     if (pt.enabled === false) return false;
     if (pt.sourcePot !== 'stocks_and_shares_isa' || pt.destinationPot !== 'cash_isa') return false;
-    const txYear = pt.date && /^\d{4}-\d{2}-\d{2}/.test(pt.date) ? Number(pt.date.slice(0, 4)) : (pt.targetAge ? currentYear + (pt.targetAge - currentAge) : currentYear);
-    const isPostApril2027 = pt.date && /^\d{4}-\d{2}-\d{2}/.test(pt.date) ? pt.date >= '2027-04-06' : txYear >= 2028;
-    const ownerAgeAtTx = (pt.owner === 'partner' ? (profile.partnerCurrentAge ?? currentAge) : currentAge) + Math.max(0, txYear - currentYear);
+    const txDate = pt.transferDate || '';
+    const txYear = /^\d{4}-\d{2}-\d{2}/.test(txDate)
+      ? Number(txDate.slice(0, 4))
+      : /^\d{4}$/.test(txDate)
+        ? Number(txDate)
+        : (pt.transferAge !== undefined ? insightsCurrentYear + (pt.transferAge - currentAge) : insightsCurrentYear);
+    const isPostApril2027 = /^\d{4}-\d{2}-\d{2}/.test(txDate) ? txDate >= '2027-04-06' : txYear >= 2028;
+    const ownerAgeAtTx = (pt.owner === 'partner' ? (profile.partnerCurrentAge ?? currentAge) : currentAge) + Math.max(0, txYear - insightsCurrentYear);
     return isPostApril2027 && ownerAgeAtTx < 65;
   });
   if (restrictedIsaTransfers.length > 0) {

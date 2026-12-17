@@ -3,7 +3,7 @@ import { solveMaximizedSpend, createCandidateProfile, testFeasibility, disableMa
 import { calculateUKTax } from '../ukTaxEngine';
 import { generateProjections } from '../projectionEngine';
 import { DEFAULT_PROFILE, DEFAULT_POTS, DEFAULT_PARTNER_POTS } from '../defaultData';
-import { InvestmentPots } from '../../types';
+import { InvestmentPots, UserProfile } from '../../types';
 
 describe('maximizedSpendSolver', () => {
   it('solves for a higher sustainable annual spend when wealth is ample', () => {

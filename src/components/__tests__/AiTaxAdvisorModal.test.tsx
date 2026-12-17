@@ -26,6 +26,7 @@ describe('AiTaxAdvisorModal', () => {
 
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     vi.restoreAllMocks();
   });
 
@@ -53,7 +54,8 @@ describe('AiTaxAdvisorModal', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('allows toggling API key settings and saves key to localStorage', () => {
+  it('allows toggling API key settings and saves key to sessionStorage (and clears legacy localStorage)', () => {
+    localStorage.setItem('user_gemini_api_key', 'legacy-key');
     render(
       <AiTaxAdvisorModal
         profile={DEFAULT_PROFILE}
@@ -70,7 +72,8 @@ describe('AiTaxAdvisorModal', () => {
     const keyInput = screen.getByPlaceholderText('AIzaSy...');
     fireEvent.change(keyInput, { target: { value: 'custom-key-123' } });
 
-    expect(localStorage.getItem('user_gemini_api_key')).toBe('custom-key-123');
+    expect(sessionStorage.getItem('user_gemini_api_key')).toBe('custom-key-123');
+    expect(localStorage.getItem('user_gemini_api_key')).toBeNull();
   });
 
   it('generates deterministic tax audit when backend endpoint is unavailable', async () => {

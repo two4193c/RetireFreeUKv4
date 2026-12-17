@@ -132,23 +132,21 @@ describe('Comprehensive 15-Persona App & Output Audit Suite', () => {
         }
 
         // 7. Monte Carlo (Standard & Stressed) & Historic Backtesting
-        const mcStandard = runMonteCarloSimulation(profile, pots, {
+        const mcStandard = runMonteCarloSimulation(profile, pots, tax, {
           ...(profile.monteCarloParams || {}),
           marketScenario: 'standard',
           numSimulations: 150,
-          iterationSeed: 42,
         });
-        const mcStressed = runMonteCarloSimulation(profile, pots, {
+        const mcStressed = runMonteCarloSimulation(profile, pots, tax, {
           ...(profile.monteCarloParams || {}),
           marketScenario: 'stressed',
           numSimulations: 150,
-          iterationSeed: 42,
         });
         expect(mcStandard.successRate).toBeGreaterThanOrEqual(0);
         expect(mcStandard.successRate).toBeLessThanOrEqual(100);
         expect(mcStandard.successRate).toBeGreaterThanOrEqual(mcStressed.successRate - 2);
 
-        const historic = runHistoricModelingSimulation(profile, pots);
+        const historic = runHistoricModelingSimulation(profile, pots, tax);
         expect(historic.totalRuns).toBeGreaterThan(10);
         expect(historic.successRate).toBeGreaterThanOrEqual(0);
         expect(historic.successRate).toBeLessThanOrEqual(100);

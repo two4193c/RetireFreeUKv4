@@ -13,6 +13,13 @@ import { UserProfile, InvestmentPots, TaxCalculationResult } from '../../types';
 vi.mock('../../utils/monteCarloEngine', () => ({
   runMonteCarloSimulation: vi.fn(),
   calculateCashBufferRequiredDetails: vi.fn(),
+  getRecommendedAllocationVolatility: vi.fn(() => ({
+    accumVol: 13.4,
+    decVol: 10.5,
+    equityPctAccum: 80,
+    equityPctDecum: 60,
+    source: 'allocation',
+  })),
 }));
 
 vi.mock('recharts', () => {

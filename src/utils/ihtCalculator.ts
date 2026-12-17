@@ -30,7 +30,9 @@ export interface IhtMilestoneResult {
   grossIhtLiability: number;
   insurancePayout: number;
   netIhtLiability: number;
+  post75BeneficiaryIncomeTax: number;
   netPassedToHeirs: number;
+  netPassedToHeirsAfterPensionTax: number;
   effectiveIhtRate: string;
   cumulativeAnnualGifting: number;
   isSpouseTransfer: boolean;
@@ -71,8 +73,12 @@ export function calculateIhtAtAge(
       newHomeCostAtDownsize * Math.pow(1 + propGrowthPct / 100, yearsAfterDownsize)
     );
   } else {
+    const basePropertyVal =
+      (iht.primaryResidenceValue && iht.primaryResidenceValue > 0)
+        ? iht.primaryResidenceValue
+        : (profile.mortgage?.enabled ? (profile.mortgage.propertyValue || 0) : 0);
     grossPropertyValue = Math.round(
-      (iht.primaryResidenceValue || 0) * Math.pow(1 + propGrowthPct / 100, yearsFromNow)
+      basePropertyVal * Math.pow(1 + propGrowthPct / 100, yearsFromNow)
     );
   }
 
@@ -100,6 +106,7 @@ export function calculateIhtAtAge(
       : getRemainingMortgageAtAge(profile, targetAge)
   );
   const propertyValue = Math.max(0, grossPropertyValue - outstandingMortgage);
+  const excessMortgageDebt = Math.max(0, outstandingMortgage - grossPropertyValue);
 
   // Non-pension financial assets (ISA, Cash Savings, GIA, Gilt Ladder) at target age
   const totalIsaPot = Math.round(projectionRow?.isaPot || 0);
@@ -124,11 +131,11 @@ export function calculateIhtAtAge(
   const isSpouseTransfer = nonPensionBeneficiary === 'spouse' && isCouple;
   const isMixedBeneficiary = nonPensionBeneficiary === 'mixed' && isCouple;
 
-  // Gross Estate Valuation before deductions & exemptions
-  const grossEstateValuation = propertyValue + grossNonPensionWealth + pensionWealth + otherAssets;
+  // Gross Estate Valuation before deductions & exemptions (net of any excess mortgage debt above property value)
+  const grossEstateValuation = Math.max(0, propertyValue + grossNonPensionWealth + pensionWealth + otherAssets - excessMortgageDebt);
 
   // Non-Pension & Property Taxable Portion
-  let taxablePropertyAndAssets = propertyValue + taxableNonPensionWealth + otherAssets;
+  let taxablePropertyAndAssets = Math.max(0, propertyValue + taxableNonPensionWealth + otherAssets - excessMortgageDebt);
   if (isSpouseTransfer) {
     taxablePropertyAndAssets = 0;
   } else if (isMixedBeneficiary) {
@@ -146,13 +153,6 @@ export function calculateIhtAtAge(
   // Gross Taxable Estate before annual gifting & PETs
   const grossTaxableEstateBeforeGifting = taxablePropertyAndAssets + taxablePensionPortion;
 
-  // Gross Estate for RNRB Tapering (before BPR and Spousal Exemption)
-  const grossEstateForTaper =
-    propertyValue +
-    grossNonPensionWealth +
-    otherAssets +
-    (iht.includePensionsInEstate ? pensionWealth : 0);
-
   // Cumulative Annual Gifting Deduction (only applied when annual gifting is explicitly toggled on)
   const retirementAge = profile.targetRetirementAge || 60;
   const giftingYears = Math.max(0, targetAge - retirementAge);
@@ -160,8 +160,22 @@ export function calculateIhtAtAge(
     ? (iht.annualGiftingStrategy || 0) * giftingYears
     : 0;
 
+  // Gross Estate for RNRB Tapering (before BPR and Spousal Exemption, net of cumulative annual gifting & excess debt)
+  const grossEstateForTaper = Math.max(
+    0,
+    propertyValue +
+      grossNonPensionWealth +
+      otherAssets +
+      (iht.includePensionsInEstate ? pensionWealth : 0) -
+      excessMortgageDebt -
+      cumulativeAnnualGifting
+  );
+
   // Evaluate Potentially Exempt Transfers (PETs) under HMRC 7-Year Rule & Taper Relief
-  const petGifts = iht.petGifts || [];
+  // HMRC requires applying NRB chronologically (oldest gift first -> highest yearsAgo first)
+  const petGifts = [...(iht.petGifts || [])].sort(
+    (a, b) => (Number(b.yearsAgo) || 0) - (Number(a.yearsAgo) || 0)
+  );
   let failedPetTaxLiability = 0;
   const fullNrb = isCouple ? 650000 : 325000;
   let remainingNrbAfterPets = fullNrb;
@@ -231,8 +245,22 @@ export function calculateIhtAtAge(
   const insurancePayout = iht.lifeInsuranceInTrust || 0;
   const netIhtLiability = Math.max(0, grossIhtLiability - insurancePayout);
 
+  // Post-75 Beneficiary Income Tax on unused DC pension pots (non-spouse death at Age >= 75)
+  // Under post-April 2027 rules, unused pensions suffer IHT (if in estate) and beneficiaries pay marginal Income Tax on the remainder
+  let post75BeneficiaryIncomeTax = 0;
+  if (targetAge >= 75 && !isSpouseTransfer && pensionWealth > 0) {
+    const pensionFractionOfTaxable =
+      netTaxableEstateBeforeAllowances > 0 && taxablePensionPortion > 0
+        ? Math.min(1, taxablePensionPortion / netTaxableEstateBeforeAllowances)
+        : 0;
+    const ihtAttributedToPension = Math.round(netIhtLiability * pensionFractionOfTaxable);
+    const survivingPensionForHeirs = Math.max(0, (isMixedBeneficiary ? Math.round(pensionWealth * 0.5) : pensionWealth) - ihtAttributedToPension);
+    post75BeneficiaryIncomeTax = Math.round(survivingPensionForHeirs * 0.20); // Conservative 20% basic-rate beneficiary benchmark
+  }
+
   // Net Estate passed to beneficiaries / heirs
   const netPassedToHeirs = Math.max(0, grossEstateValuation - netIhtLiability - charityDeduction);
+  const netPassedToHeirsAfterPensionTax = Math.max(0, netPassedToHeirs - post75BeneficiaryIncomeTax);
 
   // Effective Tax Rate
   const effectiveIhtRate =
@@ -265,7 +293,9 @@ export function calculateIhtAtAge(
     grossIhtLiability,
     insurancePayout,
     netIhtLiability,
+    post75BeneficiaryIncomeTax,
     netPassedToHeirs,
+    netPassedToHeirsAfterPensionTax,
     effectiveIhtRate,
     cumulativeAnnualGifting,
     isSpouseTransfer,
@@ -379,7 +409,9 @@ export function calculateSpaSurplusSpendingCheckpoint(
         (spaRow.taxableFixedIncomeReceived || 0) +
         (spaRow.pensionDrawdownTaxable || (spaRow.pensionDrawdown || 0) * 0.75)) /
       Math.max(1, spaDeflator);
-    const householdBasicCeiling = (isCouple ? 2 : 1) * 50270;
+    const priBasicCeiling = profile.taxRegion === 'scotland' ? 43662 : 50270;
+    const partBasicCeiling = (profile.partnerTaxRegion ?? profile.taxRegion) === 'scotland' ? 43662 : 50270;
+    const householdBasicCeiling = isCouple ? (priBasicCeiling + partBasicCeiling) : priBasicCeiling;
     // Leave 15% headroom margin for frozen tax bands / 1st-death Widow's Tax Trap
     const safeBasicHeadroomReal = Math.max(0, (householdBasicCeiling - existingTaxableReal) * 0.85);
     const maxGrossBeforeCliff = Math.round(safeBasicHeadroomReal / Math.max(0.25, pensionShare));

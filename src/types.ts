@@ -711,6 +711,7 @@ export interface MortgageDebtConfig {
   ercEnabled?: boolean;
   ercPercent?: number; // e.g. 1.0, 2.0, 5.0
   ercThresholdPercent?: number; // Allowable annual overpayment without charge (e.g. 10%)
+  ercEndAge?: number; // Optional age when fixed-rate ERC period expires (no ERC charged after this age)
 
   // Retirement Lump Sum Payoff Strategy
   payoffAtRetirement: boolean; // Pay off remaining mortgage balance at target retirement age

@@ -32,10 +32,10 @@ ipcMain.handle('gemini:analyze', async (_event, payload) => {
       (pp.cashIsaBalance ?? 0) +
       (pp.lisaBalance ?? 0)
     : 0;
-  const partnerCashGia = isCouple ? (pp.giaBalance ?? 0) + (pp.cashSavingsBalance ?? 0) : 0;
+  const partnerCashGia = isCouple ? (pp.giaBalance ?? 0) + (pp.cashSavingsBalance ?? 0) + (pp.premiumBondsBalance ?? 0) : 0;
 
   const prompt = `You are a top UK Chartered Financial Planner and UK Tax Advisor.
-Analyze the following UK retirement plan and provide an actionable, highly practical summary with tax efficiency advice based on UK 2025/26 tax rules.
+Analyze the following UK retirement plan and provide an actionable, highly practical summary with tax efficiency advice based on UK 2026/27 & post-April 2027 tax rules.
 
 User Profile:
 - Planning Mode: ${isCouple ? 'COUPLE / JOINT HOUSEHOLD' : 'SINGLE INDIVIDUAL'}
@@ -44,14 +44,14 @@ User Profile:
 - UK Tax Region: ${s(profile?.taxRegion)}
 - Pension Method: ${s(profile?.pensionContributionMethod)}
 - Target Annual Retirement Income: £${s(profile?.targetRetirementIncomeAnnual)} (today's value)
-- State Pension Included: ${profile?.includeStatePension ? 'Yes (£' + s(profile?.statePensionAmountAnnual ?? 11973) + '/yr at age ' + s(profile?.statePensionAge) + ')' : 'No'}
+- State Pension Included: ${profile?.includeStatePension ? 'Yes (£' + s(profile?.statePensionAmountAnnual ?? 12547.6) + '/yr at age ' + s(profile?.statePensionAge) + ')' : 'No'}
 ${isCouple ? `- Partner: ${s(profile?.partnerName) || 'Partner'} (Age ${s(profile?.partnerCurrentAge)}, Retire Age ${s(profile?.partnerTargetRetirementAge)}, Salary £${s(profile?.partnerGrossAnnualSalary)}, Partner State Pension: £${s(profile?.partnerStatePensionAmountAnnual)}/yr)
 - Dual Household Personal Allowance in Drawdown: £25,140/yr tax-free` : ''}
 
 Current Balances & Contributions:
 - Pension Pot: £${s(pots ? ((pots.workplacePensionBalance || 0) + (pots.sippBalance || 0) + partnerPension) : 'N/A')} (Contrib: £${s(taxResult?.totalPensionContributionsAnnual)}/yr)
 - ISA Pot: £${s(pots ? ((pots.stocksAndSharesIsaBalance || 0) + (pots.cashIsaBalance || 0) + (pots.lisaBalance || 0) + partnerIsa) : 'N/A')} (Contrib: £${s(taxResult?.totalIsaContributionsAnnual)}/yr)
-- Cash/GIA Pot: £${s(pots ? ((pots.giaBalance || 0) + (pots.cashSavingsBalance || 0) + partnerCashGia) : 'N/A')}
+- Cash/GIA/Premium Bonds Pot: £${s(pots ? ((pots.giaBalance || 0) + (pots.cashSavingsBalance || 0) + (pots.premiumBondsBalance || 0) + partnerCashGia) : 'N/A')}
 
 Tax Calculations:
 - Marginal Tax Rate: ${s(taxResult?.marginalTaxRate)}%
@@ -114,6 +114,15 @@ function createWindow() {
   });
 
   mainWindow.setMenuBarVisibility(false);
+
+  // Lock down external navigation and popup windows
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const isAllowedLocal = url.startsWith('file://') || url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:');
+    if (!isAllowedLocal) {
+      event.preventDefault();
+    }
+  });
 
   const indexPath = path.join(__dirname, '../dist/index.html');
 

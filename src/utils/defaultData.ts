@@ -356,6 +356,24 @@ export function syncPotTotalsFromSubAccounts(pots: InvestmentPots): InvestmentPo
   return next;
 }
 
+export function getPotTotals(pots: Partial<InvestmentPots> | undefined): {
+  pension: number;
+  isa: number;
+  cashGia: number;
+  total: number;
+} {
+  if (!pots) return { pension: 0, isa: 0, cashGia: 0, total: 0 };
+  const pension = (pots.workplacePensionBalance || 0) + (pots.sippBalance || 0);
+  const isa = (pots.stocksAndSharesIsaBalance || 0) + (pots.cashIsaBalance || 0) + (pots.lisaBalance || 0);
+  const cashGia = (pots.giaBalance || 0) + (pots.cashSavingsBalance || 0) + (pots.premiumBondsBalance || 0);
+  return {
+    pension,
+    isa,
+    cashGia,
+    total: pension + isa + cashGia,
+  };
+}
+
 export function sanitizePots(
   pots?: Partial<InvestmentPots> | null,
   defaultFallback: InvestmentPots = DEFAULT_POTS
@@ -422,8 +440,21 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
   const computedPartnerSp = partnerQYears >= 10 ? Math.round((Math.min(35, Math.max(0, partnerQYears)) / 35) * fullSpPartner * 100) / 100 : 0;
 
   const tripleLockVal = base.enableTripleLock ?? true;
+  const safeCurrentAge = Number.isFinite(Number(base.currentAge)) ? Number(base.currentAge) : DEFAULT_PROFILE.currentAge;
+  const rawLifeExp = Number.isFinite(Number(base.lifeExpectancyAge)) ? Number(base.lifeExpectancyAge) : (DEFAULT_PROFILE.lifeExpectancyAge ?? 95);
+  const clampedLifeExpectancyAge = Math.max(safeCurrentAge + 1, Math.min(115, rawLifeExp));
+
+  const rawMcSims =
+    base.monteCarloParams?.numSimulations && base.monteCarloParams.numSimulations !== 500
+      ? Number(base.monteCarloParams.numSimulations)
+      : (DEFAULT_PROFILE.monteCarloParams?.numSimulations ?? 10000);
+  const clampedMcSims = Number.isFinite(rawMcSims)
+    ? Math.max(100, Math.min(25000, Math.round(rawMcSims)))
+    : 10000;
+
   return {
     ...base,
+    lifeExpectancyAge: clampedLifeExpectancyAge,
     partnerTargetRetirementAge,
     enableTripleLock: tripleLockVal,
     partnerEnableTripleLock: base.partnerEnableTripleLock ?? tripleLockVal,
@@ -448,7 +479,7 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
       ? {
           ...DEFAULT_PROFILE.spendingPhases,
           ...base.spendingPhases,
-          customRanges: base.spendingPhases.customRanges
+          customRanges: Array.isArray(base.spendingPhases.customRanges)
             ? base.spendingPhases.customRanges.map((r) => ({ ...r }))
             : undefined,
         }
@@ -456,7 +487,9 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
     ihtSettings: {
       ...DEFAULT_IHT_SETTINGS,
       ...(base.ihtSettings || {}),
-      petGifts: (base.ihtSettings?.petGifts || []).map((g) => ({ ...g })),
+      petGifts: Array.isArray(base.ihtSettings?.petGifts)
+        ? base.ihtSettings.petGifts.map((g) => ({ ...g }))
+        : [],
     },
     potReturnOverrides: {
       ...DEFAULT_POT_RETURN_OVERRIDES,
@@ -490,28 +523,27 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
         ...(base.investmentFees?.partnerPots || {}),
       },
     },
-    dbPensions: (base.dbPensions || []).map((d) => ({ ...d })),
-    fixedIncomeStreams: (base.fixedIncomeStreams || []).map((f) => ({ ...f })),
-    oneOffContributions: (base.oneOffContributions || []).map((c) => ({ ...c })),
-    potTransfers: base.potTransfers ? base.potTransfers.map((t) => ({ ...t })) : undefined,
-    decumulationLifeEvents: (base.decumulationLifeEvents || []).map((e) => ({ ...e })),
-    crystallisationTranches: (base.crystallisationTranches || []).map((t) => ({ ...t })),
-    partnerCrystallisationTranches: (base.partnerCrystallisationTranches || []).map((t) => ({ ...t })),
-    annuityTranches: (base.annuityTranches || []).map((t) => ({ ...t })),
-    partnerAnnuityTranches: (base.partnerAnnuityTranches || []).map((t) => ({ ...t })),
+    dbPensions: Array.isArray(base.dbPensions) ? base.dbPensions.map((d) => ({ ...d })) : [],
+    fixedIncomeStreams: Array.isArray(base.fixedIncomeStreams) ? base.fixedIncomeStreams.map((f) => ({ ...f })) : [],
+    oneOffContributions: Array.isArray(base.oneOffContributions) ? base.oneOffContributions.map((c) => ({ ...c })) : [],
+    potTransfers: Array.isArray(base.potTransfers) ? base.potTransfers.map((t) => ({ ...t })) : undefined,
+    decumulationLifeEvents: Array.isArray(base.decumulationLifeEvents) ? base.decumulationLifeEvents.map((e) => ({ ...e })) : [],
+    crystallisationTranches: Array.isArray(base.crystallisationTranches) ? base.crystallisationTranches.map((t) => ({ ...t })) : [],
+    partnerCrystallisationTranches: Array.isArray(base.partnerCrystallisationTranches) ? base.partnerCrystallisationTranches.map((t) => ({ ...t })) : [],
+    annuityTranches: Array.isArray(base.annuityTranches) ? base.annuityTranches.map((t) => ({ ...t })) : [],
+    partnerAnnuityTranches: Array.isArray(base.partnerAnnuityTranches) ? base.partnerAnnuityTranches.map((t) => ({ ...t })) : [],
     mortgage: {
       ...DEFAULT_MORTGAGE,
       ...(base.mortgage || {}),
-      lumpSumOverpayments: (base.mortgage?.lumpSumOverpayments || []).map((ls) => ({ ...ls })),
+      lumpSumOverpayments: Array.isArray(base.mortgage?.lumpSumOverpayments) ? base.mortgage.lumpSumOverpayments.map((ls) => ({ ...ls })) : [],
     },
     monteCarloParams: {
       ...DEFAULT_PROFILE.monteCarloParams,
       ...(base.monteCarloParams || {}),
-      numSimulations:
-        base.monteCarloParams?.numSimulations && base.monteCarloParams.numSimulations !== 500
-          ? base.monteCarloParams.numSimulations
-          : (DEFAULT_PROFILE.monteCarloParams?.numSimulations ?? 10000),
-      crashYearDropsPercent: [...(base.monteCarloParams?.crashYearDropsPercent || DEFAULT_PROFILE.monteCarloParams?.crashYearDropsPercent || [30, 15])],
+      numSimulations: clampedMcSims,
+      crashYearDropsPercent: Array.isArray(base.monteCarloParams?.crashYearDropsPercent)
+        ? [...base.monteCarloParams.crashYearDropsPercent]
+        : [...(DEFAULT_PROFILE.monteCarloParams?.crashYearDropsPercent || [30, 15])],
     },
     dynamicSpendingRules: base.dynamicSpendingRules
       ? {

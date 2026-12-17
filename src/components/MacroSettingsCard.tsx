@@ -20,8 +20,8 @@ export const MacroSettingsCard: React.FC<MacroSettingsCardProps> = ({ profile, p
   const overrides = profile.potReturnOverrides || DEFAULT_POT_RETURN_OVERRIDES;
   const aaSplit = profile.assetAllocationSplit || DEFAULT_ASSET_ALLOCATION_SPLIT;
 
-  const realPreReturn = (preReturn - (inflation) || 0).toFixed(1);
-  const realPostReturn = (postReturn - (inflation) || 0).toFixed(1);
+  const realPreReturn = (((1 + preReturn / 100) / (1 + inflation / 100) - 1) * 100).toFixed(1);
+  const realPostReturn = (((1 + postReturn / 100) / (1 + inflation / 100) - 1) * 100).toFixed(1);
 
   const [returnDrafts, setReturnDrafts] = useState<Partial<Record<'equityReturn' | 'bondReturn' | 'cashReturn', string>>>({});
 

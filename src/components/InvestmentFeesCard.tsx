@@ -121,6 +121,7 @@ export const InvestmentFeesCard: React.FC<InvestmentFeesCardProps> = ({ profile,
   const primaryCashIsaBal = pots?.cashIsaBalance ?? profile.cashIsaBalance ?? 0;
   const primaryGiaBal = pots?.giaBalance ?? profile.giaBalance ?? 0;
   const primaryCashSavingsBal = pots?.cashSavingsBalance ?? profile.cashSavingsBalance ?? 0;
+  const primaryPremiumBondsBal = pots?.premiumBondsBalance ?? 0;
 
   const partnerPotsObj = profile.partnerPots;
   const partnerWorkplaceBal = partnerPotsObj?.workplacePensionBalance ?? profile.partnerWorkplacePensionBalance ?? 0;
@@ -130,6 +131,7 @@ export const InvestmentFeesCard: React.FC<InvestmentFeesCardProps> = ({ profile,
   const partnerCashIsaBal = partnerPotsObj?.cashIsaBalance ?? profile.partnerCashIsaBalance ?? 0;
   const partnerGiaBal = partnerPotsObj?.giaBalance ?? profile.partnerGiaBalance ?? 0;
   const partnerCashSavingsBal = partnerPotsObj?.cashSavingsBalance ?? 0;
+  const partnerPremiumBondsBal = partnerPotsObj?.premiumBondsBalance ?? 0;
 
   // Calculate annual drag for all pots
   const calculatePotDragPounds = (balance: number, feePercent: number) => Math.round((balance || 0) * (feePercent / 100));
@@ -178,8 +180,9 @@ export const InvestmentFeesCard: React.FC<InvestmentFeesCardProps> = ({ profile,
     primaryCashIsaBal +
     primaryGiaBal +
     primaryCashSavingsBal +
+    primaryPremiumBondsBal +
     (profile.isCouplePlanning
-      ? partnerWorkplaceBal + partnerSippBal + partnerIsaBal + partnerLisaBal + partnerCashIsaBal + partnerGiaBal + partnerCashSavingsBal
+      ? partnerWorkplaceBal + partnerSippBal + partnerIsaBal + partnerLisaBal + partnerCashIsaBal + partnerGiaBal + partnerCashSavingsBal + partnerPremiumBondsBal
       : 0);
 
   const averageOverallFeePercent = totalInvestedPots > 0 ? (totalAnnualFeeDragPounds / totalInvestedPots) * 100 : globalFeePercent;

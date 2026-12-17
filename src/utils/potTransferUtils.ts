@@ -177,6 +177,9 @@ export function getProjectedPotBalance(
   } else if (potType === 'cash_savings') {
     balance = selectedPots.cashSavingsBalance || 0;
     baselineMonthlyContrib = selectedPots.cashSavingsMonthlyContribution || 0;
+  } else if (potType === 'premium_bonds') {
+    balance = selectedPots.premiumBondsBalance || 0;
+    baselineMonthlyContrib = selectedPots.premiumBondsMonthlyContribution || 0;
   }
 
   // Determine annual growth rate
@@ -189,9 +192,9 @@ export function getProjectedPotBalance(
     else if (potType === 'cash_isa') annualRate = (overrides.cashIsaReturn ?? 4.2) / 100;
     else if (potType === 'lisa') annualRate = (overrides.lisaReturn ?? 6.5) / 100;
     else if (potType === 'gia') annualRate = (overrides.giaReturn ?? 6.5) / 100;
-    else if (potType === 'cash_savings') annualRate = (overrides.cashSavingsReturn ?? 3.5) / 100;
+    else if (potType === 'cash_savings' || potType === 'premium_bonds') annualRate = (overrides.cashSavingsReturn ?? 3.5) / 100;
   } else {
-    if (potType === 'cash_savings') annualRate = 0.035;
+    if (potType === 'cash_savings' || potType === 'premium_bonds') annualRate = 0.035;
     else if (potType === 'cash_isa') annualRate = 0.042;
     else if (potType === 'lisa') annualRate = 0.065;
     else if (potType === 'gia') annualRate = 0.065;

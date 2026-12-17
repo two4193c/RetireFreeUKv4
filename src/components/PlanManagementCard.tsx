@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { PlannerScenario } from '../types';
+import { MAX_IMPORT_FILE_BYTES, parseAndValidateImportJson } from '../utils/importValidation';
 import {
   FolderKanban,
   Save,
@@ -101,31 +102,40 @@ export const PlanManagementCard: React.FC<PlanManagementCardProps> = ({
     setImportErrorMsg(null);
     setImportSuccessMsg(null);
 
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      setImportErrorMsg(
+        `Import file is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is 5 MB.`
+      );
+      e.target.value = '';
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = (evt) => {
-      try {
-        const content = evt.target?.result as string;
-        const parsed = JSON.parse(content);
-        let imported: PlannerScenario[] = [];
+      const content = evt.target?.result as string;
+      const validation = parseAndValidateImportJson(content, file.size);
+      if (!validation.ok) {
+        setImportErrorMsg(validation.error);
+        return;
+      }
 
-        if (Array.isArray(parsed)) {
-          imported = parsed;
-        } else if (parsed && Array.isArray(parsed.scenarios)) {
-          imported = parsed.scenarios;
-        } else if (parsed && parsed.profile && parsed.pots) {
-          imported = [parsed];
-        }
+      const parsed = validation.data;
+      let imported: PlannerScenario[] = [];
 
-        if (imported.length > 0) {
-          onImportScenarios(imported);
-          setImportSuccessMsg(`Loaded ${imported.length} retirement plan scenario(s) for review.`);
-          setTimeout(() => setImportSuccessMsg(null), 4000);
-        } else {
-          setImportErrorMsg('Invalid JSON format: No valid scenario objects found.');
-        }
-      } catch (err) {
-        console.error('Failed to parse JSON file:', err);
-        setImportErrorMsg('Failed to parse JSON file. Please ensure it is valid JSON data.');
+      if (Array.isArray(parsed)) {
+        imported = parsed;
+      } else if (parsed && Array.isArray(parsed.scenarios)) {
+        imported = parsed.scenarios;
+      } else if (parsed && parsed.profile && parsed.pots) {
+        imported = [parsed];
+      }
+
+      if (imported.length > 0) {
+        onImportScenarios(imported);
+        setImportSuccessMsg(`Loaded ${imported.length} retirement plan scenario(s) for review.`);
+        setTimeout(() => setImportSuccessMsg(null), 4000);
+      } else {
+        setImportErrorMsg('Invalid JSON format: No valid scenario objects found.');
       }
     };
     reader.readAsText(file);

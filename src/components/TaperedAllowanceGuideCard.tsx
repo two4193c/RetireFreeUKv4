@@ -83,7 +83,7 @@ export const TaperedAllowanceGuideCard: React.FC = () => {
       <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60 space-y-4 text-xs">
         <h3 className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
           <Percent className="w-4 h-4 text-rose-500" />
-          <span>Tapered Annual Allowance Breakdown (Tax Year 2024/25)</span>
+          <span>Tapered Annual Allowance Breakdown (Tax Year 2026/27)</span>
         </h3>
 
         <div className="overflow-x-auto">

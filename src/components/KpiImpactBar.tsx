@@ -114,7 +114,7 @@ export const KpiImpactBar: React.FC<KpiImpactBarProps> = ({
           ) : (
             <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-semibold text-primary-400 bg-primary-950/60 border border-primary-800/60 px-3 py-1 rounded-xl">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Tax Model 2024/25 Active</span>
+              <span>Tax Model 2026/27 Active</span>
             </div>
           )}
         </div>

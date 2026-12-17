@@ -81,7 +81,7 @@ export const UserGuideCard: React.FC<UserGuideCardProps> = ({
       content: (
         <div className="space-y-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
           <p>
-            Welcome to <strong>RetireFree UK</strong> — your UK-focused retirement planning tool (aligned with 2024/25 & 2025/26 tax rules).
+            Welcome to <strong>RetireFree UK</strong> — your UK-focused retirement planning tool (aligned with 2026/27 & post-April 2027 tax rules).
           </p>
 
           {/* Current Mode Indicator Banner */}
@@ -575,7 +575,7 @@ export const UserGuideCard: React.FC<UserGuideCardProps> = ({
       content: (
         <div className="space-y-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
           <p>
-            Welcome to <strong>RetireFree UK</strong> — your UK-focused retirement planning tool (aligned with 2024/25 & 2025/26 tax rules).
+            Welcome to <strong>RetireFree UK</strong> — your UK-focused retirement planning tool (aligned with 2026/27 & post-April 2027 tax rules).
           </p>
 
           {/* Current Mode Indicator Banner */}

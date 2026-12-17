@@ -19,6 +19,8 @@ import {
   computeDecumulationMarriageAllowanceCredit,
   allocateLumpSumToPots,
   calculatePSAAndSavingsTax,
+  calculateDividendTax,
+  calculateCapitalGainsTax,
   calculateUKStampDuty,
 } from './ukTaxEngine';
 import {
@@ -36,7 +38,7 @@ import {
 } from '../config/ukTaxRates';
 import { solveTaxOptimalAnnualDrawdown } from './taxOptimizerSolver';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
+import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
 
 export { getPensionAccessAge, getLsaLimit };
 
@@ -294,6 +296,7 @@ export function generateProjections(
   let primaryLisaPot = cleanPots.lisaBalance;
   let primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
   let primaryGiaPot = cleanPots.giaBalance;
+  let primaryGiaCostBasis = cleanPots.giaBalance;
   let primaryCashSavingsPot = cleanPots.cashSavingsBalance;
   let primaryPremiumBondsPot = Math.min(50000, cleanPots.premiumBondsBalance ?? 0);
   if ((cleanPots.premiumBondsBalance ?? 0) > 50000) {
@@ -313,6 +316,7 @@ export function generateProjections(
   let partnerGiaPot = profile.isCouplePlanning
     ? partnerPots.giaBalance
     : 0;
+  let partnerGiaCostBasis = partnerGiaPot;
   let partnerCashSavingsPot = profile.isCouplePlanning
     ? partnerPots.cashSavingsBalance
     : 0;
@@ -346,7 +350,7 @@ export function generateProjections(
 
   const partnerPensionAccessAge = profile.isCouplePlanning ? getPartnerPensionAccessAge(profile) : 57;
   const partnerLumpSumTakeAge = profile.isCouplePlanning ? getPartnerLumpSumTakeAge(profile) : 57;
-  const partnerMaxLsa = profile.isCouplePlanning ? getPartnerLsaLimit(profile) : 268275;
+  const partnerMaxLsa = profile.isCouplePlanning ? getPartnerLsaLimit(profile) : LSA_STANDARD_LIMIT;
 
   const partnerTaxResult = profile.isCouplePlanning ? calculatePartnerUKTax(profile, partnerPots) : null;
   let partnerDead = false;
@@ -413,7 +417,6 @@ export function generateProjections(
   // Dynamic Spending (Guyton-Klinger Guardrails) state across decumulation
   let gkInitialWithdrawalRate: number | null = null;
   let gkSpendingMultiplier = 1.0;
-  let gkPreviousNominalSpending: number | null = null;
   let gkPrevPhaseBaseTarget: number | null = null;
   let gkPrevRealNetNeed: number | null = null;
 
@@ -2662,10 +2665,19 @@ function parseAnnuityTypeConfig(type?: string) {
       ) : { savingsInterestTax: 0, personalSavingsAllowance: 1000 };
 
       const accumSavingsTax = primaryPsa.savingsInterestTax + partnerPsa.savingsInterestTax;
+      // UK GIA Dividend Tax (up to 2.0% illustrative equity dividend yield, scaled to 0% when GIA return is 0%, £500 HMRC dividend allowance)
+      const priAccumDivYield = Math.min(0.02, Math.max(0, primaryAccumGiaRate * 0.4));
+      const partAccumDivYield = Math.min(0.02, Math.max(0, partnerAccumGiaRate * 0.4));
+      const primaryGiaDivTax = primaryGiaPot > 0 && priAccumDivYield > 0
+        ? calculateDividendTax(priPostPaAccum, primaryGiaPot * priAccumDivYield).dividendTax
+        : 0;
+      const partnerGiaDivTax = (profile.isCouplePlanning && !partnerDead && partnerGiaPot > 0 && partAccumDivYield > 0)
+        ? calculateDividendTax(partPostPaAccum, partnerGiaPot * partAccumDivYield).dividendTax
+        : 0;
       const totalPsaUsed = Math.min(primaryPsa.personalSavingsAllowance, primaryCashInterest) + (profile.isCouplePlanning ? Math.min(partnerPsa.personalSavingsAllowance, partnerCashInterest) : 0);
 
       const cashGrowthNet = Math.max(0, primaryCashInterest + partnerCashInterest - accumSavingsTax);
-      const estimatedPotGrowth = Math.round(pensionGrowth + isaGrowth + giaGrowth + cashGrowthNet);
+      const estimatedPotGrowth = Math.round(pensionGrowth + isaGrowth + Math.max(0, giaGrowth - primaryGiaDivTax - partnerGiaDivTax) + cashGrowthNet);
 
       const applyGrowthToPot = (pot: number, contrib: number, rate: number) => {
         return Math.max(0, pot + getGrowth(pot, contrib, rate));
@@ -2680,7 +2692,8 @@ function parseAnnuityTypeConfig(type?: string) {
       primaryLisaPot = applyGrowthToPot(primaryLisaPot, primaryLisaContribThisYr, primaryAccumIsaRate);
       primaryIsaPot = primarySsIsaPot + primaryCashIsaPot + primaryLisaPot;
       
-      primaryGiaPot = applyGrowthToPot(primaryGiaPot, primaryGiaContribThisYr, primaryAccumGiaRate);
+      primaryGiaPot = Math.max(0, applyGrowthToPot(primaryGiaPot, primaryGiaContribThisYr, primaryAccumGiaRate) - primaryGiaDivTax);
+      primaryGiaCostBasis += primaryGiaContribThisYr;
       primaryCashSavingsPot = applyGrowthToPot(primaryCashSavingsPot, primaryCashSavingsContribThisYr, accumCashRate) - primaryPsa.savingsInterestTax;
       // Premium Bonds grow tax-free (0% tax on prize returns), capped at £50,000 statutory holding limit (excess prizes paid out to Cash Savings)
       const grownPriPbAccum = applyGrowthToPot(primaryPremiumBondsPot, 0, accumCashRate);
@@ -2702,7 +2715,8 @@ function parseAnnuityTypeConfig(type?: string) {
         partnerLisaPot = applyGrowthToPot(partnerLisaPot, partnerLisaContribThisYr, partnerAccumIsaRate);
         partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot;
         
-        partnerGiaPot = applyGrowthToPot(partnerGiaPot, partnerGiaContribThisYr, partnerAccumGiaRate);
+        partnerGiaPot = Math.max(0, applyGrowthToPot(partnerGiaPot, partnerGiaContribThisYr, partnerAccumGiaRate) - partnerGiaDivTax);
+        partnerGiaCostBasis += partnerGiaContribThisYr;
         partnerCashSavingsPot = applyGrowthToPot(partnerCashSavingsPot, partnerCashSavingsContribThisYr, accumCashRate) - partnerPsa.savingsInterestTax;
         const grownPartPbAccum = applyGrowthToPot(partnerPremiumBondsPot, 0, accumCashRate);
         if (grownPartPbAccum > 50000) {
@@ -3060,6 +3074,8 @@ function parseAnnuityTypeConfig(type?: string) {
       });
     } else {
       // DECUMULATION PHASE
+      const priGiaOpeningForDiv = primaryGiaPot;
+      const partGiaOpeningForDiv = partnerGiaPot;
 
       // Pot-specific growth rates (if overrides enabled)
       const overrides = profile.potReturnOverrides;
@@ -3295,6 +3311,7 @@ function parseAnnuityTypeConfig(type?: string) {
       if (profile.dynamicSpendingRules?.enabled) {
         const rules = profile.dynamicSpendingRules;
         const rawWealthForGk = Math.max(0, pensionPot + isaPot + cashGiaPot + preDrawPriGiltBal + preDrawPartGiltBal);
+        // Current-age life-event outflows were already deducted by processLifeEventsThisYear() above, so includeCurrentAge is false here.
         const reservedCapForGk = getReservedFutureCapitalForGk(profile, age, inflationFactor, false);
         const totalWealthForGk = Math.max(0, rawWealthForGk - reservedCapForGk);
         const plannedBaseNominal = requiredNetIncomeTarget;
@@ -3327,42 +3344,42 @@ function parseAnnuityTypeConfig(type?: string) {
             gkInitialWithdrawalRate = anchorWealthForGk > 0 ? initialNetPortfolioDraw / anchorWealthForGk : 0.04;
           }
           gkSpendingMultiplier = 1.0;
-          gkPreviousNominalSpending = Math.max(essentialFloorNominal, plannedBaseNominal);
-          requiredNetIncomeTarget = gkPreviousNominalSpending;
+          requiredNetIncomeTarget = Math.max(essentialFloorNominal, plannedBaseNominal);
         } else {
-          let candidateSpend: number;
-          if (rules.phaseAwareGuardrails) {
-            candidateSpend = plannedBaseNominal * gkSpendingMultiplier;
-          } else {
-            const stepRate = profile.incomeIncreaseMode === 'custom'
-              ? (profile.customIncomeIncreasePercent ?? 0) / 100
-              : inflation;
-            const skipInfl = Boolean(rules.skipInflationOnNegativeReturn) && estimatedPotGrowth < 0;
-            const stepMult = skipInfl ? 1 : 1 + stepRate;
-            candidateSpend = (gkPreviousNominalSpending ?? plannedBaseNominal) * stepMult;
-          }
+          const stepRate = profile.incomeIncreaseMode === 'custom'
+            ? (profile.customIncomeIncreasePercent ?? 0) / 100
+            : inflation;
+          const preStepSpend = plannedBaseNominal * gkSpendingMultiplier;
+          const netPortfolioDraw = Math.max(0, preStepSpend - netInitialIncomeSecured);
+          const floorMultiplier = plannedBaseNominal > 0
+            ? Math.min(1, essentialFloorNominal / plannedBaseNominal)
+            : undefined;
+          const gkPriorReturn = rawWealthForGk > 0
+            ? estimatedPotGrowth / rawWealthForGk
+            : (estimatedPotGrowth < 0 ? -0.01 : 0);
 
-          const netPortfolioDraw = Math.max(0, candidateSpend - netInitialIncomeSecured);
-          const currentWr = totalWealthForGk > 0 ? netPortfolioDraw / totalWealthForGk : (netPortfolioDraw > 0 ? 1 : 0);
-          const upperTrigger = gkInitialWithdrawalRate * (1 + (rules.capitalPreservationThresholdPercent ?? 20) / 100);
-          const lowerTrigger = gkInitialWithdrawalRate * (1 - (rules.prosperityThresholdPercent ?? 20) / 100);
-          const remainingYears = Math.max(0, effectiveMaxAge - age);
-          const cutsSuspended = Boolean(rules.suspendCutsInLateRetirement) && (age >= 80 || remainingYears <= 12);
+          const gkStep = evaluateGuytonKlingerStep({
+            currentMultiplier: gkSpendingMultiplier,
+            initialNetWithdrawalRate: gkInitialWithdrawalRate,
+            currentNetPortfolioWithdrawal: netPortfolioDraw,
+            currentPortfolioWealth: totalWealthForGk,
+            priorYearReturn: gkPriorReturn,
+            inflationRate: stepRate,
+            age,
+            horizonEndAge: effectiveMaxAge,
+            capitalPreservationThresholdPercent: rules.capitalPreservationThresholdPercent ?? 20,
+            capitalPreservationCutPercent: rules.capitalPreservationCutPercent ?? 10,
+            prosperityThresholdPercent: rules.prosperityThresholdPercent ?? 20,
+            prosperityIncreasePercent: rules.prosperityIncreasePercent ?? 10,
+            skipInflationOnNegativeReturn: Boolean(rules.skipInflationOnNegativeReturn),
+            suspendCutsInLateRetirement: Boolean(rules.suspendCutsInLateRetirement),
+            lateRetirementSuspensionYears: 12,
+            floorMultiplier,
+            suppressProsperityRaise: hasMajorCapitalOutflowAtAge(profile, age) || phasedTaxFreeIncomeThisYear > 0,
+          });
 
-          const isMajorOutflowYear = hasMajorCapitalOutflowAtAge(profile, age);
-          if (gkInitialWithdrawalRate > 0 && currentWr > upperTrigger && !cutsSuspended) {
-            const cutFactor = 1 - Math.max(0, Math.min(50, rules.capitalPreservationCutPercent ?? 10)) / 100;
-            candidateSpend *= cutFactor;
-            gkSpendingMultiplier *= cutFactor;
-          } else if (!isMajorOutflowYear && gkInitialWithdrawalRate > 0 && currentWr < lowerTrigger && totalWealthForGk > 0) {
-            const incFactor = 1 + Math.max(0, Math.min(50, rules.prosperityIncreasePercent ?? 10)) / 100;
-            candidateSpend *= incFactor;
-            gkSpendingMultiplier *= incFactor;
-          }
-
-          candidateSpend = Math.max(essentialFloorNominal, candidateSpend);
-          requiredNetIncomeTarget = candidateSpend;
-          gkPreviousNominalSpending = candidateSpend;
+          gkSpendingMultiplier = gkStep.nextMultiplier;
+          requiredNetIncomeTarget = Math.max(essentialFloorNominal, plannedBaseNominal * gkSpendingMultiplier);
         }
 
         drawdownNetTarget = effectiveReinvestExcess
@@ -4214,6 +4231,65 @@ function parseAnnuityTypeConfig(type?: string) {
           cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
           cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
         }
+      }
+
+      // Compute UK GIA Dividend Tax (up to 2.0% yield on opening GIA balance, scaled to 0% when return is 0%, £500 HMRC allowance) & Realised CGT (£3,000 AEA, 18%/24%) in Decumulation
+      const decumGiaDivYield = Math.min(0.02, Math.max(0, returnBaseGross * 0.4));
+      const priTaxableIncRealForGia = Math.max(0, ((primaryTaxableGuaranteed + priDrawTaxable) / inflationFactor) - PERSONAL_ALLOWANCE);
+      const partTaxableIncRealForGia = Math.max(0, ((partnerTaxableGuaranteed + partDrawTaxable) / inflationFactor) - PERSONAL_ALLOWANCE);
+      const priGiaDivTaxNominal = priGiaOpeningForDiv > 0 && decumGiaDivYield > 0
+        ? calculateDividendTax(priTaxableIncRealForGia, (priGiaOpeningForDiv / inflationFactor) * decumGiaDivYield).dividendTax * inflationFactor
+        : 0;
+      const partGiaDivTaxNominal = (profile.isCouplePlanning && !partnerDead && partGiaOpeningForDiv > 0 && decumGiaDivYield > 0)
+        ? calculateDividendTax(partTaxableIncRealForGia, (partGiaOpeningForDiv / inflationFactor) * decumGiaDivYield).dividendTax * inflationFactor
+        : 0;
+
+      // Estimate realised CGT on GIA drawdown using proportional cost basis (18%/24% above £3,000 AEA)
+      let priGiaCgtNominal = 0;
+      if (primaryCashDrawdown > 0 && primaryGiaCostBasis > 0 && primaryGiaPot >= 0) {
+        const preDrawPriGia = primaryGiaPot + primaryCashDrawdown;
+        const gainRatio = preDrawPriGia > 0 ? Math.max(0, 1 - Math.min(1, primaryGiaCostBasis / preDrawPriGia)) : 0;
+        const realisedGainReal = (primaryCashDrawdown * gainRatio) / inflationFactor;
+        if (realisedGainReal > 0) {
+          priGiaCgtNominal = calculateCapitalGainsTax(priTaxableIncRealForGia, realisedGainReal).cgtTax * inflationFactor;
+        }
+        primaryGiaCostBasis = preDrawPriGia > 0 ? primaryGiaCostBasis * (primaryGiaPot / preDrawPriGia) : 0;
+      }
+      let partGiaCgtNominal = 0;
+      if (profile.isCouplePlanning && !partnerDead && partnerCashDrawdown > 0 && partnerGiaCostBasis > 0 && partnerGiaPot >= 0) {
+        const preDrawPartGia = partnerGiaPot + partnerCashDrawdown;
+        const gainRatio = preDrawPartGia > 0 ? Math.max(0, 1 - Math.min(1, partnerGiaCostBasis / preDrawPartGia)) : 0;
+        const realisedGainReal = (partnerCashDrawdown * gainRatio) / inflationFactor;
+        if (realisedGainReal > 0) {
+          partGiaCgtNominal = calculateCapitalGainsTax(partTaxableIncRealForGia, realisedGainReal).cgtTax * inflationFactor;
+        }
+        partnerGiaCostBasis = preDrawPartGia > 0 ? partnerGiaCostBasis * (partnerGiaPot / preDrawPartGia) : 0;
+      }
+
+      const totalPriGiaTax = priGiaDivTaxNominal + priGiaCgtNominal;
+      const totalPartGiaTax = partGiaDivTaxNominal + partGiaCgtNominal;
+      if (totalPriGiaTax > 0) {
+        const fromGia = Math.min(primaryGiaPot, totalPriGiaTax);
+        primaryGiaPot = Math.max(0, primaryGiaPot - fromGia);
+        const remTax = totalPriGiaTax - fromGia;
+        if (remTax > 0 && primaryCashSavingsPot > 0) {
+          primaryCashSavingsPot = Math.max(0, primaryCashSavingsPot - remTax);
+        }
+      }
+      if (totalPartGiaTax > 0) {
+        const fromGia = Math.min(partnerGiaPot, totalPartGiaTax);
+        partnerGiaPot = Math.max(0, partnerGiaPot - fromGia);
+        const remTax = totalPartGiaTax - fromGia;
+        if (remTax > 0 && partnerCashSavingsPot > 0) {
+          partnerCashSavingsPot = Math.max(0, partnerCashSavingsPot - remTax);
+        }
+      }
+      if (totalPriGiaTax > 0 || totalPartGiaTax > 0) {
+        primaryCashGiaPot = primaryCashSavingsPot + primaryPremiumBondsPot + primaryGiaPot;
+        partnerCashGiaPot = partnerCashSavingsPot + partnerPremiumBondsPot + partnerGiaPot;
+        giaPot = primaryGiaPot + partnerGiaPot;
+        cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+        cashGiaPot = primaryCashGiaPot + partnerCashGiaPot;
       }
 
       // Compute total retirement tax using strict individual assessment

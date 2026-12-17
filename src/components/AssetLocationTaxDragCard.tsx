@@ -270,6 +270,7 @@ export const AssetLocationTaxDragCard: React.FC<AssetLocationTaxDragCardProps> =
     let primaryLisa = 0;
     let primaryGia = 0;
     let primaryCash = 0;
+    let primaryPremiumBonds = 0;
 
     if (useRetirement && retirementRow) {
       const totalInitPrimaryPension = (Number(pots.workplacePensionBalance) || 0) + (Number(pots.sippBalance) || 0);
@@ -285,6 +286,7 @@ export const AssetLocationTaxDragCard: React.FC<AssetLocationTaxDragCardProps> =
       primaryLisa = Number(retirementRow.primaryLisaPot ?? (!isCouple ? retirementRow.lisaPot : 0) ?? 0);
       primaryGia = Number(retirementRow.primaryGiaPot ?? (!isCouple ? retirementRow.giaPot : 0) ?? 0);
       primaryCash = Number(retirementRow.primaryCashSavingsPot ?? (!isCouple ? retirementRow.cashSavingsPot : 0) ?? 0);
+      primaryPremiumBonds = Number(retirementRow.primaryPremiumBondsPot ?? (!isCouple ? retirementRow.premiumBondsPot : 0) ?? 0);
     } else {
       primaryWp = Number(pots.workplacePensionBalance || 0);
       primarySipp = Number(pots.sippBalance || 0);
@@ -293,6 +295,7 @@ export const AssetLocationTaxDragCard: React.FC<AssetLocationTaxDragCardProps> =
       primaryLisa = Number(pots.lisaBalance || 0);
       primaryGia = Number(pots.giaBalance || 0);
       primaryCash = Number(pots.cashSavingsBalance || 0);
+      primaryPremiumBonds = Number(pots.premiumBondsBalance || 0);
     }
 
     if (primaryWp > 0) {
@@ -360,6 +363,15 @@ export const AssetLocationTaxDragCard: React.FC<AssetLocationTaxDragCardProps> =
         owner: 'primary',
       });
     }
+    if (primaryPremiumBonds > 0) {
+      list.push({
+        id: 'primary_premium_bonds',
+        name: `${profile.name || 'Primary'} Premium Bonds`,
+        enclave: 'tax_free',
+        balance: primaryPremiumBonds,
+        owner: 'primary',
+      });
+    }
 
     // Partner Pots (if couple)
     if (isCouple) {
@@ -370,6 +382,7 @@ export const AssetLocationTaxDragCard: React.FC<AssetLocationTaxDragCardProps> =
       let partnerLisa = 0;
       let partnerGia = 0;
       let partnerCash = 0;
+      let partnerPremiumBonds = 0;
 
       const partnerPotsObj = profile.partnerPots;
       const partnerInitWp = Number(partnerPotsObj?.workplacePensionBalance ?? profile.partnerWorkplacePensionBalance ?? 0);
@@ -388,6 +401,7 @@ export const AssetLocationTaxDragCard: React.FC<AssetLocationTaxDragCardProps> =
         partnerLisa = Number(retirementRow.partnerLisaPot ?? 0);
         partnerGia = Number(retirementRow.partnerGiaPot ?? 0);
         partnerCash = Number(retirementRow.partnerCashSavingsPot ?? 0);
+        partnerPremiumBonds = Number(retirementRow.partnerPremiumBondsPot ?? 0);
       } else {
         partnerWp = partnerInitWp;
         partnerSipp = partnerInitSipp;
@@ -396,6 +410,7 @@ export const AssetLocationTaxDragCard: React.FC<AssetLocationTaxDragCardProps> =
         partnerLisa = Number(partnerPotsObj?.lisaBalance ?? 0);
         partnerGia = Number(partnerPotsObj?.giaBalance ?? 0);
         partnerCash = Number(partnerPotsObj?.cashSavingsBalance ?? 0);
+        partnerPremiumBonds = Number(partnerPotsObj?.premiumBondsBalance ?? 0);
       }
 
       if (partnerWp > 0) {
@@ -460,6 +475,15 @@ export const AssetLocationTaxDragCard: React.FC<AssetLocationTaxDragCardProps> =
           name: `${profile.partnerName || 'Partner'} Cash Savings`,
           enclave: 'tax_exposed',
           balance: partnerCash,
+          owner: 'partner',
+        });
+      }
+      if (partnerPremiumBonds > 0) {
+        list.push({
+          id: 'partner_premium_bonds',
+          name: `${profile.partnerName || 'Partner'} Premium Bonds`,
+          enclave: 'tax_free',
+          balance: partnerPremiumBonds,
           owner: 'partner',
         });
       }

@@ -23,7 +23,8 @@ export const AiTaxAdvisorModal: React.FC<AiTaxAdvisorModalProps> = ({
   const [analysisSource, setAnalysisSource] = useState<'gemini_ai' | 'local_fallback' | null>(null);
   const [customApiKey, setCustomApiKey] = useState<string>(() => {
     try {
-      return localStorage.getItem('user_gemini_api_key') || '';
+      localStorage.removeItem('user_gemini_api_key');
+      return sessionStorage.getItem('user_gemini_api_key') || '';
     } catch {
       return '';
     }
@@ -104,7 +105,12 @@ export const AiTaxAdvisorModal: React.FC<AiTaxAdvisorModalProps> = ({
   const saveCustomApiKey = (key: string) => {
     setCustomApiKey(key);
     try {
-      localStorage.setItem('user_gemini_api_key', key);
+      localStorage.removeItem('user_gemini_api_key');
+      if (key) {
+        sessionStorage.setItem('user_gemini_api_key', key);
+      } else {
+        sessionStorage.removeItem('user_gemini_api_key');
+      }
     } catch {
       // ignore storage access errors
     }
@@ -114,19 +120,20 @@ export const AiTaxAdvisorModal: React.FC<AiTaxAdvisorModalProps> = ({
     setLoading(true);
     setError(null);
 
-    const requestPayload = {
+    const basePayload = {
       profile,
       pots,
       taxResult,
       projectedAtRetirement,
       depletionAge: depletedYear?.age,
-      apiKey: customApiKey || undefined,
-      customApiKey: customApiKey || undefined,
     };
 
     if (typeof window !== 'undefined' && window.electronAPI?.analyzeTaxPlan) {
       try {
-        const ipcData = await window.electronAPI.analyzeTaxPlan(requestPayload);
+        const ipcData = await window.electronAPI.analyzeTaxPlan({
+          ...basePayload,
+          apiKey: customApiKey || undefined,
+        });
         if (typeof ipcData?.taxEfficiencyScore === 'number') {
           setAnalysis(ipcData);
           setAnalysisSource('gemini_ai');
@@ -141,10 +148,14 @@ export const AiTaxAdvisorModal: React.FC<AiTaxAdvisorModalProps> = ({
       }
     } else {
       try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (customApiKey.trim()) {
+          headers['x-gemini-api-key'] = customApiKey.trim();
+        }
         const res = await fetch('/api/gemini/analyze', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestPayload),
+          headers,
+          body: JSON.stringify(basePayload),
         });
 
         if (res.ok) {
@@ -255,7 +266,7 @@ export const AiTaxAdvisorModal: React.FC<AiTaxAdvisorModalProps> = ({
                       onChange={(e) => saveCustomApiKey(e.target.value)}
                       className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
                     />
-                    <p className="text-[10px] text-slate-400">Saved locally in your browser. If empty, uses server key or deterministic UK Tax Audit engine.</p>
+                    <p className="text-[10px] text-slate-400">Stored for this browser session only. If empty, uses server key or deterministic UK Tax Audit engine.</p>
                   </div>
                 )}
               </div>
@@ -275,7 +286,7 @@ export const AiTaxAdvisorModal: React.FC<AiTaxAdvisorModalProps> = ({
             <div className="text-center py-12 space-y-3">
               <RefreshCw className="w-8 h-8 text-primary-600 animate-spin mx-auto" />
               <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                Evaluating UK 2024/25 tax bands, allowances & retirement drawdown...
+                Evaluating UK 2026/27 tax bands, allowances & retirement drawdown...
               </p>
             </div>
           )}

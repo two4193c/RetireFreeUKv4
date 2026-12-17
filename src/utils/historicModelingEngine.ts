@@ -7,7 +7,7 @@ import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD
 import { HISTORIC_MARKET_DATA, getHistoricSequence, HistoricYearData } from '../data/historicMarketData';
 import { getPotFeePercent } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
+import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
 
 function normalizeAssetAllocation(
@@ -1468,14 +1468,16 @@ export function runHistoricModelingSimulation(
         // Target income calculations accounting for Guyton-Klinger guardrails (net portfolio withdrawal rate)
         const baseSpendingTarget = getActualSpendingTargetForAge(profile, age);
         if (profile.dynamicSpendingRules?.enabled) {
+          const rules = profile.dynamicSpendingRules;
           const rawTotalWealth = pensionPot + isaPot + cashGiaPot + unmaturedGiltValue;
-          const reservedFutureCapital = getReservedFutureCapitalForGk(profile, age, incomeIncreaseFactor, true);
+          // GK runs prior to deducting this year's lifeEventsExpenseThisYear, so includeCurrentAge is true.
+          const reservedFutureCapital = getReservedFutureCapitalForGk(profile, age, cumulativeInflationFactor, true);
           const totalWealth = Math.max(0, rawTotalWealth - reservedFutureCapital);
           const nominalBaseTarget = baseSpendingTarget * incomeIncreaseFactor;
           const netBasePortfolioNeed = Math.max(0, nominalBaseTarget - netGuaranteedIncome);
           const currRealNetNeed = netBasePortfolioNeed / Math.max(0.01, incomeIncreaseFactor);
           if (
-            profile.dynamicSpendingRules.phaseAwareGuardrails &&
+            rules.phaseAwareGuardrails &&
             prevRealNetNeed > 0 &&
             initialWithdrawalRate > 0
           ) {
@@ -1490,32 +1492,38 @@ export function runHistoricModelingSimulation(
 
           if (initialWithdrawalRate === 0 && rawTotalWealth > 0) {
             const anchorWealth = totalWealth > 0 ? totalWealth : rawTotalWealth;
-            initialWithdrawalRate = netBasePortfolioNeed / anchorWealth;
+            initialWithdrawalRate = rules.targetStartingWithdrawalRate && rules.targetStartingWithdrawalRate > 0
+              ? rules.targetStartingWithdrawalRate / 100
+              : (netBasePortfolioNeed / anchorWealth);
           } else if (initialWithdrawalRate > 0 && rawTotalWealth > 0) {
             const netCurrentPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedIncome);
-            const currentWithdrawalRate = totalWealth > 0 ? netCurrentPortfolioNeed / totalWealth : (netCurrentPortfolioNeed > 0 ? 1 : 0);
-            const presThresh = 1 + (profile.dynamicSpendingRules.capitalPreservationThresholdPercent / 100);
-            const presCut = profile.dynamicSpendingRules.capitalPreservationCutPercent / 100;
-            const prospThresh = 1 - (profile.dynamicSpendingRules.prosperityThresholdPercent / 100);
-            const prospInc = profile.dynamicSpendingRules.prosperityIncreasePercent / 100;
-            const suspendCuts = Boolean(
-              profile.dynamicSpendingRules.suspendCutsInLateRetirement &&
-              (age >= 80 || (maxAge - age) <= 10)
-            );
+            const rawFloor = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
+              ? profile.essentialRetirementIncomeAnnual
+              : Math.round(baseSpendingTarget * 0.65);
+            const essentialFloor = Math.min(rawFloor, baseSpendingTarget);
+            const floorMultiplier = baseSpendingTarget > 0 ? Math.min(1, essentialFloor / baseSpendingTarget) : undefined;
 
-            const isMajorOutflowYear = hasMajorCapitalOutflowAtAge(profile, age);
-            if (currentWithdrawalRate > (initialWithdrawalRate * presThresh)) {
-              if (!suspendCuts) {
-                gkMultiplier *= (1 - presCut);
-              }
-            } else if (!isMajorOutflowYear && currentWithdrawalRate < (initialWithdrawalRate * prospThresh)) {
-              gkMultiplier *= (1 + prospInc);
-            }
+            const gkStep = evaluateGuytonKlingerStep({
+              currentMultiplier: gkMultiplier,
+              initialNetWithdrawalRate: initialWithdrawalRate,
+              currentNetPortfolioWithdrawal: netCurrentPortfolioNeed,
+              currentPortfolioWealth: totalWealth,
+              priorYearReturn: blendedReturnRate,
+              inflationRate: hInf,
+              age,
+              horizonEndAge: maxAge,
+              capitalPreservationThresholdPercent: rules.capitalPreservationThresholdPercent,
+              capitalPreservationCutPercent: rules.capitalPreservationCutPercent,
+              prosperityThresholdPercent: rules.prosperityThresholdPercent,
+              prosperityIncreasePercent: rules.prosperityIncreasePercent,
+              skipInflationOnNegativeReturn: Boolean(rules.skipInflationOnNegativeReturn),
+              suspendCutsInLateRetirement: Boolean(rules.suspendCutsInLateRetirement),
+              lateRetirementSuspensionYears: 12,
+              floorMultiplier,
+              suppressProsperityRaise: hasMajorCapitalOutflowAtAge(profile, age),
+            });
 
-            if (profile.dynamicSpendingRules.skipInflationOnNegativeReturn && blendedReturnRate < 0 && !suspendCuts) {
-              // Cancel out this year's inflation growth
-              gkMultiplier /= (1 + hInf);
-            }
+            gkMultiplier = gkStep.nextMultiplier;
           }
         }
 
@@ -1529,7 +1537,7 @@ export function runHistoricModelingSimulation(
             : Math.round(baseSpendingTarget * 0.65);
           const essentialFloor = Math.min(rawFloor, baseSpendingTarget);
           if (baseSpendingTarget > 0 && actualSpendingBase < essentialFloor) {
-            // Clamp the multiplier itself so it can't ratchet down invisibly below the floor
+            // Safety clamp if essential floor changed due to spending phase step-down
             gkMultiplier = essentialFloor / baseSpendingTarget;
             actualSpendingBase = essentialFloor;
             maxDrawdownIncomeTarget = baseIncomeTarget * gkMultiplier;

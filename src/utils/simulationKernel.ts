@@ -148,8 +148,16 @@ export function computePensionDrawTaxSplit(
 export interface GuytonKlingerStepInput {
   currentMultiplier: number;
   initialNetWithdrawalRate: number;
-  plannedNetWithdrawalNow: number;
-  plannedNetWithdrawalAtRet: number;
+  /**
+   * Optional direct nominal net portfolio withdrawal for the current year
+   * (e.g. `Math.max(0, candidateSpend - netGuaranteedIncome)`).
+   * When provided, this is divided directly by `currentPortfolioWealth` (or treated as
+   * 100% withdrawal rate if `currentPortfolioWealth <= 0 && currentNetPortfolioWithdrawal > 0`),
+   * without re-multiplying by `currentMultiplier` or re-applying `phaseAwareGuardrails`.
+   */
+  currentNetPortfolioWithdrawal?: number;
+  plannedNetWithdrawalNow?: number;
+  plannedNetWithdrawalAtRet?: number;
   currentPortfolioWealth: number;
   priorYearReturn: number;
   inflationRate: number;
@@ -162,12 +170,28 @@ export interface GuytonKlingerStepInput {
   skipInflationOnNegativeReturn?: boolean;
   phaseAwareGuardrails?: boolean;
   suspendCutsInLateRetirement?: boolean;
+  /** Remaining horizon years threshold for late-retirement cut suspension (default: 12). */
+  lateRetirementSuspensionYears?: number;
+  /**
+   * Optional minimum multiplier floor (e.g. `essentialFloor / baseSpendingTarget`).
+   * Explicitly clamps `nextMultiplier` so it cannot ratchet down invisibly below the essential floor.
+   */
+  floorMultiplier?: number;
+  /**
+   * When true, suppresses Prosperity Raises for this year (e.g. major capital outflow year
+   * or `spend_clear_debt` PCLS lump-sum year where `phasedTaxFreeIncomeThisYear > 0`).
+   */
+  suppressProsperityRaise?: boolean;
 }
 
 export interface GuytonKlingerStepResult {
   nextMultiplier: number;
   event?: 'cut' | 'raise' | 'freeze';
   currentNetRate: number;
+  didCut: boolean;
+  didRaise: boolean;
+  didFreezeInflation: boolean;
+  didHitFloor: boolean;
 }
 
 /**
@@ -177,8 +201,9 @@ export function evaluateGuytonKlingerStep(input: GuytonKlingerStepInput): Guyton
   const {
     currentMultiplier,
     initialNetWithdrawalRate,
-    plannedNetWithdrawalNow,
-    plannedNetWithdrawalAtRet,
+    currentNetPortfolioWithdrawal,
+    plannedNetWithdrawalNow = 0,
+    plannedNetWithdrawalAtRet = 0,
     currentPortfolioWealth,
     priorYearReturn,
     inflationRate,
@@ -191,50 +216,107 @@ export function evaluateGuytonKlingerStep(input: GuytonKlingerStepInput): Guyton
     skipInflationOnNegativeReturn = true,
     phaseAwareGuardrails = true,
     suspendCutsInLateRetirement = true,
+    lateRetirementSuspensionYears = 12,
+    floorMultiplier,
+    suppressProsperityRaise = false,
   } = input;
 
-  if (currentPortfolioWealth <= 0 || initialNetWithdrawalRate <= 0) {
-    return { nextMultiplier: currentMultiplier, currentNetRate: 0 };
+  if (initialNetWithdrawalRate <= 0) {
+    return {
+      nextMultiplier: currentMultiplier,
+      currentNetRate: 0,
+      didCut: false,
+      didRaise: false,
+      didFreezeInflation: false,
+      didHitFloor: false,
+    };
   }
 
-  const rawNet = Math.max(0, plannedNetWithdrawalNow * currentMultiplier);
-  let effectiveNet = rawNet;
+  let currentNetRate: number;
   let skipGuardrails = false;
 
-  if (phaseAwareGuardrails) {
-    if (plannedNetWithdrawalNow > 0 && plannedNetWithdrawalAtRet > 0) {
-      effectiveNet = rawNet * (plannedNetWithdrawalAtRet / plannedNetWithdrawalNow);
-    } else {
-      skipGuardrails = true;
+  if (currentNetPortfolioWithdrawal !== undefined) {
+    const effectiveNet = Math.max(0, currentNetPortfolioWithdrawal);
+    currentNetRate = currentPortfolioWealth > 0
+      ? effectiveNet / currentPortfolioWealth
+      : (effectiveNet > 0 ? 1 : 0);
+  } else {
+    if (currentPortfolioWealth <= 0) {
+      return {
+        nextMultiplier: currentMultiplier,
+        currentNetRate: 0,
+        didCut: false,
+        didRaise: false,
+        didFreezeInflation: false,
+        didHitFloor: false,
+      };
     }
+    const rawNet = Math.max(0, plannedNetWithdrawalNow * currentMultiplier);
+    let effectiveNet = rawNet;
+
+    if (phaseAwareGuardrails) {
+      if (plannedNetWithdrawalNow > 0 && plannedNetWithdrawalAtRet > 0) {
+        effectiveNet = rawNet * (plannedNetWithdrawalAtRet / plannedNetWithdrawalNow);
+      } else {
+        skipGuardrails = true;
+      }
+    }
+
+    currentNetRate = effectiveNet / currentPortfolioWealth;
   }
 
-  const currentNetRate = effectiveNet / currentPortfolioWealth;
-  const presThresh = 1 + capitalPreservationThresholdPercent / 100;
-  const presCut = capitalPreservationCutPercent / 100;
-  const prospThresh = 1 - prosperityThresholdPercent / 100;
-  const prospInc = prosperityIncreasePercent / 100;
+  const presThresh = 1 + Math.max(0, capitalPreservationThresholdPercent) / 100;
+  const presCut = Math.max(0, Math.min(50, capitalPreservationCutPercent)) / 100;
+  const prospThresh = 1 - Math.max(0, Math.min(99, prosperityThresholdPercent)) / 100;
+  const prospInc = Math.max(0, Math.min(50, prosperityIncreasePercent)) / 100;
 
-  const yearsRemaining = horizonEndAge - age;
-  const cutsSuspended = suspendCutsInLateRetirement && (yearsRemaining <= 15 || age >= 80);
+  const yearsRemaining = Math.max(0, horizonEndAge - age);
+  const cutsSuspended = suspendCutsInLateRetirement && (yearsRemaining <= lateRetirementSuspensionYears || age >= 80);
 
   let nextMultiplier = currentMultiplier;
   let event: 'cut' | 'raise' | 'freeze' | undefined;
+  let didCut = false;
+  let didRaise = false;
+  let didFreezeInflation = false;
+  let didHitFloor = false;
 
-  if (skipInflationOnNegativeReturn && priorYearReturn < 0 && currentNetRate > initialNetWithdrawalRate) {
+  if (
+    skipInflationOnNegativeReturn &&
+    priorYearReturn < 0 &&
+    currentNetRate > initialNetWithdrawalRate &&
+    !cutsSuspended
+  ) {
     nextMultiplier /= (1 + Math.max(-0.5, inflationRate));
+    didFreezeInflation = true;
     event = 'freeze';
   }
 
   if (!skipGuardrails && currentNetRate > initialNetWithdrawalRate * presThresh && !cutsSuspended) {
     nextMultiplier *= (1 - presCut);
+    didCut = true;
     event = 'cut';
-  } else if (!skipGuardrails && currentNetRate < initialNetWithdrawalRate * prospThresh) {
+  } else if (
+    !skipGuardrails &&
+    !suppressProsperityRaise &&
+    currentPortfolioWealth > 0 &&
+    currentNetRate < initialNetWithdrawalRate * prospThresh
+  ) {
     nextMultiplier *= (1 + prospInc);
+    didRaise = true;
     event = 'raise';
   }
 
-  return { nextMultiplier, event, currentNetRate };
+  if (
+    floorMultiplier !== undefined &&
+    Number.isFinite(floorMultiplier) &&
+    floorMultiplier > 0 &&
+    nextMultiplier < floorMultiplier
+  ) {
+    nextMultiplier = floorMultiplier;
+    didHitFloor = true;
+  }
+
+  return { nextMultiplier, event, currentNetRate, didCut, didRaise, didFreezeInflation, didHitFloor };
 }
 
 /**

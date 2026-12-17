@@ -166,35 +166,126 @@ export function getGiltForYear(
   };
 }
 
+export interface CouponTaxRateOptions {
+  /** True when the gilt ladder is purchased at or after retirement age. */
+  isRetired?: boolean;
+  /** Estimated post-retirement taxable income (used instead of pre-retirement salary when retired). */
+  estimatedRetirementIncome?: number;
+  /** Estimated annual gross gilt coupon/savings interest (£) to apply UK Personal Savings Allowance (PSA). */
+  estimatedAnnualCouponIncome?: number;
+}
+
 /**
- * Determines the marginal income tax rate on Gilt coupons based on funding source and investor tax bracket.
+ * Determines the effective marginal income tax rate on Gilt coupons based on funding source,
+ * investor tax bracket, retirement status, and UK Personal Savings Allowance (£1,000 basic / £500 higher / £0 additional).
  */
 export function getCouponTaxRate(
   fundingSource: GiltLadderConfig['fundingSource'],
   taxBracketOverride?: GiltLadderConfig['taxBracketOverride'],
-  profileGrossSalary: number = 50000
+  profileGrossSalary: number = 50000,
+  options?: CouponTaxRateOptions
 ): number {
   // ISA and Pension are 100% tax sheltered
   if (fundingSource === 'isa' || fundingSource === 'pension') {
     return 0.0;
   }
 
+  let marginalRate: number;
+  let personalSavingsAllowance: number;
+
   if (taxBracketOverride && taxBracketOverride !== 'auto') {
     switch (taxBracketOverride) {
       case 'basic':
-        return 0.20;
+        marginalRate = 0.20;
+        personalSavingsAllowance = 1000;
+        break;
       case 'higher':
-        return 0.40;
+        marginalRate = 0.40;
+        personalSavingsAllowance = 500;
+        break;
       case 'additional':
-        return 0.45;
+        marginalRate = 0.45;
+        personalSavingsAllowance = 0;
+        break;
+      default:
+        marginalRate = 0.20;
+        personalSavingsAllowance = 1000;
+        break;
+    }
+  } else {
+    // When retired (purchaseAge >= personRetireAge), do not tax coupons at pre-retirement salary;
+    // use post-retirement estimated income (defaulting to basic-rate band).
+    const effectiveIncome = options?.isRetired
+      ? (options.estimatedRetirementIncome ?? 30000)
+      : profileGrossSalary;
+
+    if (effectiveIncome > 125140) {
+      marginalRate = 0.45;
+      personalSavingsAllowance = 0;
+    } else if (effectiveIncome > 50270) {
+      marginalRate = 0.40;
+      personalSavingsAllowance = 500;
+    } else if (effectiveIncome <= 12570) {
+      marginalRate = 0.0;
+      personalSavingsAllowance = 1000;
+    } else {
+      marginalRate = 0.20;
+      personalSavingsAllowance = 1000;
     }
   }
 
-  // Auto-detect from income
-  if (profileGrossSalary > 125140) return 0.45;
-  if (profileGrossSalary > 50270) return 0.40;
-  if (profileGrossSalary <= 12570) return 0.0;
-  return 0.20;
+  // Factor in UK Personal Savings Allowance when annual coupon/interest income is provided
+  if (
+    marginalRate > 0 &&
+    options?.estimatedAnnualCouponIncome !== undefined &&
+    options.estimatedAnnualCouponIncome > 0
+  ) {
+    const taxableCoupon = Math.max(0, options.estimatedAnnualCouponIncome - personalSavingsAllowance);
+    return marginalRate * (taxableCoupon / options.estimatedAnnualCouponIncome);
+  }
+
+  return marginalRate;
+}
+
+/**
+ * Solves exact annual Internal Rate of Return (IRR) for a series of cashflows:
+ * -upfrontCost at t = 0, and annualCashflows[t - 1] at t = 1..N.
+ * Uses bisection on the strictly monotonic NPV function; returns 0 when cost <= 0 or profit <= 0.
+ */
+export function solveGiltLadderIRR(upfrontCost: number, annualCashflows: number[]): number {
+  if (upfrontCost <= 0 || annualCashflows.length === 0) return 0;
+  const totalInflows = annualCashflows.reduce((sum, cf) => sum + cf, 0);
+  if (totalInflows <= upfrontCost) return 0;
+
+  const npv = (rate: number): number => {
+    let total = -upfrontCost;
+    for (let i = 0; i < annualCashflows.length; i++) {
+      total += annualCashflows[i] / Math.pow(1 + rate, i + 1);
+    }
+    return total;
+  };
+
+  let low = 0;
+  let high = 1.0; // 100% p.a.
+  while (npv(high) > 0 && high < 100) {
+    high *= 2;
+  }
+  if (npv(high) > 0) return high;
+
+  for (let iter = 0; iter < 64; iter++) {
+    const mid = (low + high) / 2;
+    const val = npv(mid);
+    if (Math.abs(val) < 1e-7) {
+      return mid;
+    }
+    if (val > 0) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+
+  return (low + high) / 2;
 }
 
 /**
@@ -246,11 +337,10 @@ export function calculateGiltLadder(
     ? new Date(personDOB).getFullYear()
     : currentYear - personCurrentAge;
 
-  const couponTaxRate = getCouponTaxRate(
-    config.fundingSource,
-    config.taxBracketOverride,
-    personSalary
-  );
+  const isRetiredAtPurchase = purchaseAge >= personRetireAge;
+  const estimatedRetirementIncome = profile.isCouplePlanning
+    ? (profile.targetRetirementIncomeAnnual || 30000) / 2
+    : (profile.targetRetirementIncomeAnnual || 30000);
 
   const inflationRate = (profile.expectedInflationRate ?? 2.5) / 100;
   const isInflationLinked = Boolean(config.inflationLinked || config.inflationAdjusted);
@@ -323,6 +413,22 @@ export function calculateGiltLadder(
     });
   }
 
+  // Estimate average annual gross coupon income across the ladder for Personal Savings Allowance relief
+  const avgAnnualGrossCoupon =
+    rawRungs.reduce((sum, r, idx) => sum + r.targetNetCashflow * (r.couponPercent / 100) * (idx + 1), 0) /
+    Math.max(1, durationYears);
+
+  const couponTaxRate = getCouponTaxRate(
+    config.fundingSource,
+    config.taxBracketOverride,
+    personSalary,
+    {
+      isRetired: isRetiredAtPurchase,
+      estimatedRetirementIncome,
+      estimatedAnnualCouponIncome: avgAnnualGrossCoupon,
+    }
+  );
+
   // Cascading Coupon Matching Algorithm (working backwards from final maturity rung)
   for (let i = durationYears - 1; i >= 0; i--) {
     const current = rawRungs[i];
@@ -370,10 +476,20 @@ export function calculateGiltLadder(
   const totalTaxPaid = rawRungs.reduce((acc, r) => acc + r.taxPaid, 0);
 
   // Calculate Tax Arbitrage vs Taxable Bank Cash Deposit:
-  // In a taxable bank deposit, 100% of the interest return is taxed at the user's marginal rate.
-  // Net cash deposit yield = gross yield * (1 - couponTaxRate).
+  // In a taxable bank deposit, interest above the Personal Savings Allowance is taxed at the user's marginal rate.
   const bankGrossYield = defaultYtm / 100;
-  const bankNetYield = Math.max(-0.99, bankGrossYield * (1 - couponTaxRate));
+  const estAnnualBankInterest = totalUpfrontCost * bankGrossYield;
+  const bankInterestTaxRate = getCouponTaxRate(
+    config.fundingSource,
+    config.taxBracketOverride,
+    personSalary,
+    {
+      isRetired: isRetiredAtPurchase,
+      estimatedRetirementIncome,
+      estimatedAnnualCouponIncome: estAnnualBankInterest,
+    }
+  );
+  const bankNetYield = Math.max(-0.99, bankGrossYield * (1 - bankInterestTaxRate));
   let taxableCashUpfrontCost = 0;
   for (let i = 0; i < durationYears; i++) {
     const cashflow = rawRungs[i].targetNetCashflow;
@@ -381,15 +497,15 @@ export function calculateGiltLadder(
   }
   const taxSavedVsCash = Math.max(0, Math.round(taxableCashUpfrontCost - totalUpfrontCost));
 
-  // Blended Net Internal Rate of Return (IRR) approximation
-  const totalProfit = totalGuaranteedPayout - totalUpfrontCost;
-  const avgDuration = durationYears > 0 ? (durationYears + 1) / 2 : 1;
-  const blendedNetYieldPercent = totalUpfrontCost > 0 && avgDuration > 0
-    ? Math.round(((totalProfit / totalUpfrontCost) / avgDuration) * 1000) / 10
-    : 0;
+  // Exact Blended Net Internal Rate of Return (IRR) via bisection solver
+  const irr = solveGiltLadderIRR(
+    totalUpfrontCost,
+    rawRungs.map((r) => r.totalNetPayout)
+  );
+  const blendedNetYieldPercent = Math.round(irr * 1000) / 10;
 
-  const equivalentGrossYieldPercent = couponTaxRate > 0 && couponTaxRate < 1
-    ? Math.round((blendedNetYieldPercent / (1 - couponTaxRate)) * 10) / 10
+  const equivalentGrossYieldPercent = bankInterestTaxRate > 0 && bankInterestTaxRate < 1
+    ? Math.round((blendedNetYieldPercent / (1 - bankInterestTaxRate)) * 10) / 10
     : blendedNetYieldPercent;
 
   // Check funding sufficiency if pots provided (use partnerPots for partner ladders when available)
@@ -399,16 +515,16 @@ export function calculateGiltLadder(
     let available = 0;
     const source = config.fundingSource || 'gia';
     if (source === 'gia') {
-      available = (effectivePots.giaBalance || 0) + (effectivePots.cashSavingsBalance || 0);
+      available = (effectivePots.giaBalance || 0) + (effectivePots.cashSavingsBalance || 0) + (effectivePots.premiumBondsBalance || 0);
     } else if (source === 'isa') {
       available = (effectivePots.stocksAndSharesIsaBalance || 0) + (effectivePots.cashIsaBalance || 0) + (effectivePots.lisaBalance || 0);
     } else if (source === 'cash') {
-      available = (effectivePots.cashSavingsBalance || 0) + (effectivePots.cashIsaBalance || 0);
+      available = (effectivePots.cashSavingsBalance || 0) + (effectivePots.cashIsaBalance || 0) + (effectivePots.premiumBondsBalance || 0);
     } else if (source === 'pension') {
       available = (effectivePots.workplacePensionBalance || 0) + (effectivePots.sippBalance || 0);
     } else {
       // blended
-      available = (effectivePots.giaBalance || 0) + (effectivePots.stocksAndSharesIsaBalance || 0) + (effectivePots.cashIsaBalance || 0) + (effectivePots.cashSavingsBalance || 0) + (effectivePots.lisaBalance || 0);
+      available = (effectivePots.giaBalance || 0) + (effectivePots.stocksAndSharesIsaBalance || 0) + (effectivePots.cashIsaBalance || 0) + (effectivePots.cashSavingsBalance || 0) + (effectivePots.premiumBondsBalance || 0) + (effectivePots.lisaBalance || 0);
     }
     isFundingSufficient = available >= totalUpfrontCost;
   }

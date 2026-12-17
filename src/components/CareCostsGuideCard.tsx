@@ -29,7 +29,7 @@ export const CareCostsGuideCard: React.FC = () => {
       <div className="p-6 rounded-2xl bg-rose-50/60 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-800/80 space-y-4">
         <div className="flex items-center gap-2.5 text-rose-900 dark:text-rose-300 font-bold text-sm">
           <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400" />
-          <span>UK Social Care Capital Thresholds (England 2024/25)</span>
+          <span>UK Social Care Capital Thresholds (England 2026/27)</span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
           <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-rose-200/60 dark:border-rose-900/60 space-y-1.5">

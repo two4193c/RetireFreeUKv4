@@ -35,7 +35,7 @@ describe('KpiImpactBar', () => {
     expect(screen.getByText('Pot at Age 60')).toBeInTheDocument();
     expect(screen.getByText('£650,000')).toBeInTheDocument();
     expect(screen.getByText('Sustainable (95+)')).toBeInTheDocument();
-    expect(screen.getByText('Tax Model 2024/25 Active')).toBeInTheDocument();
+    expect(screen.getByText('Tax Model 2026/27 Active')).toBeInTheDocument();
   });
 
   it('displays depletion age when pot runs out early', () => {

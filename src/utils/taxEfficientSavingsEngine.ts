@@ -152,7 +152,7 @@ export function calculateTaxEfficientSavingsCrossover(
         isaBridgeProjectedAtRetirement = nominalLiquid / bridgeDeflator;
       }
     } else {
-      isaBridgeProjectedAtRetirement = (pots.stocksAndSharesIsaBalance || 0) + (pots.cashIsaBalance || 0) + (pots.cashSavingsBalance || 0) + (pots.giaBalance || 0);
+      isaBridgeProjectedAtRetirement = (pots.stocksAndSharesIsaBalance || 0) + (pots.cashIsaBalance || 0) + (pots.cashSavingsBalance || 0) + (pots.premiumBondsBalance || 0) + (pots.giaBalance || 0);
     }
 
     isaBridgeDeficit = Math.max(0, isaBridgeRequiredTotal - isaBridgeProjectedAtRetirement);
