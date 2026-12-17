@@ -1473,8 +1473,11 @@ export function runHistoricModelingSimulation(
           // GK runs prior to deducting this year's lifeEventsExpenseThisYear, so includeCurrentAge is true.
           const reservedFutureCapital = getReservedFutureCapitalForGk(profile, age, cumulativeInflationFactor, true);
           const totalWealth = Math.max(0, rawTotalWealth - reservedFutureCapital);
+          // Exclude finite gilt maturities from GK guaranteed income so the gilt ladder (already inside rawTotalWealth) is not double-counted
+          const giltIncomeForGk = primaryGiltIncomeThisYear + ((profile.isCouplePlanning && !partnerDead) ? partnerGiltIncomeThisYear : 0);
+          const netGuaranteedForGk = Math.max(0, netGuaranteedIncome - giltIncomeForGk);
           const nominalBaseTarget = baseSpendingTarget * incomeIncreaseFactor;
-          const netBasePortfolioNeed = Math.max(0, nominalBaseTarget - netGuaranteedIncome);
+          const netBasePortfolioNeed = Math.max(0, nominalBaseTarget - netGuaranteedForGk);
           const currRealNetNeed = netBasePortfolioNeed / Math.max(0.01, incomeIncreaseFactor);
           if (
             rules.phaseAwareGuardrails &&
@@ -1496,7 +1499,7 @@ export function runHistoricModelingSimulation(
               ? rules.targetStartingWithdrawalRate / 100
               : (netBasePortfolioNeed / anchorWealth);
           } else if (initialWithdrawalRate > 0 && rawTotalWealth > 0) {
-            const netCurrentPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedIncome);
+            const netCurrentPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedForGk);
             const rawFloor = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
               ? profile.essentialRetirementIncomeAnnual
               : Math.round(baseSpendingTarget * 0.65);

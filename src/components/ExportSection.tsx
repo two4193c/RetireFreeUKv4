@@ -3628,6 +3628,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const indivLsaRemRaw = isPartnerMember ? ev.partnerLsaRemaining : ev.primaryLsaRemaining;
           const indivLsaRem = indivLsaRemRaw !== undefined ? Math.max(0, Math.round(indivLsaRemRaw)) : Math.max(0, Math.round(lastIndivLsaRem - Math.round(crystAmt * (pclsPctM / 100))));
           const pclsAmt = Math.min(Math.round(crystAmt * (pclsPctM / 100)), Math.max(0, Math.round(mLsaCap - indivLsaRem)));
+          const dbLumpThisYr = !isPartnerMember ? Math.round(ev.dbTaxFreeLumpSumReceived || 0) : 0;
           const toDrawdown = Math.max(0, crystAmt - pclsAmt);
           const closingUncryst = Math.max(0, Math.round(isPartnerMember ? (ev.partnerUncrystallisedPot ?? 0) : (ev.primaryUncrystallisedPot ?? 0)));
           const openingUncryst = closingUncryst + crystAmt;
@@ -3648,7 +3649,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setTextColor(15, 23, 42);
           doc.text(`£${crystAmt.toLocaleString()}`, 76, p3Y + 3.4, { align: 'right' });
           doc.setTextColor(5, 150, 105);
-          doc.text(`£${pclsAmt.toLocaleString()}`, 101, p3Y + 3.4, { align: 'right' });
+          doc.text(
+            dbLumpThisYr > 0 ? `£${pclsAmt.toLocaleString()} (+£${Math.round(dbLumpThisYr / 1000)}k DB)` : `£${pclsAmt.toLocaleString()}`,
+            101,
+            p3Y + 3.4,
+            { align: 'right' }
+          );
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(79, 70, 229);
           doc.text(`£${toDrawdown.toLocaleString()}`, 125, p3Y + 3.4, { align: 'right' });
@@ -4394,13 +4400,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const grossDrawdown = p.totalWithdrawalAmount > 0
           ? p.totalWithdrawalAmount
           : (p.pensionDrawdown || 0) + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
-        // Exclude internal PCLS->ISA/pot transfers (not a drawdown) and one-off PCLS / reinvested excess surplus
+        // Exclude internal PCLS->ISA/pot transfers (not a drawdown), but INCLUDE maturing gilt ladder capital consumed
         const pclsReinvested = p.pclsReinvestedToPots || 0;
-        const actualPortfolioOutflow = Math.max(0, grossDrawdown - pclsReinvested);
+        const giltCapitalConsumed = p.giltLadderIncomeReceived || 0;
+        const actualPortfolioOutflow = Math.max(0, grossDrawdown - pclsReinvested) + giltCapitalConsumed;
         const recurringDrawdown = Math.max(
           0,
           grossDrawdown - Math.max(p.pclsTaxFreeDrawnThisYear || 0, pclsReinvested) - (p.annualIncomeExcess || 0)
-        );
+        ) + giltCapitalConsumed;
         // Reinvested PCLS remains inside totalPortfolio (moved from Pension to ISA/pots), so add back only actual outflow
         const startingPortfolio = totalPortfolio + actualPortfolioOutflow;
         const effectiveSwr = startingPortfolio > 0
@@ -5322,10 +5329,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const penValRet = (retirementYear.pensionPot || 0) * retScale;
       const isaValRet = (retirementYear.isaPot || 0) * retScale;
       const cashValRet = (retirementYear.cashGiaPot || 0) * retScale;
+      const giltValRet = (retirementYear.giltLadderPot || 0) * retScale;
+      const hasGiltSlice = giltValRet > 10;
 
       const pPct = Math.round((penValRet / (totalPotRet || 1)) * 100);
       const iPct = Math.round((isaValRet / (totalPotRet || 1)) * 100);
-      const cPct = Math.max(0, 100 - pPct - iPct);
+      const gPct = hasGiltSlice ? Math.max(1, Math.round((giltValRet / (totalPotRet || 1)) * 100)) : 0;
+      const cPct = Math.max(0, 100 - pPct - iPct - gPct);
 
       const dBarX = 18;
       const dBarY = p4Y + 14;
@@ -5334,7 +5344,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       const pW = (dBarW * pPct) / 100;
       const iW = (dBarW * iPct) / 100;
-      const cW = Math.max(0, dBarW - pW - iW);
+      const gW = hasGiltSlice ? (dBarW * gPct) / 100 : 0;
+      const cW = Math.max(0, dBarW - pW - iW - gW);
 
       doc.setFillColor(16, 185, 129);
       doc.rect(dBarX, dBarY, Math.max(1, pW), dBarH, 'F');
@@ -5349,22 +5360,33 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.rect(dBarX + pW + iW, dBarY, cW, dBarH, 'F');
       }
 
+      if (gW > 0) {
+        doc.setFillColor(14, 165, 233);
+        doc.rect(dBarX + pW + iW + cW, dBarY, gW, dBarH, 'F');
+      }
+
       let dLgY = dBarY + 16;
-      doc.setFontSize(8);
+      doc.setFontSize(hasGiltSlice ? 7.2 : 8);
       doc.setFont('helvetica', 'bold');
 
       doc.setFillColor(16, 185, 129);
-      doc.rect(18, dLgY, 4, 4, 'F');
+      doc.rect(18, dLgY, 3.5, 3.5, 'F');
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
-      doc.text(`Pension Pot: £${Math.round(penValRet).toLocaleString()} (${pPct}%)`, 24, dLgY + 3.5);
+      doc.text(`Pensions: £${Math.round(penValRet).toLocaleString()} (${pPct}%)`, 23, dLgY + 3.2);
 
       doc.setFillColor(99, 102, 241);
-      doc.rect(80, dLgY, 4, 4, 'F');
-      doc.text(`ISA Pot: £${Math.round(isaValRet).toLocaleString()} (${iPct}%)`, 86, dLgY + 3.5);
+      doc.rect(hasGiltSlice ? 66 : 80, dLgY, 3.5, 3.5, 'F');
+      doc.text(`ISAs: £${Math.round(isaValRet).toLocaleString()} (${iPct}%)`, hasGiltSlice ? 71 : 85, dLgY + 3.2);
 
       doc.setFillColor(245, 158, 11);
-      doc.rect(140, dLgY, 4, 4, 'F');
-      doc.text(`Cash/GIA Pot: £${Math.round(cashValRet).toLocaleString()} (${cPct}%)`, 146, dLgY + 3.5);
+      doc.rect(hasGiltSlice ? 108 : 140, dLgY, 3.5, 3.5, 'F');
+      doc.text(`Cash/GIA: £${Math.round(cashValRet).toLocaleString()} (${cPct}%)`, hasGiltSlice ? 113 : 145, dLgY + 3.2);
+
+      if (hasGiltSlice) {
+        doc.setFillColor(14, 165, 233);
+        doc.rect(152, dLgY, 3.5, 3.5, 'F');
+        doc.text(`Gilts: £${Math.round(giltValRet).toLocaleString()} (${gPct}%)`, 157, dLgY + 3.2);
+      }
 
       // DIAGRAM ILLUSTRATION 2: Projected Portfolio Wealth Trajectory Curve (SHOWING INDIVIDUAL POT SIZES)
       p4Y += 54;

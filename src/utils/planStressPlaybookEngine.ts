@@ -580,7 +580,8 @@ export function computeLiquidityRunway(
     const totalLowRiskLiquid = cashSavings + premiumBonds + cashIsa + giltLadder;
 
     const spendablePenDraw = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0));
-    const annualPortfolioDraw = spendablePenDraw + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
+    // Include gilt maturity proceeds in annualPortfolioDraw so the gilt ladder (already inside totalLowRiskLiquid) is not double-counted
+    const annualPortfolioDraw = spendablePenDraw + (p.isaDrawdown || 0) + (p.cashDrawdown || 0) + (p.giltLadderIncomeReceived || 0);
     const plannedCapitalOutflow = p.lifeEventsExpense || 0;
     // Include any unmet retirement income shortfall so depleted (£0) portfolios are never graded as 25y "Strong" runway
     const unmetShortfall = Math.max(0, p.incomeShortfall || 0);

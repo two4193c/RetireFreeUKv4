@@ -2046,8 +2046,11 @@ function parseAnnuityTypeConfig(type?: string) {
           // GK runs prior to deducting this year's lifeEventsExpenseThisYear, so includeCurrentAge is true.
           const reservedFutureCapital = getReservedFutureCapitalForGk(profile, age, inflationFactor, true);
           const totalWealth = Math.max(0, rawTotalWealth - reservedFutureCapital);
+          // Exclude finite gilt maturity proceeds from GK guaranteed income so the gilt ladder (already counted
+          // inside rawTotalWealth via getUnmaturedGiltValue) is not double-counted, avoiding an artificial cliff when it ends.
+          const netGuaranteedForGk = Math.max(0, netGuaranteedIncomeSecured - giltIncomeThisYr);
           const nominalBaseTarget = baseSpendingTarget * incomeIncreaseFactor;
-          const netPortfolioBaseNeed = Math.max(0, nominalBaseTarget - netGuaranteedIncomeSecured);
+          const netPortfolioBaseNeed = Math.max(0, nominalBaseTarget - netGuaranteedForGk);
 
           const currRealNetNeed = netPortfolioBaseNeed / Math.max(0.01, incomeIncreaseFactor);
           if (
@@ -2073,7 +2076,7 @@ function parseAnnuityTypeConfig(type?: string) {
               ? rules.targetStartingWithdrawalRate / 100
               : (netPortfolioBaseNeed / anchorWealth);
           } else if (initialWithdrawalRate > 0 && rawTotalWealth > 0) {
-            const currentNetPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedIncomeSecured);
+            const currentNetPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedForGk);
             const rawFloor = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
               ? profile.essentialRetirementIncomeAnnual
               : Math.round(baseSpendingTarget * 0.65);

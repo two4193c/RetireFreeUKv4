@@ -3328,7 +3328,9 @@ function parseAnnuityTypeConfig(type?: string) {
         const totalWealthForGk = Math.max(0, rawWealthForGk - reservedCapForGk);
         const plannedBaseNominal = requiredNetIncomeTarget;
         const essentialFloorNominal = getEssentialFloorForAge(profile, age) * incomeIncreaseFactor + decumMortgageService;
-        const baseRealNeedForPhase = Math.max(0, plannedBaseNominal - netInitialIncomeSecured) / Math.max(0.01, incomeIncreaseFactor);
+        // Use permanent netGuaranteedIncomeSecured (excluding finite gilt ladder maturities & one-off PCLS)
+        // so GK does not double-count the gilt ladder as both portfolio wealth AND external guaranteed income.
+        const baseRealNeedForPhase = Math.max(0, plannedBaseNominal - netGuaranteedIncomeSecured) / Math.max(0.01, incomeIncreaseFactor);
         const phaseBaseTargetNow = getActualSpendingTargetForAge(profile, age);
 
         if (
@@ -3348,7 +3350,7 @@ function parseAnnuityTypeConfig(type?: string) {
         gkPrevRealNetNeed = baseRealNeedForPhase;
 
         if (gkInitialWithdrawalRate === null) {
-          const initialNetPortfolioDraw = Math.max(0, plannedBaseNominal - netInitialIncomeSecured);
+          const initialNetPortfolioDraw = Math.max(0, plannedBaseNominal - netGuaranteedIncomeSecured);
           const anchorWealthForGk = totalWealthForGk > 0 ? totalWealthForGk : rawWealthForGk;
           if (rules.targetStartingWithdrawalRate && rules.targetStartingWithdrawalRate > 0) {
             gkInitialWithdrawalRate = rules.targetStartingWithdrawalRate / 100;
@@ -3362,7 +3364,7 @@ function parseAnnuityTypeConfig(type?: string) {
             ? (profile.customIncomeIncreasePercent ?? 0) / 100
             : inflation;
           const preStepSpend = plannedBaseNominal * gkSpendingMultiplier;
-          const netPortfolioDraw = Math.max(0, preStepSpend - netInitialIncomeSecured);
+          const netPortfolioDraw = Math.max(0, preStepSpend - netGuaranteedIncomeSecured);
           const floorMultiplier = plannedBaseNominal > 0
             ? Math.min(1, essentialFloorNominal / plannedBaseNominal)
             : undefined;

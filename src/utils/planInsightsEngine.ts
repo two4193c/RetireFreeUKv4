@@ -159,11 +159,13 @@ export function computePlanInsights(
   // ---------------------------------------------------------------------------
   const retProj = projections.find((p) => p.age === targetAge) || retiredProjections[0];
   const potAtRetirement = retProj ? retProj.totalPot : 0;
-  // Exclude internal PCLS->ISA/pot transfers from drawdown (they are wrapper transfers, not spending withdrawals)
+  // Exclude internal PCLS->ISA/pot transfers from drawdown (wrapper transfers, not spending),
+  // but INCLUDE gilt ladder maturity proceeds (portfolio capital consumed to fund expenditure).
   const privateDrawdownAtRet = retProj
     ? Math.max(0, (retProj.pensionDrawdown || 0) - (retProj.pclsReinvestedToPots || 0)) +
       (retProj.isaDrawdown || 0) +
-      (retProj.cashDrawdown || 0)
+      (retProj.cashDrawdown || 0) +
+      (retProj.giltLadderIncomeReceived || 0)
     : targetIncome;
 
   const initialSwr = potAtRetirement > 0

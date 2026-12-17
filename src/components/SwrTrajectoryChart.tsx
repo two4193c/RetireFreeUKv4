@@ -32,11 +32,13 @@ export const SwrTrajectoryChart: React.FC<SwrTrajectoryChartProps> = ({ projecti
         ? p.totalWithdrawalAmount
         : (p.pensionDrawdown || 0) + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
       const pclsReinvested = p.pclsReinvestedToPots || 0;
-      const actualPortfolioOutflow = Math.max(0, grossDrawdown - pclsReinvested);
+      // Include maturing gilt ladder proceeds (portfolio capital consumed to fund spending) so economic SWR is not artificially understated
+      const giltCapitalConsumed = p.giltLadderIncomeReceived || 0;
+      const actualPortfolioOutflow = Math.max(0, grossDrawdown - pclsReinvested) + giltCapitalConsumed;
       const recurringDrawdown = Math.max(
         0,
         grossDrawdown - Math.max(p.pclsTaxFreeDrawnThisYear || 0, pclsReinvested) - (p.annualIncomeExcess || 0)
-      );
+      ) + giltCapitalConsumed;
 
       // Reinvested PCLS stays inside totalPortfolio (wrapper transfer from Pension to ISA/pots),
       // so only actual net portfolio outflow is added back to reconstruct starting wealth.
