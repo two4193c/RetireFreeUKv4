@@ -478,16 +478,33 @@ export function buildLsaAudit(
   );
   const priIsPhased = profile.crystallisationMode === 'phased_tranches' && priTranches.length > 0;
   let priScheduledDcPcls = priPcls.maxDcPcls;
+  let priRemainingUnusedHeadroom = Math.max(0, priAvailableDcCap - priScheduledDcPcls);
   if (priIsPhased) {
-    let rem = priAvailableDcCap;
-    let total = 0;
-    for (const t of priTranches) {
-      const raw = Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100));
-      const capped = Math.min(raw, rem);
-      rem = Math.max(0, rem - capped);
-      total += capped;
+    const execPriRows = projections.filter((p) => (p.primaryCrystallisedThisYear || 0) > 10);
+    if (execPriRows.length > 0) {
+      const pclsPct = (profile.pclsLumpSumPercent ?? 25) / 100;
+      const rawExecPcls = execPriRows.reduce(
+        (sum, p) => sum + Math.round((p.primaryCrystallisedThisYear || 0) * pclsPct),
+        0
+      );
+      priScheduledDcPcls = Math.min(priAvailableDcCap, rawExecPcls);
+      const lastExec = execPriRows[execPriRows.length - 1];
+      priRemainingUnusedHeadroom =
+        lastExec.primaryLsaRemaining !== undefined
+          ? Math.max(0, Math.round(lastExec.primaryLsaRemaining))
+          : Math.max(0, priAvailableDcCap - priScheduledDcPcls);
+    } else {
+      let rem = priAvailableDcCap;
+      let total = 0;
+      for (const t of priTranches) {
+        const raw = Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100));
+        const capped = Math.min(raw, rem);
+        rem = Math.max(0, rem - capped);
+        total += capped;
+      }
+      priScheduledDcPcls = total;
+      priRemainingUnusedHeadroom = Math.max(0, priAvailableDcCap - priScheduledDcPcls);
     }
-    priScheduledDcPcls = total;
   }
 
   const primary: MemberLsaAudit = {
@@ -498,7 +515,7 @@ export function buildLsaAudit(
     availableDcCap: priAvailableDcCap,
     isPhased: priIsPhased,
     scheduledDcPcls: priScheduledDcPcls,
-    remainingUnusedHeadroom: Math.max(0, priAvailableDcCap - priScheduledDcPcls),
+    remainingUnusedHeadroom: priRemainingUnusedHeadroom,
   };
 
   if (!profile.isCouplePlanning) {
