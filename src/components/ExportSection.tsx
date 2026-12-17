@@ -976,9 +976,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(203, 213, 225);
       doc.text(`Prepared for: ${peopleLabel}`, 14, 36);
-      doc.setFontSize(9);
-      doc.text(`Scenario: ${activePlanName}`, 14, 43);
-      doc.text(`Generated: ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`, 14, 49);
+      const safeCoverPlanName = String(activePlanName || '')
+        .replace(/→/g, '->')
+        .replace(/←/g, '<-');
+      doc.setFontSize(8.5);
+      const coverScenarioLines: string[] = doc.splitTextToSize(`Scenario: ${safeCoverPlanName}`, 182).slice(0, 2);
+      doc.text(coverScenarioLines, 14, 42);
+      doc.text(`Generated: ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`, 14, 42 + coverScenarioLines.length * 4.2 + 1.5);
 
       let covY = 64;
 
@@ -1097,13 +1101,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('PLAN FEASIBILITY & STOCHASTIC STATUS', 22, covY + 47.5);
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
+      const dualMcHeadlineStr =
+        mcFixedSuccessRate !== null && mcFixedSuccessRate < mcNormalSuccessRate - 5
+          ? `Flex (GK): ${mcNormalSuccessRate.toFixed(0)}% | Fixed (No-Cut): ${mcFixedSuccessRate.toFixed(0)}%`
+          : `Survival Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`;
       if (isPlanFeasible) {
         doc.setTextColor(hasHeadlineCaveats ? 180 : 22, hasHeadlineCaveats ? 83 : 101, hasHeadlineCaveats ? 9 : 52);
         const covStatusLabel = hasHeadlineCaveats ? 'On Track (With Caveats)' : 'On Track';
-        doc.text(`Deterministic: ${covStatusLabel} | Survival Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
+        doc.text(`Deterministic: ${covStatusLabel} | ${dualMcHeadlineStr}`, 22, covY + 53.5);
       } else {
         doc.setTextColor(225, 29, 72);
-        doc.text(`Deterministic: Deficit | Survival Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`, 22, covY + 53.5);
+        doc.text(`Deterministic: Deficit | ${dualMcHeadlineStr}`, 22, covY + 53.5);
       }
       if (hasHeadlineCaveats) {
         doc.setFontSize(6.7);
@@ -1242,12 +1250,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       let y = 24;
 
+      const safeReportFullTitle = String(reportFullTitle || '')
+        .replace(/→/g, '->')
+        .replace(/←/g, '<-');
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(14);
-      doc.text(`Retirement Plan: ${reportFullTitle}`, 14, y);
+      const fullTitleStr = `Retirement Plan: ${safeReportFullTitle}`;
+      doc.setFontSize(fullTitleStr.length > 72 ? 10.5 : 13);
+      const wrappedP3Title: string[] = doc.splitTextToSize(fullTitleStr, 182).slice(0, 2);
+      doc.text(wrappedP3Title, 14, y);
 
-      y += 8;
+      y += wrappedP3Title.length > 1 ? 10.5 : 8;
 
       // SECTION 1: SUMMARY & PLAN FEASIBILITY STATUS
       if (isPlanFeasible) {
@@ -1468,7 +1481,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         {
           label: 'Guaranteed Floor',
           val: `${planInsights.scorecard.guaranteedFloorCoveragePct}%`,
-          sub: `£${planInsights.scorecard.guaranteedFloorAmount.toLocaleString()}/yr @ SPA (${planInsights.scorecard.guaranteedFloorAtRet ? `£${planInsights.scorecard.guaranteedFloorAtRet.toLocaleString()} @ ${targetAge}` : `£0 @ ${targetAge}`})`,
+          sub: (() => {
+            const hasBenefitStream = (profile.fixedIncomeStreams || []).some(
+              (fi) => fi.enabled !== false && /pip|benefit|disability/i.test(fi.name || '')
+            );
+            const baseSub = `£${planInsights.scorecard.guaranteedFloorAmount.toLocaleString()}/yr @ SPA (${planInsights.scorecard.guaranteedFloorAtRet ? `£${planInsights.scorecard.guaranteedFloorAtRet.toLocaleString()} @ ${targetAge}` : `£0 @ ${targetAge}`})`;
+            return hasBenefitStream ? `${baseSub} *incl. PIP` : baseSub;
+          })(),
           color: [59, 130, 246],
         },
         {
@@ -1479,10 +1498,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         },
         {
           label: 'Stochastic Score',
-          val: `${planInsights.scorecard.monteCarloEstimatedSuccess}%`,
+          val:
+            mcFixedSuccessRate !== null && mcFixedSuccessRate < planInsights.scorecard.monteCarloEstimatedSuccess - 5
+              ? `${planInsights.scorecard.monteCarloEstimatedSuccess}% / ${mcFixedSuccessRate.toFixed(0)}%`
+              : `${planInsights.scorecard.monteCarloEstimatedSuccess}%`,
           sub:
             mcFixedSuccessRate !== null && mcFixedSuccessRate < 75
-              ? `Guardrail-Dependent (${mcFixedSuccessRate.toFixed(0)}% Fixed)`
+              ? `Flex (GK) / Fixed (No-Cut)`
+              : mcFixedSuccessRate !== null && mcFixedSuccessRate < planInsights.scorecard.monteCarloEstimatedSuccess - 5
+              ? `Flex (GK) / Fixed (No-Cut)`
               : planInsights.scorecard.monteCarloEstimatedSuccess >= 85
               ? 'High Resilience'
               : 'Review Guardrails',
@@ -2470,8 +2494,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       const effMacroPreNet = isFeeEnabled && isPerPotFees ? (macroPre - weightedAvgFeePercent) : macroPreNet;
       const effMacroPostNet = isFeeEnabled && isPerPotFees ? (macroPost - weightedAvgFeePercent) : macroPostNet;
-      const realPre = (effMacroPreNet - macroInf).toFixed(2);
-      const realPost = (effMacroPostNet - macroInf).toFixed(2);
+      // Exact Fisher real return conversion: ((1 + nominal_net) / (1 + inflation)) - 1
+      const realPre = (((1 + effMacroPreNet / 100) / (1 + macroInf / 100) - 1) * 100).toFixed(2);
+      const realPost = (((1 + effMacroPostNet / 100) / (1 + macroInf / 100) - 1) * 100).toFixed(2);
       const feeSuffixPre = profile.investmentFees?.enabled ? ` (${effMacroPreNet.toFixed(2)}% net)` : '';
       const feeSuffixPost = profile.investmentFees?.enabled ? ` (${effMacroPostNet.toFixed(2)}% net)` : '';
 
@@ -3220,10 +3245,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           Math.max(0, wrappedCrystMode.length - 1) * 3.6;
 
         // Calculate card height dynamically
-        let mCardHeight = 24 + extraBulletLinesHeight; // Base header & product/hierarchy/mode lines
+        let mCardHeight = 25 + extraBulletLinesHeight; // Base header & product/hierarchy/mode lines
         if (isPhased) {
-          mCardHeight += 8; // Explanatory note
-          mCardHeight += 5.5; // Table header
+          mCardHeight += 9.5; // Explanatory note (2 lines)
+          mCardHeight += 6.5; // Table header + gap
           doc.setFontSize(6.2);
           const phasedRowsH = activePhasedTranches.reduce((sum, t, idx) => {
             const tName = t.name || `Tranche #${idx + 1}`;
@@ -3233,7 +3258,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             return sum + Math.max(5.4, Math.max(nLines, dLines) * 3.0 + 2.2);
           }, 0);
           mCardHeight += phasedRowsH; // Dynamic table rows
-          mCardHeight += 9.5; // Summary KPI strip
+          mCardHeight += 12.5; // Summary KPI strip + bottom breathing room
         } else {
           mCardHeight += 10; // Upfront or UFPLS detailed bullets
         }
@@ -3454,7 +3479,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           }
         }
 
-        p3Y += mCardHeight + 3.5;
+        p3Y = Math.max(p3Y + mCardHeight, curY + 2) + 3.5;
       };
 
       // 1. Primary Strategy Card
@@ -4719,7 +4744,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         }
 
         doc.setFont('helvetica', 'bold');
-        doc.text(`£${Math.round(p.netRetirementIncome || 0).toLocaleString()}`, 193, p3Y + 4, { align: 'right' });
+        const milestoneLivingNet = p.netLivingIncome !== undefined
+          ? p.netLivingIncome
+          : Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0));
+        doc.text(`£${Math.round(milestoneLivingNet).toLocaleString()}`, 193, p3Y + 4, { align: 'right' });
         doc.setFont('helvetica', 'normal');
 
         p3Y += 6;
@@ -5852,7 +5880,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         normSuccess >= 90 ? (hasHeadlineCaveats ? 83 : 185) : 29,
         normSuccess >= 90 ? (hasHeadlineCaveats ? 9 : 129) : 72
       );
-      doc.text(`${normSuccess.toFixed(1)}% (${mcRobustLabel})`, 18, mcY + 13);
+      const mcHeadlineText =
+        mcFixedSuccessRate !== null && mcFixedSuccessRate < normSuccess - 5
+          ? `${normSuccess.toFixed(1)}% Flex | ${mcFixedSuccessRate.toFixed(1)}% Fixed`
+          : `${normSuccess.toFixed(1)}% (${mcRobustLabel})`;
+      doc.setFontSize(mcHeadlineText.length > 26 ? 8.2 : 9);
+      doc.text(mcHeadlineText, 18, mcY + 13);
 
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
@@ -6701,9 +6734,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(100, 116, 139);
       const distLabel = mcBaseParams.useFatTails ? 'Student-t Fat-Tails (df=5)' : 'Gaussian';
       doc.text(`1. Stochastic Parameters: Accumulation volatility = ${mcBaseParams.accumulationVolatility.toFixed(1)}% p.a., Decumulation = ${mcBaseParams.decumulationVolatility.toFixed(1)}% p.a. (${pdfMcRuns} ${distLabel} runs).`, 18, mc3Y + 12.5);
-      doc.text(`2. Stressed Return Model: Reduces expected nominal returns by -${stressDragPct.toFixed(1)}% p.a. across the full horizon to test lower-growth regimes.`, 18, mc3Y + 18.5);
-      doc.text('3. Sequence Risk Mitigation: Ring-fence major planned capital outflows (e.g. house moves) into short-dated UK Gilts/Cash 3-5 years prior.', 18, mc3Y + 24.5);
-      doc.text('   Maintain 2-3 years of liquid cash/ISA buffers to avoid forced equity sales during early-retirement downturns.', 18, mc3Y + 29.5);
+      doc.text(`2. Stressed Return Model: Reduces expected nominal returns by -${stressDragPct.toFixed(1)}% p.a. across the full horizon to test lower-growth regimes.`, 18, mc3Y + 18.0);
+      doc.text(`3. Model Disclosure: Returns are net of fees; CPI inflation is fixed at ${(profile.expectedInflationRate ?? 2.5).toFixed(1)}% p.a. Results are model estimates, not guarantees.`, 18, mc3Y + 23.5);
+      doc.text('4. Sequence Risk Mitigation: Maintain 2-3 yrs of low-risk reserves (gilts/cash/MMF) to avoid forced equity sales in early downturns.', 18, mc3Y + 29.0);
       if (pdfHasLowVolWarning) {
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(180, 83, 9);
@@ -7120,8 +7153,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const horizonBaselineReal =
         stressPlaybook.sensitivityByAge?.find((t) => t.age === horizonAge)?.baselineRealWealth ??
         stressPlaybook.baselineFinalRealWealth;
+      const mainDetFinalRow = projections && projections.length > 0 ? projections[projections.length - 1] : null;
+      const mainDetFinalReal = mainDetFinalRow
+        ? Math.round((mainDetFinalRow.totalPot || 0) / Math.pow(1 + (profile.expectedInflationRate ?? 2.5) / 100, Math.max(0, mainDetFinalRow.age - currentAge)))
+        : horizonBaselineReal;
+      const gkGapDelta = mainDetFinalReal - horizonBaselineReal;
+      const gkReconcileSuffix =
+        stressPlaybook.evaluatedWithoutGuardrails && Math.abs(gkGapDelta) >= 5000
+          ? ` (vs £${mainDetFinalReal.toLocaleString()} in main GK-adjusted deterministic run; ${gkGapDelta >= 0 ? '+' : '-'}£${Math.abs(gkGapDelta).toLocaleString()} difference reflects deterministic GK guardrail spending adjustments).`
+          : '.';
       const sensSubText = stressPlaybook.evaluatedWithoutGuardrails
-        ? `Baseline Real Wealth @ Age ${horizonAge}: £${horizonBaselineReal.toLocaleString()} (Today's £). Evaluated at constant planned spending (GK guardrails suspended) so negative shocks reflect true capital impact.`
+        ? `Fixed Full-Target Baseline Real Wealth @ Age ${horizonAge}: £${horizonBaselineReal.toLocaleString()} (Today's £, GK guardrails suspended so negative shocks reflect true capital impact)${gkReconcileSuffix}`
         : `Baseline Final Real Wealth @ Age ${horizonAge}: £${horizonBaselineReal.toLocaleString()} (Today's £). Shown across milestone horizons (Ages 100 / 95 / 90 / 85 / 80).`;
       const sensSubLines = doc.splitTextToSize(sensSubText, 182);
       doc.text(sensSubLines, 14, spY);
@@ -7718,7 +7760,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           ? ' (or leaving >=10% to charity to cut IHT from 40% to 36%)'
           : '';
         const capNote = spaIhtCheckpoint.wasBasicBandCapped ? ', capped within 20% basic-rate band headroom' : '';
-        const spaText = `State Pension Age (Age ${spaIhtCheckpoint.spaStartAge}) Surplus Spending & IHT Arbitrage Checkpoint: Stay disciplined before State Pension Age while early sequence-of-returns risk is highest. Once State Pensions lock in at Age ${spaIhtCheckpoint.spaStartAge} — if your portfolio is at or above baseline — your Age ${spaIhtCheckpoint.evalAge} unspent terminal IHT-exposed surplus (£${spaIhtCheckpoint.spendableIhtSurplusReal.toLocaleString()} Today's £; ${spaIhtCheckpoint.pensionSharePct}% DC pension) supports up to +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr (net Today's £, PV-discounted for lost compounding${capNote}) in extra lifestyle spending or IHT-exempt gifts across Ages ${spaIhtCheckpoint.spaStartAge}–${spaIhtCheckpoint.windowEndAge}${charityTip}, saving approx. £${spaIhtCheckpoint.estTaxSavedReal.toLocaleString()} (Today's £) vs 40%–67% death taxes.`;
+        const spaText = `State Pension Age (Age ${spaIhtCheckpoint.spaStartAge}) Surplus Spending & IHT Arbitrage Checkpoint: Stay disciplined before State Pension Age while early sequence-of-returns risk is highest. Once State Pensions lock in at Age ${spaIhtCheckpoint.spaStartAge} — if your portfolio is at or above baseline — your Age ${spaIhtCheckpoint.evalAge} unspent terminal IHT-exposed surplus (£${spaIhtCheckpoint.spendableIhtSurplusReal.toLocaleString()} Today's £; ${spaIhtCheckpoint.pensionSharePct}% DC pension) supports up to +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr (net Today's £, PV-discounted for lost compounding${capNote}) in extra lifestyle spending or IHT-exempt gifts across Ages ${spaIhtCheckpoint.spaStartAge}–${spaIhtCheckpoint.windowEndAge}${charityTip}, saving approx. £${spaIhtCheckpoint.estTaxSavedReal.toLocaleString()} (Today's £) vs 40%–67% death taxes. Note: IHT figures assume frozen NRB/RNRB bands (with £2m taper) under deterministic growth; Monte Carlo median wealth is lower — validate actual balances at Age ${spaIhtCheckpoint.spaStartAge} before gifting.`;
         const spaLines = doc.splitTextToSize(spaText, 174);
         const spaBoxH = spaLines.length * 3.5 + 5;
         if (mc3Y + spaBoxH > 276) {
@@ -7773,6 +7815,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         renderPageHeader(totalAccumPages > 1 ? `Appendix 1 — Accumulation Ledger (Part ${pIdx + 1} of ${totalAccumPages})` : 'Appendix 1 — Accumulation Ledger', curPageNum);
 
         let appY = 24;
+
+        // Deterministic GK Guardrail Disclosure Banner on Part 1 (reconciles any <100% target spending years with Sec. 15b)
+        if (pIdx === 0 && profile.dynamicSpendingRules?.enabled) {
+          const gkAdjustedCount = (projections || []).filter(
+            (r) => r.isRetired && (r.targetRetirementIncome || 0) > 0 && (r.netLivingIncome ?? r.netRetirementIncome ?? 0) < (r.targetRetirementIncome || 0) * 0.985
+          ).length;
+          if (gkAdjustedCount > 0) {
+            doc.setFillColor(255, 251, 235);
+            doc.roundedRect(14, appY - 1, 182, 7.5, 1.5, 1.5, 'F');
+            doc.setDrawColor(245, 158, 11);
+            doc.roundedRect(14, appY - 1, 182, 7.5, 1.5, 1.5, 'D');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(6.2);
+            doc.setTextColor(146, 64, 14);
+            doc.text(
+              `Note: Deterministic Guyton-Klinger guardrails are enabled and reduced Net Income below headline target in ${gkAdjustedCount} retired year(s). See Sec. 15b for the un-cut full-target baseline (£${horizonBaselineReal.toLocaleString()} Today's £).`,
+              17,
+              appY + 3.6
+            );
+            appY += 8.5;
+          }
+        }
 
         // Header Table Bar
         doc.setFillColor(30, 41, 59);
@@ -7883,6 +7947,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         renderPageHeader(`Appendix 2 — Full Decumulation Schedule Output (Nominal £, Part ${pIdx + 1} of ${totalDecumPages})`, curPageNum);
 
         let appY = 24;
+
+        // Deterministic GK Guardrail Disclosure Banner on Part 1 (reconciles any <100% target spending years with Sec. 15b)
+        if (pIdx === 0 && profile.dynamicSpendingRules?.enabled) {
+          const gkAdjustedCount = (projections || []).filter(
+            (r) => r.isRetired && (r.targetRetirementIncome || 0) > 0 && (r.netLivingIncome ?? r.netRetirementIncome ?? 0) < (r.targetRetirementIncome || 0) * 0.985
+          ).length;
+          if (gkAdjustedCount > 0) {
+            doc.setFillColor(255, 251, 235);
+            doc.roundedRect(14, appY - 1, 182, 7.5, 1.5, 1.5, 'F');
+            doc.setDrawColor(245, 158, 11);
+            doc.roundedRect(14, appY - 1, 182, 7.5, 1.5, 1.5, 'D');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(6.2);
+            doc.setTextColor(146, 64, 14);
+            doc.text(
+              `Note: Deterministic Guyton-Klinger guardrails are enabled and reduced Net Income below headline target in ${gkAdjustedCount} retired year(s). See Sec. 15b for the un-cut full-target baseline (£${horizonBaselineReal.toLocaleString()} Today's £).`,
+              17,
+              appY + 3.6
+            );
+            appY += 8.5;
+          }
+        }
 
         // Header Table Bar
         doc.setFillColor(30, 41, 59);
@@ -8009,8 +8095,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text(`• Median Final Real Wealth: £${Math.round(historicSim.medianFinalReal).toLocaleString()}`, 18, hY + 18);
       doc.text(`• Worst Start Year: ${historicSim.worstStartYear.startYear} (${historicSim.worstStartYear.startEvent}) — Final Real: £${Math.round(historicSim.worstStartYear.finalRealBalance).toLocaleString()}`, 18, hY + 23);
       doc.text(`• Best Start Year: ${historicSim.bestStartYear.startYear} (${historicSim.bestStartYear.startEvent}) — Final Real: £${Math.round(historicSim.bestStartYear.finalRealBalance).toLocaleString()}`, 18, hY + 28);
+      doc.setFontSize(6.5);
+      doc.setTextColor(100, 116, 139);
+      const wrapCutoffYr = Math.max(1950, 2024 - Math.max(1, horizonAge - currentAge) + 1);
+      doc.text(`• Methodology Note: Start years after ${wrapCutoffYr} wrap circularly back to 1950 after 2024 (standard circular historical bootstrap, not post-2024 data).`, 18, hY + 32.5);
 
-      hY += 36;
+      hY += 37.5;
 
       // Chart 1: 75 Start Year Sequences Ending Wealth Distribution (Bar Visual)
       doc.setFillColor(30, 41, 59);
@@ -9678,11 +9768,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const firstPhase = sortedPh[0];
           const midStart = sortedPh.length >= 3 ? sortedPh[1].startAge : peakPhase.startAge;
           const midEnd = sortedPh.length >= 4 ? sortedPh[sortedPh.length - 2].endAge ?? (lastPhase.startAge - 1) : peakPhase.endAge ?? (lastPhase.startAge - 1);
+          const cleanPhaseTitle = (name: string) => name.replace(/\s*\(Ages?\s*[^)]*\)\s*$/i, '').trim().slice(0, 24);
           timelinePdfPhases = [
             { title: 'Accumulation Phase', span: `Ages ${currentAge}–${targetRetireAgeVal}`, desc: 'Active savings, pension tax relief & compound growth', color: [2, 132, 199] },
-            { title: firstPhase.name.slice(0, 22), span: `Ages ${firstPhase.startAge}–${firstPhase.endAge ?? targetRetireAgeVal + 4}`, desc: `£${Math.round(firstPhase.annualTargetIncome).toLocaleString()}/yr Real (Early Retirement Bridge)`, color: [16, 185, 129] },
+            { title: cleanPhaseTitle(firstPhase.name), span: `Ages ${firstPhase.startAge}–${firstPhase.endAge ?? targetRetireAgeVal + 4}`, desc: `£${Math.round(firstPhase.annualTargetIncome).toLocaleString()}/yr Real (Early Retirement Bridge)`, color: [16, 185, 129] },
             { title: 'Peak Active / SPA Years', span: `Ages ${midStart}–${midEnd}`, desc: `Up to £${Math.round(peakPhase.annualTargetIncome).toLocaleString()}/yr Real across active & SPA phases`, color: [245, 158, 11] },
-            { title: lastPhase.name.slice(0, 22), span: `Ages ${lastPhase.startAge}–${lastPhase.endAge ?? maxLifeAge}`, desc: `£${Math.round(lastPhase.annualTargetIncome).toLocaleString()}/yr Real (Later-life comfort & IHT planning)`, color: [168, 85, 247] },
+            { title: cleanPhaseTitle(lastPhase.name), span: `Ages ${lastPhase.startAge}–${lastPhase.endAge ?? maxLifeAge}`, desc: `£${Math.round(lastPhase.annualTargetIncome).toLocaleString()}/yr Real (Later-life comfort & IHT planning)`, color: [168, 85, 247] },
           ];
         } else {
           const goGoEndResolved = profile.spendingPhases?.goGoEndAge ?? 72;

@@ -724,11 +724,17 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
       });
     });
 
-  // 3. Target Retirement Milestone
+  // 3. Target Retirement Milestone (preserves exact targetRetirementDate & reconciles with annual Age-indexed calendar year)
   const retAge = profile.targetRetirementAge || 60;
   const retDateStr = profile.targetRetirementDate;
-  const retYear = retDateStr && /^\d{4}-\d{2}-\d{2}/.test(retDateStr) ? Number(retDateStr.slice(0, 4)) : yearForPrimaryAge(retAge);
+  const modelledRetYear = yearForPrimaryAge(retAge);
+  const retYear = retDateStr && /^\d{4}-\d{2}-\d{2}/.test(retDateStr) ? Number(retDateStr.slice(0, 4)) : modelledRetYear;
   const retAgeLabel = getPrimaryAgeOnDate(retDateStr, retAge, retYear);
+  const retDateNote = retDateStr && /^\d{4}-\d{2}-\d{2}/.test(retDateStr)
+    ? retYear !== modelledRetYear
+      ? `Target date: ${retDateStr} (annual projection indexes Age ${retAge} from ${modelledRetYear}). `
+      : `Target date: ${retDateStr}. `
+    : '';
   const accessAge = getPensionAccessAge(profile);
   items.push({
     sortKey: retYear * 100 + (retDateStr ? Number(retDateStr.slice(5, 7)) : 4),
@@ -739,7 +745,7 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
     owner: primaryName,
     action: retAge < accessAge ? `Retire & Start ${accessAge - retAge}-Year ISA/Cash Bridge` : 'Target Retirement & Begin Drawdown',
     amountLabel: `£${Math.round(profile.spendingPhases?.customRanges?.[0]?.annualTargetIncome || profile.targetRetirementIncomeAnnual || 0).toLocaleString()}/yr`,
-    notes: `${retDateStr ? `Target date: ${retDateStr}. ` : ''}Cease workplace salary sacrifice; fund living expenses from ${retAge < accessAge ? 'ISA/Cash until NMPA Age ' + accessAge : 'retirement waterfall'}.`,
+    notes: `${retDateNote}Cease workplace salary sacrifice; fund living expenses from ${retAge < accessAge ? 'ISA/Cash until NMPA Age ' + accessAge : 'retirement waterfall'}.`,
   });
 
   // 4. Age-Phased Drawdown Transitions

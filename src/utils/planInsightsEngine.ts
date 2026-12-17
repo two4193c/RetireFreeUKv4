@@ -603,7 +603,7 @@ export function computePlanInsights(
           title: `${ownerName}: Full State Pension Entitlement Secured`,
           impactLevel: 'Strategic Value',
           status: 'already_optimised',
-          observation: `Full 35 qualifying National Insurance years achieved, securing 100% of the New State Pension (£${Math.round(fullSp).toLocaleString()}/yr).`,
+          observation: `35 qualifying National Insurance years entered (full New State Pension £${Math.round(fullSp).toLocaleString()}/yr assumed; verify via GOV.UK State Pension Forecast as pre-April 2016 contracting-out can require >35 years).`,
           actionableStep: `Maintain NI record until State Pension Age (${spaAge}).`,
           projectedBenefit: `Guarantees £${Math.round(fullSp * (horizonAge - spaAge)).toLocaleString()} of cumulative double-lock indexed income across retirement.`,
         owner: ownerPrefix === 'primary' ? 'Primary' : 'Partner',
@@ -797,13 +797,16 @@ export function computePlanInsights(
     const priHeadroom = priAudit.isPhased
       ? priAudit.remainingUnusedHeadroom
       : Math.max(0, priMaxPcls.lsaLimit - priTotalRawTaxFree);
+    const priPhasedReconcile = priAudit.isPhased
+      ? ` (scheduled nominal phased tranches total £${Math.round(priAudit.scheduledDcPcls).toLocaleString()} DC PCLS as the pot compounds nominally across tranche years, leaving £${Math.round(priHeadroom).toLocaleString()} unused LSA headroom)`
+      : `, leaving £${Math.round(priHeadroom).toLocaleString()} of Lump Sum Allowance headroom`;
     opportunities.push({
       id: 'lsa_cap_monitoring_primary',
       category: 'Tax Efficiency',
       title: 'Lump Sum Allowance (£268,275 LSA Cap) Headroom Review',
       impactLevel: 'Strategic Value',
       status: 'already_optimised',
-      observation: `Projected pension pots (£${Math.round(priPensionAtTake).toLocaleString()}) produce a tax-free cash entitlement of £${priRawPcls.toLocaleString()}${priDbNote}, leaving £${Math.round(priHeadroom).toLocaleString()} of Lump Sum Allowance headroom${priAudit.isPhased ? ` (after £${Math.round(priAudit.scheduledDcPcls).toLocaleString()} phased tranches)` : ''}.`,
+      observation: `Age ${priAudit.takeAge} pension pots (£${Math.round(priPensionAtTake).toLocaleString()} Today's £) yield £${priRawPcls.toLocaleString()} (25% Real)${priDbNote}${priPhasedReconcile}.`,
       actionableStep: `Your projected pension size remains securely below the LSA threshold. No immediate action required.`,
       projectedBenefit: `Ensures all available tax-free cash can be withdrawn without incurring marginal tax penalties.`,
         owner: 'Primary',
@@ -1022,6 +1025,30 @@ export function computePlanInsights(
         ? `Maintain the ring-fenced cash/gilt buffer until the Age ${primaryEvent.age} purchase completes.`
         : `Ring-fence the £${Math.round(primaryEvent.amount).toLocaleString()} capital fund into a short-dated UK Gilt ladder or cash/money-market buffer 3–5 years prior (Ages ${ringFenceStart}–${ringFenceEnd}) rather than keeping 100% exposed to equity volatility until purchase.`,
       projectedBenefit: `Protects major planned capital spending from forced equity sales during an early-retirement market crash.`,
+      owner: 'Household',
+    });
+  }
+
+  // Opportunity 8d: HMRC April 2027 Under-65 S&S ISA -> Cash ISA Transfer Restriction Check
+  const restrictedIsaTransfers = (profile.potTransfers || []).filter((pt) => {
+    if (pt.enabled === false) return false;
+    if (pt.sourcePot !== 'stocks_and_shares_isa' || pt.destinationPot !== 'cash_isa') return false;
+    const txYear = pt.date && /^\d{4}-\d{2}-\d{2}/.test(pt.date) ? Number(pt.date.slice(0, 4)) : (pt.targetAge ? currentYear + (pt.targetAge - currentAge) : currentYear);
+    const isPostApril2027 = pt.date && /^\d{4}-\d{2}-\d{2}/.test(pt.date) ? pt.date >= '2027-04-06' : txYear >= 2028;
+    const ownerAgeAtTx = (pt.owner === 'partner' ? (profile.partnerCurrentAge ?? currentAge) : currentAge) + Math.max(0, txYear - currentYear);
+    return isPostApril2027 && ownerAgeAtTx < 65;
+  });
+  if (restrictedIsaTransfers.length > 0) {
+    const totalRestricted = restrictedIsaTransfers.reduce((s, t) => s + (t.amount || 0), 0);
+    opportunities.push({
+      id: 'april_2027_cash_isa_transfer_rule',
+      category: 'Allowances & Reliefs',
+      title: 'April 2027 UK Cash ISA Transfer Restriction Alert',
+      impactLevel: 'High Impact',
+      status: 'review_suggested',
+      observation: `Scheduled S&S ISA -> Cash ISA transfer(s) totalling £${Math.round(totalRestricted).toLocaleString()} occur on/after 6 April 2027 while under Age 65. HMRC's April 2027 ISA rules cap under-65 Cash ISA subscriptions at £12,000/yr and restrict S&S ISA -> Cash ISA transfers.`,
+      actionableStep: `Execute any S&S ISA -> Cash ISA transfer before 6 April 2027, or hold your crash buffer inside your S&S ISA using short-dated UK Gilts / Money Market Funds (or NS&I Premium Bonds / Cash Savings outside ISA).`,
+      projectedBenefit: `Ensures your retirement crash buffer strategy remains 100% compliant with HMRC's post-April 2027 UK ISA regulations.`,
       owner: 'Household',
     });
   }
