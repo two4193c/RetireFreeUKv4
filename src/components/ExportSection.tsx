@@ -525,6 +525,54 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           });
         });
 
+        // 3b. UK Gilt Ladder Purchases (explicitly logged in Appendix 1 so accumulation cash flows match milestones)
+        if (profile.giltLadderConfig?.enabled) {
+          const gConf = profile.giltLadderConfig;
+          const gSum = calculateGiltLadder(gConf, profile, pots);
+          if (gSum.totalUpfrontCost > 0) {
+            const gPurAge = gConf.purchaseAge || gConf.startAge || profile.targetRetirementAge || 60;
+            const gYear = currentYear + Math.max(0, gPurAge - primaryCurrentAge);
+            const gSrc = gConf.fundingSource === 'isa' ? 'stocks_and_shares_isa' : (gConf.fundingSource || 'gia');
+            items.push({
+              name: `UK Gilt Ladder Purchase (${gConf.durationYears || 3}-Yr, Ages ${gPurAge + 1}–${gPurAge + (gConf.durationYears || 3)})`,
+              category: 'Gilt Purchase',
+              ownerName: primaryName,
+              sourcePot: gSrc,
+              targetPot: 'gilt_ladder',
+              grossAnnual: Math.round(gSum.totalUpfrontCost),
+              isMonthly: false,
+              startYear: gYear,
+              endYear: gYear,
+              scheduleDisplay: `Tax Year ${gYear}/${(gYear + 1).toString().slice(2)} (Age ${gPurAge})`,
+              dateSortKey: `${gYear}-04-06`,
+              description: `Purchases £${Math.round(gSum.totalUpfrontCost).toLocaleString()} of short-dated UK Gilts inside ${gSrc.replace(/_/g, ' ').toUpperCase()} -> £${Math.round(gSum.totalGuaranteedPayout).toLocaleString()} guaranteed payout.`,
+            });
+          }
+        }
+        if (isCouple && profile.partnerGiltLadderConfig?.enabled) {
+          const pgConf = { ...profile.partnerGiltLadderConfig, owner: 'partner' as const };
+          const pgSum = calculateGiltLadder(pgConf, profile, sanitizePots(profile.partnerPots, DEFAULT_PARTNER_POTS));
+          if (pgSum.totalUpfrontCost > 0) {
+            const pgPurAge = pgConf.purchaseAge || pgConf.startAge || profile.partnerTargetRetirementAge || 60;
+            const pgYear = currentYear + Math.max(0, pgPurAge - partnerCurrentAge);
+            const pgSrc = pgConf.fundingSource === 'isa' ? 'stocks_and_shares_isa' : (pgConf.fundingSource || 'gia');
+            items.push({
+              name: `Partner UK Gilt Ladder Purchase (${pgConf.durationYears || 3}-Yr)`,
+              category: 'Gilt Purchase',
+              ownerName: partnerName,
+              sourcePot: pgSrc,
+              targetPot: 'gilt_ladder',
+              grossAnnual: Math.round(pgSum.totalUpfrontCost),
+              isMonthly: false,
+              startYear: pgYear,
+              endYear: pgYear,
+              scheduleDisplay: `Tax Year ${pgYear}/${(pgYear + 1).toString().slice(2)} (Age ${pgPurAge})`,
+              dateSortKey: `${pgYear}-04-06`,
+              description: `Purchases £${Math.round(pgSum.totalUpfrontCost).toLocaleString()} of short-dated UK Gilts inside ${pgSrc.replace(/_/g, ' ').toUpperCase()}.`,
+            });
+          }
+        }
+
         // 4. DB Pension Tax-Free Lump Sum Payouts
         (profile.dbPensions || []).filter(db => db.enabled !== false && db.taxFreeLumpSum && db.taxFreeLumpSum > 0).forEach((db) => {
           const isPartnerOwner = db.owner === 'partner';
@@ -3171,9 +3219,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         ? (profile.partnerCrystallisationTranches || profile.crystallisationTranches || []).filter((t) => t.enabled !== false && t.owner === 'partner')
         : [];
 
-      const formatDestPotLabel = (pot?: string, splits?: LumpSumSplit[]) => {
+      const formatDestPotLabel = (pot?: string, splits?: LumpSumSplit[], actualPclsAmt?: number) => {
         if (pot === 'split' && splits && splits.length > 0) {
-          const splitDescs = splits.map((s) => {
+          let remainingToAllocate = actualPclsAmt !== undefined ? Math.max(0, Math.round(actualPclsAmt)) : Infinity;
+          const splitDescs: string[] = [];
+          splits.forEach((s) => {
             const pLabel = s.pot === 'stocks_and_shares_isa' ? 'S&S ISA'
               : s.pot === 'cash_isa' ? 'Cash ISA'
               : s.pot === 'partner_stocks_and_shares_isa' ? 'Partner S&S ISA'
@@ -3182,9 +3232,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               : s.pot === 'premium_bonds' ? 'Premium Bonds'
               : s.pot === 'gia' ? 'GIA'
               : 'Spend/Debt';
-            return s.mode === 'percentage' ? `${pLabel} ${s.value}%` : `${pLabel} £${Math.round(s.value).toLocaleString()}`;
+            if (actualPclsAmt !== undefined) {
+              const desired = s.mode === 'percentage'
+                ? Math.round(actualPclsAmt * (s.value / 100))
+                : Math.round(s.value);
+              const allocated = Math.min(desired, remainingToAllocate);
+              remainingToAllocate = Math.max(0, remainingToAllocate - allocated);
+              if (allocated > 0) {
+                splitDescs.push(`${pLabel} £${allocated.toLocaleString()}`);
+              }
+            } else {
+              splitDescs.push(s.mode === 'percentage' ? `${pLabel} ${s.value}%` : `${pLabel} £${Math.round(s.value).toLocaleString()}`);
+            }
           });
-          return `Split: ${splitDescs.join(', ')}`;
+          return splitDescs.length > 0 ? `Split: ${splitDescs.join(', ')}` : 'No PCLS allocated';
         }
         if (pot === 'stocks_and_shares_isa') return 'S&S ISA (Tax-Free)';
         if (pot === 'cash_isa') return 'Cash ISA (Tax-Free)';
@@ -3405,7 +3466,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             const pclsCash = Math.min(rawPclsCash, remLsaRunning);
             remLsaRunning = Math.max(0, remLsaRunning - pclsCash);
             const ddPot = Math.max(0, grossAmt - pclsCash);
-            const destLabel = formatDestPotLabel(t.targetPot, t.splits);
+            const destLabel = formatDestPotLabel(t.targetPot, t.splits, pclsCash);
 
             totalGross += grossAmt;
             totalPcls += pclsCash;
@@ -4462,9 +4523,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.2);
+      const firstRetRowSwr = swrRetiredYears[0];
+      const firstRetGiltAmt = firstRetRowSwr?.giltLadderIncomeReceived || 0;
+      const firstRetEconSwr = swrChartData[0]?.effectiveSwr ?? 0;
+      let residualSwrSuffix = '';
+      if (firstRetRowSwr && firstRetGiltAmt > 100) {
+        const firstGrossD = firstRetRowSwr.totalWithdrawalAmount > 0
+          ? firstRetRowSwr.totalWithdrawalAmount
+          : (firstRetRowSwr.pensionDrawdown || 0) + (firstRetRowSwr.isaDrawdown || 0) + (firstRetRowSwr.cashDrawdown || 0);
+        const firstPclsReinv = firstRetRowSwr.pclsReinvestedToPots || 0;
+        const firstNonGiltDraw = Math.max(0, firstGrossD - Math.max(firstRetRowSwr.pclsTaxFreeDrawnThisYear || 0, firstPclsReinv) - (firstRetRowSwr.annualIncomeExcess || 0));
+        const firstStartPot = (firstRetRowSwr.totalPot || 0) + Math.max(0, firstGrossD - firstPclsReinv) + firstRetGiltAmt;
+        const firstResidualSwr = firstStartPot > 0 ? ((firstNonGiltDraw / firstStartPot) * 100).toFixed(2) : '0.00';
+        residualSwrSuffix = ` | Age ${firstRetRowSwr.age} Economic SWR: ${firstRetEconSwr.toFixed(2)}% (Residual non-gilt draw: ${firstResidualSwr}%)`;
+      }
       doc.setTextColor(100, 116, 139);
       doc.text(
-        `Tracks recurring drawdown % (excl. PCLS->ISA transfers) alongside Net Portfolio Change After Spending % (avg ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr; pot grows in ${swrGrowingYears}/${swrChartData.length} yrs).`,
+        `Economic SWR (incl. gilt principal, excl. PCLS->ISA) & Net Portfolio Change (avg ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr; grows ${swrGrowingYears}/${swrChartData.length} yrs)${residualSwrSuffix}.`,
         14,
         p3Y + 4.5
       );
@@ -5237,17 +5312,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(`Funding Pot: ${fundSrcLabel}`, 130, gBoxY + 3.8);
 
         doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.5);
         doc.setTextColor(5, 150, 105);
-        doc.text(`Upfront Cost: £${Math.round(gSummary.totalUpfrontCost).toLocaleString()}`, 21, gBoxY + 7.2);
-        doc.setTextColor(30, 64, 175);
-        const totPayout = gSummary.totalPayoutDelivered ?? gSummary.totalGuaranteedPayout ?? 0;
-        doc.text(`Total Payout: £${Math.round(totPayout).toLocaleString()}`, 68, gBoxY + 7.2);
+        const upfCost = Math.round(gSummary.totalUpfrontCost);
+        const totPayout = Math.round(gSummary.totalPayoutDelivered ?? gSummary.totalGuaranteedPayout ?? 0);
+        const totTaxFreeGain = Math.round(gSummary.totalTaxFreeCapitalGains ?? gSummary.totalTaxFreeGain ?? 0);
+        const netCoupons = Math.max(0, totPayout - upfCost - totTaxFreeGain);
+        doc.text(`Principal: £${upfCost.toLocaleString()}`, 21, gBoxY + 7.2);
         doc.setTextColor(126, 34, 206);
-        const totTaxFreeGain = gSummary.totalTaxFreeCapitalGains ?? gSummary.totalTaxFreeGain ?? 0;
-        doc.text(`0% CGT Gain: £${Math.round(totTaxFreeGain).toLocaleString()}`, 115, gBoxY + 7.2);
+        doc.text(`0% CGT Gain: £${totTaxFreeGain.toLocaleString()}`, 55, gBoxY + 7.2);
+        doc.setTextColor(180, 83, 9);
+        doc.text(`Net Coupons: £${netCoupons.toLocaleString()}`, 94, gBoxY + 7.2);
+        doc.setTextColor(30, 64, 175);
+        doc.text(`Total Payout: £${totPayout.toLocaleString()}`, 129, gBoxY + 7.2);
         doc.setTextColor(51, 65, 85);
         const effYield = gSummary.effectiveAnnualYieldPercent ?? gSummary.blendedNetYieldPercent ?? 0;
-        doc.text(`Yield: ${effYield.toFixed(2)}% YTM`, 155, gBoxY + 7.2);
+        doc.text(`IRR: ${effYield.toFixed(2)}%`, 169, gBoxY + 7.2);
+        doc.setFontSize(7.2);
 
         // Table Header
         gBoxY += 10.5;

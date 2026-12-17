@@ -135,16 +135,29 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
     : (isUpfrontMode ? (pclsRow?.pensionPot || 0) * ((profile.pclsLumpSumPercent || 25) / 100) : 0);
 
   if (activePrimaryTranches.length > 0) {
-    const totalGrossTranches = activePrimaryTranches.reduce((sum, t) => sum + (t.amount || 0), 0);
-    const rawPclsTranches = activePrimaryTranches.reduce((sum, t) => sum + Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100)), 0);
+    const executedPrimaryCrystRows = (projections || []).filter((p) => (p.primaryCrystallisedThisYear || 0) > 10);
+    const hasExecutedProjCryst = executedPrimaryCrystRows.length > 0;
+    const totalGrossTranches = hasExecutedProjCryst
+      ? executedPrimaryCrystRows.reduce((sum, p) => sum + (p.primaryCrystallisedThisYear || 0), 0)
+      : activePrimaryTranches.reduce((sum, t) => sum + (t.amount || 0), 0);
     const maxDcLsaRemaining = Math.max(0, primaryLsaLimit - primaryDbLumpSum);
+    const rawPclsTranches = hasExecutedProjCryst
+      ? executedPrimaryCrystRows.reduce((sum, p) => sum + Math.round((p.primaryCrystallisedThisYear || 0) * ((profile.pclsLumpSumPercent ?? 25) / 100)), 0)
+      : activePrimaryTranches.reduce((sum, t) => sum + Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100)), 0);
     const totalPclsTranches = Math.min(rawPclsTranches, maxDcLsaRemaining);
+    const lastCrystRow = executedPrimaryCrystRows[executedPrimaryCrystRows.length - 1];
+    const remIndivLsa = lastCrystRow?.primaryLsaRemaining !== undefined
+      ? Math.max(0, Math.round(lastCrystRow.primaryLsaRemaining))
+      : Math.max(0, Math.round(primaryLsaLimit - totalPclsTranches - primaryDbLumpSum));
     const ages = activePrimaryTranches.map((t) => t.age).filter((a): a is number => typeof a === 'number');
     const ageRangeStr = ages.length > 0 ? `ages ${Math.min(...ages)}–${Math.max(...ages)}` : `retirement`;
     const dbSuffix = primaryDbLumpSum > 0
       ? ` alongside a £${Math.round(primaryDbLumpSum).toLocaleString()} DB tax-free lump sum`
       : '';
-    decumNarrative += `Phased crystallisation schedules ${activePrimaryTranches.length} tranches across ${ageRangeStr}, crystallising £${Math.round(totalGrossTranches).toLocaleString()} to extract £${Math.round(totalPclsTranches).toLocaleString()} in Tax-Free Cash (PCLS)${dbSuffix} within the £${Math.round(primaryLsaLimit).toLocaleString()} LSA cap. `;
+    const lsaRemSuffix = remIndivLsa > 0
+      ? ` (£${remIndivLsa.toLocaleString()} individual LSA remaining out of £${Math.round(primaryLsaLimit).toLocaleString()})`
+      : ` within the £${Math.round(primaryLsaLimit).toLocaleString()} LSA cap`;
+    decumNarrative += `Phased crystallisation schedules ${activePrimaryTranches.length} tranches across ${ageRangeStr}, crystallising £${Math.round(totalGrossTranches).toLocaleString()} to extract £${Math.round(totalPclsTranches).toLocaleString()} in Tax-Free Cash (PCLS)${dbSuffix}${lsaRemSuffix}. `;
   } else if (pclsTaken > 0) {
     const cappedPcls = Math.min(Math.round(pclsTaken), Math.max(0, primaryLsaLimit - primaryDbLumpSum));
     const takeAgeLabel = isUpfrontMode ? pclsCheckAge : retAge;
