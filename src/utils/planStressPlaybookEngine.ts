@@ -665,7 +665,7 @@ export function computeLiquidityRunway(
   };
 }
 
-export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] {
+export function buildActionPlaybook(profile: UserProfile, projections?: YearProjection[]): ActionPlaybookItem[] {
   const items: ActionPlaybookItem[] = [];
   const baseYear = new Date().getFullYear();
   const currentAge = profile.currentAge || 50;
@@ -693,14 +693,6 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
       const transferAge = t.transferAge ?? (t as { age?: number }).age;
       const y = t.transferDate ? Number(t.transferDate.slice(0, 4)) : yearForPrimaryAge(transferAge ?? currentAge);
       const ageAtY = getPrimaryAgeOnDate(t.transferDate, transferAge, y);
-      const ownerAgeAtTx = (t.owner || 'primary') === 'partner'
-        ? partnerCurrentAge + Math.max(0, y - baseYear)
-        : ageAtY;
-      const isPostApril2027Restricted =
-        t.sourcePot === 'stocks_and_shares_isa' &&
-        t.destinationPot === 'cash_isa' &&
-        ownerAgeAtTx < 65 &&
-        (t.transferDate && /^\d{4}-\d{2}-\d{2}/.test(t.transferDate) ? t.transferDate >= '2027-04-06' : y >= 2028);
       const isIsaDestination =
         t.destinationPot === 'stocks_and_shares_isa' ||
         t.destinationPot === 'cash_isa' ||
@@ -709,15 +701,10 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
         isIsaDestination &&
         Boolean(t.description && /\b(gross|tax relief|annual allowance)\b/i.test(t.description));
 
-      let actionText = t.name || `Transfer ${t.sourcePot} -> ${t.destinationPot}`;
-      let notesText = t.description || `Date: ${t.transferDate || y}. Execute before 5 April tax-year deadline where applicable.`;
-
-      if (isPostApril2027Restricted) {
-        actionText = `[BLOCKED — HMRC APR 2027 RULE] ${actionText}`;
-        notesText = `Not executable under post-6 Apr 2027 UK ISA rules (under Age 65). Engine blocks transfer; reschedule before 5 Apr 2027 or hold Short Gilts / MMF inside S&S ISA.`;
-      } else if (hasMisleadingPensionGrossUp) {
-        notesText = `ISA subscription (${t.transferDate || y}): £${Math.round(t.amount || 0).toLocaleString()} invested net (no pension tax-relief gross-up applies to ISA contributions).`;
-      }
+      const actionText = t.name || `Transfer ${t.sourcePot} -> ${t.destinationPot}`;
+      const notesText = hasMisleadingPensionGrossUp
+        ? `ISA subscription (${t.transferDate || y}): £${Math.round(t.amount || 0).toLocaleString()} invested net (no pension tax-relief gross-up applies to ISA contributions).`
+        : (t.description || `Date: ${t.transferDate || y}. Execute before 5 April tax-year deadline where applicable.`);
 
       items.push({
         sortKey: y * 100 + (t.transferDate ? Number(t.transferDate.slice(5, 7)) : 4),
@@ -810,17 +797,32 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
       });
   }
 
-  // 5. Phased Crystallisation Tranches (PCLS)
+  // 5. Phased Crystallisation Tranches (PCLS — synchronised with actual executed projection amounts)
   if (profile.crystallisationMode === 'phased_tranches') {
     (profile.crystallisationTranches || [])
       .filter((t) => t.enabled !== false)
       .forEach((t) => {
         const y = yearForPrimaryAge(t.age);
-        const pclsAmt = Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100));
-        const destStr =
-          t.targetPot === 'split' && t.splits?.length
-            ? t.splits.map((s) => `${s.pot.replace(/_/g, ' ')} £${Math.round(s.value).toLocaleString()}`).join(' + ')
-            : (t.targetPot || 'ISA').replace(/_/g, ' ');
+        const isPartTr = t.owner === 'partner';
+        const trProj = (projections || []).find((p) => (isPartTr ? (p.age + (partnerCurrentAge - currentAge)) : p.age) === t.age);
+        const execGross = trProj
+          ? (isPartTr ? (trProj.partnerCrystallisedThisYear ?? t.amount ?? 0) : (trProj.primaryCrystallisedThisYear ?? t.amount ?? 0))
+          : (t.amount || 0);
+        const pclsAmt = Math.round(execGross * ((t.pclsPercent ?? 25) / 100));
+        let destStr: string;
+        if (t.targetPot === 'split' && t.splits?.length) {
+          let remAlloc = pclsAmt;
+          const parts: string[] = [];
+          t.splits.forEach((s) => {
+            const desired = s.mode === 'percentage' ? Math.round(pclsAmt * (s.value / 100)) : Math.round(s.value);
+            const alloc = Math.min(desired, remAlloc);
+            remAlloc = Math.max(0, remAlloc - alloc);
+            if (alloc > 0) parts.push(`${s.pot.replace(/_/g, ' ')} £${alloc.toLocaleString()}`);
+          });
+          destStr = parts.length > 0 ? parts.join(' + ') : 'ISA';
+        } else {
+          destStr = (t.targetPot || 'ISA').replace(/_/g, ' ');
+        }
         items.push({
           sortKey: y * 100 + 6,
           year: y,
@@ -828,7 +830,7 @@ export function buildActionPlaybook(profile: UserProfile): ActionPlaybookItem[] 
           ageLabel: `Age ${t.age}`,
           category: 'PCLS / Tranche',
           owner: (t.owner || 'primary') === 'partner' ? partnerName : primaryName,
-          action: `${t.name || 'Crystallise Tranche'} (Gross £${Math.round(t.amount || 0).toLocaleString()})`,
+          action: `${t.name || 'Crystallise Tranche'} (Gross £${Math.round(execGross).toLocaleString()})`,
           amountLabel: `£${pclsAmt.toLocaleString()} PCLS`,
           notes: `Route 25% tax-free cash -> ${destStr}${profile.isCouplePlanning ? ' (uses couple £100k NS&I Premium Bonds cap where selected)' : ''}.`,
         });
@@ -946,7 +948,7 @@ export function computePlanStressPlaybookReport(
     minEssentialRunwayAge,
     essentialFloorReal,
   } = computeLiquidityRunway(profile, proj);
-  const playbookItems = buildActionPlaybook(profile);
+  const playbookItems = buildActionPlaybook(profile, proj);
 
   // Quantified 3-year low-risk crash buffer top-up at retirement start (if early-retirement runway < 2.5 yrs)
   const firstRetRow = liquidityRunway[0];

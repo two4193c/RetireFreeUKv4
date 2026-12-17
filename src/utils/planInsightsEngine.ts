@@ -2,7 +2,7 @@ import { UserProfile, InvestmentPots, TaxCalculationResult, YearProjection } fro
 import { getPensionAccessAge, getPartnerPensionAccessAge, getProjectedPensionAtTakeAge, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getLsaLimit, calculateMaxPcls, calculatePartnerMaxPcls, calculatePartnerUKTax, buildLsaAudit } from './ukTaxEngine';
 import { sanitizePots, DEFAULT_POTS, DEFAULT_PARTNER_POTS } from './defaultData';
 import { solveMaximizedSpend } from './maximizedSpendSolver';
-import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
+import { STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT } from '../config/ukTaxRates';
 import { MonteCarloResult } from './monteCarloEngine';
 import { getProjectionEndAge, getActualSpendingTargetForAge } from './projectionEngine';
 
@@ -799,8 +799,20 @@ export function computePlanInsights(
     const priHeadroom = priAudit.isPhased
       ? priAudit.remainingUnusedHeadroom
       : Math.max(0, priMaxPcls.lsaLimit - priTotalRawTaxFree);
+    const execPriCrystRows = (projections || []).filter((p) => (p.primaryCrystallisedThisYear || 0) > 10);
+    const hasExecPriCryst = priAudit.isPhased && execPriCrystRows.length > 0;
+    const execPriDcPcls = hasExecPriCryst
+      ? Math.min(
+          Math.max(0, priMaxPcls.lsaLimit - (priMaxPcls.dbLumpSum || 0)),
+          execPriCrystRows.reduce((s, p) => s + Math.round((p.primaryCrystallisedThisYear || 0) * ((profile.pclsLumpSumPercent ?? 25) / 100)), 0)
+        )
+      : Math.round(priAudit.scheduledDcPcls);
+    const lastExecPriRow = execPriCrystRows[execPriCrystRows.length - 1];
+    const execPriLsaHeadroom = hasExecPriCryst && lastExecPriRow?.primaryLsaRemaining !== undefined
+      ? Math.max(0, Math.round(lastExecPriRow.primaryLsaRemaining))
+      : Math.round(priHeadroom);
     const priPhasedReconcile = priAudit.isPhased
-      ? ` (scheduled nominal phased tranches total £${Math.round(priAudit.scheduledDcPcls).toLocaleString()} DC PCLS as the pot compounds nominally across tranche years, leaving £${Math.round(priHeadroom).toLocaleString()} unused LSA headroom)`
+      ? ` (executed nominal phased tranches extract £${execPriDcPcls.toLocaleString()} DC PCLS, leaving £${execPriLsaHeadroom.toLocaleString()} individual LSA headroom)`
       : `, leaving £${Math.round(priHeadroom).toLocaleString()} of Lump Sum Allowance headroom`;
     opportunities.push({
       id: 'lsa_cap_monitoring_primary',
@@ -930,7 +942,7 @@ export function computePlanInsights(
             (retRowForBuf.giltLadderPot ?? 0)
           : 0;
         const cashNeedAtRetCheck = retRowForBuf
-          ? Math.max(0, Math.max(0, (retRowForBuf.totalWithdrawalAmount ?? 0) - (retRowForBuf.pclsReinvestedToPots ?? 0)) + (retRowForBuf.lifeEventsExpense ?? 0))
+          ? Math.max(0, Math.max(0, (retRowForBuf.totalWithdrawalAmount ?? 0) - (retRowForBuf.pclsReinvestedToPots ?? 0)) + (retRowForBuf.giltLadderIncomeReceived ?? 0) + (retRowForBuf.lifeEventsExpense ?? 0))
           : 0;
         const runwayAtRetCheck =
           cashNeedAtRetCheck > 0 ? Math.round((lowRiskAtRetCheck / cashNeedAtRetCheck) * 10) / 10 : 99;
@@ -1031,34 +1043,89 @@ export function computePlanInsights(
     });
   }
 
-  // Opportunity 8d: HMRC April 2027 Under-65 S&S ISA -> Cash ISA Transfer Restriction Check
+  // Opportunity 8d: Individual Tax-Year ISA Allowance Audit (£20,000 per person per UK tax year, 6 Apr – 5 Apr)
+  // Distinguishes new ISA subscriptions (monthly + one-off + non-ISA -> ISA transfers) from ISA-to-ISA wrapper transfers.
+  // Note: HMRC's 19 Nov 2026 publications revoked the proposed £12,000 under-65 Cash ISA limit; standard £20,000 limit applies.
   const insightsCurrentYear = projections[0]?.year ?? new Date().getFullYear();
-  const restrictedIsaTransfers = (profile.potTransfers || []).filter((pt) => {
-    if (pt.enabled === false) return false;
-    if (pt.sourcePot !== 'stocks_and_shares_isa' || pt.destinationPot !== 'cash_isa') return false;
-    const txDate = pt.transferDate || '';
-    const txYear = /^\d{4}-\d{2}-\d{2}/.test(txDate)
-      ? Number(txDate.slice(0, 4))
-      : /^\d{4}$/.test(txDate)
-        ? Number(txDate)
-        : (pt.transferAge !== undefined ? insightsCurrentYear + (pt.transferAge - currentAge) : insightsCurrentYear);
-    const isPostApril2027 = /^\d{4}-\d{2}-\d{2}/.test(txDate) ? txDate >= '2027-04-06' : txYear >= 2028;
-    const ownerAgeAtTx = (pt.owner === 'partner' ? (profile.partnerCurrentAge ?? currentAge) : currentAge) + Math.max(0, txYear - insightsCurrentYear);
-    return isPostApril2027 && ownerAgeAtTx < 65;
-  });
-  if (restrictedIsaTransfers.length > 0) {
-    const totalRestricted = restrictedIsaTransfers.reduce((s, t) => s + (t.amount || 0), 0);
-    opportunities.push({
-      id: 'april_2027_cash_isa_transfer_rule',
-      category: 'Allowances & Reliefs',
-      title: 'April 2027 UK Cash ISA Transfer Restriction Alert',
-      impactLevel: 'High Impact',
-      status: 'review_suggested',
-      observation: `Scheduled S&S ISA -> Cash ISA transfer(s) totalling £${Math.round(totalRestricted).toLocaleString()} occur on/after 6 April 2027 while under Age 65. HMRC's April 2027 ISA rules cap under-65 Cash ISA subscriptions at £12,000/yr and restrict S&S ISA -> Cash ISA transfers.`,
-      actionableStep: `Execute any S&S ISA -> Cash ISA transfer before 6 April 2027, or hold your crash buffer inside your S&S ISA using short-dated UK Gilts / Money Market Funds (or NS&I Premium Bonds / Cash Savings outside ISA).`,
-      projectedBenefit: `Ensures your retirement crash buffer strategy remains 100% compliant with HMRC's post-April 2027 UK ISA regulations.`,
-      owner: 'Household',
+  const toUkTaxYear = (dateStr?: string, fallbackYear?: number): string => {
+    if (dateStr && /^\d{4}-\d{2}-\d{2}/.test(dateStr)) {
+      const y = Number(dateStr.slice(0, 4));
+      const m = Number(dateStr.slice(5, 7));
+      const d = Number(dateStr.slice(8, 10));
+      const startYr = m < 4 || (m === 4 && d < 6) ? y - 1 : y;
+      return `${startYr}/${String(startYr + 1).slice(-2)}`;
+    }
+    const y = fallbackYear ?? insightsCurrentYear;
+    return `${y}/${String(y + 1).slice(-2)}`;
+  };
+  const isIsaPotType = (p?: string) => p === 'stocks_and_shares_isa' || p === 'cash_isa' || p === 'lisa';
+  const checkMemberIsaBreaches = (isPartnerMember: boolean) => {
+    const memberLabel = isPartnerMember ? (profile.partnerName || 'Partner') : (profile.name || 'Primary');
+    const memberCurAge = isPartnerMember ? (profile.partnerCurrentAge ?? currentAge) : currentAge;
+    const memberRetAge = isPartnerMember ? (profile.partnerTargetRetirementAge ?? targetAge) : targetAge;
+    const mPots = isPartnerMember ? (profile.partnerPots || DEFAULT_PARTNER_POTS) : pots;
+    const monthlyIsaAnnual =
+      ((mPots.stocksAndSharesIsaMonthlyContribution || 0) +
+        (mPots.cashIsaMonthlyContribution || 0) +
+        (mPots.lisaMonthlyContribution || 0)) * 12;
+
+    const byTaxYear = new Map<string, { total: number; items: string[] }>();
+    const addSub = (ty: string, amt: number, desc: string) => {
+      if (amt <= 0) return;
+      const cur = byTaxYear.get(ty) || { total: 0, items: [] };
+      cur.total += amt;
+      cur.items.push(`${desc} (£${Math.round(amt).toLocaleString()})`);
+      byTaxYear.set(ty, cur);
+    };
+
+    const accumYears = Math.max(1, Math.min(15, memberRetAge - memberCurAge));
+    for (let i = 0; i < accumYears; i++) {
+      const ty = `${insightsCurrentYear + i}/${String(insightsCurrentYear + i + 1).slice(-2)}`;
+      if (monthlyIsaAnnual > 0) addSub(ty, monthlyIsaAnnual, 'Monthly ISA');
+    }
+
+    (profile.oneOffContributions || [])
+      .filter((c) => c.enabled !== false && c.frequency === 'one_off' && isIsaPotType(c.targetPot) && (isPartnerMember ? c.owner === 'partner' : (c.owner || 'primary') !== 'partner'))
+      .forEach((c) => {
+        const fallbackYr = c.startAge !== undefined ? insightsCurrentYear + Math.max(0, c.startAge - memberCurAge) : insightsCurrentYear;
+        const ty = toUkTaxYear(c.date, fallbackYr);
+        addSub(ty, c.grossAmount || 0, c.name || 'One-off ISA');
+      });
+
+    (profile.potTransfers || [])
+      .filter((pt) => pt.enabled !== false && isIsaPotType(pt.destinationPot) && !isIsaPotType(pt.sourcePot) && (isPartnerMember ? (pt.destinationOwner || pt.owner) === 'partner' : (pt.destinationOwner || pt.owner || 'primary') !== 'partner'))
+      .forEach((pt) => {
+        const fallbackYr = pt.transferAge !== undefined ? insightsCurrentYear + Math.max(0, pt.transferAge - memberCurAge) : insightsCurrentYear;
+        const ty = toUkTaxYear(pt.transferDate, fallbackYr);
+        addSub(ty, pt.amount || 0, pt.name || 'Savings -> ISA');
+      });
+
+    const breaches: { ty: string; total: number; excess: number; items: string[] }[] = [];
+    byTaxYear.forEach((val, ty) => {
+      if (val.total > ISA_ANNUAL_LIMIT + 1) {
+        breaches.push({ ty, total: Math.round(val.total), excess: Math.round(val.total - ISA_ANNUAL_LIMIT), items: val.items });
+      }
     });
+    if (breaches.length > 0) {
+      const worst = breaches.sort((a, b) => b.excess - a.excess)[0];
+      opportunities.push({
+        id: isPartnerMember ? 'individual_isa_allowance_breach_partner' : 'individual_isa_allowance_breach',
+        category: 'Allowances & Reliefs',
+        title: `${memberLabel}: Individual £20,000 ISA Allowance Breach (${worst.ty})`,
+        impactLevel: 'High Impact',
+        status: 'review_suggested',
+        observation: `Planned new ISA subscriptions for ${memberLabel} in tax year ${worst.ty} total £${worst.total.toLocaleString()} (${worst.items.join(' + ')}), exceeding the £20,000 individual HMRC annual ISA limit by £${worst.excess.toLocaleString()}.`,
+        actionableStep: profile.isCouplePlanning
+          ? `Redirect £${worst.excess.toLocaleString()} of ${memberLabel}'s ${worst.ty} non-ISA transfer/contribution into your partner's unused £20,000 ISA allowance, or defer it past 6 April into the next tax year.`
+          : `Reduce or defer £${worst.excess.toLocaleString()} of ${worst.ty} ISA subscriptions into the next UK tax year (post-6 April) or hold temporarily in Cash/GIA.`,
+        projectedBenefit: `Prevents an HMRC ISA oversubscription breach and invalidation of tax-free wrapper status.`,
+        owner: isPartnerMember ? 'Partner' : 'Primary',
+      });
+    }
+  };
+  checkMemberIsaBreaches(false);
+  if (profile.isCouplePlanning) {
+    checkMemberIsaBreaches(true);
   }
 
   // Opportunity 8c: Quantified 3-Year Cash/Gilt Crash Buffer at Retirement Start
@@ -1071,7 +1138,7 @@ export function computePlanInsights(
       (firstRetiredProj.giltLadderPot ?? 0);
     const cashNeedAtRet = Math.max(
       0,
-      Math.max(0, (firstRetiredProj.totalWithdrawalAmount ?? 0) - (firstRetiredProj.pclsReinvestedToPots ?? 0)) + (firstRetiredProj.lifeEventsExpense ?? 0)
+      Math.max(0, (firstRetiredProj.totalWithdrawalAmount ?? 0) - (firstRetiredProj.pclsReinvestedToPots ?? 0)) + (firstRetiredProj.giltLadderIncomeReceived ?? 0) + (firstRetiredProj.lifeEventsExpense ?? 0)
     );
     const runwayAtRet = cashNeedAtRet > 0 ? Math.round((lowRiskAtRet / cashNeedAtRet) * 10) / 10 : 99;
     if (cashNeedAtRet > 0 && runwayAtRet < 2.5) {

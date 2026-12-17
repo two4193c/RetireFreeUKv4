@@ -492,12 +492,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             scheduleDisplay = `Tax Year ${year}/${(year + 1).toString().slice(2)}`;
           }
 
-          const ownerAgeAtTx = curAge + Math.max(0, year - currentYear);
-          const isPostApril2027Restricted =
-            t.sourcePot === 'stocks_and_shares_isa' &&
-            t.destinationPot === 'cash_isa' &&
-            ownerAgeAtTx < 65 &&
-            (t.transferDate && /^\d{4}-\d{2}-\d{2}/.test(t.transferDate) ? t.transferDate >= '2027-04-06' : year >= 2028);
           const isIsaDst =
             t.destinationPot === 'stocks_and_shares_isa' ||
             t.destinationPot === 'cash_isa' ||
@@ -506,22 +500,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             isIsaDst && Boolean(t.description && /\b(gross|tax relief|annual allowance)\b/i.test(t.description));
 
           items.push({
-            name: isPostApril2027Restricted ? `[EXCLUDED — HMRC Apr 2027] ${t.name || 'Pot Transfer'}` : (t.name || 'Pot Transfer'),
-            category: isPostApril2027Restricted ? 'Transfer (Blocked)' : 'Pot Transfer',
+            name: t.name || 'Pot Transfer',
+            category: 'Pot Transfer',
             ownerName,
             sourcePot: t.sourcePot,
             targetPot: t.destinationPot,
-            grossAnnual: isPostApril2027Restricted ? 0 : (t.amount || 0),
+            grossAnnual: t.amount || 0,
             isMonthly: false,
             startYear: year,
             endYear: year,
-            scheduleDisplay: isPostApril2027Restricted ? `${scheduleDisplay} [Blocked]` : scheduleDisplay,
+            scheduleDisplay,
             dateSortKey,
-            description: isPostApril2027Restricted
-              ? 'Excluded by engine under post-6 Apr 2027 UK ISA rules (under Age 65 S&S ISA -> Cash ISA restricted).'
-              : hasStalePensionCopy
-                ? `ISA subscription: £${Math.round(t.amount || 0).toLocaleString()} invested net (no pension tax-relief gross-up).`
-                : (t.description || ''),
+            description: hasStalePensionCopy
+              ? `ISA subscription: £${Math.round(t.amount || 0).toLocaleString()} invested net (no pension tax-relief gross-up).`
+              : (t.description || ''),
           });
         });
 
@@ -2471,9 +2463,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7);
         doc.setTextColor(4, 120, 87);
-        const totalPcls = Math.round(primaryMaxPcls.maxTaxFreeCash + partnerMaxPcls.maxTaxFreeCash);
+        const execPriCrystSum = (projections || []).reduce((s, p) => s + Math.round((p.primaryCrystallisedThisYear || 0) * ((profile.pclsLumpSumPercent ?? 25) / 100)), 0);
+        const priDbLumpSumSec6 = (profile.dbPensions || [])
+          .filter((db) => db.enabled !== false && (db.owner || 'primary') !== 'partner')
+          .reduce((s, db) => s + (db.taxFreeLumpSum || 0), 0);
+        const execPriTotalTaxFree = execPriCrystSum > 0
+          ? Math.min(primaryMaxPcls.lsaLimit, execPriCrystSum + priDbLumpSumSec6)
+          : Math.round(primaryMaxPcls.maxTaxFreeCash);
+        const partProjMaxTaxFree = Math.round(partnerMaxPcls.maxTaxFreeCash);
         const totalLsa = primaryMaxPcls.lsaLimit + partnerMaxPcls.lsaLimit;
-        doc.text(`• Household Tax-Free Lump Sum: £${totalPcls.toLocaleString()} | Combined LSA Cap: £${totalLsa.toLocaleString()} (Destinations: ${primaryDestStr} / ${partnerDestStr})`, 21, combY + 4.2);
+        doc.setFontSize(6.4);
+        doc.text(
+          execPriCrystSum > 0
+            ? `• Executed ${primaryName} PCLS+DB: £${execPriTotalTaxFree.toLocaleString()} | ${partnerName} Proj. Max Entitlement: £${partProjMaxTaxFree.toLocaleString()} | Combined LSA: £${totalLsa.toLocaleString()}`
+            : `• Household Potential Max Tax-Free Cash: £${Math.round(primaryMaxPcls.maxTaxFreeCash + partnerMaxPcls.maxTaxFreeCash).toLocaleString()} | Combined LSA Cap: £${totalLsa.toLocaleString()}`,
+          21,
+          combY + 4.2
+        );
 
       } else {
         // Single member full width

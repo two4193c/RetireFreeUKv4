@@ -1432,15 +1432,8 @@ function parseAnnuityTypeConfig(type?: string) {
         if (srcIsPension && !dstIsPension && srcOwnerAge < srcAccessAge) {
           return;
         }
-
-        // Enforce HMRC post-6 April 2027 UK ISA rules: under-65 S&S ISA -> Cash ISA transfers are restricted
-        if (srcIsSsIsa && dstIsCashIsa && srcOwnerAge < 65) {
-          const txDate = transfer.transferDate || '';
-          const isPostApril2027 = /^\d{4}-\d{2}-\d{2}/.test(txDate) ? txDate >= '2027-04-06' : calendarYear >= 2028;
-          if (isPostApril2027) {
-            return;
-          }
-        }
+        // Note: HMRC's 19 Nov 2026 publications revoked the proposed £12k under-65 Cash ISA limit & transfer restriction;
+        // S&S ISA -> Cash ISA transfers remain permitted within the £20k annual ISA subscription rules.
 
         let availableSrc = 0;
         if (isSrcPartner) {

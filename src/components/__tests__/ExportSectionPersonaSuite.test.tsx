@@ -243,7 +243,6 @@ describe('ExportSection Full PDF Generation Audit across All 10 Test Personas', 
 
       expect(totalPages).toBeGreaterThanOrEqual(12);
       expect(capturedCoordIssues).toEqual([]);
-      expect(capturedTexts.some((ev) => ev.text.includes('April 2027'))).toBe(true);
     },
     45_000
   );
