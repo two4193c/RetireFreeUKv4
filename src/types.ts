@@ -1027,6 +1027,8 @@ export interface YearProjection {
   netRetirementIncome: number;
   purchasingPowerAdjustedIncome: number;
   targetRetirementIncome?: number;
+  originalTargetRetirementIncome?: number; // Headline CPI-indexed target BEFORE Guyton-Klinger guardrails
+  gkSpendingAdjustment?: number; // targetRetirementIncome - originalTargetRetirementIncome (negative = GK cut, positive = GK raise)
   incomeShortfall?: number;
   annualIncomeExcess?: number;
   cumulativeExcessIncome?: number;

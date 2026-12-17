@@ -1433,6 +1433,15 @@ function parseAnnuityTypeConfig(type?: string) {
           return;
         }
 
+        // Enforce HMRC post-6 April 2027 UK ISA rules: under-65 S&S ISA -> Cash ISA transfers are restricted
+        if (srcIsSsIsa && dstIsCashIsa && srcOwnerAge < 65) {
+          const txDate = transfer.transferDate || '';
+          const isPostApril2027 = /^\d{4}-\d{2}-\d{2}/.test(txDate) ? txDate >= '2027-04-06' : calendarYear >= 2028;
+          if (isPostApril2027) {
+            return;
+          }
+        }
+
         let availableSrc = 0;
         if (isSrcPartner) {
           availableSrc = srcIsPension ? partnerPensionPot : srcIsSsIsa ? partnerSsIsaPot : srcIsCashIsa ? partnerCashIsaPot : srcIsLisa ? partnerLisaPot : srcIsGia ? partnerGiaPot : srcIsCashSavings ? partnerCashSavingsPot : 0;
@@ -3307,6 +3316,9 @@ function parseAnnuityTypeConfig(type?: string) {
         ? partnerGiltLadderSummary.rungs.filter((r) => r.age > partnerAge).reduce((sum, r) => sum + r.purchaseCost, 0) * partnerGiltFundedFraction
         : 0;
 
+      // Capture pre-GK headline CPI-indexed target for full spending-target reconciliation
+      const originalTargetRetirementIncomeNominal = Math.round(requiredNetIncomeTarget);
+
       // Dynamic Spending Rules (Guyton-Klinger Guardrails) in decumulation
       if (profile.dynamicSpendingRules?.enabled) {
         const rules = profile.dynamicSpendingRules;
@@ -4611,6 +4623,8 @@ function parseAnnuityTypeConfig(type?: string) {
         netRetirementIncome: netRetirementIncomeNominal,
         purchasingPowerAdjustedIncome: Math.round(purchasingPowerAdjustedIncome),
         targetRetirementIncome: targetRetirementIncomeNominal,
+        originalTargetRetirementIncome: originalTargetRetirementIncomeNominal,
+        gkSpendingAdjustment: targetRetirementIncomeNominal - originalTargetRetirementIncomeNominal,
         incomeShortfall,
         annualIncomeExcess,
         cumulativeExcessIncome: Math.round(cumulativeExcessIncome),

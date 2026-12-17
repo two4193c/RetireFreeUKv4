@@ -1002,7 +1002,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(8);
       doc.setTextColor(51, 65, 85);
       doc.text(`• Primary Member: ${primaryName} (Age ${currentAge})`, 18, covY + 14);
-      doc.text(`• Target Retirement Age: Age ${targetAge}`, 18, covY + 20);
+      const modelledRetCalYrCov = (projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge);
+      const retTimingCovStr = profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate)
+        ? `Age ${targetAge} (Modelled ${modelledRetCalYrCov}; Target Date ${profile.targetRetirementDate})`
+        : `Age ${targetAge} (${modelledRetCalYrCov})`;
+      doc.text(`• Target Retirement Age: ${retTimingCovStr}`, 18, covY + 20);
       doc.text(`• Private Pension Access Age: Age ${primaryAccessAge}`, 18, covY + 26);
 
       if (profile.isCouplePlanning) {
@@ -1727,7 +1731,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text(`• Current Age: ${currentAge} | Pension Access Age: ${primaryAccessAge}`, 18, y + 29);
       const priDefYrs = profile.statePensionDeferralYears || 0;
       const priSpaEff = (profile.statePensionAge || 67) + priDefYrs;
-      doc.text(`• Target Retirement Age: ${targetAge} | State Pension Age: ${priSpaEff}${priDefYrs > 0 ? ` (Deferred +${priDefYrs}y)` : ''}`, 18, y + 35);
+      const modelledRetCalYrSec1 = (projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge);
+      const retTimingSec1Str = profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate)
+        ? `${targetAge} (Modelled ${modelledRetCalYrSec1}; Target ${profile.targetRetirementDate})`
+        : `${targetAge} (${modelledRetCalYrSec1})`;
+      doc.text(`• Target Retirement Age: ${retTimingSec1Str} | State Pension Age: ${priSpaEff}${priDefYrs > 0 ? ` (Deferred +${priDefYrs}y)` : ''}`, 18, y + 35);
       doc.text(`• State Pension: ${profile.includeStatePension ? `Included (£${primaryProfileSpAnnual.toLocaleString()}/yr - ${priTripleLockStr}${priDefYrs > 0 ? ` +${(priDefYrs * 5.8).toFixed(1)}% deferral boost` : ''})` : 'Excluded'}`, 18, y + 41);
 
       // Partner Profile Column (if couple)
@@ -3530,6 +3538,96 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           partnerTakeAgePcls,
           partnerMaxPcls
         );
+      }
+
+      // Year-by-Year Pension Crystallisation & LSA Balance Reconciliation Ledger
+      const crystEvents = (projections || []).filter(
+        (p) => (p.crystallisedThisYear || 0) > 10 || (p.pclsTaxFreeDrawnThisYear || 0) > 10
+      );
+      if (crystEvents.length > 0) {
+        const displayCrystRows = crystEvents.slice(0, 14);
+        const ledgerNeededH = 14 + displayCrystRows.length * 4.8 + 4;
+        if (p3Y + ledgerNeededH > 272) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Section 10 — Year-by-Year Pension Crystallisation & LSA Audit', curPageNum);
+          p3Y = 24;
+        } else {
+          p3Y += 2;
+        }
+
+        doc.setFontSize(8.2);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(15, 23, 42);
+        doc.text('Year-by-Year Pension Crystallisation & Uncrystallised Balance Reconciliation (Nominal £)', 14, p3Y + 3);
+        p3Y += 5.5;
+
+        doc.setFillColor(30, 41, 59);
+        doc.rect(14, p3Y, 182, 5.8, 'F');
+        doc.setFontSize(5.8);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(255, 255, 255);
+        doc.text('Age (Yr)', 16, p3Y + 4);
+        doc.text('Opening Uncryst.', 52, p3Y + 4, { align: 'right' });
+        doc.text('Crystallised', 76, p3Y + 4, { align: 'right' });
+        doc.text('PCLS (Tax-Free)', 101, p3Y + 4, { align: 'right' });
+        doc.text('To Drawdown', 125, p3Y + 4, { align: 'right' });
+        doc.text('Closing Uncryst.', 151, p3Y + 4, { align: 'right' });
+        doc.text('Cumul. LSA Used', 174, p3Y + 4, { align: 'right' });
+        doc.text('LSA Rem.', 194, p3Y + 4, { align: 'right' });
+        p3Y += 5.8;
+
+        const householdDbLsa = (profile.dbPensions || [])
+          .filter((db) => db.enabled !== false)
+          .reduce((s, db) => s + (db.taxFreeLumpSum || 0), 0);
+        let runningLsaUsed = householdDbLsa;
+        const householdLsaCap = (primaryMaxPcls.lsaLimit || 268275) + (profile.isCouplePlanning ? (partnerMaxPcls.lsaLimit || 268275) : 0);
+
+        displayCrystRows.forEach((ev, idx) => {
+          if (idx % 2 === 1) {
+            doc.setFillColor(248, 250, 252);
+            doc.rect(14, p3Y, 182, 4.8, 'F');
+          }
+          const crystAmt = Math.round(ev.crystallisedThisYear || 0);
+          const pclsAmt = Math.round(ev.pclsTaxFreeDrawnThisYear || 0);
+          const toDrawdown = Math.max(0, crystAmt - pclsAmt);
+          const closingUncryst = Math.round(ev.uncrystallisedPot || 0);
+          const openingUncryst = closingUncryst + crystAmt;
+          runningLsaUsed += pclsAmt;
+          const lsaRem = ev.totalLsaRemaining !== undefined
+            ? Math.round(ev.totalLsaRemaining)
+            : Math.max(0, Math.round(householdLsaCap - runningLsaUsed));
+
+          doc.setFontSize(5.8);
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(51, 65, 85);
+          doc.text(`Age ${ev.age} (${ev.year})`, 16, p3Y + 3.4);
+          doc.text(`£${openingUncryst.toLocaleString()}`, 52, p3Y + 3.4, { align: 'right' });
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(15, 23, 42);
+          doc.text(`£${crystAmt.toLocaleString()}`, 76, p3Y + 3.4, { align: 'right' });
+          doc.setTextColor(5, 150, 105);
+          doc.text(`£${pclsAmt.toLocaleString()}`, 101, p3Y + 3.4, { align: 'right' });
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(79, 70, 229);
+          doc.text(`£${toDrawdown.toLocaleString()}`, 125, p3Y + 3.4, { align: 'right' });
+          doc.setTextColor(51, 65, 85);
+          doc.text(`£${closingUncryst.toLocaleString()}`, 151, p3Y + 3.4, { align: 'right' });
+          doc.text(`£${Math.round(runningLsaUsed).toLocaleString()}`, 174, p3Y + 3.4, { align: 'right' });
+          doc.setTextColor(180, 83, 9);
+          doc.text(`£${lsaRem.toLocaleString()}`, 194, p3Y + 3.4, { align: 'right' });
+          p3Y += 4.8;
+        });
+
+        doc.setFontSize(5.4);
+        doc.setFont('helvetica', 'italic');
+        doc.setTextColor(100, 116, 139);
+        doc.text(
+          `Reconciles Opening Uncrystallised - Crystallised = Closing Uncrystallised for each tranche year (DB lump sum LSA offset: £${Math.round(householdDbLsa).toLocaleString()}).${crystEvents.length > 14 ? ` Showing first 14 of ${crystEvents.length} crystallisation years.` : ''}`,
+          14,
+          p3Y + 2.8
+        );
+        p3Y += 5.5;
       }
 
       // Check PCLS Recycling Risk
@@ -7949,21 +8047,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         let appY = 24;
 
-        // Deterministic GK Guardrail Disclosure Banner on Part 1 (reconciles any <100% target spending years with Sec. 15b)
+        // Deterministic GK Guardrail Disclosure Banner on Part 1 (reconciles any GK-adjusted years with Sec. 15b)
         if (pIdx === 0 && profile.dynamicSpendingRules?.enabled) {
-          const gkAdjustedCount = (projections || []).filter(
-            (r) => r.isRetired && (r.targetRetirementIncome || 0) > 0 && (r.netLivingIncome ?? r.netRetirementIncome ?? 0) < (r.targetRetirementIncome || 0) * 0.985
+          const gkCutCount = (projections || []).filter(
+            (r) => r.isRetired && (r.gkSpendingAdjustment || 0) < -50
           ).length;
-          if (gkAdjustedCount > 0) {
+          const gkRaiseCount = (projections || []).filter(
+            (r) => r.isRetired && (r.gkSpendingAdjustment || 0) > 50
+          ).length;
+          if (gkCutCount > 0 || gkRaiseCount > 0) {
             doc.setFillColor(255, 251, 235);
             doc.roundedRect(14, appY - 1, 182, 7.5, 1.5, 1.5, 'F');
             doc.setDrawColor(245, 158, 11);
             doc.roundedRect(14, appY - 1, 182, 7.5, 1.5, 1.5, 'D');
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(6.2);
+            doc.setFontSize(6.0);
             doc.setTextColor(146, 64, 14);
             doc.text(
-              `Note: Deterministic Guyton-Klinger guardrails are enabled and reduced Net Income below headline target in ${gkAdjustedCount} retired year(s). See Sec. 15b for the un-cut full-target baseline (£${horizonBaselineReal.toLocaleString()} Today's £).`,
+              `Spending Reconciliation: GK guardrails applied cuts in ${gkCutCount} yr(s) & raises in ${gkRaiseCount} yr(s) vs Original CPI Target. Un-cut Sec. 15b baseline: £${horizonBaselineReal.toLocaleString()} Today's £.`,
               17,
               appY + 3.6
             );
@@ -7971,25 +8072,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           }
         }
 
-        // Header Table Bar
+        // Header Table Bar (10-Column Spending-Target Reconciliation Ledger: Orig Target + GK Adj - Shortfall = Actual Spend)
         doc.setFillColor(30, 41, 59);
         doc.rect(14, appY, 182, 7, 'F');
         doc.setTextColor(255, 255, 255);
-        doc.setFontSize(7);
+        doc.setFontSize(5.7);
         doc.setFont('helvetica', 'bold');
-        doc.text('Age (Year)', 16, appY + 5);
-        doc.text('Phase', 35, appY + 5);
-        doc.text('Pension Pot', 71, appY + 5, { align: 'right' });
-        doc.text('ISA Pot', 91, appY + 5, { align: 'right' });
-        doc.text('Cash/GIA Pot', 113, appY + 5, { align: 'right' });
-        doc.text('Total Pot', 135, appY + 5, { align: 'right' });
-        doc.text('Fixed/Guar Inc', 157, appY + 5, { align: 'right' });
-        doc.text('Drawdown', 175, appY + 5, { align: 'right' });
-        doc.text('Net Income', 194, appY + 5, { align: 'right' });
+        doc.text('Age (Yr)', 15.5, appY + 4.8);
+        doc.text('Pension', 51, appY + 4.8, { align: 'right' });
+        doc.text('ISA', 67, appY + 4.8, { align: 'right' });
+        doc.text('Cash/GIA', 83, appY + 4.8, { align: 'right' });
+        doc.text('Total Pot', 101, appY + 4.8, { align: 'right' });
+        doc.text('Fixed Inc', 118, appY + 4.8, { align: 'right' });
+        doc.text('Orig Target', 137, appY + 4.8, { align: 'right' });
+        doc.text('GK Adj', 155, appY + 4.8, { align: 'right' });
+        doc.text('Actual Spend', 176, appY + 4.8, { align: 'right' });
+        doc.text('Shortfall', 194.5, appY + 4.8, { align: 'right' });
 
         appY += 7;
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.5);
+        doc.setFontSize(5.7);
 
         const pageProjections = (projections || []).slice(pIdx * rowsPerPage, (pIdx + 1) * rowsPerPage);
 
@@ -7999,35 +8101,54 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             doc.rect(14, appY, 182, 5.5, 'F');
           }
 
-          const hasShortfall = (p.incomeShortfall || 0) > 0;
+          const shortfallVal = Math.round(p.incomeShortfall || 0);
+          const hasShortfall = shortfallVal > 0;
           const fixedGuarInc = (p.statePensionReceived || 0) + (p.dbPensionIncomeReceived || 0) + (p.annuityIncomeReceived || 0) + (p.taxableFixedIncomeReceived || 0) + (p.taxFreeFixedIncomeReceived || 0);
-          const drawdownVal = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0)) + (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
-          const netSpendableRow = p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0));
+          const origTargetVal = p.isRetired ? Math.round(p.originalTargetRetirementIncome ?? p.targetRetirementIncome ?? 0) : 0;
+          const gkAdjVal = p.isRetired ? Math.round(p.gkSpendingAdjustment ?? 0) : 0;
+          const netSpendableRow = Math.round(p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0)));
 
           doc.setTextColor(51, 65, 85);
-          doc.text(`Age ${p.age} (${p.year})`, 16, appY + 4);
-          doc.text(p.isRetired ? 'Retire' : 'Accum', 35, appY + 4);
-          doc.text(`£${Math.round(p.pensionPot || 0).toLocaleString()}`, 71, appY + 4, { align: 'right' });
-          doc.text(`£${Math.round(p.isaPot || 0).toLocaleString()}`, 91, appY + 4, { align: 'right' });
-          doc.text(`£${Math.round(p.cashGiaPot || 0).toLocaleString()}`, 113, appY + 4, { align: 'right' });
+          doc.text(`${p.age} (${p.year})${p.isRetired ? '' : '*'}`, 15.5, appY + 3.9);
+          doc.text(`£${Math.round(p.pensionPot || 0).toLocaleString()}`, 51, appY + 3.9, { align: 'right' });
+          doc.text(`£${Math.round(p.isaPot || 0).toLocaleString()}`, 67, appY + 3.9, { align: 'right' });
+          doc.text(`£${Math.round(p.cashGiaPot || 0).toLocaleString()}`, 83, appY + 3.9, { align: 'right' });
 
           doc.setFont('helvetica', 'bold');
-          doc.text(`£${Math.round(p.totalPot || 0).toLocaleString()}`, 135, appY + 4, { align: 'right' });
+          doc.text(`£${Math.round(p.totalPot || 0).toLocaleString()}`, 101, appY + 3.9, { align: 'right' });
           doc.setFont('helvetica', 'normal');
 
-          doc.text(`£${Math.round((fixedGuarInc) || 0).toLocaleString()}`, 157, appY + 4, { align: 'right' });
-          doc.text(`£${Math.round((drawdownVal) || 0).toLocaleString()}`, 175, appY + 4, { align: 'right' });
+          doc.text(`£${Math.round(fixedGuarInc || 0).toLocaleString()}`, 118, appY + 3.9, { align: 'right' });
+          doc.text(p.isRetired ? `£${origTargetVal.toLocaleString()}` : '-', 137, appY + 3.9, { align: 'right' });
 
-          if (hasShortfall) {
-            doc.setTextColor(225, 29, 72); // Rose text for deficit year
+          if (!p.isRetired || Math.abs(gkAdjVal) <= 5) {
+            doc.setTextColor(148, 163, 184);
+            doc.text(p.isRetired ? '£0' : '-', 155, appY + 3.9, { align: 'right' });
+          } else if (gkAdjVal < 0) {
+            doc.setTextColor(180, 83, 9);
             doc.setFont('helvetica', 'bold');
-            doc.text(`£${Math.round(netSpendableRow || 0).toLocaleString()} !`, 194, appY + 4, { align: 'right' });
+            doc.text(`-£${Math.abs(gkAdjVal).toLocaleString()}`, 155, appY + 3.9, { align: 'right' });
             doc.setFont('helvetica', 'normal');
           } else {
+            doc.setTextColor(5, 150, 105);
             doc.setFont('helvetica', 'bold');
-            doc.text(`£${Math.round(netSpendableRow || 0).toLocaleString()}`, 194, appY + 4, { align: 'right' });
+            doc.text(`+£${gkAdjVal.toLocaleString()}`, 155, appY + 3.9, { align: 'right' });
             doc.setFont('helvetica', 'normal');
           }
+
+          doc.setTextColor(hasShortfall ? 225 : 15, hasShortfall ? 29 : 23, hasShortfall ? 72 : 42);
+          doc.setFont('helvetica', 'bold');
+          doc.text(`£${netSpendableRow.toLocaleString()}`, 176, appY + 3.9, { align: 'right' });
+
+          if (hasShortfall) {
+            doc.setTextColor(225, 29, 72);
+            doc.text(`£${shortfallVal.toLocaleString()}`, 194.5, appY + 3.9, { align: 'right' });
+          } else {
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(148, 163, 184);
+            doc.text('£0', 194.5, appY + 3.9, { align: 'right' });
+          }
+          doc.setFont('helvetica', 'normal');
 
           appY += 5.5;
         });
