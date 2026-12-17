@@ -1,6 +1,7 @@
 import { UserProfile, InvestmentPots, TaxCalculationResult, LumpSumTargetPot, LumpSumSplit, YearProjection, DrawdownStrategy } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 import { parseTransferYear, parseTransferTaxYear } from './potTransferUtils';
+import { getEffectiveRetirementAge } from './dateAgeUtils';
 import {
   PERSONAL_ALLOWANCE,
   PA_TAPER_THRESHOLD,
@@ -697,9 +698,7 @@ export function getProjectedPensionAtTakeAge(
     ? overrides.workplacePensionReturn / 100
     : (profile.expectedInvestmentReturn ?? 6.0) / 100;
 
-  const targetRetireAge = isPartner
-    ? (profile.partnerTargetRetirementAge || profile.targetRetirementAge)
-    : profile.targetRetirementAge;
+  const targetRetireAge = getEffectiveRetirementAge(profile, isPartner);
 
   const activePots = isPartner
     ? (profile.partnerPots || {
@@ -925,7 +924,7 @@ export function aggregateIncome(
 ): IncomeAggregation {
   const ownerTarget = isPartner ? 'partner' : 'primary';
   const ownerCurrentAge = isPartner ? (profile.partnerCurrentAge ?? profile.currentAge) : profile.currentAge;
-  const ownerRetireAge = isPartner ? (profile.partnerTargetRetirementAge ?? profile.targetRetirementAge) : profile.targetRetirementAge;
+  const ownerRetireAge = getEffectiveRetirementAge(profile, isPartner);
   const currentEvalAge = evalAge ?? ownerCurrentAge;
   const isRetired = currentEvalAge >= ownerRetireAge;
 
@@ -991,7 +990,7 @@ export function calculateUKTax(
   // Process active contributions for selected owner
   const ownerTarget = isPartner ? 'partner' : 'primary';
   const ownerCurrentAge = isPartner ? (profile.partnerCurrentAge ?? profile.currentAge) : profile.currentAge;
-  const ownerRetireAge = isPartner ? (profile.partnerTargetRetirementAge ?? profile.targetRetirementAge) : profile.targetRetirementAge;
+  const ownerRetireAge = getEffectiveRetirementAge(profile, isPartner);
   const currentEvalAge = evalAge ?? ownerCurrentAge;
   const currentCalYear = new Date().getFullYear();
   const evalCalYear = currentCalYear + (currentEvalAge - ownerCurrentAge);
