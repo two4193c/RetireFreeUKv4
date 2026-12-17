@@ -2503,7 +2503,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(`• Total Liquid Tax-Free Capital Available: £${Math.round(primaryMaxPcls.maxTaxFreeCash).toLocaleString()} (Personal LSA Allowance: £${primaryMaxPcls.lsaLimit.toLocaleString()})`, 18, p2Y + 20.5);
       }
 
-      p2Y += boxH + 6;
+      p2Y += boxH + 1.5;
+      // Valuation Basis Reconciliation (links Sec. 6 End-of-Year Real, Sec. 6a Pre-PCLS Opening Nominal, and Sec. 10 Post-Growth Pre-Tranche Nominal)
+      const priTakeRowRec = (projections || []).find((p) => p.age === primaryTakeAgePcls);
+      if (priTakeRowRec && primaryPensionAtTakePcls > 0) {
+        const recCpi = Math.pow(1 + ((profile.expectedInflationRate ?? 2.5) / 100), Math.max(0, primaryTakeAgePcls - currentAge));
+        const openNom = Math.round(primaryPensionAtTakePcls);
+        const openReal = Math.round(openNom / Math.max(1, recCpi));
+        const preTrancheNom = Math.round((priTakeRowRec.primaryUncrystallisedPot || 0) + (priTakeRowRec.primaryCrystallisedThisYear || 0));
+        const endNom = Math.round(priTakeRowRec.primaryPensionPot || 0);
+        const endReal = Math.round(endNom / Math.max(1, recCpi));
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(5.4);
+        doc.setTextColor(100, 116, 139);
+        doc.text(
+          `${primaryName} Age ${primaryTakeAgePcls} (${priTakeRowRec.year}) Valuation Reconciliation: Start-of-Yr Pre-PCLS £${openNom.toLocaleString()} Nom. (£${openReal.toLocaleString()} Real) -> Post-Yr Growth Pre-Tranche (Sec. 10) £${preTrancheNom.toLocaleString()} Nom. -> End-of-Yr Post-PCLS (Sec. 6) £${endNom.toLocaleString()} Nom. (£${endReal.toLocaleString()} Real).`,
+          14,
+          p2Y + 2.2
+        );
+        p2Y += 5.0;
+      } else {
+        p2Y += 4.5;
+      }
 
       // SECTION 7: PROJECTED INVESTMENT POT ASSETS BREAKDOWN AT STATE PENSION ACCESS AGE
       p2Y = drawAssetBreakdownTable(7, `Projected Investment Pot Assets Breakdown at State Pension Access Age (Age ${primarySpaAge})`, statePensionYear, p2Y);
@@ -7597,6 +7618,41 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       );
       rwY += 4.5;
 
+      if (profile.protectedCashBuffer?.enabled && (profile.protectedCashBuffer.ranges || []).length > 0) {
+        const firstRwRow = (projections || []).find((p) => p.age >= targetAge);
+        const activeResRange = firstRwRow
+          ? (profile.protectedCashBuffer.ranges || []).find((r) => firstRwRow.age >= r.startAge && (!r.endAge || firstRwRow.age <= r.endAge))
+          : undefined;
+        if (firstRwRow && activeResRange && (activeResRange.amount || 0) > 0) {
+          const resDefl = Math.pow(1 + ((profile.expectedInflationRate ?? 2.5) / 100), Math.max(0, firstRwRow.age - currentAge));
+          const reqResR = Math.round(activeResRange.amount || 0);
+          const cashSavR = Math.round((firstRwRow.cashSavingsPot ?? 0) / Math.max(1, resDefl));
+          const cashOnlyDelta = cashSavR - reqResR;
+          const broadCashR = Math.round(((firstRwRow.cashSavingsPot ?? 0) + (firstRwRow.cashIsaPot ?? 0) + (firstRwRow.premiumBondsPot ?? 0)) / Math.max(1, resDefl));
+          const broadDelta = broadCashR - reqResR;
+          doc.setFillColor(240, 253, 244);
+          doc.setDrawColor(16, 185, 129);
+          doc.roundedRect(14, rwY, 182, 9.5, 1.5, 1.5, 'FD');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.2);
+          doc.setTextColor(6, 95, 70);
+          doc.text(
+            `Protected Cash Reserve Audit (Age ${firstRwRow.age}, Today's £ — Excl. Fluctuating Gilts & Equities): Required £${reqResR.toLocaleString()} | Cash Savings £${cashSavR.toLocaleString()} (${cashOnlyDelta >= 0 ? `+£${cashOnlyDelta.toLocaleString()} surplus` : `-£${Math.abs(cashOnlyDelta).toLocaleString()} cash-only gap`})`,
+            17,
+            rwY + 3.8
+          );
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.8);
+          doc.setTextColor(51, 65, 85);
+          doc.text(
+            `Broad Non-Fluctuating Cash (Cash Savings + Cash ISA + Premium Bonds): £${broadCashR.toLocaleString()} Today's £ (${broadDelta >= 0 ? `+£${broadDelta.toLocaleString()} above protected floor` : `-£${Math.abs(broadDelta).toLocaleString()} deficit — cash top-up recommended`}).`,
+            17,
+            rwY + 7.6
+          );
+          rwY += 11.5;
+        }
+      }
+
       if (stressPlaybook.recommendedBufferTopUp > 0) {
         const bufText = `3-Year Cash/Gilt Crash Buffer Recommendation: Retirement-start low-risk runway is below 2.5 years. Consider shifting approx. £${stressPlaybook.recommendedBufferTopUp.toLocaleString()} from equities (e.g. S&S ISA) into a Cash ISA, short-dated UK Gilt ladder, or Premium Bonds before Age ${profile.targetRetirementAge} to establish a full 3-year sequence-risk buffer.`;
         const bufLines = doc.splitTextToSize(bufText, 174);
@@ -8345,11 +8401,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           appY += 5.5;
         });
 
-        doc.setFontSize(5.3);
+        const retDateTimingStr = profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate)
+          ? Number(profile.targetRetirementDate.slice(0, 4)) > ((projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge))
+            ? ` Timing: Engine conservatively stops salary at Age ${targetAge} (${(projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge)}); working to ${profile.targetRetirementDate} adds unmodelled final-yr upside.`
+            : ''
+          : '';
+        doc.setFontSize(5.2);
         doc.setFont('helvetica', 'italic');
         doc.setTextColor(100, 116, 139);
         doc.text(
-          '*Accumulation year. Identity: Orig Target + GK Adj = Actual Spend + Shortfall (any minor guaranteed-income / tax-credit surplus above target is reinvested to ISA/Cash pots).',
+          `*Accumulation year. Identity: Orig Target + GK Adj = Actual Spend + Shortfall (excess reinvested to ISA/Cash).${retDateTimingStr}`,
           14,
           appY + 2.8
         );
