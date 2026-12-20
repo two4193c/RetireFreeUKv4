@@ -38,6 +38,8 @@ import {
 } from '../config/ukTaxRates';
 import { buildActionPlaybook } from './planStressPlaybookEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
+import { calculateGiltLadder } from './giltLadderEngine';
+import { runPlanAuditAssertions } from './planAuditAssertions';
 
 /**
  * Builds an Excel income tax formula for either Rest-of-UK (3-band: 20%/40%/45%)
@@ -970,6 +972,143 @@ export async function generateFormulaExcelWorkbook(
     row.getCell(3).numFmt = '0';
     row.getCell(4).numFmt = '0';
     row.getCell(5).numFmt = '£#,##0';
+    row.eachCell((cell) => { cell.border = borderThin; });
+  }
+
+  // Section 2 on Fixed Income sheet: UK Gilt Ladder Schedule (Rows 28-49, isolated from Fixed Income rows 4:25)
+  const priGiltSummary = profile.giltLadderConfig?.enabled
+    ? calculateGiltLadder({ ...profile.giltLadderConfig, owner: 'primary' }, profile, pots)
+    : null;
+  const partGiltSummary = (isCouple && profile.partnerGiltLadderConfig?.enabled)
+    ? calculateGiltLadder({ ...profile.partnerGiltLadderConfig, owner: 'partner' }, profile, partnerPots)
+    : null;
+  const hasAnyGiltLadder = Boolean(
+    (priGiltSummary && priGiltSummary.rungs.length > 0) ||
+    (partGiltSummary && partGiltSummary.rungs.length > 0)
+  );
+  const priGiltFundingIsIsa = Boolean(
+    profile.giltLadderConfig?.enabled &&
+    ['isa', 'stocks_and_shares_isa', 'cash_isa'].includes(profile.giltLadderConfig.fundingSource || 'isa')
+  );
+  const partGiltFundingIsIsa = Boolean(
+    profile.partnerGiltLadderConfig?.enabled &&
+    ['isa', 'stocks_and_shares_isa', 'cash_isa'].includes(profile.partnerGiltLadderConfig.fundingSource || 'isa')
+  );
+
+  wsFixed.addRow([]); // Row 27 Blank
+  wsFixed.addRow(['UK GILT LADDER SCHEDULE — PURCHASE COST, MATURITIES & UNMATURED ASSET VALUE', '', '', '', '', '', '', '', '']); // Row 28
+  const giltSecRow = wsFixed.getRow(28);
+  giltSecRow.height = 24;
+  giltSecRow.eachCell((cell) => {
+    cell.fill = blueFill;
+    cell.font = fontWhiteBold;
+    cell.alignment = { vertical: 'middle', horizontal: 'left' };
+  });
+  wsFixed.mergeCells('A28:I28');
+
+  wsFixed.addRow([
+    'Owner',
+    'Gilt Security & ISIN',
+    'Maturity Age',
+    'Maturity Year',
+    'Purchase Year',
+    'Upfront Cost (£)',
+    'Maturing Principal (£)',
+    'Coupon Income (£)',
+    'Total Net Payout (£)',
+  ]); // Row 29
+  const giltHdrRow = wsFixed.getRow(29);
+  giltHdrRow.height = 24;
+  giltHdrRow.eachCell((cell) => {
+    cell.fill = darkSlateFill;
+    cell.font = fontWhiteBold;
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+  });
+
+  const excelCurYear = new Date().getFullYear();
+  let totalGiltCost = 0;
+  let totalGiltPrincipal = 0;
+  let totalGiltCoupons = 0;
+  let totalGiltPayout = 0;
+
+  if (priGiltSummary) {
+    const priPurchaseAge = Math.max(primaryCurrentAge, profile.giltLadderConfig?.purchaseAge ?? primaryCurrentAge);
+    const priPurchaseYear = excelCurYear + Math.max(0, priPurchaseAge - primaryCurrentAge);
+    priGiltSummary.rungs.forEach((rg) => {
+      const cost = Math.round(rg.purchaseCost || 0);
+      const princ = Math.round(rg.maturingPrincipal || rg.redemptionValue || 0);
+      const coup = Math.round(rg.annualCouponCashflow || rg.netCouponIncome || 0);
+      const payout = Math.round(rg.totalNetPayout || (princ + coup));
+      totalGiltCost += cost;
+      totalGiltPrincipal += princ;
+      totalGiltCoupons += coup;
+      totalGiltPayout += payout;
+      wsFixed.addRow([
+        'YOU',
+        `${rg.giltName || 'UK Gilt'} (${rg.isin || 'Short-Dated'})`,
+        rg.age,
+        rg.year,
+        priPurchaseYear,
+        cost,
+        princ,
+        coup,
+        payout,
+      ]);
+    });
+  }
+  if (partGiltSummary) {
+    const partPurchaseAge = Math.max(partnerCurrentAge, profile.partnerGiltLadderConfig?.purchaseAge ?? partnerCurrentAge);
+    const partPurchaseYear = excelCurYear + Math.max(0, partPurchaseAge - partnerCurrentAge);
+    partGiltSummary.rungs.forEach((rg) => {
+      const cost = Math.round(rg.purchaseCost || 0);
+      const princ = Math.round(rg.maturingPrincipal || rg.redemptionValue || 0);
+      const coup = Math.round(rg.annualCouponCashflow || rg.netCouponIncome || 0);
+      const payout = Math.round(rg.totalNetPayout || (princ + coup));
+      totalGiltCost += cost;
+      totalGiltPrincipal += princ;
+      totalGiltCoupons += coup;
+      totalGiltPayout += payout;
+      wsFixed.addRow([
+        'PARTNER',
+        `${rg.giltName || 'Partner UK Gilt'} (${rg.isin || 'Short-Dated'})`,
+        rg.age,
+        rg.year,
+        partPurchaseYear,
+        cost,
+        princ,
+        coup,
+        payout,
+      ]);
+    });
+  }
+
+  // Pad Gilt Ladder rows to Row 48 so SUMIFS range $30:$48 is always valid
+  const curGiltRows = wsFixed.lastRow!.number;
+  for (let r = curGiltRows + 1; r <= 48; r++) {
+    wsFixed.addRow(['YOU', 'Optional Gilt Rung', 0, 2099, 2099, 0, 0, 0, 0]);
+  }
+  wsFixed.addRow([
+    'TOTAL GILT LADDER',
+    '',
+    '',
+    '',
+    '',
+    { formula: 'SUM(F30:F48)', result: totalGiltCost },
+    { formula: 'SUM(G30:G48)', result: totalGiltPrincipal },
+    { formula: 'SUM(H30:H48)', result: totalGiltCoupons },
+    { formula: 'SUM(I30:I48)', result: totalGiltPayout },
+  ]); // Row 49
+  const giltTotRow = wsFixed.getRow(49);
+  giltTotRow.font = fontBold;
+  for (let r = 30; r <= 49; r++) {
+    const row = wsFixed.getRow(r);
+    row.getCell(3).numFmt = '0';
+    row.getCell(4).numFmt = '0';
+    row.getCell(5).numFmt = '0';
+    row.getCell(6).numFmt = '£#,##0';
+    row.getCell(7).numFmt = '£#,##0';
+    row.getCell(8).numFmt = '£#,##0';
+    row.getCell(9).numFmt = '£#,##0';
     row.eachCell((cell) => { cell.border = borderThin; });
   }
 
@@ -2229,13 +2368,18 @@ export async function generateFormulaExcelWorkbook(
   }
 
   // Add active Decumulation Life Events (tagged as Capital Event so they don't inflate Target Requirement F on F9)
+  // Convert partner-owned event ages to corresponding Primary Age because Ledger matches Column B (Age YOU)
+  const partnerAgeOffsetInc = isCouple ? ((profile.partnerCurrentAge || primaryCurrentAge) - primaryCurrentAge) : 0;
   (profile.decumulationLifeEvents || []).filter((e) => e.enabled !== false).forEach((e) => {
-    const eStart = e.age ?? effectivePrimaryRetireAge;
+    const isPartnerEv = e.owner === 'partner' && isCouple;
+    const rawAge = e.age ?? (isPartnerEv ? effectivePartnerRetireAge : effectivePrimaryRetireAge);
+    const eStart = isPartnerEv ? rawAge - partnerAgeOffsetInc : rawAge;
     const eEnd = eStart;
     const rawAmt = Math.round(e.amount || 0);
     const signedAmt = e.type === 'income' ? -rawAmt : rawAmt;
+    const baseName = e.name || (e.type === 'income' ? 'Life Event Inflow' : 'Life Event Outlay');
     wsPhased.addRow([
-      e.name || (e.type === 'income' ? 'Life Event Inflow' : 'Life Event Outlay'),
+      isPartnerEv ? `${baseName} (Partner Age ${rawAge})` : baseName,
       eStart,
       eEnd,
       signedAmt,
@@ -2680,6 +2824,26 @@ export async function generateFormulaExcelWorkbook(
     const spentLumpSumYouFormula = `SUMIFS('Tax Free Lump Sums'!$M$4:$M$25, 'Tax Free Lump Sums'!$A$4:$A$25, "YOU", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum})`;
     const spentLumpSumPartnerFormula = isCouple ? `SUMIFS('Tax Free Lump Sums'!$M$4:$M$25, 'Tax Free Lump Sums'!$A$4:$A$25, "PARTNER", 'Tax Free Lump Sums'!$D$4:$D$25, A${rowNum})` : '0';
 
+    // Live UK Gilt Ladder formulas referencing 'Fixed Income'!$A$30:$I$48 (when enabled)
+    const giltPayoutYouFormula = hasAnyGiltLadder
+      ? `SUMIFS('Fixed Income'!$I$30:$I$48, 'Fixed Income'!$A$30:$A$48, "YOU", 'Fixed Income'!$D$30:$D$48, A${rowNum})`
+      : '0';
+    const giltPayoutPartnerFormula = (hasAnyGiltLadder && isCouple)
+      ? `SUMIFS('Fixed Income'!$I$30:$I$48, 'Fixed Income'!$A$30:$A$48, "PARTNER", 'Fixed Income'!$D$30:$D$48, A${rowNum})`
+      : '0';
+    const giltPurchaseYouFormula = hasAnyGiltLadder
+      ? `SUMIFS('Fixed Income'!$F$30:$F$48, 'Fixed Income'!$A$30:$A$48, "YOU", 'Fixed Income'!$E$30:$E$48, A${rowNum})`
+      : '0';
+    const giltPurchasePartnerFormula = (hasAnyGiltLadder && isCouple)
+      ? `SUMIFS('Fixed Income'!$F$30:$F$48, 'Fixed Income'!$A$30:$A$48, "PARTNER", 'Fixed Income'!$E$30:$E$48, A${rowNum})`
+      : '0';
+    const unmaturedGiltYouFormula = hasAnyGiltLadder
+      ? `SUMIFS('Fixed Income'!$F$30:$F$48, 'Fixed Income'!$A$30:$A$48, "YOU", 'Fixed Income'!$E$30:$E$48, "<="&A${rowNum}, 'Fixed Income'!$D$30:$D$48, ">"&A${rowNum})`
+      : '0';
+    const unmaturedGiltPartnerFormula = (hasAnyGiltLadder && isCouple)
+      ? `SUMIFS('Fixed Income'!$F$30:$F$48, 'Fixed Income'!$A$30:$A$48, "PARTNER", 'Fixed Income'!$E$30:$E$48, "<="&A${rowNum}, 'Fixed Income'!$D$30:$D$48, ">"&A${rowNum})`
+      : '0';
+
     const ageYouVal = (profile.currentAge || 50) + idx;
     const agePartnerVal = isCouple ? ((profile.partnerCurrentAge || 50) + idx) : 0;
     const strategy = getDrawdownStrategyForAge(profile, ageYouVal, false);
@@ -2798,8 +2962,10 @@ export async function generateFormulaExcelWorkbook(
     const remainingLsaYouFormula = `MAX(0, 'Settings'!$B$8 - (${priorFormalLsaYou}) - ${priorDynLsaYou})`;
     const dynamicCrystYouFormula = `MAX(0, O${rowNum} - (${prevCrystYouRef} + K${rowNum} - M${rowNum})) / 0.75`;
     const dynamicPclsYouFormula = `MAX(0, MIN((${dynamicCrystYouFormula}) * 0.25, ${remainingLsaYouFormula}))`;
-    // Only spendable lump sums (Col M: Spent/Clear Debt) enter Net Living Income — PCLS reinvested into ISAs/Cash is an internal transfer, NOT consumption income
-    const baseNetIncomeYouFormula = `Q${rowNum} - S${rowNum} + (${spentLumpSumYouFormula}) + (${taxFreeFixedYouFormula}) + ${dynamicPclsYouFormula}`;
+    // Only spendable lump sums (Col M: Spent/Clear Debt) and tax-free gilt maturities enter Net Living Income — PCLS reinvested into ISAs/Cash is an internal transfer, NOT consumption income
+    const giltCreditYouTerm = hasAnyGiltLadder ? ` + (${giltPayoutYouFormula})` : '';
+    const giltCreditPartnerTerm = (hasAnyGiltLadder && isCouple) ? ` + (${giltPayoutPartnerFormula})` : '';
+    const baseNetIncomeYouFormula = `Q${rowNum} - S${rowNum} + (${spentLumpSumYouFormula}) + (${taxFreeFixedYouFormula})${giltCreditYouTerm} + ${dynamicPclsYouFormula}`;
     const remainingShortfallYouFormula = `MAX(0, ${targetYouRef} + MAX(0, ${capitalEventYou}) - (${baseNetIncomeYouFormula}))`;
 
     const priorFormalLsaPartner = isCouple
@@ -2813,7 +2979,7 @@ export async function generateFormulaExcelWorkbook(
       : '0';
     const dynamicCrystPartnerFormula = isCouple ? `MAX(0, P${rowNum} - (${prevCrystPartnerRef} + L${rowNum} - N${rowNum})) / 0.75` : '0';
     const dynamicPclsPartnerFormula = isCouple ? `MAX(0, MIN((${dynamicCrystPartnerFormula}) * 0.25, ${remainingLsaPartnerFormula}))` : '0';
-    const baseNetIncomePartnerFormula = isCouple ? `R${rowNum} - T${rowNum} + (${spentLumpSumPartnerFormula}) + (${taxFreeFixedPartnerFormula}) + ${dynamicPclsPartnerFormula}` : '0';
+    const baseNetIncomePartnerFormula = isCouple ? `R${rowNum} - T${rowNum} + (${spentLumpSumPartnerFormula}) + (${taxFreeFixedPartnerFormula})${giltCreditPartnerTerm} + ${dynamicPclsPartnerFormula}` : '0';
     const remainingShortfallPartnerFormula = isCouple ? `MAX(0, (F${rowNum}/2) + MAX(0, ${capitalEventPartner}) - (${baseNetIncomePartnerFormula}))` : '0';
 
     const cashCapYouExpr = hasProtCashBuf
@@ -2911,17 +3077,26 @@ export async function generateFormulaExcelWorkbook(
 
     const directCashSurplusPartner = (isCouple && isReinvestCashGia && effectiveReinvestExcess) ? `+ ${investableSurplusPartner}` : '';
 
-    const isaBalYouFormula = `MAX(0, (${prevIsaYouRef} - (${isaDrawdownYouFormula})) * (1 + ${isaGrowthRateRef}) + 'Contributions'!K${contribRowNum} + (${isaInYou}) + (${isaTrInYou}) - (${isaTrOutYou}) + ${cappedIsaExtraYou})`;
-    const cashBalYouFormula = `MAX(0, (${prevCashYouRef} - (${cashDrawdownYouFormula})) * (1 + 'Settings'!$B$14) + 'Contributions'!N${contribRowNum} + (${cashInYou}) + (${cashTrInYou}) - (${cashTrOutYou}) + (${pclsToCashYou}) + ${isaOverflowToCashYou} ${directCashSurplusYou} + MAX(0, -(${capitalEventYou})))`;
-    const totalWealthYouFormula = `Z${rowNum} + AA${rowNum} + AB${rowNum}`;
+    const giltIsaDeductYou = (hasAnyGiltLadder && priGiltFundingIsIsa) ? ` - (${giltPurchaseYouFormula})` : '';
+    const giltCashDeductYou = (hasAnyGiltLadder && !priGiltFundingIsIsa) ? ` - (${giltPurchaseYouFormula})` : '';
+    const giltIsaDeductPartner = (hasAnyGiltLadder && isCouple && partGiltFundingIsIsa) ? ` - (${giltPurchasePartnerFormula})` : '';
+    const giltCashDeductPartner = (hasAnyGiltLadder && isCouple && !partGiltFundingIsIsa) ? ` - (${giltPurchasePartnerFormula})` : '';
+
+    const isaBalYouFormula = `MAX(0, (${prevIsaYouRef} - (${isaDrawdownYouFormula})${giltIsaDeductYou}) * (1 + ${isaGrowthRateRef}) + 'Contributions'!K${contribRowNum} + (${isaInYou}) + (${isaTrInYou}) - (${isaTrOutYou}) + ${cappedIsaExtraYou})`;
+    const cashBalYouFormula = `MAX(0, (${prevCashYouRef} - (${cashDrawdownYouFormula})${giltCashDeductYou}) * (1 + 'Settings'!$B$14) + 'Contributions'!N${contribRowNum} + (${cashInYou}) + (${cashTrInYou}) - (${cashTrOutYou}) + (${pclsToCashYou}) + ${isaOverflowToCashYou} ${directCashSurplusYou} + MAX(0, -(${capitalEventYou})))`;
+    const totalWealthYouFormula = hasAnyGiltLadder
+      ? `Z${rowNum} + AA${rowNum} + AB${rowNum} + (${unmaturedGiltYouFormula})`
+      : `Z${rowNum} + AA${rowNum} + AB${rowNum}`;
 
     const uncrystPensionBalPartnerFormula = isCouple ? `MAX(0, (${prevUncrystPartnerRef} - L${rowNum} - (${dynamicCrystPartnerFormula})) * (1 + ${pensionGrowthRateRef}) + 'Contributions'!R${contribRowNum} + (${pInPartner}) + (${pTrInPartner}) - (${pTrOutPartner}))` : '0';
     const crystPensionBalPartnerFormula = isCouple ? `MAX(0, (${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) - P${rowNum}) * (1 + ${pensionGrowthRateRef}))` : '0';
     const totalPensionBalPartnerFormula = isCouple ? `AD${rowNum} + AE${rowNum}` : '0';
 
-    const isaBalPartnerFormula = isCouple ? `MAX(0, (${prevIsaPartnerRef} - (${isaDrawdownPartnerFormula})) * (1 + ${isaGrowthRateRef}) + 'Contributions'!S${contribRowNum} + (${isaInPartner}) + (${isaTrInPartner}) - (${isaTrOutPartner}) + ${cappedIsaExtraPartner})` : '0';
-    const cashBalPartnerFormula = isCouple ? `MAX(0, (${prevCashPartnerRef} - (${cashDrawdownPartnerFormula})) * (1 + 'Settings'!$B$14) + 'Contributions'!T${contribRowNum} + (${cashInPartner}) + (${cashTrInPartner}) - (${cashTrOutPartner}) + (${pclsToCashPartner}) + ${isaOverflowToCashPartner} ${directCashSurplusPartner} + MAX(0, -(${capitalEventPartner})))` : '0';
-    const totalWealthPartnerFormula = `AF${rowNum} + AG${rowNum} + AH${rowNum}`;
+    const isaBalPartnerFormula = isCouple ? `MAX(0, (${prevIsaPartnerRef} - (${isaDrawdownPartnerFormula})${giltIsaDeductPartner}) * (1 + ${isaGrowthRateRef}) + 'Contributions'!S${contribRowNum} + (${isaInPartner}) + (${isaTrInPartner}) - (${isaTrOutPartner}) + ${cappedIsaExtraPartner})` : '0';
+    const cashBalPartnerFormula = isCouple ? `MAX(0, (${prevCashPartnerRef} - (${cashDrawdownPartnerFormula})${giltCashDeductPartner}) * (1 + 'Settings'!$B$14) + 'Contributions'!T${contribRowNum} + (${cashInPartner}) + (${cashTrInPartner}) - (${cashTrOutPartner}) + (${pclsToCashPartner}) + ${isaOverflowToCashPartner} ${directCashSurplusPartner} + MAX(0, -(${capitalEventPartner})))` : '0';
+    const totalWealthPartnerFormula = (hasAnyGiltLadder && isCouple)
+      ? `AF${rowNum} + AG${rowNum} + AH${rowNum} + (${unmaturedGiltPartnerFormula})`
+      : `AF${rowNum} + AG${rowNum} + AH${rowNum}`;
 
     const householdWealthFormula = `AC${rowNum} + AI${rowNum}`;
 
@@ -3190,8 +3365,31 @@ export async function generateFormulaExcelWorkbook(
   wsSettings.getCell('B39').numFmt = '£#,##0';
   wsSettings.getCell('B41').numFmt = '0';
 
+  // --- SECTION 7: AUTOMATED ENGINEERING AUDIT ASSERTIONS (PASS / WARN / FAIL) ---
+  wsSettings.addRow([]); // Row 42 Blank
+  wsSettings.addRow(['7. AUTOMATED MODEL VERIFICATION & AUDIT ASSERTIONS', 'Status', 'Rule ID', 'Verification Evidence']); // Row 43
+  const setS7 = wsSettings.getRow(43);
+  setS7.height = 24;
+  setS7.eachCell((cell) => {
+    cell.fill = sectionHeaderFill;
+    cell.font = fontSectionHeader;
+    cell.alignment = { vertical: 'middle' };
+  });
+
+  const excelAuditAssertions = runPlanAuditAssertions(profile, pots, projections);
+  excelAuditAssertions.forEach((a) => {
+    const r = wsSettings.addRow([a.check, a.status, a.id, a.detail]);
+    const stCell = r.getCell(2);
+    stCell.font = {
+      name: 'Calibri',
+      size: 10,
+      bold: true,
+      color: { argb: a.status === 'PASS' ? 'FF15803D' : a.status === 'WARN' ? 'FFB45309' : 'FFBE123C' },
+    };
+  });
+
   wsSettings.eachRow((row, rowNumber) => {
-    if (rowNumber >= 4 && rowNumber !== 9 && rowNumber !== 16 && rowNumber !== 20 && rowNumber !== 25 && rowNumber !== 35 && rowNumber !== 36) {
+    if (rowNumber >= 4 && rowNumber !== 9 && rowNumber !== 16 && rowNumber !== 20 && rowNumber !== 25 && rowNumber !== 35 && rowNumber !== 36 && rowNumber !== 42 && rowNumber !== 43) {
       row.eachCell((cell) => {
         cell.border = borderThin;
       });

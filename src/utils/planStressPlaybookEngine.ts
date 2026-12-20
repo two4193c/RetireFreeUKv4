@@ -861,17 +861,20 @@ export function buildActionPlaybook(profile: UserProfile, projections?: YearProj
     });
 
   // 7. Planned Decumulation Capital Events
+  const partnerAgeOffsetEv = partnerCurrentAge - currentAge;
   (profile.decumulationLifeEvents || [])
     .filter((e) => e.enabled !== false)
     .forEach((e) => {
-      const y = yearForPrimaryAge(e.age);
+      const isPartnerEv = (e.owner || 'primary') === 'partner' && Boolean(profile.isCouplePlanning);
+      const mappedPrimaryAge = isPartnerEv ? e.age - partnerAgeOffsetEv : e.age;
+      const y = yearForPrimaryAge(mappedPrimaryAge);
       items.push({
         sortKey: y * 100 + 8,
         year: y,
         ukTaxYear: getUkTaxYearLabel(y),
         ageLabel: `Age ${e.age}`,
         category: 'Capital Event',
-        owner: (e.owner || 'primary') === 'partner' ? partnerName : primaryName,
+        owner: isPartnerEv ? partnerName : primaryName,
         action: `${e.type === 'income' ? 'Receive' : 'Fund'}: ${e.name}`,
         amountLabel: `${e.type === 'income' ? '+' : '-'}£${Math.round(e.amount || 0).toLocaleString()}${e.inflationLinked ? ' (real)' : ''}`,
         notes: e.description || `Source/target: ${(e.targetPot || 'cash_savings').replace(/_/g, ' ')}`,

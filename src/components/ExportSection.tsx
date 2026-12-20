@@ -11,6 +11,7 @@ import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerC
 import { getRecommendedAllocationVolatility } from '../utils/monteCarloEngine';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge } from '../utils/projectionEngine';
 import { getEffectiveRetirementAge } from '../utils/dateAgeUtils';
+import { runPlanAuditAssertions, computePartialYearTransitionSummary } from '../utils/planAuditAssertions';
 import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
 import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint } from '../utils/ihtCalculator';
@@ -100,6 +101,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         'State Pension (Nominal £)',
         'DB Pension (Nominal £)',
         'Annuity Payout (Nominal £)',
+        'Taxable Fixed Income (Nominal £)',
+        'Tax-Free Fixed Income / PIP (Nominal £)',
+        'UK Gilt Ladder Payout (Nominal £)',
         'Pension Drawdown (Nominal £)',
         'Reinvested PCLS Transfers (Nominal £)',
         'Total Tax Paid (Nominal £)',
@@ -124,6 +128,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         p.statePensionReceived || 0,
         p.dbPensionIncomeReceived || 0,
         p.annuityIncomeReceived || 0,
+        p.taxableFixedIncomeReceived || 0,
+        p.taxFreeFixedIncomeReceived || 0,
+        p.giltLadderIncomeReceived || 0,
         p.pensionDrawdown || 0,
         p.pclsReinvestedToPots || 0,
         p.totalTaxPaid || 0,
@@ -1169,9 +1176,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('PLAN FEASIBILITY & STOCHASTIC STATUS', 22, covY + 47.5);
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
+      const uninterruptedPctCover = mcNormalPrelim?.failureBreakdown?.fullTargetUninterruptedRate;
       const dualMcHeadlineStr =
         mcFixedSuccessRate !== null
-          ? `Flex (GK): ${mcNormalSuccessRate.toFixed(1)}% | Fixed (No-Cut): ${mcFixedSuccessRate.toFixed(1)}%`
+          ? `Flex (GK): ${mcNormalSuccessRate.toFixed(1)}% | Fixed (No-Cut): ${mcFixedSuccessRate.toFixed(1)}%${uninterruptedPctCover !== undefined ? ` | Uninterrupted: ${uninterruptedPctCover.toFixed(1)}%` : ''}`
           : `Survival Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`;
       if (isPlanFeasible) {
         doc.setTextColor(hasHeadlineCaveats ? 180 : 22, hasHeadlineCaveats ? 83 : 101, hasHeadlineCaveats ? 9 : 52);
@@ -1973,7 +1981,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('4a. Year-by-Year Tax Relief & Allowances Breakdown', 14, p2Y);
       p2Y += 5;
 
-      const accumProjections = (projections || []).filter(p => !p.isRetired && p.age < profile.targetRetirementAge);
+      const accumProjections = (projections || []).filter(p => !p.isRetired && p.age < targetAge);
 
       const drawTaxReliefTable = (startY: number): number => {
         let tY = startY;
@@ -2119,6 +2127,37 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       };
 
       p2Y = drawTaxReliefTable(p2Y);
+
+      // Mid-Year Retirement Transition Reconciliation Card (when retiring on a specific mid-year date)
+      const partialTransition = computePartialYearTransitionSummary(profile, pots, projections || []);
+      if (partialTransition) {
+        if (p2Y > 246) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Accumulation & Mid-Year Retirement Transition Reconciliation', curPageNum);
+          p2Y = 24;
+        }
+        const ptText1 = `Mid-Year Retirement Transition (${partialTransition.retirementDateStr}): Annual modelling conservatively treats ${partialTransition.transitionYear} (Age ${targetAge}) as a full decumulation year (charging full £${partialTransition.fullYearSpendingCharged.toLocaleString()} spend and £0 employment salary).`;
+        const ptText2 = `In reality, ${partialTransition.workingMonthsInYear} pre-retirement working month(s) in ${partialTransition.transitionYear} generate approx. £${partialTransition.omittedNetSalaryEst.toLocaleString()} net take-home pay + £${partialTransition.omittedPensionContribEst.toLocaleString()} pension contributions — providing an unmodelled conservative transition buffer of ~£${partialTransition.conservativeBufferTotal.toLocaleString()}.`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.5);
+        const ptLines1 = doc.splitTextToSize(ptText1, 174);
+        const ptLines2 = doc.splitTextToSize(ptText2, 174);
+        const ptBoxH = (ptLines1.length + ptLines2.length) * 3.4 + 8.5;
+        doc.setFillColor(239, 246, 255);
+        doc.setDrawColor(147, 197, 253);
+        doc.roundedRect(14, p2Y, 182, ptBoxH, 2, 2, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(30, 64, 175);
+        doc.text(`Partial-Year Retirement Transition Audit (${partialTransition.transitionYear} Conservative Buffer)`, 17, p2Y + 4.5);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.5);
+        doc.setTextColor(30, 58, 138);
+        doc.text(ptLines1, 17, p2Y + 8.8);
+        doc.text(ptLines2, 17, p2Y + 8.8 + ptLines1.length * 3.4 + 1.2);
+        p2Y += ptBoxH + 5;
+      }
 
       // Primary Current Ratios
       const priWp = pots?.workplacePensionBalance || 0;
@@ -3240,13 +3279,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           .sort((a, b) => a.startAge - b.startAge)
           .map((r) => `${r.name || 'Reserve'} (Age ${r.startAge}${r.endAge ? `–${r.endAge}` : '+'}: £${Math.round(r.amount || 0).toLocaleString()}${r.inflationLinked !== false ? ' CPI' : ''})`)
           .join(' | ');
-        doc.setFillColor(236, 253, 245);
-        doc.roundedRect(14, p3Y - 2, 182, 7.5, 2, 2, 'F');
-        doc.setDrawColor(167, 243, 208);
-        doc.roundedRect(14, p3Y - 2, 182, 7.5, 2, 2, 'D');
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.8);
-        doc.setTextColor(6, 95, 70);
         const retRowForRes = (projections || []).find((p) => p.age >= targetAge);
         let resAuditSuffix = '';
         if (retRowForRes) {
@@ -3256,8 +3288,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           resAuditSuffix = ` | Age ${retRowForRes.age} Audit (Today's £): Cash Savings £${cashSavR.toLocaleString()}, Total Cash/ISA £${eligCashR.toLocaleString()}`;
         }
         const fullLine = `Protected Cash Reserve: ${bufText}${resAuditSuffix}`;
-        doc.text(fullLine.length > 138 ? fullLine.substring(0, 135) + '...' : fullLine, 17, p3Y + 3);
-        p3Y += 9;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.6);
+        const resLines = doc.splitTextToSize(fullLine, 174);
+        const resBoxH = Math.max(7.5, resLines.length * 3.6 + 3.8);
+        doc.setFillColor(236, 253, 245);
+        doc.roundedRect(14, p3Y - 2, 182, resBoxH, 2, 2, 'F');
+        doc.setDrawColor(167, 243, 208);
+        doc.roundedRect(14, p3Y - 2, 182, resBoxH, 2, 2, 'D');
+        doc.setTextColor(6, 95, 70);
+        doc.text(resLines, 17, p3Y + 2.4);
+        p3Y += resBoxH + 1.8;
       }
 
       // SECTION 10: RETIREMENT INCOME PRODUCT STRUCTURE & DRAWDOWN STRATEGY
@@ -3920,10 +3961,37 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         ? 'MPAA TRIGGER CONCERN: £10,000/yr PENSION CONTRIBUTION RESTRICTION RISK'
         : 'MPAA (Money Purchase Annual Allowance) Trigger Analysis & Protection';
 
+      const getPostTriggerSippTransferGross = (isPartner: boolean, triggerAge: number | undefined): number => {
+        if (triggerAge === undefined) return 0;
+        const baseCalYr = new Date().getFullYear();
+        const ownerCurAge = isPartner ? (profile.partnerCurrentAge || currentAge) : currentAge;
+        const triggerCalYr = baseCalYr + Math.max(0, triggerAge - ownerCurAge);
+        let maxGross = 0;
+        (profile.potTransfers || [])
+          .filter((t) => t.enabled !== false && t.destinationPot === 'sipp' && (isPartner ? (t.destinationOwner || t.owner) === 'partner' : (t.destinationOwner || t.owner || 'primary') !== 'partner'))
+          .forEach((t) => {
+            const yr = t.transferDate ? Number(t.transferDate.slice(0, 4)) : (baseCalYr + Math.max(0, (t.transferAge ?? ownerCurAge) - ownerCurAge));
+            if (yr >= triggerCalYr) {
+              const gross = Math.round((t.amount || 0) * 1.25);
+              if (gross > maxGross) maxGross = gross;
+            }
+          });
+        return maxGross;
+      };
+
+      const priPostTriggerSippGross = getPostTriggerSippTransferGross(false, priFirstTaxableAge);
+      const priPostTriggerSuffix = priPreRetTaxable
+        ? ` — BEFORE Age ${targetAge} retirement!`
+        : priPostTriggerSippGross > 0
+        ? (priPostTriggerSippGross <= 10000
+            ? `; planned £${priPostTriggerSippGross.toLocaleString()}/yr SIPP transfers remain within £10k cap`
+            : `; WARNING: planned £${priPostTriggerSippGross.toLocaleString()}/yr SIPP transfers exceed £10k cap`)
+        : '; regular contributions ceased';
+
       const priStatusStr = priMpaaTriggered
         ? `Triggered Today (£10,000/yr cap active; current contribs £${Math.round(priPensionContribNow).toLocaleString()}/yr)`
         : priFirstTaxableAge !== undefined
-        ? `Not Triggered Today -> Triggered at Age ${priFirstTaxableAge} (1st taxable DC drawdown / UFPLS; £10k/yr cap applies thereafter${priPreRetTaxable ? ` — BEFORE Age ${targetAge} retirement!` : '; regular contributions ceased'})`
+        ? `Not Triggered Today -> Triggered at Age ${priFirstTaxableAge} (1st taxable DC drawdown / UFPLS; £10k/yr cap applies thereafter${priPostTriggerSuffix})`
         : 'Not Triggered Today | No taxable DC drawdown projected';
 
       const mpaaLines: string[] = [
@@ -3935,10 +4003,18 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const partAgeNote = partFirstTaxablePrimaryAge !== undefined && partFirstTaxablePrimaryAge !== partFirstTaxableAge
           ? ` (${primaryName} Age ${partFirstTaxablePrimaryAge})`
           : '';
+        const partPostTriggerSippGross = getPostTriggerSippTransferGross(true, partFirstTaxableAge);
+        const partPostTriggerSuffix = partPreRetTaxable
+          ? ` — BEFORE Age ${partTargetAgeVal} retirement!`
+          : partPostTriggerSippGross > 0
+          ? (partPostTriggerSippGross <= 10000
+              ? `; planned £${partPostTriggerSippGross.toLocaleString()}/yr SIPP transfers remain within £10k cap`
+              : `; WARNING: planned £${partPostTriggerSippGross.toLocaleString()}/yr SIPP transfers exceed £10k cap`)
+          : '; regular contributions ceased';
         const partStatusStr = partMpaaTriggered
           ? `Triggered Today (£10,000/yr cap active; current contribs £${Math.round(partPensionContribNow).toLocaleString()}/yr)`
           : partFirstTaxableAge !== undefined
-          ? `Not Triggered Today -> Triggered at Age ${partFirstTaxableAge}${partAgeNote} (1st taxable DC drawdown / UFPLS; £10k/yr cap applies thereafter${partPreRetTaxable ? ` — BEFORE Age ${partTargetAgeVal} retirement!` : '; regular contributions ceased'})`
+          ? `Not Triggered Today -> Triggered at Age ${partFirstTaxableAge}${partAgeNote} (1st taxable DC drawdown / UFPLS; £10k/yr cap applies thereafter${partPostTriggerSuffix})`
           : 'Not Triggered Today | No taxable DC drawdown projected';
         mpaaLines.push(`• ${partnerName || 'Partner'}: ${partStatusStr}`);
       }
@@ -4566,10 +4642,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       );
 
       const swrTotalRetiredYears = swrChartData.length;
+      const swrInfRateDecimal = (profile.expectedInflationRate ?? 2.5) / 100;
+      const swrRealChanges = swrChartData.map((d) => (((1 + d.netWealthChangePct / 100) / (1 + swrInfRateDecimal)) - 1) * 100);
       const swrGrowingYears = swrChartData.filter((d) => d.netWealthChangePct >= 0).length;
       const swrNegativeYears = swrTotalRetiredYears - swrGrowingYears;
+      const swrRealGrowingYears = swrRealChanges.filter((r) => r >= 0).length;
+      const swrRealNegativeYears = swrTotalRetiredYears - swrRealGrowingYears;
       const swrAvgNetChange = swrTotalRetiredYears > 0
         ? Number((swrChartData.reduce((s, d) => s + d.netWealthChangePct, 0) / swrTotalRetiredYears).toFixed(2))
+        : 0;
+      const swrAvgRealChange = swrTotalRetiredYears > 0
+        ? Number((swrRealChanges.reduce((s, r) => s + r, 0) / swrTotalRetiredYears).toFixed(2))
         : 0;
       let swrLongestNegStreak = 0;
       let swrCurNegStreak = 0;
@@ -4579,6 +4662,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           if (swrCurNegStreak > swrLongestNegStreak) swrLongestNegStreak = swrCurNegStreak;
         } else {
           swrCurNegStreak = 0;
+        }
+      }
+      let swrLongestRealNegStreak = 0;
+      let swrCurRealNegStreak = 0;
+      for (const r of swrRealChanges) {
+        if (r < 0) {
+          swrCurRealNegStreak += 1;
+          if (swrCurRealNegStreak > swrLongestRealNegStreak) swrLongestRealNegStreak = swrCurRealNegStreak;
+        } else {
+          swrCurRealNegStreak = 0;
         }
       }
       const minNetChangePctPdf = swrChartData.reduce((m, d) => Math.min(m, d.netWealthChangePct), 0);
@@ -4611,7 +4704,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       }
       doc.setTextColor(100, 116, 139);
       doc.text(
-        `Economic SWR (incl. gilt principal, excl. PCLS->ISA) & Net Portfolio Change (avg ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}%/yr; grows ${swrGrowingYears}/${swrChartData.length} yrs)${residualSwrSuffix}.`,
+        `Economic SWR (incl. gilt principal, excl. PCLS->ISA) & Portfolio Change (Nom ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}% | Real ${swrAvgRealChange >= 0 ? '+' : ''}${swrAvgRealChange}%/yr)${residualSwrSuffix}.`,
         14,
         p3Y + 4.5
       );
@@ -4829,27 +4922,31 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       const nwcKpiW = 43.25;
       const nwcKpiGap = 3;
-      const nwcKpiH = 13.5;
+      const nwcKpiH = 15.5;
       const netChangeKpis = [
         {
-          label: 'AVG PORTFOLIO CHANGE / YR',
-          val: `${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange.toFixed(2)}%/yr`,
-          color: swrAvgNetChange >= 0 ? [13, 148, 136] : [225, 29, 72],
+          label: 'AVG CHANGE (NOM / REAL)',
+          val: `${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange.toFixed(2)}% / ${swrAvgRealChange >= 0 ? '+' : ''}${swrAvgRealChange.toFixed(2)}%`,
+          sub: 'Nominal vs CPI-adjusted p.a.',
+          color: swrAvgRealChange >= 0 ? [13, 148, 136] : [180, 83, 9],
         },
         {
-          label: 'POSITIVE GROWTH YEARS',
-          val: `${swrGrowingYears} / ${swrTotalRetiredYears}`,
+          label: 'POSITIVE YEARS (NOM / REAL)',
+          val: `${swrGrowingYears} / ${swrRealGrowingYears} of ${swrTotalRetiredYears}`,
+          sub: 'Nominal vs Real growth yrs',
           color: [5, 150, 105],
         },
         {
-          label: 'NEGATIVE GROWTH YEARS',
-          val: `${swrNegativeYears} / ${swrTotalRetiredYears}`,
-          color: swrNegativeYears === 0 ? [5, 150, 105] : [180, 83, 9],
+          label: 'NEGATIVE YEARS (NOM / REAL)',
+          val: `${swrNegativeYears} / ${swrRealNegativeYears} of ${swrTotalRetiredYears}`,
+          sub: 'Years portfolio shrinks after spend',
+          color: swrRealNegativeYears === 0 ? [5, 150, 105] : [180, 83, 9],
         },
         {
-          label: 'LONGEST NEGATIVE STREAK',
-          val: `${swrLongestNegStreak} ${swrLongestNegStreak === 1 ? 'year' : 'years'}`,
-          color: swrLongestNegStreak === 0 ? [5, 150, 105] : swrLongestNegStreak <= 3 ? [180, 83, 9] : [185, 28, 28],
+          label: 'LONGEST NEG. STREAK (NOM/REAL)',
+          val: `${swrLongestNegStreak}y / ${swrLongestRealNegStreak}y`,
+          sub: 'Consecutive drawdown yrs',
+          color: swrLongestRealNegStreak <= 3 ? [5, 150, 105] : [180, 83, 9],
         },
       ];
 
@@ -4862,14 +4959,19 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.roundedRect(kx, p3Y, nwcKpiW, nwcKpiH, 2, 2, 'D');
 
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(5.5);
+        doc.setFontSize(5.2);
         doc.setTextColor(100, 116, 139);
-        doc.text(kpi.label, kx + 2.8, p3Y + 4.4);
+        doc.text(kpi.label, kx + 2.5, p3Y + 4.2);
 
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9.5);
+        doc.setFontSize(8.3);
         doc.setTextColor(kpi.color[0], kpi.color[1], kpi.color[2]);
-        doc.text(kpi.val, kx + 2.8, p3Y + 10.6);
+        doc.text(kpi.val, kx + 2.5, p3Y + 9.8);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.0);
+        doc.setTextColor(100, 116, 139);
+        doc.text(kpi.sub, kx + 2.5, p3Y + 13.8);
       });
 
       p3Y += nwcKpiH + 3.5;
@@ -7864,6 +7966,56 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           : `${row.essentialRunwayYears >= 25 ? '25+' : row.essentialRunwayYears}y (${row.essentialStatus})`;
         doc.text(essDetailLbl, 194, rwY + 3.4, { align: 'right' });
         rwY += 4.8;
+      });
+
+      // Automated Engineering Self-Audit Assertions Table (PASS / WARN / FAIL)
+      const auditAssertions = runPlanAuditAssertions(profile, pots, projections || []);
+      const auditBlockH = 14 + auditAssertions.length * 5.2;
+      rwY += 6;
+      if (rwY + auditBlockH > 274) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Automated Model Integrity & Protected-Reserve Audit', curPageNum);
+        rwY = 23;
+      }
+      const passCnt = auditAssertions.filter((a) => a.status === 'PASS').length;
+      const failCnt = auditAssertions.filter((a) => a.status === 'FAIL').length;
+      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.2);
+      doc.text(`Automated Model Verification & Protected-Reserve Audit (${passCnt}/${auditAssertions.length} PASS${failCnt > 0 ? `, ${failCnt} FAIL` : ''})`, 14, rwY);
+      rwY += 4.2;
+
+      doc.setFillColor(30, 41, 59);
+      doc.rect(14, rwY, 182, 5.4, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(6.3);
+      doc.setFont('helvetica', 'bold');
+      doc.text('ID', 16, rwY + 3.7);
+      doc.text('Audit Assertion', 24, rwY + 3.7);
+      doc.text('Result', 86, rwY + 3.7);
+      doc.text('Verification Evidence', 100, rwY + 3.7);
+      rwY += 5.4;
+
+      doc.setFontSize(5.8);
+      auditAssertions.forEach((a, idx) => {
+        if (idx % 2 === 1) {
+          doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+          doc.rect(14, rwY, 182, 5.0, 'F');
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(71, 85, 105);
+        doc.text(a.id, 16, rwY + 3.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(a.check.length > 42 ? a.check.slice(0, 40) + '...' : a.check, 24, rwY + 3.5);
+        if (a.status === 'PASS') doc.setTextColor(22, 101, 52);
+        else if (a.status === 'WARN') doc.setTextColor(180, 83, 9);
+        else doc.setTextColor(190, 18, 60);
+        doc.text(a.status, 86, rwY + 3.5);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(51, 65, 85);
+        doc.text(a.detail.length > 94 ? a.detail.slice(0, 91) + '...' : a.detail, 100, rwY + 3.5);
+        rwY += 5.0;
       });
 
       // Chronological Action Playbook Table (below runway, or new page if needed)
