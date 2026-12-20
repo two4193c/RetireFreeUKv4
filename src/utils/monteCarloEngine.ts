@@ -243,6 +243,17 @@ export interface AgePercentiles {
   floorHitRate?: number; // % of sims cushioned at Essential Floor at this age
 }
 
+export interface FailureBreakdown {
+  /** % of runs with an unfunded shortfall before pension access age while locked pension assets remain (> £100) */
+  preNmpaBridgeFailureRate: number;
+  /** % of runs that had a temporary liquidity shortfall or GK spending cut without total portfolio depletion */
+  temporaryShortfallOrCutRate: number;
+  /** % of runs where total wealth was completely exhausted (<= £100) with an unfunded shortfall */
+  completeDepletionRate: number;
+  /** % of runs delivering 100% of target spending every year with zero shortfalls and zero cuts */
+  fullTargetUninterruptedRate: number;
+}
+
 export interface DynamicSpendingSummary {
   avgLifetimeRealSpendingP25: number;
   avgLifetimeRealSpendingP50: number;
@@ -257,6 +268,20 @@ export interface DynamicSpendingSummary {
   peakCutRate: number;
   peakRaiseAge: number;
   peakRaiseRate: number;
+  /** Average % below baseline target in years where spending is below target */
+  avgCutMagnitudePct?: number;
+  /** 90th-percentile worst single-year % cut across all simulations */
+  p90WorstCutMagnitudePct?: number;
+  /** Average longest consecutive streak of below-target years (across runs that cut) */
+  avgConsecutiveCutYears?: number;
+  /** 90th-percentile longest consecutive streak of below-target years across all runs */
+  p90ConsecutiveCutYears?: number;
+  /** % of runs whose lifetime average spending is >= 99.5% of baseline target */
+  probMeeting100Pct?: number;
+  /** % of runs whose lifetime average spending is >= 95% of baseline target */
+  probMeeting95Pct?: number;
+  /** % of runs whose lifetime average spending is >= 90% of baseline target */
+  probMeeting90Pct?: number;
 }
 
 export interface MonteCarloResult {
@@ -290,6 +315,7 @@ export interface MonteCarloResult {
   p10FinalWealth: number;
   medianDepletionAge?: number;
   dynamicSpendingSummary?: DynamicSpendingSummary;
+  failureBreakdown?: FailureBreakdown;
 }
 
 // 32-bit Mulberry32 PRNG for deterministic, reproducible simulation runs
@@ -595,6 +621,15 @@ function parseAnnuityTypeConfig(type?: string) {
   let runsWithFloorHit = 0;
   let totalCutsAcrossAllRuns = 0;
   let totalRaisesAcrossAllRuns = 0;
+  let runsWithPreNmpaBridgeFailure = 0;
+  let runsWithCompleteDepletion = 0;
+  let runsWithTempShortfallOrCut = 0;
+  let runsWithFullTargetUninterrupted = 0;
+  let totalBelowTargetCutPctSum = 0;
+  let totalBelowTargetYears = 0;
+  const simMaxCutPcts = trackDynamicSpending ? new Float32Array(numSimulations) : null;
+  const simMaxBelowStreaks = trackDynamicSpending ? new Int32Array(numSimulations) : null;
+  const simLifetimeDeliveryPcts = trackDynamicSpending ? new Float32Array(numSimulations) : null;
   const mortgageSchedule = computeMortgageSchedule(profile, effectiveMaxAge);
   const mcPriGiltSummary = profile.giltLadderConfig?.enabled
     ? calculateGiltLadder({ ...profile.giltLadderConfig, owner: 'primary' }, profile, cleanPots)
@@ -607,6 +642,13 @@ function parseAnnuityTypeConfig(type?: string) {
     let simHadCut = false;
     let simHadRaise = false;
     let simHadFloorHit = false;
+    let simPreNmpaBridgeFailure = false;
+    let simCompleteDepletion = false;
+    let simSumActualSpend = 0;
+    let simSumBaseSpend = 0;
+    let simMaxCutPct = 0;
+    let simCurrentBelowStreak = 0;
+    let simMaxBelowStreak = 0;
     let mcPropertyValue = profile.propertyDownsizePlan?.enabled ? profile.propertyDownsizePlan.currentPropertyValue : 0;
     let mcHasDownsized = false;
     let mcPriGiltPurchased = false;
@@ -2146,6 +2188,20 @@ function parseAnnuityTypeConfig(type?: string) {
         if (simRealSpending) {
           simRealSpending[yr][sim] = actualSpendingBase;
         }
+        if (trackDynamicSpending && age >= safeTargetRetirementAge) {
+          simSumActualSpend += actualSpendingBase;
+          simSumBaseSpend += baseSpendingTarget;
+          if (baseSpendingTarget > 0 && actualSpendingBase < baseSpendingTarget * 0.995) {
+            const cutPct = ((baseSpendingTarget - actualSpendingBase) / baseSpendingTarget) * 100;
+            totalBelowTargetCutPctSum += cutPct;
+            totalBelowTargetYears++;
+            if (cutPct > simMaxCutPct) simMaxCutPct = cutPct;
+            simCurrentBelowStreak++;
+            if (simCurrentBelowStreak > simMaxBelowStreak) simMaxBelowStreak = simCurrentBelowStreak;
+          } else {
+            simCurrentBelowStreak = 0;
+          }
+        }
         const isReinvestExcess = Boolean(
           profile.reinvestExcessDrawdown ||
           profile.maximizedSpendConfig?.reinvestExcessDrawdown
@@ -2633,14 +2689,26 @@ function parseAnnuityTypeConfig(type?: string) {
       const deflator = (profile.adjustForInflation !== false) ? inflationFactor : 1.0;
       const unmaturedGiltVal = getUnmaturedGiltValue(age, partnerAge);
       const totalPot = Math.max(0, pensionPot + isaPot + cashGiaPot + unmaturedGiltVal);
-      simPensionPots[sim][yr] = Math.round(pensionPot / deflator);
-      simIsaPots[sim][yr] = Math.round(isaPot / deflator);
-      simCashGiaPots[sim][yr] = Math.round(cashGiaPot / deflator);
-      simTotalPots[sim][yr] = Math.round(totalPot / deflator);
+      const cleanDust = (v: number) => (v < 5 ? 0 : Math.round(v));
+      simPensionPots[sim][yr] = cleanDust(pensionPot / deflator);
+      simIsaPots[sim][yr] = cleanDust(isaPot / deflator);
+      simCashGiaPots[sim][yr] = cleanDust(cashGiaPot / deflator);
+      simTotalPots[sim][yr] = cleanDust(totalPot / deflator);
       // Track whether this sim has ever had an unfunded shortfall
       // Once depleted, mark ALL subsequent years as failed (remainingNeeded >= 1)
-      if (isRetired && Math.round(remainingNeeded) >= 1 && depletedAtAge === null && age >= safeTargetRetirementAge) {
-        depletedAtAge = age;
+      if (isRetired && Math.round(remainingNeeded) >= 1 && age >= safeTargetRetirementAge) {
+        if (depletedAtAge === null) {
+          depletedAtAge = age;
+        }
+        const lockedPension =
+          (!canAccessPension ? primaryPensionPot : 0) +
+          (profile.isCouplePlanning && !partnerDead && !partnerCanAccessPension ? partnerPensionPot : 0);
+        if (lockedPension > 100) {
+          simPreNmpaBridgeFailure = true;
+        }
+        if (totalPot <= 100) {
+          simCompleteDepletion = true;
+        }
       }
       // If the sim has already depleted, persistently mark it as failed
       const effectiveRemaining = isRetired
@@ -2652,10 +2720,19 @@ function parseAnnuityTypeConfig(type?: string) {
     if (depletedAtAge !== null) {
       depletionAges.push(depletedAtAge);
     }
+    if (simPreNmpaBridgeFailure) runsWithPreNmpaBridgeFailure++;
+    if (simCompleteDepletion) runsWithCompleteDepletion++;
+    if (!simCompleteDepletion && (depletedAtAge !== null || simHadCut)) runsWithTempShortfallOrCut++;
+    if (depletedAtAge === null && !simHadCut) runsWithFullTargetUninterrupted++;
     if (trackDynamicSpending) {
       if (simHadCut) runsWithAnyCut++;
       if (simHadRaise) runsWithAnyRaise++;
       if (simHadFloorHit) runsWithFloorHit++;
+      if (simMaxCutPcts) simMaxCutPcts[sim] = simMaxCutPct;
+      if (simMaxBelowStreaks) simMaxBelowStreaks[sim] = simMaxBelowStreak;
+      if (simLifetimeDeliveryPcts) {
+        simLifetimeDeliveryPcts[sim] = simSumBaseSpend > 0 ? (simSumActualSpend / simSumBaseSpend) * 100 : 100;
+      }
     }
   }
 
@@ -2676,9 +2753,6 @@ function parseAnnuityTypeConfig(type?: string) {
     const survivalRates = (() => {
       let incomeCount = 0;
       for (let sim = 0; sim < numSimulations; sim++) {
-    let simHadCut = false;
-    let simHadRaise = false;
-    let simHadFloorHit = false;
         // Evaluate solvency by whether spending needs were met without unfunded shortfall (H8)
         const incomeOk = simRemainingNeeded[sim][yr] <= 0;
         if (isRetired ? incomeOk : true) incomeCount++;
@@ -2748,6 +2822,32 @@ function parseAnnuityTypeConfig(type?: string) {
         peakRaiseAge = r.age;
       }
     });
+    const maxCutSorted = simMaxCutPcts ? Array.from(simMaxCutPcts).sort((a, b) => a - b) : [];
+    const maxStreakSorted = simMaxBelowStreaks ? Array.from(simMaxBelowStreaks).sort((a, b) => a - b) : [];
+    const cutRunsStreaks = simMaxBelowStreaks ? Array.from(simMaxBelowStreaks).filter((s) => s > 0) : [];
+    const avgConsecutiveCutYears = cutRunsStreaks.length > 0
+      ? Number((cutRunsStreaks.reduce((a, b) => a + b, 0) / cutRunsStreaks.length).toFixed(1))
+      : 0;
+    const avgCutMagnitudePct = totalBelowTargetYears > 0
+      ? Number((totalBelowTargetCutPctSum / totalBelowTargetYears).toFixed(1))
+      : 0;
+    const p90WorstCutMagnitudePct = maxCutSorted.length > 0
+      ? Number(getPercentile(maxCutSorted, 90).toFixed(1))
+      : 0;
+    const p90ConsecutiveCutYears = maxStreakSorted.length > 0
+      ? Math.round(getPercentile(maxStreakSorted, 90))
+      : 0;
+    let cnt100 = 0;
+    let cnt95 = 0;
+    let cnt90 = 0;
+    if (simLifetimeDeliveryPcts) {
+      for (let i = 0; i < numSimulations; i++) {
+        const d = simLifetimeDeliveryPcts[i];
+        if (d >= 99.5) cnt100++;
+        if (d >= 95.0) cnt95++;
+        if (d >= 90.0) cnt90++;
+      }
+    }
     dynamicSpendingSummary = {
       avgLifetimeRealSpendingP25: Math.round(retPctRows.reduce((s, r) => s + (r.p25RealSpending ?? 0), 0) / nRet),
       avgLifetimeRealSpendingP50: Math.round(retPctRows.reduce((s, r) => s + (r.p50RealSpending ?? 0), 0) / nRet),
@@ -2762,8 +2862,22 @@ function parseAnnuityTypeConfig(type?: string) {
       peakCutRate,
       peakRaiseAge,
       peakRaiseRate,
+      avgCutMagnitudePct,
+      p90WorstCutMagnitudePct,
+      avgConsecutiveCutYears,
+      p90ConsecutiveCutYears,
+      probMeeting100Pct: Number(((cnt100 / numSimulations) * 100).toFixed(1)),
+      probMeeting95Pct: Number(((cnt95 / numSimulations) * 100).toFixed(1)),
+      probMeeting90Pct: Number(((cnt90 / numSimulations) * 100).toFixed(1)),
     };
   }
+
+  const failureBreakdown: FailureBreakdown = {
+    preNmpaBridgeFailureRate: Number(((runsWithPreNmpaBridgeFailure / numSimulations) * 100).toFixed(1)),
+    temporaryShortfallOrCutRate: Number(((runsWithTempShortfallOrCut / numSimulations) * 100).toFixed(1)),
+    completeDepletionRate: Number(((runsWithCompleteDepletion / numSimulations) * 100).toFixed(1)),
+    fullTargetUninterruptedRate: Number(((runsWithFullTargetUninterrupted / numSimulations) * 100).toFixed(1)),
+  };
 
   // Success rates at benchmark ages
   const getSuccessRateForAge = (targetAge: number) => {
@@ -2852,6 +2966,7 @@ function parseAnnuityTypeConfig(type?: string) {
     p10FinalWealth: Math.round(getPercentile(endTotals, 10)),
     medianDepletionAge: medianDepletionAge ? Math.round(medianDepletionAge) : undefined,
     ...(dynamicSpendingSummary ? { dynamicSpendingSummary } : {}),
+    failureBreakdown,
   };
 }
 

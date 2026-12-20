@@ -94,6 +94,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         'ISA Pot (Nominal £)',
         'Cash/GIA Pot (Nominal £)',
         'Premium Bonds Pot (Nominal £)',
+        'UK Gilt Ladder Balance (Nominal £)',
         'Total Portfolio (Nominal £)',
         'Estimated Investment & Adviser Fees (Nominal £)',
         'State Pension (Nominal £)',
@@ -117,6 +118,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         p.isaPot || 0,
         p.cashGiaPot || 0,
         p.premiumBondsPot || 0,
+        p.giltLadderPot || 0,
         p.totalPot || 0,
         p.estimatedInvestmentFees || 0,
         p.statePensionReceived || 0,
@@ -995,8 +997,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       }
       if (hasGkCutCaveat && coverGkSum) {
         const noCutParts: string[] = [];
-        if (mcFixedSuccessRate !== null) noCutParts.push(`MC ${mcFixedSuccessRate.toFixed(0)}%`);
-        if (histFixedSuccessRate !== null) noCutParts.push(`Hist ${histFixedSuccessRate.toFixed(0)}%`);
+        if (mcFixedSuccessRate !== null) noCutParts.push(`MC ${mcFixedSuccessRate.toFixed(1)}%`);
+        if (histFixedSuccessRate !== null) noCutParts.push(`Hist ${histFixedSuccessRate.toFixed(1)}%`);
         const noCutSuffix = noCutParts.length > 0 ? ` | No-Cut Fixed: ${noCutParts.join(' / ')}` : '';
         headlineCaveatParts.push(
           `GK delivers ${coverGkDeliveryPct}% spend (${coverGkSum.pctRunsWithAnyCut.toFixed(0)}% cut)${noCutSuffix}`
@@ -1168,8 +1170,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
       const dualMcHeadlineStr =
-        mcFixedSuccessRate !== null && mcFixedSuccessRate < mcNormalSuccessRate - 5
-          ? `Flex (GK): ${mcNormalSuccessRate.toFixed(0)}% | Fixed (No-Cut): ${mcFixedSuccessRate.toFixed(0)}%`
+        mcFixedSuccessRate !== null
+          ? `Flex (GK): ${mcNormalSuccessRate.toFixed(1)}% | Fixed (No-Cut): ${mcFixedSuccessRate.toFixed(1)}%`
           : `Survival Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`;
       if (isPlanFeasible) {
         doc.setTextColor(hasHeadlineCaveats ? 180 : 22, hasHeadlineCaveats ? 83 : 101, hasHeadlineCaveats ? 9 : 52);
@@ -6502,6 +6504,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(51, 65, 85);
       doc.setFontSize(7.5);
 
+      const cleanMcPotStr = (v?: number) => (((v ?? 0) < 5 ? 0 : Math.round(v ?? 0)).toLocaleString());
       uniqueMcAges.forEach((a, idx) => {
         const rowData = mcNormal.agePercentiles?.find((p) => p.age === a) || mcNormal.agePercentiles?.[mcNormal.agePercentiles.length - 1];
         if (idx % 2 === 1) {
@@ -6509,12 +6512,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.rect(14, mcY, 182, 5, 'F');
         }
         doc.text(`Age ${a}`, 18, mcY + 3.8);
-        doc.text(`£${Math.round((rowData?.p50PensionPot) || 0).toLocaleString()}`, 45, mcY + 3.8);
-        doc.text(`£${Math.round((rowData?.p50IsaPot) || 0).toLocaleString()}`, 80, mcY + 3.8);
-        doc.text(`£${Math.round((rowData?.p50CashGiaPot) || 0).toLocaleString()}`, 115, mcY + 3.8);
+        doc.text(`£${cleanMcPotStr(rowData?.p50PensionPot)}`, 45, mcY + 3.8);
+        doc.text(`£${cleanMcPotStr(rowData?.p50IsaPot)}`, 80, mcY + 3.8);
+        doc.text(`£${cleanMcPotStr(rowData?.p50CashGiaPot)}`, 115, mcY + 3.8);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(13, 148, 136);
-        doc.text(`£${Math.round((rowData?.p50TotalPot) || 0).toLocaleString()}`, 150, mcY + 3.8);
+        doc.text(`£${cleanMcPotStr(rowData?.p50TotalPot)}`, 150, mcY + 3.8);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(51, 65, 85);
         mcY += 5;
@@ -6844,12 +6847,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.rect(14, mc2Y, 182, 5, 'F');
         }
         doc.text(`Age ${a}`, 18, mc2Y + 3.8);
-        doc.text(`£${Math.round((rowData?.p50PensionPot) || 0).toLocaleString()}`, 45, mc2Y + 3.8);
-        doc.text(`£${Math.round((rowData?.p50IsaPot) || 0).toLocaleString()}`, 80, mc2Y + 3.8);
-        doc.text(`£${Math.round((rowData?.p50CashGiaPot) || 0).toLocaleString()}`, 115, mc2Y + 3.8);
+        doc.text(`£${cleanMcPotStr(rowData?.p50PensionPot)}`, 45, mc2Y + 3.8);
+        doc.text(`£${cleanMcPotStr(rowData?.p50IsaPot)}`, 80, mc2Y + 3.8);
+        doc.text(`£${cleanMcPotStr(rowData?.p50CashGiaPot)}`, 115, mc2Y + 3.8);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(185, 28, 28);
-        doc.text(`£${Math.round((rowData?.p50TotalPot) || 0).toLocaleString()}`, 150, mc2Y + 3.8);
+        doc.text(`£${cleanMcPotStr(rowData?.p50TotalPot)}`, 150, mc2Y + 3.8);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(51, 65, 85);
         mc2Y += 5;
@@ -7084,7 +7087,62 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(volWarnLines, 18, mc3Y + 35.5);
       }
 
-      mc3Y += methBoxH + 6;
+      mc3Y += methBoxH + 4;
+
+      // 3-Tier Failure & Solvency Breakdown (Standard MC)
+      const fbNorm = mcNormalPrelim?.failureBreakdown;
+      if (fbNorm && mc3Y + 23 <= 282) {
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(14, mc3Y, 182, 21.5, 2.5, 2.5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.6);
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.text('3-Tier Failure & Spending-Adjustment Breakdown (Standard Monte Carlo)', 17, mc3Y + 5);
+
+        const fbCols = [
+          {
+            label: '1. Pre-NMPA Bridge Failure',
+            val: `${fbNorm.preNmpaBridgeFailureRate.toFixed(1)}%`,
+            sub: 'Accessible assets short before Age 57',
+            color: fbNorm.preNmpaBridgeFailureRate > 0 ? [185, 28, 28] : [21, 128, 61],
+          },
+          {
+            label: '2. Temp. Shortfall / GK Cut',
+            val: `${fbNorm.temporaryShortfallOrCutRate.toFixed(1)}%`,
+            sub: 'Adjustment needed; no full depletion',
+            color: fbNorm.temporaryShortfallOrCutRate > 25 ? [180, 83, 9] : [71, 85, 105],
+          },
+          {
+            label: '3. Complete Depletion',
+            val: `${fbNorm.completeDepletionRate.toFixed(1)}%`,
+            sub: `All pots exhausted before Age ${horizonAge}`,
+            color: fbNorm.completeDepletionRate > 5 ? [185, 28, 28] : [21, 128, 61],
+          },
+          {
+            label: 'Full Target Uninterrupted',
+            val: `${fbNorm.fullTargetUninterruptedRate.toFixed(1)}%`,
+            sub: '100% target met every yr, 0 cuts',
+            color: [13, 148, 136],
+          },
+        ];
+        const colW = 43.5;
+        fbCols.forEach((fc, idx) => {
+          const fx = 17 + idx * (colW + 1.5);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.0);
+          doc.setTextColor(71, 85, 105);
+          doc.text(fc.label, fx, mc3Y + 10.2);
+          doc.setFontSize(8.2);
+          doc.setTextColor(fc.color[0], fc.color[1], fc.color[2]);
+          doc.text(fc.val, fx, mc3Y + 15.2);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.4);
+          doc.setTextColor(100, 116, 139);
+          doc.text(fc.sub, fx, mc3Y + 19.2);
+        });
+        mc3Y += 23.5;
+      }
 
       // =========================================================================
       // SECTION 15a: FLEXIBLE SPENDING & GUYTON-KLINGER GUARDRAILS (WHEN ENABLED)
@@ -7199,20 +7257,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         });
         gkY += 23;
 
-        if (gkNeedsLifestyleAlert) {
+        if (gkNeedsLifestyleAlert || gkSummary.avgCutMagnitudePct !== undefined) {
           const noCutNote =
             mcFixedSuccessRate !== null
               ? ` Without spending cuts (Fixed Plan), survival to Age ${horizonAge} is ${mcFixedSuccessRate.toFixed(1)}%.`
               : '';
-          const alertText = `Spending Delivery Alert: Median (P50) real spending delivers ${gkDeliveryPct}% of your headline plan (First-15yr Go-Go Delivery: ${goGoDeliveryPct}%), with ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs triggering cuts (peak ${gkSummary.peakCutRate}% at Age ${gkSummary.peakCutAge}).${noCutNote}`;
+          const depthDurNote =
+            gkSummary.avgCutMagnitudePct !== undefined
+              ? ` Cut Magnitude & Duration: avg cut -${gkSummary.avgCutMagnitudePct.toFixed(1)}% (P90 worst yr: -${(gkSummary.p90WorstCutMagnitudePct ?? 0).toFixed(1)}%), avg streak ${(gkSummary.avgConsecutiveCutYears ?? 0).toFixed(1)} yrs (P90 max: ${gkSummary.p90ConsecutiveCutYears ?? 0} yrs). Lifetime Delivery Prob: >=100% in ${(gkSummary.probMeeting100Pct ?? 0).toFixed(0)}% | >=95% in ${(gkSummary.probMeeting95Pct ?? 0).toFixed(0)}% | >=90% in ${(gkSummary.probMeeting90Pct ?? 0).toFixed(0)}% of runs.`
+              : '';
+          const alertText = `Spending Delivery & Cut Severity: Median (P50) real spending delivers ${gkDeliveryPct}% of your headline plan (First-15yr Go-Go Delivery: ${goGoDeliveryPct}%), with ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs triggering cuts (peak ${gkSummary.peakCutRate}% at Age ${gkSummary.peakCutAge}).${noCutNote}${depthDurNote}`;
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(6.3);
+          doc.setFontSize(6.1);
           const alertLines = doc.splitTextToSize(alertText, 174);
-          const alertH = alertLines.length * 3.4 + 4.5;
-          doc.setFillColor(254, 243, 199);
-          doc.setDrawColor(245, 158, 11);
+          const alertH = alertLines.length * 3.3 + 4.5;
+          doc.setFillColor(gkNeedsLifestyleAlert ? 254 : 240, gkNeedsLifestyleAlert ? 243 : 249, gkNeedsLifestyleAlert ? 199 : 255);
+          doc.setDrawColor(gkNeedsLifestyleAlert ? 245 : 59, gkNeedsLifestyleAlert ? 158 : 130, gkNeedsLifestyleAlert ? 11 : 246);
           doc.roundedRect(14, gkY, 182, alertH, 2, 2, 'FD');
-          doc.setTextColor(146, 64, 14);
+          doc.setTextColor(gkNeedsLifestyleAlert ? 146 : 30, gkNeedsLifestyleAlert ? 64 : 64, gkNeedsLifestyleAlert ? 14 : 175);
           doc.text(alertLines, 17, gkY + 3.8);
           gkY += alertH + 3;
         } else {
@@ -7683,7 +7745,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       }
 
       if (stressPlaybook.recommendedBufferTopUp > 0) {
-        const bufText = `3-Year Cash/Gilt Crash Buffer Recommendation: Retirement-start low-risk runway is below 2.5 years. Consider shifting approx. £${stressPlaybook.recommendedBufferTopUp.toLocaleString()} from equities (e.g. S&S ISA) into a Cash ISA, short-dated UK Gilt ladder, or Premium Bonds before Age ${profile.targetRetirementAge} to establish a full 3-year sequence-risk buffer.`;
+        const bufText = `3-Year Cash/Gilt Crash Buffer Recommendation: Retirement-start low-risk runway is below 2.5 years. Consider shifting approx. £${stressPlaybook.recommendedBufferTopUp.toLocaleString()} from equities (e.g. S&S ISA) into a Cash ISA, short-dated UK Gilt ladder, or Premium Bonds before Age ${targetAge} to establish a full 3-year sequence-risk buffer.`;
         const bufLines = doc.splitTextToSize(bufText, 174);
         const bufH = bufLines.length * 3.5 + 4.5;
         doc.setFillColor(254, 243, 199);
@@ -8336,11 +8398,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(6.0);
             doc.setTextColor(146, 64, 14);
-            doc.text(
-              `Spending Reconciliation: GK guardrails applied cuts in ${gkCutCount} yr(s) & raises in ${gkRaiseCount} yr(s) vs Original CPI Target. Un-cut Sec. 15b baseline: £${horizonBaselineReal.toLocaleString()} Today's £.`,
-              17,
-              appY + 3.6
-            );
+            const gkBannerMsg =
+              gkCutCount === 0 && gkRaiseCount > 0
+                ? `Spending Reconciliation: GK guardrails applied 0 cuts & ${gkRaiseCount} prosperity raise(s) vs Original CPI Target (higher deterministic spend; Sec. 15b fixed-target baseline: £${horizonBaselineReal.toLocaleString()} Today's £).`
+                : `Spending Reconciliation: GK guardrails applied ${gkCutCount} cut(s) & ${gkRaiseCount} raise(s) vs Original CPI Target. Fixed-target Sec. 15b baseline: £${horizonBaselineReal.toLocaleString()} Today's £.`;
+            doc.text(gkBannerMsg, 17, appY + 3.6);
             appY += 8.5;
           }
         }
