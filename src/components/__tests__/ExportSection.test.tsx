@@ -272,6 +272,15 @@ describe('ExportSection', () => {
     expect(allPdfText).toContain('Page 1 of 5 • RetireFree UK Confidential Guidance Model');
     expect(allPdfText).toContain('(25 Runs)');
     expect(allPdfText).not.toContain('(500 Runs)');
+    // Separate P90-P10 individual charts + P50 yearly schedule + Flex/Fixed historic breakdown
+    expect(allPdfText).toContain('Chart 3a: P90 Real Annual Spending');
+    expect(allPdfText).toContain('Chart 3b: P75 Real Annual Spending');
+    expect(allPdfText).toContain('Chart 3c: P50 Real Annual Spending');
+    expect(allPdfText).toContain('Chart 3d: P25 Real Annual Spending');
+    expect(allPdfText).toContain('Chart 3e: P10 Real Annual Spending');
+    expect(allPdfText).toContain('P50 (Median) Yearly Retirement Budget & Portfolio Schedule');
+    expect(allPdfText).toContain('Non-Flexible (Fixed / No-Cut) Survival:');
+    expect(allPdfText).toContain('Fixed Status');
   });
 
   it('displays £0/yr State Pension and dynamic NMPA access age in Section 2 when configured', async () => {
@@ -307,8 +316,8 @@ describe('ExportSection', () => {
     }, { timeout: 15000 });
 
     const allPdfText = pdfTextCalls.join('\n');
-    expect(allPdfText).toContain('State Pension: Included (£0/yr');
-    expect(allPdfText).toContain('Pension Access Age: 57');
+    expect(allPdfText).toContain('Included — £0/yr');
+    expect(allPdfText).toContain('Access Age 57');
     expect(allPdfText).toContain('(15 Runs)');
     const pageMatches = allPdfText.match(/Page \d+ of \d+/g) || [];
     expect(pageMatches.length).toBe(5);

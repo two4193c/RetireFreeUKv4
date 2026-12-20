@@ -951,16 +951,21 @@ export function computePlanInsights(
           cashNeedAtRetCheck > 0 ? Math.round((lowRiskAtRetCheck / cashNeedAtRetCheck) * 10) / 10 : 99;
         const hasCashBufferAlready = runwayAtRetCheck >= 2.5;
 
+        const meetsHeadlineAtMedian = gkDeliveryPct >= 99.5;
         opportunities.push({
           id: 'maximized_spend_calibrated',
           category: 'Decumulation & SWR',
-          title: 'Spending Headroom Constrained by Guardrail Cuts',
+          title: meetsHeadlineAtMedian
+            ? 'Frequent Guardrail Cuts Despite Strong Median Delivery'
+            : 'Spending Headroom Constrained by Guardrail Cuts',
           impactLevel: 'High Impact',
           status: 'review_suggested',
-          observation: `Although a straight-line deterministic projection leaves a terminal surplus, stochastic Monte Carlo Guyton-Klinger guardrails already deliver only ${gkDeliveryPct}% of your headline spending target (${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs trigger cuts).`,
+          observation: meetsHeadlineAtMedian
+            ? `Although deterministic projections leave a surplus and median (P50) flexible spending reaches ${gkDeliveryPct}% of target via prosperity raises, ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of stochastic runs still trigger interim guardrail spending cuts.`
+            : `Although a straight-line deterministic projection leaves a terminal surplus, stochastic Monte Carlo Guyton-Klinger guardrails deliver a median ${gkDeliveryPct}% of your headline spending target (${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs trigger cuts).`,
           actionableStep: hasCashBufferAlready
-            ? `Do not increase baseline spending further; maintain your existing ${runwayAtRetCheck >= 25 ? '25+' : runwayAtRetCheck}-year cash/gilt crash buffer and focus on smoothing Go-Go spending peaks so your current plan delivers closer to 100% of target.`
-            : `Do not increase baseline spending further; instead focus on smoothing Go-Go spending peaks or building a 3-year cash/gilt crash buffer so your current plan delivers closer to 100% of target.`,
+            ? `Avoid raising fixed baseline spending further; maintain your existing ${runwayAtRetCheck >= 25 ? '25+' : runwayAtRetCheck}-year cash/gilt crash buffer and smooth Go-Go spending peaks to reduce interim cut frequency.`
+            : `Avoid raising fixed baseline spending further; focus on smoothing Go-Go spending peaks or building a 3-year cash/gilt crash buffer to reduce interim cut frequency.`,
           projectedBenefit: `Prevents over-committing lifestyle spending beyond what stochastic markets and the Stress Matrix can reliably sustain.`,
           owner: 'Household',
         });

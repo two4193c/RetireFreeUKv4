@@ -2160,9 +2160,9 @@ export function runHistoricModelingSimulation(
     });
   }
 
-  // Calculate Aggregates
+  // Calculate Aggregates (1-decimal precision so 71/75 reports 94.7% rather than rounding to 95.0%)
   const successfulRuns = runResults.filter((r) => r.isSuccess).length;
-  const successRate = Math.round((successfulRuns / runResults.length) * 100);
+  const successRate = Math.round((successfulRuns / runResults.length) * 1000) / 10;
 
   // Sort runs by final real balance to find percentiles, best, worst
   const sortedByRealWealth = [...runResults].sort((a, b) => {

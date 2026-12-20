@@ -227,7 +227,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const roseColor = [225, 29, 72];
       const tealColor = [13, 148, 136];
 
-      const rowsPerPage = 42;
+      const rowsPerPage = 50;
       const totalDecumPages = Math.ceil((projections || []).length / rowsPerPage) || 1;
 
       // Accumulation Ledger helper for PDF export
@@ -968,14 +968,32 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const mcFixedSuccessRate = mcFixedPlan
         ? (mcFixedPlan.successRate ?? mcFixedPlan.successRateTargetAge ?? 0)
         : null;
+      const classifyHistoricRuns = (sim: typeof historicSim | null) => {
+        const runs = sim?.runResults || [];
+        const failed = runs.filter((r) => !r.isSuccess);
+        const isBridgeGapRun = (r: typeof runs[number]) =>
+          (r.depletedAtAge !== null && r.depletedAtAge < primaryAccessAge) || r.minPotBalance > 1000;
+        const bridgeGaps = failed.filter(isBridgeGapRun);
+        const postNmpaDepletions = failed.filter((r) => !isBridgeGapRun(r));
+        return {
+          total: runs.length || 75,
+          passed: runs.length - failed.length,
+          failedCount: failed.length,
+          bridgeGapCount: bridgeGaps.length,
+          postNmpaDepleteCount: postNmpaDepletions.length,
+          bridgeGapRuns: bridgeGaps,
+          postNmpaDepleteRuns: postNmpaDepletions,
+          failedRuns: failed,
+        };
+      };
+      const histStats = classifyHistoricRuns(historicSim);
+      const histFixedStats = historicFixedSim ? classifyHistoricRuns(historicFixedSim) : null;
       const histFixedSuccessRate = historicFixedSim ? historicFixedSim.successRate : null;
-      const histFixedDepletedCount = historicFixedSim
-        ? (historicFixedSim.runResults || []).filter((r) => !r.isSuccess).length
-        : null;
+      const histFixedDepletedCount = histFixedStats ? histFixedStats.failedCount : null;
       const mcStressedSuccessRate = mcStressed?.successRate ?? mcStressed?.successRateTargetAge ?? mcNormalSuccessRate;
       const mcCrashSuccessRate = mcCrash?.successRate ?? mcCrash?.successRateTargetAge ?? mcNormalSuccessRate;
       const histSuccessRate = historicSim?.successRate ?? mcNormalSuccessRate;
-      const histDepletedCount = (historicSim?.runResults || []).filter((r) => !r.isSuccess).length;
+      const histDepletedCount = histStats.failedCount;
       const riskRates = [mcNormalSuccessRate, mcStressedSuccessRate, mcCrashSuccessRate, histSuccessRate];
       const decisionGradeMin = Math.min(...riskRates);
       const decisionGradeMax = Math.max(...riskRates);
@@ -1279,14 +1297,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { id: 's14', section: '14. Visual Diagram Models — Deficit Risk & Legal Guidance Notice', desc: 'Shortfall/surplus analysis and regulatory financial planning guidance disclaimers.' },
         { id: 's15', section: '15. Monte Carlo Volatility & Risk Simulation Analysis', desc: `Stochastic sequence-of-returns stress testing (${pdfMcRuns} runs), fan bands, and survival rates.` },
         ...(profile.dynamicSpendingRules?.enabled
-          ? [{ id: 's15a', section: '15a. Flexible Spending & Guyton-Klinger Guardrails Analysis', desc: 'P25 / P50 / P75 real spending bands, rule trigger visualisations & yearly breakdown.' }]
+          ? [{ id: 's15a', section: '15a. Flexible Spending & Guyton-Klinger Guardrails Analysis', desc: 'Spending corridor, trigger rates, separate P90–P10 charts, yearly trigger schedule & P50 median budget schedule.' }]
           : []),
         { id: 's15b', section: '15b. Sensitivity Stress Matrix & Survivor Resilience Test', desc: 'What-breaks-this-plan stress matrix & couple first-death ("Widow\'s Tax Trap") test.' },
         { id: 's15c', section: '15c. Liquidity Crash Runway & Chronological Action Playbook', desc: 'Low-risk cash/PB runway vs outflows & chronological UK tax-year execution checklist.' },
         { id: 's16', section: '16. Inheritance Tax (IHT) & Estate Planning Analysis', desc: 'Post-April 2027 pension IHT rules, main residence RNRB, gifting, and estate valuations.' },
         { id: 's17', section: '17. Appendix 1: Monthly Accumulation Ledger', desc: 'Detailed schedule of all monthly contributions, employer matches, and transfers.' },
         { id: 's18', section: '18. Appendix 2: Full Decumulation Schedule Output', desc: 'Year-by-year decumulation ledger detailing pot balances, withdrawals, and tax paid.' },
-        { id: 's19', section: '19. Appendix 3: Historic Market Performance Simulation', desc: '75-sequence market stress test, sequence distribution bar chart, 75 start year matrix & 1950–2024 annual returns dataset.' },
+        { id: 's19', section: '19. Appendix 3: Historic Market Performance Simulation', desc: '75-sequence flex & fixed stress test, bridge vs depletion split, 75-year matrix & 1950–2024 annual dataset.' },
         ...(hasActiveMortgageForPdf
           ? [{ id: 's20', section: '20. Appendix 4: Mortgage Payoff Projection & Debt Amortization', desc: 'Mortgage balance amortization chart, overpayment savings & milestone debt balances.' }]
           : []),
@@ -1340,7 +1358,36 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       // SECTION 1: SUMMARY & PLAN FEASIBILITY STATUS
       if (isPlanFeasible) {
-        const s1BoxH = hasHeadlineCaveats ? 29 : 23;
+        const mortgageNote = !hasActiveMortgageForPdf ? ' | Debt: £0' : '';
+        const histExecLabel =
+          histFixedSuccessRate !== null
+            ? `Historic (75 Yrs): Flex ${histSuccessRate.toFixed(1)}% / Fixed ${histFixedSuccessRate.toFixed(1)}%`
+            : `Historic (75 Yrs): ${histSuccessRate.toFixed(1)}%`;
+        const s1MetricsLine = `Standard MC (${pdfMcRuns} Runs): ${mcNormalSuccessRate.toFixed(1)}% | Stressed (-2%): ${mcStressedSuccessRate.toFixed(1)}% | Early Crash (-30%): ${mcCrashSuccessRate.toFixed(1)}% | ${histExecLabel}${mortgageNote}`;
+        const histFixedNotePart =
+          histFixedSuccessRate !== null && histFixedStats
+            ? ` Non-Flexible (Fixed) Historic: ${histFixedSuccessRate.toFixed(1)}% (${histFixedStats.failedCount}/${histFixedStats.total} fail: ${histFixedStats.bridgeGapCount} bridge, ${histFixedStats.postNmpaDepleteCount} post-NMPA).`
+            : '';
+        const s1NoteStr = `Note: Practical survival range ${decisionGradeRangeStr}. Historic Flex: ${histDepletedCount}/${histStats.total} fail (${histStats.bridgeGapCount} bridge, ${histStats.postNmpaDepleteCount} post-NMPA).${histFixedNotePart}`;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.0);
+        const s1MetricLines: string[] = doc.splitTextToSize(s1MetricsLine, 174);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.8);
+        const s1NoteLines: string[] = doc.splitTextToSize(s1NoteStr, 174);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.8);
+        const s1CaveatLines: string[] = hasHeadlineCaveats
+          ? doc.splitTextToSize(`Executive Caveats: ${headlineCaveatLine}`, 174)
+          : [];
+        const s1BoxH =
+          9.5 +
+          s1MetricLines.length * 3.6 +
+          1.5 +
+          s1NoteLines.length * 3.4 +
+          (s1CaveatLines.length > 0 ? 1.8 + s1CaveatLines.length * 3.4 : 0) +
+          2.5;
+
         doc.setFillColor(hasHeadlineCaveats ? 255 : 240, hasHeadlineCaveats ? 251 : 253, hasHeadlineCaveats ? 235 : 244);
         doc.roundedRect(14, y, 182, s1BoxH, 3, 3, 'F');
         doc.setDrawColor(hasHeadlineCaveats ? 245 : 187, hasHeadlineCaveats ? 158 : 247, hasHeadlineCaveats ? 11 : 208);
@@ -1352,22 +1399,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const execStatusText = hasHeadlineCaveats ? 'ON TRACK (WITH CAVEATS)' : 'ON TRACK';
         doc.text(`1. Plan Feasibility Status — Deterministic: ${execStatusText} | Survival Range: ${decisionGradeRangeStr}`, 18, y + 6.5);
 
+        let s1CurY = y + 11.8;
         doc.setTextColor(22, 101, 52);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.2);
-        const mortgageNote = !hasActiveMortgageForPdf ? ' | Mortgage Debt: £0 (Cleared)' : '';
-        doc.text(`Standard MC (${pdfMcRuns} Runs): ${mcNormalSuccessRate.toFixed(1)}% | Stressed (-2%): ${mcStressedSuccessRate.toFixed(1)}% | Early Crash (-30%): ${mcCrashSuccessRate.toFixed(1)}% | Historic (75 Yrs): ${histSuccessRate.toFixed(1)}%${mortgageNote}`, 18, y + 12.5);
+        doc.setFontSize(7.0);
+        doc.text(s1MetricLines, 18, s1CurY);
+        s1CurY += s1MetricLines.length * 3.6 + 1.5;
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7);
+        doc.setFontSize(6.8);
         doc.setTextColor(51, 65, 85);
-        doc.text(`Note: Headline ${mcNormalSuccessRate.toFixed(1)}% assumes standard returns; practical survival range is ${decisionGradeRangeStr} (${histDepletedCount} of ${historicSim?.runResults?.length || 75} historical sequences deplete before Age ${horizonAge}).`, 18, y + 18.5);
+        doc.text(s1NoteLines, 18, s1CurY);
+        s1CurY += s1NoteLines.length * 3.4;
 
-        if (hasHeadlineCaveats) {
+        if (s1CaveatLines.length > 0) {
+          s1CurY += 1.8;
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(7);
+          doc.setFontSize(6.8);
           doc.setTextColor(180, 83, 9);
-          doc.text(`Executive Caveats: ${headlineCaveatLine}`, 18, y + 24.5);
+          doc.text(s1CaveatLines, 18, s1CurY);
         }
 
         y += s1BoxH + 5;
@@ -1518,11 +1568,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       y += 27.5;
 
-      // 1. Plan Health Scorecard (5 KPI Tiles)
+      // 1a. Plan Health Scorecard (5 KPI Tiles)
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8.5);
-      doc.text('1. Plan Longevity & Health Scorecard', 14, y + 2);
+      doc.text('1a. Plan Longevity & Health Scorecard', 14, y + 2);
       y += 4.5;
 
       const kpiW = 34.4;
@@ -1561,8 +1611,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             const hasBenefitStream = (profile.fixedIncomeStreams || []).some(
               (fi) => fi.enabled !== false && /pip|benefit|disability/i.test(fi.name || '')
             );
-            const baseSub = `£${planInsights.scorecard.guaranteedFloorAmount.toLocaleString()}/yr @ SPA (${planInsights.scorecard.guaranteedFloorAtRet ? `£${planInsights.scorecard.guaranteedFloorAtRet.toLocaleString()} @ ${targetAge}` : `£0 @ ${targetAge}`})`;
-            return hasBenefitStream ? `${baseSub} *incl. PIP` : baseSub;
+            const retFloorCompact = planInsights.scorecard.guaranteedFloorAtRet
+              ? planInsights.scorecard.guaranteedFloorAtRet >= 1000
+                ? `£${Math.round(planInsights.scorecard.guaranteedFloorAtRet / 1000)}k`
+                : `£${planInsights.scorecard.guaranteedFloorAtRet.toLocaleString()}`
+              : '£0';
+            return hasBenefitStream
+              ? `£${planInsights.scorecard.guaranteedFloorAmount.toLocaleString()}/yr @ SPA (${retFloorCompact} @ ${targetAge}, *PIP)`
+              : `£${planInsights.scorecard.guaranteedFloorAmount.toLocaleString()}/yr @ SPA (${retFloorCompact} @ ${targetAge})`;
           })(),
           color: [59, 130, 246],
         },
@@ -1614,13 +1670,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       y += kpiH + 6;
 
-      // 2. Strategic Milestones & Inflection Timeline
+      // 1b. Strategic Milestones & Inflection Timeline
       if (planInsights.milestones.length > 0) {
         checkInsightsPageBreak(35);
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
-        doc.text('2. Strategic Milestones & Inflection Points', 14, y + 2);
+        doc.text('1b. Strategic Milestones & Inflection Points', 14, y + 2);
         y += 4.5;
 
         planInsights.milestones.forEach((m) => {
@@ -1658,13 +1714,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         y += 2;
       }
 
-      // 3. Actionable Tax & Decumulation Opportunities
+      // 1c. Actionable Tax & Decumulation Opportunities
       if (planInsights.opportunities.length > 0) {
         checkInsightsPageBreak(40);
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
-        doc.text(`3. Actionable Tax & Decumulation Opportunities (${planInsights.opportunities.length})`, 14, y + 2);
+        doc.text(`1c. Actionable Tax & Decumulation Opportunities (${planInsights.opportunities.length})`, 14, y + 2);
         y += 4.5;
 
         planInsights.opportunities.forEach((opp) => {
@@ -1755,7 +1811,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       y += 6;
 
-      if (y > 180) {
+      if (y > 160) {
         doc.addPage();
         curPageNum++;
         renderPageHeader('Detailed Household Profile & Current Assets', curPageNum);
@@ -1776,42 +1832,53 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const priTripleLockStr = (profile.enableTripleLock !== false) ? 'Double Lock Enabled' : 'CPI / Fixed Indexing';
       const partTripleLockStr = (profile.partnerEnableTripleLock !== false) ? 'Double Lock Enabled' : 'CPI / Fixed Indexing';
 
-      doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
-      doc.roundedRect(14, y, 182, 48, 3, 3, 'F');
-      doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(14, y, 182, 48, 3, 3, 'D');
+      interface ProfileCardRow {
+        label: string;
+        value: string;
+        subValue?: string;
+        accentColor?: [number, number, number];
+      }
 
-      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      recordTocPage('s2');
-      doc.text('2. Detailed Household Income & Personal Profile', 18, y + 8);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
-      doc.setTextColor(51, 65, 85);
-
-      // Primary Profile Column
       const primaryProfileSpAnnual = Math.round(
         profile.statePensionAmountAnnual ?? profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL
       );
-      doc.setFont('helvetica', 'bold');
-      doc.text(`Primary Member: ${primaryName}`, 18, y + 17);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`• Current Gross Annual Salary: £${(profile.grossAnnualSalary || 0).toLocaleString()}/yr`, 18, y + 23);
-      doc.text(`• Current Age: ${currentAge} | Pension Access Age: ${primaryAccessAge}`, 18, y + 29);
       const priDefYrs = profile.statePensionDeferralYears || 0;
       const priSpaEff = (profile.statePensionAge || 67) + priDefYrs;
       const modelledRetCalYrSec1 = (projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, targetAge - currentAge);
       const rawRetAgeSec1 = profile.targetRetirementAge || targetAge;
-      const hasDatedRetireSec1 = profile.targetRetirementInputMode === 'date' && Boolean(profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate));
+      const hasDatedRetireSec1 =
+        profile.targetRetirementInputMode === 'date' &&
+        Boolean(profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate));
       const retTimingSec1Str = hasDatedRetireSec1
-        ? `${rawRetAgeSec1} (${profile.targetRetirementDate}; ${modelledRetCalYrSec1}/${String((modelledRetCalYrSec1 + 1) % 100).padStart(2, '0')} TY)`
-        : `${targetAge} (${modelledRetCalYrSec1})`;
-      doc.text(`• Target Retirement Age: ${retTimingSec1Str} | State Pension Age: ${priSpaEff}${priDefYrs > 0 ? ` (Deferred +${priDefYrs}y)` : ''}`, 18, y + 35);
-      doc.text(`• State Pension: ${profile.includeStatePension ? `Included (£${primaryProfileSpAnnual.toLocaleString()}/yr - ${priTripleLockStr}${priDefYrs > 0 ? ` +${(priDefYrs * 5.8).toFixed(1)}% deferral boost` : ''})` : 'Excluded'}`, 18, y + 41);
+        ? `Age ${rawRetAgeSec1} (${profile.targetRetirementDate})`
+        : `Age ${targetAge} (${modelledRetCalYrSec1})`;
+      const retTimingSec1Sub = hasDatedRetireSec1
+        ? `Modelled Decumulation: ${modelledRetCalYrSec1}/${String((modelledRetCalYrSec1 + 1) % 100).padStart(2, '0')} Tax Year`
+        : undefined;
 
-      // Partner Profile Column (if couple)
+      const primaryCardRows: ProfileCardRow[] = [
+        { label: 'Gross Annual Salary', value: `£${(profile.grossAnnualSalary || 0).toLocaleString()}/yr` },
+        { label: 'Current Age / NMPA Access', value: `Age ${currentAge}  |  Access Age ${primaryAccessAge}` },
+        { label: 'Target Retirement', value: retTimingSec1Str, subValue: retTimingSec1Sub },
+        {
+          label: 'State Pension Age',
+          value: `Age ${priSpaEff}${priDefYrs > 0 ? ` (+${priDefYrs}y deferral)` : ''}`,
+        },
+        {
+          label: 'State Pension',
+          value: profile.includeStatePension ? `Included — £${primaryProfileSpAnnual.toLocaleString()}/yr` : 'Excluded',
+          subValue: profile.includeStatePension
+            ? `${priTripleLockStr}${priDefYrs > 0 ? ` (+${(priDefYrs * 5.8).toFixed(1)}% boost)` : ''}`
+            : undefined,
+          accentColor: profile.includeStatePension ? [15, 118, 110] : [100, 116, 139],
+        },
+      ];
+
+      let rightCardTitle = 'Planning Assumptions';
+      let rightCardBadge = `Horizon ${horizonAge}`;
+      let rightCardAccent: [number, number, number] = [71, 85, 105];
+      let rightCardRows: ProfileCardRow[] = [];
+
       if (profile.isCouplePlanning) {
         const partDefYrs = profile.partnerStatePensionDeferralYears || 0;
         const partSpaEff = (profile.partnerStatePensionAge || 67) + partDefYrs;
@@ -1819,26 +1886,154 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const partnerProfileSpAnnual = Math.round(
           profile.partnerStatePensionAmountAnnual ?? profile.partnerFullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL
         );
-        doc.setFont('helvetica', 'bold');
-        doc.text(`Partner Member: ${partnerName}`, 108, y + 17);
-        doc.setFont('helvetica', 'normal');
-        doc.text(`• Gross Annual Salary: £${(profile.partnerGrossAnnualSalary || 0).toLocaleString()}/yr`, 108, y + 23);
-        doc.text(`• Current Age: ${profile.partnerCurrentAge || currentAge} | Access Age: ${partnerAccessAgeResolved}`, 108, y + 29);
         const partAgeLbl = (profile.partnerGrossAnnualSalary || 0) > 0 ? 'Target Retirement Age' : 'SIPP / Target Age';
-        doc.text(`• ${partAgeLbl}: ${profile.partnerTargetRetirementAge || targetAge} | State Pension Age: ${partSpaEff}${partDefYrs > 0 ? ` (Deferred +${partDefYrs}y)` : ''}`, 108, y + 35);
-        doc.text(`• State Pension: ${profile.partnerIncludeStatePension !== false ? `Included (£${partnerProfileSpAnnual.toLocaleString()}/yr - ${partTripleLockStr}${partDefYrs > 0 ? ` +${(partDefYrs * 5.8).toFixed(1)}% deferral boost` : ''})` : 'Excluded'}`, 108, y + 41);
+        const partCurAgeVal = profile.partnerCurrentAge || currentAge;
+        const partRetAgeVal = profile.partnerTargetRetirementAge || targetAge;
+        const partRetCalYr = (projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, partRetAgeVal - partCurAgeVal);
+
+        rightCardTitle = `Partner: ${partnerName}`;
+        rightCardBadge = `Age ${partCurAgeVal}`;
+        rightCardAccent = [79, 70, 229];
+        rightCardRows = [
+          { label: 'Gross Annual Salary', value: `£${(profile.partnerGrossAnnualSalary || 0).toLocaleString()}/yr` },
+          { label: 'Current Age / NMPA Access', value: `Age ${partCurAgeVal}  |  Access Age ${partnerAccessAgeResolved}` },
+          { label: partAgeLbl, value: `Age ${partRetAgeVal} (${partRetCalYr})` },
+          {
+            label: 'State Pension Age',
+            value: `Age ${partSpaEff}${partDefYrs > 0 ? ` (+${partDefYrs}y deferral)` : ''}`,
+          },
+          {
+            label: 'State Pension',
+            value: profile.partnerIncludeStatePension !== false ? `Included — £${partnerProfileSpAnnual.toLocaleString()}/yr` : 'Excluded',
+            subValue:
+              profile.partnerIncludeStatePension !== false
+                ? `${partTripleLockStr}${partDefYrs > 0 ? ` (+${(partDefYrs * 5.8).toFixed(1)}% boost)` : ''}`
+                : undefined,
+            accentColor: profile.partnerIncludeStatePension !== false ? [79, 70, 229] : [100, 116, 139],
+          },
+        ];
       } else {
-        doc.setFont('helvetica', 'bold');
-        doc.text(`Planning Parameters:`, 108, y + 17);
-        doc.setFont('helvetica', 'normal');
-        doc.text(`• Planning Horizon: Age ${horizonAge}`, 108, y + 23);
-        doc.text(`• Inflation Rate: ${macroInf}% p.a. CPI`, 108, y + 29);
-        doc.text(`• Pre-Retirement Return: ${macroPre}% p.a.`, 108, y + 35);
-        doc.text(`• Post-Retirement Return: ${macroPost}% p.a.`, 108, y + 41);
+        rightCardRows = [
+          { label: 'Planning Horizon', value: `Age ${horizonAge}` },
+          { label: 'CPI Inflation Rate', value: `${macroInf.toFixed(2)}% p.a.` },
+          { label: 'Pre-Retirement Return', value: `${macroPre.toFixed(2)}% gross (${macroPreNet.toFixed(2)}% net)` },
+          { label: 'Post-Retirement Return', value: `${macroPost.toFixed(2)}% gross (${macroPostNet.toFixed(2)}% net)` },
+          {
+            label: 'Tax Jurisdiction',
+            value: profile.taxRegion === 'scotland' ? 'Scotland' : 'Rest of UK (rUK)',
+          },
+        ];
       }
 
+      const measureProfileCardH = (rowsList: ProfileCardRow[]) =>
+        10.5 + rowsList.reduce((acc, row) => acc + (row.subValue ? 9.2 : 6.4), 0) + 2.5;
+      const subCardH = Math.max(measureProfileCardH(primaryCardRows), measureProfileCardH(rightCardRows));
+      const s2BoxH = 12 + subCardH + 3.5;
+
+      // Outer container card
+      doc.setFillColor(248, 250, 252);
+      doc.roundedRect(14, y, 182, s2BoxH, 3, 3, 'F');
+      doc.setDrawColor(203, 213, 225);
+      doc.roundedRect(14, y, 182, s2BoxH, 3, 3, 'D');
+
+      // Section 2 Header Strip
+      doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.8);
+      recordTocPage('s2');
+      doc.text('2. Detailed Household Income & Personal Profile', 17.5, y + 7.2);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.6);
+      doc.setTextColor(100, 116, 139);
+      doc.text(
+        `Horizon: Age ${horizonAge}  |  CPI: ${macroInf.toFixed(1)}%  |  Net Growth: ${macroPreNet.toFixed(2)}% / ${macroPostNet.toFixed(2)}%`,
+        192.5,
+        y + 7.2,
+        { align: 'right' }
+      );
+
+      const drawProfileSubCard = (
+        cx: number,
+        cy: number,
+        cw: number,
+        ch: number,
+        title: string,
+        badge: string,
+        accent: [number, number, number],
+        rowsList: ProfileCardRow[]
+      ) => {
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(cx, cy, cw, ch, 2, 2, 'F');
+        doc.setDrawColor(226, 232, 240);
+        doc.roundedRect(cx, cy, cw, ch, 2, 2, 'D');
+        // Accent top stripe
+        doc.setFillColor(accent[0], accent[1], accent[2]);
+        doc.rect(cx + 1, cy, cw - 2, 1.3, 'F');
+
+        // Sub-card header
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.0);
+        doc.setTextColor(accent[0], accent[1], accent[2]);
+        const truncTitle = title.length > 34 ? `${title.slice(0, 32)}...` : title;
+        doc.text(truncTitle, cx + 3.5, cy + 6.4);
+
+        // Compact right-aligned pill badge
+        doc.setFontSize(6.3);
+        const badgeW = Math.min(22, Math.max(13, doc.getTextWidth(badge) + 4));
+        doc.setFillColor(241, 245, 249);
+        doc.roundedRect(cx + cw - badgeW - 3, cy + 2.6, badgeW, 4.6, 1.2, 1.2, 'F');
+        doc.setTextColor(51, 65, 85);
+        doc.text(badge, cx + cw - badgeW / 2 - 3, cy + 5.8, { align: 'center' });
+
+        // Header divider
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.2);
+        doc.line(cx + 3, cy + 8.6, cx + cw - 3, cy + 8.6);
+
+        let ry = cy + 12.6;
+        rowsList.forEach((row, idx) => {
+          if (idx > 0) {
+            doc.setDrawColor(241, 245, 249);
+            doc.line(cx + 3.5, ry - 4.0, cx + cw - 3.5, ry - 4.0);
+          }
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.9);
+          doc.setTextColor(100, 116, 139);
+          doc.text(row.label, cx + 3.5, ry);
+
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.1);
+          const vCol = row.accentColor || [30, 41, 59];
+          doc.setTextColor(vCol[0], vCol[1], vCol[2]);
+          doc.text(row.value, cx + cw - 3.5, ry, { align: 'right' });
+
+          if (row.subValue) {
+            doc.setFont('helvetica', 'italic');
+            doc.setFontSize(6.1);
+            doc.setTextColor(100, 116, 139);
+            doc.text(row.subValue, cx + cw - 3.5, ry + 3.2, { align: 'right' });
+            ry += 9.2;
+          } else {
+            ry += 6.4;
+          }
+        });
+      };
+
+      const subCardY = y + 10.5;
+      drawProfileSubCard(17, subCardY, 86, subCardH, `Primary: ${primaryName}`, `Age ${currentAge}`, [13, 148, 136], primaryCardRows);
+      drawProfileSubCard(107, subCardY, 86, subCardH, rightCardTitle, rightCardBadge, rightCardAccent, rightCardRows);
+
       // SECTION 3: CURRENT INVESTMENT POT ASSETS BREAKDOWN
-      y += 54;
+      y += s2BoxH + 6;
+      const activePotRowsCount = potRowsPrelim.filter((row) => Math.round(row.primary) > 0 || Math.round(row.partner) > 0).length;
+      const estSec3H = 22 + activePotRowsCount * 5.5;
+      if (y + estSec3H > 278) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Current Investment Pot Assets Breakdown', curPageNum);
+        y = 24;
+      }
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
@@ -2134,7 +2329,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         if (p2Y > 246) {
           doc.addPage();
           curPageNum++;
-          renderPageHeader('Accumulation & Mid-Year Retirement Transition Reconciliation', curPageNum);
+          renderPageHeader('Sec. 4a — Mid-Year Retirement Reconciliation', curPageNum);
           p2Y = 24;
         }
         const ptText1 = `Mid-Year Retirement Transition (${partialTransition.retirementDateStr}): Annual modelling conservatively treats ${partialTransition.transitionYear} (Age ${targetAge}) as a full decumulation year (charging full £${partialTransition.fullYearSpendingCharged.toLocaleString()} spend and £0 employment salary).`;
@@ -3747,7 +3942,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         if (p3Y + ledgerNeededH > 272) {
           doc.addPage();
           curPageNum++;
-          renderPageHeader(`Section 10 — ${mName} Pension Crystallisation & Individual LSA Audit`, curPageNum);
+          renderPageHeader(`Sec. 10 — ${mName} Crystallisation & LSA Audit`, curPageNum);
           p3Y = 24;
         } else {
           p3Y += 2;
@@ -4040,7 +4235,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       if (p3Y + mpaaBoxH > 278) {
         doc.addPage();
         curPageNum++;
-        renderPageHeader('10. Retirement Income Strategy — MPAA Trigger Analysis', curPageNum);
+        renderPageHeader('Sec. 10 — MPAA Trigger & Pension Recycling', curPageNum);
         p3Y = 24;
       }
 
@@ -4703,13 +4898,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         residualSwrSuffix = ` | Age ${firstRetRowSwr.age} Economic SWR: ${firstRetEconSwr.toFixed(2)}% (Residual non-gilt draw: ${firstResidualSwr}%)`;
       }
       doc.setTextColor(100, 116, 139);
-      doc.text(
-        `Economic SWR (incl. gilt principal, excl. PCLS->ISA) & Portfolio Change (Nom ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}% | Real ${swrAvgRealChange >= 0 ? '+' : ''}${swrAvgRealChange}%/yr)${residualSwrSuffix}.`,
-        14,
-        p3Y + 4.5
-      );
+      const swrSubStr = `Economic SWR (incl. gilt principal, excl. PCLS->ISA) & Portfolio Change (Nom ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}% | Real ${swrAvgRealChange >= 0 ? '+' : ''}${swrAvgRealChange}%/yr)${residualSwrSuffix}.`;
+      const swrSubLines: string[] = doc.splitTextToSize(swrSubStr, 182);
+      doc.text(swrSubLines, 14, p3Y + 4.5);
 
-      p3Y += 7.5;
+      p3Y += 4.5 + swrSubLines.length * 3.4;
 
       const swrBoxH = 68;
       const swrBoxY = p3Y;
@@ -5778,7 +5971,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // =========================================================================
       doc.addPage();
       curPageNum++;
-      renderPageHeader('Visual Diagram Models — Drawdown Income Analysis (Nominal & Real)', curPageNum);
+      renderPageHeader('Section 13 — Drawdown Income Charts (Nom. & Real)', curPageNum);
 
       let p5Y = 24;
 
@@ -6134,7 +6327,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // =========================================================================
       doc.addPage();
       curPageNum++;
-      renderPageHeader('Visual Diagram Models — Deficit Risk Analysis & Legal Notice', curPageNum);
+      renderPageHeader('Section 14 — Deficit Risk & Legal Guidance', curPageNum);
 
       let p6Y = 24;
 
@@ -7553,74 +7746,521 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.text(lg.label, lg.x + 3.6, gkY + 73.7);
         });
 
+        // Separate Individual Percentile Charts (P90, P75, P50, P25, P10) after Chart 2
+        const pctChartSpecs: Array<{
+          key: 'p90RealSpending' | 'p75RealSpending' | 'p50RealSpending' | 'p25RealSpending' | 'p10RealSpending';
+          potKey: 'p90TotalPot' | 'p75TotalPot' | 'p50TotalPot' | 'p25TotalPot' | 'p10TotalPot';
+          code: string;
+          title: string;
+          subtitle: string;
+          color: [number, number, number];
+          fillTint: [number, number, number];
+        }> = [
+          {
+            key: 'p90RealSpending',
+            potKey: 'p90TotalPot',
+            code: 'P90',
+            title: 'Chart 3a: P90 Real Annual Spending (90th Percentile — Top 10% Market Path)',
+            subtitle: 'Optimistic',
+            color: [16, 185, 129],
+            fillTint: [209, 250, 229],
+          },
+          {
+            key: 'p75RealSpending',
+            potKey: 'p75TotalPot',
+            code: 'P75',
+            title: 'Chart 3b: P75 Real Annual Spending (75th Percentile — Above-Average Market Path)',
+            subtitle: 'Upper Quartile',
+            color: [13, 148, 136],
+            fillTint: [204, 251, 241],
+          },
+          {
+            key: 'p50RealSpending',
+            potKey: 'p50TotalPot',
+            code: 'P50',
+            title: 'Chart 3c: P50 Real Annual Spending (50th Percentile — Median Expected Path)',
+            subtitle: 'Median',
+            color: [37, 99, 235],
+            fillTint: [219, 234, 254],
+          },
+          {
+            key: 'p25RealSpending',
+            potKey: 'p25TotalPot',
+            code: 'P25',
+            title: 'Chart 3d: P25 Real Annual Spending (25th Percentile — Below-Average Market Path)',
+            subtitle: 'Lower Quartile',
+            color: [217, 119, 6],
+            fillTint: [254, 243, 199],
+          },
+          {
+            key: 'p10RealSpending',
+            potKey: 'p10TotalPot',
+            code: 'P10',
+            title: 'Chart 3e: P10 Real Annual Spending (10th Percentile — Bottom 10% Severe Stress Path)',
+            subtitle: 'Severe Stress',
+            color: [225, 29, 72],
+            fillTint: [255, 228, 230],
+          },
+        ];
+
+        const drawSinglePercentileChart = (spec: typeof pctChartSpecs[number], startY: number, boxH: number) => {
+          const vals = gkRows.map((r) => r[spec.key] ?? 0);
+          const baseVals = gkRows.map((r) => r.baselineRealSpending ?? 0);
+          const avgSpend = vals.length > 0 ? Math.round(vals.reduce((s, v) => s + v, 0) / vals.length) : 0;
+          const baseAvg = baseVals.length > 0 ? baseVals.reduce((s, v) => s + v, 0) / baseVals.length : 0;
+          const delivPct = baseAvg > 0 ? Math.round((avgSpend / baseAvg) * 1000) / 10 : 100;
+          let minVal = Infinity;
+          let minAge = gkRows[0]?.age ?? targetAge;
+          let maxVal = -Infinity;
+          let maxAge = gkRows[0]?.age ?? targetAge;
+          gkRows.forEach((r) => {
+            const v = r[spec.key] ?? 0;
+            if (v < minVal) {
+              minVal = v;
+              minAge = r.age;
+            }
+            if (v > maxVal) {
+              maxVal = v;
+              maxAge = r.age;
+            }
+          });
+          if (!Number.isFinite(minVal)) minVal = 0;
+          if (!Number.isFinite(maxVal)) maxVal = 0;
+
+          doc.setFillColor(248, 250, 252);
+          doc.setDrawColor(203, 213, 225);
+          doc.roundedRect(14, startY, 182, boxH, 2.5, 2.5, 'FD');
+
+          // Top colored accent strip
+          doc.setFillColor(spec.color[0], spec.color[1], spec.color[2]);
+          doc.rect(15, startY, 180, 1.2, 'F');
+
+          // Title + Right-aligned KPI stat summary
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.9);
+          doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+          doc.text(spec.title, 18, startY + 6.4);
+
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.3);
+          doc.setTextColor(spec.color[0], spec.color[1], spec.color[2]);
+          doc.text(
+            `Avg: £${avgSpend.toLocaleString()}/yr (${delivPct.toFixed(1)}% of plan)  |  Min: £${Math.round(minVal).toLocaleString()} @ Age ${minAge}  |  Max: £${Math.round(maxVal).toLocaleString()} @ Age ${maxAge}`,
+            192.5,
+            startY + 11.2,
+            { align: 'right' }
+          );
+
+          const px0 = 32;
+          const pw = 158;
+          const pYBase = startY + boxH - 14.5;
+          const pHPlot = boxH - 29.5;
+
+          // Horizontal Gridlines (shared maxSpendVal scale across all 5 charts for true apples-to-apples comparison)
+          doc.setDrawColor(226, 232, 240);
+          doc.setLineWidth(0.2);
+          [0, 0.25, 0.5, 0.75, 1.0].forEach((pct) => {
+            const gy = pYBase - pct * pHPlot;
+            doc.line(px0, gy, px0 + pw, gy);
+            doc.setFontSize(5.7);
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(100, 116, 139);
+            doc.text(`£${Math.round((maxSpendVal * pct) / 1000)}k`, 16, gy + 1.4);
+          });
+
+          // Soft pastel area bars under the percentile curve
+          if (gkRows.length > 0) {
+            const barStep = pw / Math.max(1, gkRows.length);
+            doc.setFillColor(spec.fillTint[0], spec.fillTint[1], spec.fillTint[2]);
+            gkRows.forEach((r, idx) => {
+              const v = r[spec.key] ?? 0;
+              const h = Math.max(0.4, Math.min(1, v / maxSpendVal) * pHPlot);
+              const bx = px0 + idx * barStep;
+              doc.rect(bx, pYBase - h, Math.max(0.5, barStep - 0.15), h, 'F');
+            });
+          }
+
+          const drawPctCurve = (
+            getter: (r: typeof gkRows[number]) => number,
+            color: [number, number, number],
+            width: number,
+            dashPattern?: number[]
+          ) => {
+            if (gkRows.length < 2) return;
+            doc.setDrawColor(color[0], color[1], color[2]);
+            doc.setLineWidth(width);
+            if (dashPattern && typeof (doc as unknown as { setLineDashPattern?: (p: number[], ph: number) => void }).setLineDashPattern === 'function') {
+              (doc as unknown as { setLineDashPattern: (p: number[], ph: number) => void }).setLineDashPattern(dashPattern, 0);
+            }
+            for (let i = 0; i < gkRows.length - 1; i++) {
+              const x1 = px0 + (i / (gkRows.length - 1)) * pw;
+              const x2 = px0 + ((i + 1) / (gkRows.length - 1)) * pw;
+              const y1 = pYBase - Math.min(1, getter(gkRows[i]) / maxSpendVal) * pHPlot;
+              const y2 = pYBase - Math.min(1, getter(gkRows[i + 1]) / maxSpendVal) * pHPlot;
+              doc.line(x1, y1, x2, y2);
+            }
+            if (dashPattern && typeof (doc as unknown as { setLineDashPattern?: (p: number[], ph: number) => void }).setLineDashPattern === 'function') {
+              (doc as unknown as { setLineDashPattern: (p: number[], ph: number) => void }).setLineDashPattern([], 0);
+            }
+          };
+
+          // Reference lines (Baseline Target & Essential Floor) + Main Percentile Curve
+          drawPctCurve((r) => r.baselineRealSpending ?? 0, [71, 85, 105], 0.55, [1.5, 1.2]);
+          drawPctCurve((r) => r.essentialFloorReal ?? 0, [159, 18, 57], 0.45, [1.0, 1.0]);
+          drawPctCurve((r) => r[spec.key] ?? 0, spec.color, 1.15);
+          doc.setLineWidth(0.2);
+
+          // X-axis age labels
+          for (let i = 0; i < gkRows.length; i += xTickStep) {
+            const tx = px0 + (i / Math.max(1, gkRows.length - 1)) * pw;
+            doc.setFontSize(5.6);
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(100, 116, 139);
+            doc.text(`Age ${gkRows[i].age}`, tx - 4, pYBase + 4.4);
+          }
+
+          // Bottom Legend
+          const singleLeg = [
+            { label: `${spec.code} Real Spending (${spec.subtitle})`, color: spec.color, x: 18 },
+            { label: 'Baseline Target (Dashed)', color: [71, 85, 105] as [number, number, number], x: 96 },
+            { label: 'Essential Floor (Dotted)', color: [159, 18, 57] as [number, number, number], x: 146 },
+          ];
+          doc.setFontSize(5.8);
+          doc.setFont('helvetica', 'bold');
+          singleLeg.forEach((lg) => {
+            doc.setFillColor(lg.color[0], lg.color[1], lg.color[2]);
+            doc.rect(lg.x, startY + boxH - 5.8, 2.5, 2.5, 'F');
+            doc.setTextColor(51, 65, 85);
+            doc.text(lg.label, lg.x + 3.5, startY + boxH - 3.7);
+          });
+        };
+
+        // Page A: P90, P75, P50 separate full-width charts
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Section 15a — Percentile Charts: P90, P75 & P50', curPageNum);
+        let pctY = 22;
+        for (const spec of pctChartSpecs.slice(0, 3)) {
+          drawSinglePercentileChart(spec, pctY, 79);
+          pctY += 83.5;
+        }
+
+        // Page B: P25, P10 separate full-width charts + Side-by-Side Percentile Comparison Table
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Section 15a — Percentile Charts: P25 & P10', curPageNum);
+        pctY = 22;
+        for (const spec of pctChartSpecs.slice(3, 5)) {
+          drawSinglePercentileChart(spec, pctY, 79);
+          pctY += 83.5;
+        }
+
+        // Compact Percentile Comparison Table underneath P10 chart
+        pctY += 1.5;
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.text("Percentile Spending & Terminal Wealth Comparison (Today's £ Real Terms)", 14, pctY + 3.5);
+        pctY += 6;
+
+        doc.setFillColor(30, 41, 59);
+        doc.rect(14, pctY, 182, 6, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(6.5);
+        doc.setFont('helvetica', 'bold');
+        doc.text('Percentile Path', 16, pctY + 4.1);
+        doc.text('Avg Real / Yr', 74, pctY + 4.1, { align: 'right' });
+        doc.text('Avg / Mo', 95, pctY + 4.1, { align: 'right' });
+        doc.text('% of Plan', 114, pctY + 4.1, { align: 'right' });
+        doc.text('First-15yr Avg', 139, pctY + 4.1, { align: 'right' });
+        doc.text('Lowest Yr (Age)', 167, pctY + 4.1, { align: 'right' });
+        doc.text(`Age ${horizonAge} Real Pot`, 194.5, pctY + 4.1, { align: 'right' });
+        pctY += 6;
+
+        const lastGkRow = gkRows[gkRows.length - 1];
+        const endDeflatorGk = Math.pow(1 + (profile.expectedInflationRate ?? 2.5) / 100, Math.max(0, (lastGkRow?.age ?? horizonAge) - currentAge));
+        const baseAvgAll = gkRows.reduce((s, r) => s + (r.baselineRealSpending ?? 0), 0) / Math.max(1, gkRows.length);
+
+        pctChartSpecs.forEach((spec, idx) => {
+          if (idx % 2 === 1) {
+            doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+            doc.rect(14, pctY, 182, 5.8, 'F');
+          }
+          const avgYr = Math.round(gkRows.reduce((s, r) => s + (r[spec.key] ?? 0), 0) / Math.max(1, gkRows.length));
+          const avgMo = Math.round(avgYr / 12);
+          const delPct = baseAvgAll > 0 ? Math.round((avgYr / baseAvgAll) * 1000) / 10 : 100;
+          const first15 = gkRows.slice(0, 15);
+          const avg15 = Math.round(first15.reduce((s, r) => s + (r[spec.key] ?? 0), 0) / Math.max(1, first15.length));
+          let lowV = Infinity;
+          let lowA = gkRows[0]?.age ?? targetAge;
+          gkRows.forEach((r) => {
+            const v = r[spec.key] ?? 0;
+            if (v < lowV) {
+              lowV = v;
+              lowA = r.age;
+            }
+          });
+          const endPotReal = Math.round((lastGkRow?.[spec.potKey] ?? 0) / Math.max(0.01, endDeflatorGk));
+
+          doc.setFillColor(spec.color[0], spec.color[1], spec.color[2]);
+          doc.rect(16, pctY + 1.8, 2.2, 2.2, 'F');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.5);
+          doc.setTextColor(spec.color[0], spec.color[1], spec.color[2]);
+          doc.text(`${spec.code} (${spec.subtitle})`, 20, pctY + 4.1);
+
+          doc.setFont('helvetica', spec.code === 'P50' ? 'bold' : 'normal');
+          doc.setTextColor(30, 41, 59);
+          doc.text(`£${avgYr.toLocaleString()}`, 74, pctY + 4.1, { align: 'right' });
+          doc.text(`£${avgMo.toLocaleString()}`, 95, pctY + 4.1, { align: 'right' });
+          doc.text(`${delPct.toFixed(1)}%`, 114, pctY + 4.1, { align: 'right' });
+          doc.text(`£${avg15.toLocaleString()}`, 139, pctY + 4.1, { align: 'right' });
+          doc.text(`£${Math.round(Number.isFinite(lowV) ? lowV : 0).toLocaleString()} (${lowA})`, 167, pctY + 4.1, { align: 'right' });
+          doc.setFont('helvetica', 'bold');
+          doc.text(`£${endPotReal.toLocaleString()}`, 194.5, pctY + 4.1, { align: 'right' });
+          pctY += 5.8;
+        });
+
+        // Baseline reference row
+        doc.setFillColor(241, 245, 249);
+        doc.rect(14, pctY, 182, 5.8, 'F');
+        const first15Base = Math.round(
+          gkRows.slice(0, 15).reduce((s, r) => s + (r.baselineRealSpending ?? 0), 0) / Math.max(1, Math.min(15, gkRows.length))
+        );
+        let lowBase = Infinity;
+        let lowBaseAge = gkRows[0]?.age ?? targetAge;
+        gkRows.forEach((r) => {
+          const v = r.baselineRealSpending ?? 0;
+          if (v < lowBase) {
+            lowBase = v;
+            lowBaseAge = r.age;
+          }
+        });
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.5);
+        doc.setTextColor(71, 85, 105);
+        doc.text('Baseline Headline Target', 16, pctY + 4.1);
+        doc.text(`£${Math.round(baseAvgAll).toLocaleString()}`, 74, pctY + 4.1, { align: 'right' });
+        doc.text(`£${Math.round(baseAvgAll / 12).toLocaleString()}`, 95, pctY + 4.1, { align: 'right' });
+        doc.text('100.0%', 114, pctY + 4.1, { align: 'right' });
+        doc.text(`£${first15Base.toLocaleString()}`, 139, pctY + 4.1, { align: 'right' });
+        doc.text(`£${Math.round(Number.isFinite(lowBase) ? lowBase : 0).toLocaleString()} (${lowBaseAge})`, 167, pctY + 4.1, { align: 'right' });
+        doc.text('—', 194.5, pctY + 4.1, { align: 'right' });
+
         // Page 2+ : Yearly P25 / P50 / P75 Flexible Spending & Trigger Breakdown Table
-        const gkRowsPerPage = 44;
+        const gkRowsPerPage = 50;
         const gkTablePages = Math.ceil(gkRows.length / gkRowsPerPage);
         for (let pg = 0; pg < gkTablePages; pg++) {
           doc.addPage();
           curPageNum++;
           renderPageHeader(
-            `Section 15a — Yearly Flexible Spending & Trigger Schedule (Today's £, Part ${pg + 1} of ${gkTablePages})`,
+            gkTablePages > 1
+              ? `Sec. 15a — Flexible Spending Schedule (${pg + 1}/${gkTablePages})`
+              : 'Sec. 15a — Flexible Spending & Trigger Schedule',
             curPageNum
           );
-          let tY = 23;
+          let tY = 22.5;
 
           // Table Header Bar
           doc.setFillColor(30, 41, 59);
-          doc.rect(14, tY, 182, 6.5, 'F');
+          doc.rect(14, tY, 182, 6.2, 'F');
           doc.setTextColor(255, 255, 255);
-          doc.setFontSize(6.8);
+          doc.setFontSize(6.6);
           doc.setFont('helvetica', 'bold');
-          doc.text('Age (Year)', 16, tY + 4.5);
-          doc.text('Baseline', 54, tY + 4.5, { align: 'right' });
-          doc.text('P25 Spend', 76, tY + 4.5, { align: 'right' });
-          doc.text('P50 Median', 98, tY + 4.5, { align: 'right' });
-          doc.text('P75 Spend', 120, tY + 4.5, { align: 'right' });
-          doc.text('Cut %', 139, tY + 4.5, { align: 'right' });
-          doc.text('Raise %', 157, tY + 4.5, { align: 'right' });
-          doc.text('Skip CPI %', 176, tY + 4.5, { align: 'right' });
-          doc.text('Floor %', 194, tY + 4.5, { align: 'right' });
+          doc.text('Age (Year)', 16, tY + 4.3);
+          doc.text('Baseline', 54, tY + 4.3, { align: 'right' });
+          doc.text('P25 Spend', 76, tY + 4.3, { align: 'right' });
+          doc.text('P50 Median', 98, tY + 4.3, { align: 'right' });
+          doc.text('P75 Spend', 120, tY + 4.3, { align: 'right' });
+          doc.text('Cut %', 139, tY + 4.3, { align: 'right' });
+          doc.text('Raise %', 157, tY + 4.3, { align: 'right' });
+          doc.text('Skip CPI %', 176, tY + 4.3, { align: 'right' });
+          doc.text('Floor %', 194, tY + 4.3, { align: 'right' });
 
-          tY += 6.5;
-          doc.setFontSize(6.4);
+          tY += 6.2;
+          doc.setFontSize(6.2);
           const slice = gkRows.slice(pg * gkRowsPerPage, (pg + 1) * gkRowsPerPage);
           slice.forEach((r, idx) => {
             if (idx % 2 === 1) {
               doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
-              doc.rect(14, tY, 182, 5.2, 'F');
+              doc.rect(14, tY, 182, 4.8, 'F');
             }
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(51, 65, 85);
-            doc.text(`Age ${r.age} (${r.year})`, 16, tY + 3.7);
+            doc.text(`Age ${r.age} (${r.year})`, 16, tY + 3.4);
 
             doc.setFont('helvetica', 'normal');
-            doc.text(`£${Math.round(r.baselineRealSpending ?? 0).toLocaleString()}`, 54, tY + 3.7, { align: 'right' });
+            doc.text(`£${Math.round(r.baselineRealSpending ?? 0).toLocaleString()}`, 54, tY + 3.4, { align: 'right' });
 
             doc.setTextColor(180, 83, 9);
-            doc.text(`£${Math.round(r.p25RealSpending ?? 0).toLocaleString()}`, 76, tY + 3.7, { align: 'right' });
+            doc.text(`£${Math.round(r.p25RealSpending ?? 0).toLocaleString()}`, 76, tY + 3.4, { align: 'right' });
 
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(29, 78, 216);
-            doc.text(`£${Math.round(r.p50RealSpending ?? 0).toLocaleString()}`, 98, tY + 3.7, { align: 'right' });
+            doc.text(`£${Math.round(r.p50RealSpending ?? 0).toLocaleString()}`, 98, tY + 3.4, { align: 'right' });
 
             doc.setFont('helvetica', 'normal');
             doc.setTextColor(15, 118, 110);
-            doc.text(`£${Math.round(r.p75RealSpending ?? 0).toLocaleString()}`, 120, tY + 3.7, { align: 'right' });
+            doc.text(`£${Math.round(r.p75RealSpending ?? 0).toLocaleString()}`, 120, tY + 3.4, { align: 'right' });
 
             const cutR = r.cutTriggerRate ?? 0;
             doc.setTextColor(cutR >= 10 ? 190 : cutR >= 5 ? 180 : 100, cutR >= 10 ? 18 : cutR >= 5 ? 83 : 116, cutR >= 10 ? 60 : cutR >= 5 ? 9 : 139);
-            doc.text(`${cutR.toFixed(1)}%`, 139, tY + 3.7, { align: 'right' });
+            doc.text(`${cutR.toFixed(1)}%`, 139, tY + 3.4, { align: 'right' });
 
             const raiseR = r.prosperityTriggerRate ?? 0;
             doc.setTextColor(raiseR >= 10 ? 22 : 100, raiseR >= 10 ? 101 : 116, raiseR >= 10 ? 52 : 139);
-            doc.text(`${raiseR.toFixed(1)}%`, 157, tY + 3.7, { align: 'right' });
+            doc.text(`${raiseR.toFixed(1)}%`, 157, tY + 3.4, { align: 'right' });
 
             doc.setTextColor(100, 116, 139);
-            doc.text(`${(r.inflationSkipRate ?? 0).toFixed(1)}%`, 176, tY + 3.7, { align: 'right' });
-            doc.text(`${(r.floorHitRate ?? 0).toFixed(1)}%`, 194, tY + 3.7, { align: 'right' });
+            doc.text(`${(r.inflationSkipRate ?? 0).toFixed(1)}%`, 176, tY + 3.4, { align: 'right' });
+            doc.text(`${(r.floorHitRate ?? 0).toFixed(1)}%`, 194, tY + 3.4, { align: 'right' });
 
-            tY += 5.2;
+            tY += 4.8;
           });
+        }
+
+        // Dedicated P50 (Median) Yearly Retirement Budget & Portfolio Schedule right after Trigger Schedule
+        const p50RowsPerPage = 50;
+        const p50TablePages = Math.ceil(gkRows.length / p50RowsPerPage);
+        const p50InfRate = (profile.expectedInflationRate ?? 2.5) / 100;
+        for (let pg = 0; pg < p50TablePages; pg++) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader(
+            p50TablePages > 1
+              ? `Sec. 15a — P50 (Median) Schedule (${pg + 1}/${p50TablePages})`
+              : 'Sec. 15a — P50 (Median) Yearly Schedule',
+            curPageNum
+          );
+          let p50Y = 21.5;
+
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(8.8);
+          doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+          doc.text(
+            p50TablePages > 1
+              ? `P50 (Median) Yearly Retirement Budget & Portfolio Schedule (Part ${pg + 1} of ${p50TablePages})`
+              : 'P50 (Median) Yearly Retirement Budget & Portfolio Schedule',
+            14,
+            p50Y
+          );
+          p50Y += 3.8;
+
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(6.3);
+          doc.setTextColor(100, 116, 139);
+          doc.text(
+            `P50 median spending shown in Today's £ Real (Annual & Monthly) plus projected Nominal £; pot balances deflated to Today's £ Real Terms (${(p50InfRate * 100).toFixed(1)}% CPI).`,
+            14,
+            p50Y
+          );
+          p50Y += 3.4;
+
+          // Table Header Bar
+          doc.setFillColor(30, 41, 59);
+          doc.rect(14, p50Y, 182, 6.0, 'F');
+          doc.setTextColor(255, 255, 255);
+          doc.setFontSize(6.1);
+          doc.setFont('helvetica', 'bold');
+          doc.text('Age (Year)', 15.5, p50Y + 4.1);
+          doc.text('Target Real', 51, p50Y + 4.1, { align: 'right' });
+          doc.text('P50 Real', 70, p50Y + 4.1, { align: 'right' });
+          doc.text('P50 / Mo', 85, p50Y + 4.1, { align: 'right' });
+          doc.text('Delivery', 102, p50Y + 4.1, { align: 'right' });
+          doc.text('P50 Nom.', 122, p50Y + 4.1, { align: 'right' });
+          doc.text('P50 Pension', 146, p50Y + 4.1, { align: 'right' });
+          doc.text('P50 ISA/Cash', 170, p50Y + 4.1, { align: 'right' });
+          doc.text('P50 Total Pot', 194.5, p50Y + 4.1, { align: 'right' });
+
+          p50Y += 6.0;
+          doc.setFontSize(5.9);
+          const p50Slice = gkRows.slice(pg * p50RowsPerPage, (pg + 1) * p50RowsPerPage);
+          p50Slice.forEach((r, idx) => {
+            if (idx % 2 === 1) {
+              doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+              doc.rect(14, p50Y, 182, 4.55, 'F');
+            }
+            const def = Math.pow(1 + p50InfRate, Math.max(0, r.age - currentAge));
+            const targetReal = Math.round(r.baselineRealSpending ?? 0);
+            const p50Real = Math.round(r.p50RealSpending ?? 0);
+            const p50Mo = Math.round(p50Real / 12);
+            const delivPctRow = targetReal > 0 ? (p50Real / targetReal) * 100 : 100;
+            const p50Nom = Math.round(p50Real * def);
+            const p50PenReal = Math.round((r.p50PensionPot || 0) / Math.max(0.01, def));
+            const p50AccReal = Math.round(((r.p50IsaPot || 0) + (r.p50CashGiaPot || 0)) / Math.max(0.01, def));
+            const p50TotReal = Math.round((r.p50TotalPot || 0) / Math.max(0.01, def));
+
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(51, 65, 85);
+            doc.text(`Age ${r.age} (${r.year})`, 15.5, p50Y + 3.25);
+
+            doc.setFont('helvetica', 'normal');
+            doc.text(`£${targetReal.toLocaleString()}`, 51, p50Y + 3.25, { align: 'right' });
+
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(29, 78, 216);
+            doc.text(`£${p50Real.toLocaleString()}`, 70, p50Y + 3.25, { align: 'right' });
+
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(51, 65, 85);
+            doc.text(`£${p50Mo.toLocaleString()}`, 85, p50Y + 3.25, { align: 'right' });
+
+            doc.setFont('helvetica', 'bold');
+            if (delivPctRow >= 98) {
+              doc.setTextColor(21, 128, 61);
+            } else if (delivPctRow >= 90) {
+              doc.setTextColor(29, 78, 216);
+            } else if (delivPctRow >= 80) {
+              doc.setTextColor(180, 83, 9);
+            } else {
+              doc.setTextColor(190, 18, 60);
+            }
+            doc.text(`${delivPctRow.toFixed(1)}%`, 102, p50Y + 3.25, { align: 'right' });
+
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(100, 116, 139);
+            doc.text(`£${p50Nom.toLocaleString()}`, 122, p50Y + 3.25, { align: 'right' });
+
+            doc.setTextColor(51, 65, 85);
+            doc.text(`£${p50PenReal.toLocaleString()}`, 146, p50Y + 3.25, { align: 'right' });
+            doc.text(`£${p50AccReal.toLocaleString()}`, 170, p50Y + 3.25, { align: 'right' });
+
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+            doc.text(`£${p50TotReal.toLocaleString()}`, 194.5, p50Y + 3.25, { align: 'right' });
+
+            p50Y += 4.55;
+          });
+
+          // Summary Row on Final P50 Schedule Page
+          if (pg === p50TablePages - 1 && gkRows.length > 0) {
+            const avgTargetP50 = Math.round(gkRows.reduce((s, r) => s + (r.baselineRealSpending ?? 0), 0) / gkRows.length);
+            const avgP50Real = Math.round(gkRows.reduce((s, r) => s + (r.p50RealSpending ?? 0), 0) / gkRows.length);
+            const avgP50Mo = Math.round(avgP50Real / 12);
+            const overallDeliv = avgTargetP50 > 0 ? (avgP50Real / avgTargetP50) * 100 : 100;
+            const lastR = gkRows[gkRows.length - 1];
+            const lastDef = Math.pow(1 + p50InfRate, Math.max(0, lastR.age - currentAge));
+            const endPenR = Math.round((lastR.p50PensionPot || 0) / Math.max(0.01, lastDef));
+            const endAccR = Math.round(((lastR.p50IsaPot || 0) + (lastR.p50CashGiaPot || 0)) / Math.max(0.01, lastDef));
+            const endTotR = Math.round((lastR.p50TotalPot || 0) / Math.max(0.01, lastDef));
+
+            doc.setFillColor(239, 246, 255);
+            doc.rect(14, p50Y, 182, 5.8, 'F');
+            doc.setDrawColor(147, 197, 253);
+            doc.rect(14, p50Y, 182, 5.8, 'D');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(5.9);
+            doc.setTextColor(30, 58, 138);
+            doc.text(`AVG / AGE ${lastR.age}`, 15.5, p50Y + 3.9);
+            doc.text(`£${avgTargetP50.toLocaleString()}`, 51, p50Y + 3.9, { align: 'right' });
+            doc.text(`£${avgP50Real.toLocaleString()}`, 70, p50Y + 3.9, { align: 'right' });
+            doc.text(`£${avgP50Mo.toLocaleString()}`, 85, p50Y + 3.9, { align: 'right' });
+            doc.text(`${overallDeliv.toFixed(1)}%`, 102, p50Y + 3.9, { align: 'right' });
+            doc.text('—', 122, p50Y + 3.9, { align: 'right' });
+            doc.text(`£${endPenR.toLocaleString()}`, 146, p50Y + 3.9, { align: 'right' });
+            doc.text(`£${endAccR.toLocaleString()}`, 170, p50Y + 3.9, { align: 'right' });
+            doc.text(`£${endTotR.toLocaleString()}`, 194.5, p50Y + 3.9, { align: 'right' });
+          }
         }
 
         // Start next section cleanly on a fresh page after Section 15a
@@ -7792,7 +8432,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // =========================================================================
       doc.addPage();
       curPageNum++;
-      renderPageHeader('Liquidity Crash Runway & Chronological Action Playbook', curPageNum);
+      renderPageHeader('Sec. 15c — Liquidity Runway & Action Playbook', curPageNum);
       recordTocPage('s15c');
       let rwY = 23;
 
@@ -8530,9 +9170,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.addPage();
         curPageNum++;
         recordTocPage('s18');
-        renderPageHeader(`Appendix 2 — Full Decumulation Schedule Output (Nominal £, Part ${pIdx + 1} of ${totalDecumPages})`, curPageNum);
+        renderPageHeader(
+          totalDecumPages > 1
+            ? `Appendix 2 — Decumulation Ledger (Nom. £, ${pIdx + 1}/${totalDecumPages})`
+            : 'Appendix 2 — Decumulation Ledger (Nominal £)',
+          curPageNum
+        );
 
-        let appY = 24;
+        let appY = 22;
 
         // Deterministic GK Guardrail Disclosure Banner on Part 1 (reconciles any GK-adjusted years with Sec. 15b)
         if (pIdx === 0 && profile.dynamicSpendingRules?.enabled) {
@@ -8543,49 +9188,51 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             (r) => r.isRetired && (r.gkSpendingAdjustment || 0) > 50
           ).length;
           if (gkCutCount > 0 || gkRaiseCount > 0) {
-            doc.setFillColor(255, 251, 235);
-            doc.roundedRect(14, appY - 1, 182, 7.5, 1.5, 1.5, 'F');
-            doc.setDrawColor(245, 158, 11);
-            doc.roundedRect(14, appY - 1, 182, 7.5, 1.5, 1.5, 'D');
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(6.0);
-            doc.setTextColor(146, 64, 14);
+            doc.setFontSize(5.9);
             const gkBannerMsg =
               gkCutCount === 0 && gkRaiseCount > 0
                 ? `Spending Reconciliation: GK guardrails applied 0 cuts & ${gkRaiseCount} prosperity raise(s) vs Original CPI Target (higher deterministic spend; Sec. 15b fixed-target baseline: £${horizonBaselineReal.toLocaleString()} Today's £).`
                 : `Spending Reconciliation: GK guardrails applied ${gkCutCount} cut(s) & ${gkRaiseCount} raise(s) vs Original CPI Target. Fixed-target Sec. 15b baseline: £${horizonBaselineReal.toLocaleString()} Today's £.`;
-            doc.text(gkBannerMsg, 17, appY + 3.6);
-            appY += 8.5;
+            const gkBannerLines: string[] = doc.splitTextToSize(gkBannerMsg, 176);
+            const gkBannerH = Math.max(6.8, gkBannerLines.length * 3.1 + 3.2);
+            doc.setFillColor(255, 251, 235);
+            doc.roundedRect(14, appY - 1, 182, gkBannerH, 1.5, 1.5, 'F');
+            doc.setDrawColor(245, 158, 11);
+            doc.roundedRect(14, appY - 1, 182, gkBannerH, 1.5, 1.5, 'D');
+            doc.setTextColor(146, 64, 14);
+            doc.text(gkBannerLines, 17, appY + 2.6);
+            appY += gkBannerH + 1.0;
           }
         }
 
         // Header Table Bar (10-Column Spending-Target Reconciliation Ledger: Orig Target + GK Adj - Shortfall = Actual Spend)
         doc.setFillColor(30, 41, 59);
-        doc.rect(14, appY, 182, 7, 'F');
+        doc.rect(14, appY, 182, 6.2, 'F');
         doc.setTextColor(255, 255, 255);
-        doc.setFontSize(5.7);
+        doc.setFontSize(5.6);
         doc.setFont('helvetica', 'bold');
-        doc.text('Age (Yr)', 15.5, appY + 4.8);
-        doc.text('Pension', 51, appY + 4.8, { align: 'right' });
-        doc.text('ISA', 67, appY + 4.8, { align: 'right' });
-        doc.text('Cash/GIA', 83, appY + 4.8, { align: 'right' });
-        doc.text('Total Pot', 101, appY + 4.8, { align: 'right' });
-        doc.text('Fixed Inc', 118, appY + 4.8, { align: 'right' });
-        doc.text('Orig Target', 137, appY + 4.8, { align: 'right' });
-        doc.text('GK Adj', 155, appY + 4.8, { align: 'right' });
-        doc.text('Actual Spend', 176, appY + 4.8, { align: 'right' });
-        doc.text('Shortfall', 194.5, appY + 4.8, { align: 'right' });
+        doc.text('Age (Yr)', 15.5, appY + 4.2);
+        doc.text('Pension', 51, appY + 4.2, { align: 'right' });
+        doc.text('ISA', 67, appY + 4.2, { align: 'right' });
+        doc.text('Cash/GIA', 83, appY + 4.2, { align: 'right' });
+        doc.text('Total Pot', 101, appY + 4.2, { align: 'right' });
+        doc.text('Fixed Inc', 118, appY + 4.2, { align: 'right' });
+        doc.text('Orig Target', 137, appY + 4.2, { align: 'right' });
+        doc.text('GK Adj', 155, appY + 4.2, { align: 'right' });
+        doc.text('Actual Spend', 176, appY + 4.2, { align: 'right' });
+        doc.text('Shortfall', 194.5, appY + 4.2, { align: 'right' });
 
-        appY += 7;
+        appY += 6.2;
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(5.7);
+        doc.setFontSize(5.6);
 
         const pageProjections = (projections || []).slice(pIdx * rowsPerPage, (pIdx + 1) * rowsPerPage);
 
         pageProjections.forEach((p, idx) => {
           if (idx % 2 === 1) {
             doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
-            doc.rect(14, appY, 182, 5.5, 'F');
+            doc.rect(14, appY, 182, 4.35, 'F');
           }
 
           const shortfallVal = Math.round(p.incomeShortfall || 0);
@@ -8600,48 +9247,48 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             : netSpendableRow;
 
           doc.setTextColor(51, 65, 85);
-          doc.text(`${p.age} (${p.year})${p.isRetired ? '' : '*'}`, 15.5, appY + 3.9);
-          doc.text(`£${Math.round(p.pensionPot || 0).toLocaleString()}`, 51, appY + 3.9, { align: 'right' });
-          doc.text(`£${Math.round(p.isaPot || 0).toLocaleString()}`, 67, appY + 3.9, { align: 'right' });
-          doc.text(`£${Math.round(p.cashGiaPot || 0).toLocaleString()}`, 83, appY + 3.9, { align: 'right' });
+          doc.text(`${p.age} (${p.year})${p.isRetired ? '' : '*'}`, 15.5, appY + 3.15);
+          doc.text(`£${Math.round(p.pensionPot || 0).toLocaleString()}`, 51, appY + 3.15, { align: 'right' });
+          doc.text(`£${Math.round(p.isaPot || 0).toLocaleString()}`, 67, appY + 3.15, { align: 'right' });
+          doc.text(`£${Math.round(p.cashGiaPot || 0).toLocaleString()}`, 83, appY + 3.15, { align: 'right' });
 
           doc.setFont('helvetica', 'bold');
-          doc.text(`£${Math.round(p.totalPot || 0).toLocaleString()}`, 101, appY + 3.9, { align: 'right' });
+          doc.text(`£${Math.round(p.totalPot || 0).toLocaleString()}`, 101, appY + 3.15, { align: 'right' });
           doc.setFont('helvetica', 'normal');
 
-          doc.text(`£${Math.round(fixedGuarInc || 0).toLocaleString()}`, 118, appY + 3.9, { align: 'right' });
-          doc.text(p.isRetired ? `£${origTargetVal.toLocaleString()}` : '-', 137, appY + 3.9, { align: 'right' });
+          doc.text(`£${Math.round(fixedGuarInc || 0).toLocaleString()}`, 118, appY + 3.15, { align: 'right' });
+          doc.text(p.isRetired ? `£${origTargetVal.toLocaleString()}` : '-', 137, appY + 3.15, { align: 'right' });
 
           if (!p.isRetired || Math.abs(gkAdjVal) <= 5) {
             doc.setTextColor(148, 163, 184);
-            doc.text(p.isRetired ? '£0' : '-', 155, appY + 3.9, { align: 'right' });
+            doc.text(p.isRetired ? '£0' : '-', 155, appY + 3.15, { align: 'right' });
           } else if (gkAdjVal < 0) {
             doc.setTextColor(180, 83, 9);
             doc.setFont('helvetica', 'bold');
-            doc.text(`-£${Math.abs(gkAdjVal).toLocaleString()}`, 155, appY + 3.9, { align: 'right' });
+            doc.text(`-£${Math.abs(gkAdjVal).toLocaleString()}`, 155, appY + 3.15, { align: 'right' });
             doc.setFont('helvetica', 'normal');
           } else {
             doc.setTextColor(5, 150, 105);
             doc.setFont('helvetica', 'bold');
-            doc.text(`+£${gkAdjVal.toLocaleString()}`, 155, appY + 3.9, { align: 'right' });
+            doc.text(`+£${gkAdjVal.toLocaleString()}`, 155, appY + 3.15, { align: 'right' });
             doc.setFont('helvetica', 'normal');
           }
 
           doc.setTextColor(hasShortfall ? 225 : 15, hasShortfall ? 29 : 23, hasShortfall ? 72 : 42);
           doc.setFont('helvetica', 'bold');
-          doc.text(`£${actualSpentVal.toLocaleString()}`, 176, appY + 3.9, { align: 'right' });
+          doc.text(`£${actualSpentVal.toLocaleString()}`, 176, appY + 3.15, { align: 'right' });
 
           if (hasShortfall) {
             doc.setTextColor(225, 29, 72);
-            doc.text(`£${shortfallVal.toLocaleString()}`, 194.5, appY + 3.9, { align: 'right' });
+            doc.text(`£${shortfallVal.toLocaleString()}`, 194.5, appY + 3.15, { align: 'right' });
           } else {
             doc.setFont('helvetica', 'normal');
             doc.setTextColor(148, 163, 184);
-            doc.text('£0', 194.5, appY + 3.9, { align: 'right' });
+            doc.text('£0', 194.5, appY + 3.15, { align: 'right' });
           }
           doc.setFont('helvetica', 'normal');
 
-          appY += 5.5;
+          appY += 4.35;
         });
 
         const retDateTimingStr = profile.targetRetirementInputMode === 'date' && profile.targetRetirementDate && /^\d{4}-\d{2}-\d{2}/.test(profile.targetRetirementDate)
@@ -8697,35 +9344,85 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       let hY = 22;
 
-      // Summary Header Box
+      // Summary Header Box (Flexible + Non-Flexible Bridge Gap vs Post-NMPA Depletion Breakdown)
+      const wrapCutoffYr = Math.max(1950, 2024 - Math.max(1, horizonAge - currentAge) + 1);
+      const histSummaryLines: Array<{ text: string; bold?: boolean; size?: number; color?: [number, number, number] }> = [
+        {
+          text: `• ${historicFixedSim ? 'Flexible (GK) Survival' : 'Success Rate'}: ${historicSim.successRate.toFixed(1)}% (${histStats.passed}/${histStats.total} sustained — ${histStats.bridgeGapCount} Pre-NMPA Bridge Gap${histStats.bridgeGapCount === 1 ? '' : 's'}, ${histStats.postNmpaDepleteCount} Post-NMPA Depletion${histStats.postNmpaDepleteCount === 1 ? '' : 's'})`,
+          bold: true,
+          color: histStats.failedCount === 0 ? [21, 128, 61] : [51, 65, 85],
+        },
+      ];
+      if (historicFixedSim && histFixedStats) {
+        const lifetimeSolventFixed = histFixedStats.total - histFixedStats.postNmpaDepleteCount;
+        const lifetimeSolventPct = Math.round((lifetimeSolventFixed / histFixedStats.total) * 1000) / 10;
+        histSummaryLines.push({
+          text: `• Non-Flexible (Fixed / No-Cut) Survival: ${historicFixedSim.successRate.toFixed(1)}% (${histFixedStats.passed}/${histFixedStats.total} sustained — ${histFixedStats.bridgeGapCount} Pre-NMPA Bridge Gap${histFixedStats.bridgeGapCount === 1 ? '' : 's'}, ${histFixedStats.postNmpaDepleteCount} Post-NMPA Depletion${histFixedStats.postNmpaDepleteCount === 1 ? '' : 's'} | Lifetime Solvency: ${lifetimeSolventPct.toFixed(1)}%)`,
+          bold: true,
+          color: histFixedStats.failedCount === 0 ? [21, 128, 61] : [180, 83, 9],
+        });
+        if (histFixedStats.failedRuns.length > 0) {
+          const failLabels = histFixedStats.failedRuns.slice(0, 8).map((r) => {
+            const isBr = (r.depletedAtAge !== null && r.depletedAtAge < primaryAccessAge) || r.minPotBalance > 1000;
+            return `${r.startYear} (${isBr ? 'Bridge' : 'Depleted'} Age ${r.depletedAtAge ?? '?'})`;
+          });
+          const extraCnt = histFixedStats.failedRuns.length - failLabels.length;
+          histSummaryLines.push({
+            text: `• Non-Flexible Failed Start Years: ${failLabels.join(', ')}${extraCnt > 0 ? ` (+${extraCnt} more)` : ''}  |  Fixed Median Real: £${Math.round(historicFixedSim.medianFinalReal).toLocaleString()}`,
+            size: 6.9,
+            color: [71, 85, 105],
+          });
+        } else {
+          histSummaryLines.push({
+            text: `• Non-Flexible (Fixed) Median Final Real Wealth: £${Math.round(historicFixedSim.medianFinalReal).toLocaleString()} (0 failed sequences)`,
+            size: 6.9,
+            color: [71, 85, 105],
+          });
+        }
+      }
+      histSummaryLines.push({
+        text: `• Flexible Median Final Real: £${Math.round(historicSim.medianFinalReal).toLocaleString()}  |  Worst: ${historicSim.worstStartYear.startYear} (£${Math.round(historicSim.worstStartYear.finalRealBalance).toLocaleString()})  |  Best: ${historicSim.bestStartYear.startYear} (£${Math.round(historicSim.bestStartYear.finalRealBalance).toLocaleString()})`,
+      });
+      histSummaryLines.push({
+        text: `• Methodology Note: Start years after ${wrapCutoffYr} wrap circularly back to 1950 after 2024 (standard circular historical bootstrap, not post-2024 data).`,
+        size: 6.4,
+        color: [100, 116, 139],
+      });
+
+      // Measure wrapped lines cleanly for dynamic box height
+      const renderedHistLines: Array<{ lines: string[]; bold: boolean; size: number; color: [number, number, number] }> = [];
+      let totalHistTextH = 0;
+      for (const item of histSummaryLines) {
+        const sz = item.size ?? 7.2;
+        doc.setFont('helvetica', item.bold ? 'bold' : 'normal');
+        doc.setFontSize(sz);
+        const wrapped: string[] = doc.splitTextToSize(item.text, 174);
+        renderedHistLines.push({ lines: wrapped, bold: Boolean(item.bold), size: sz, color: item.color ?? [51, 65, 85] });
+        totalHistTextH += wrapped.length * (sz >= 7.0 ? 3.8 : 3.4) + 1.0;
+      }
+      const histBoxH = 11 + totalHistTextH + 2;
+
       doc.setFillColor(248, 250, 252);
-      doc.roundedRect(14, hY, 182, 32, 3, 3, 'F');
+      doc.roundedRect(14, hY, 182, histBoxH, 3, 3, 'F');
       doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(14, hY, 182, 32, 3, 3, 'D');
+      doc.roundedRect(14, hY, 182, histBoxH, 3, 3, 'D');
 
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9.5);
       recordTocPage('s19');
-      doc.text('75 Sequence Start Years Historical Stress Test (1950 - 2024 Real Data)', 18, hY + 6);
+      doc.text('75 Sequence Start Years Historical Stress Test (1950 - 2024 Real Data)', 18, hY + 6.2);
 
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
-      doc.setTextColor(51, 65, 85);
-      const histNoCutSuffix =
-        histFixedSuccessRate !== null && histFixedDepletedCount !== null
-          ? `  |  No-Cut Fixed Plan: ${histFixedSuccessRate.toFixed(1)}% (${histFixedDepletedCount}/${historicSim.runResults.length} deplete)`
-          : '';
-      doc.text(`• Success Rate: ${historicSim.successRate.toFixed(1)}% sustained (${histDepletedCount} of ${historicSim.runResults.length} deplete before Age ${horizonAge})${histNoCutSuffix}`, 18, hY + 13);
-      doc.text(`• Median Final Real Wealth: £${Math.round(historicSim.medianFinalReal).toLocaleString()}`, 18, hY + 18);
-      doc.text(`• Worst Start Year: ${historicSim.worstStartYear.startYear} (${historicSim.worstStartYear.startEvent}) — Final Real: £${Math.round(historicSim.worstStartYear.finalRealBalance).toLocaleString()}`, 18, hY + 23);
-      doc.text(`• Best Start Year: ${historicSim.bestStartYear.startYear} (${historicSim.bestStartYear.startEvent}) — Final Real: £${Math.round(historicSim.bestStartYear.finalRealBalance).toLocaleString()}`, 18, hY + 28);
-      doc.setFontSize(6.5);
-      doc.setTextColor(100, 116, 139);
-      const wrapCutoffYr = Math.max(1950, 2024 - Math.max(1, horizonAge - currentAge) + 1);
-      doc.text(`• Methodology Note: Start years after ${wrapCutoffYr} wrap circularly back to 1950 after 2024 (standard circular historical bootstrap, not post-2024 data).`, 18, hY + 32.5);
+      let histLineY = hY + 11.5;
+      for (const item of renderedHistLines) {
+        doc.setFont('helvetica', item.bold ? 'bold' : 'normal');
+        doc.setFontSize(item.size);
+        doc.setTextColor(item.color[0], item.color[1], item.color[2]);
+        doc.text(item.lines, 18, histLineY);
+        histLineY += item.lines.length * (item.size >= 7.0 ? 3.8 : 3.4) + 1.0;
+      }
 
-      hY += 37.5;
+      hY += histBoxH + 5;
 
       // Chart 1: 75 Start Year Sequences Ending Wealth Distribution (Bar Visual)
       doc.setFillColor(30, 41, 59);
@@ -8876,6 +9573,33 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         });
       }
 
+      const fixedByYear = new Map<number, typeof historicSim.runResults[number]>(
+        (historicFixedSim?.runResults || []).map((r) => [r.startYear, r] as [number, typeof historicSim.runResults[number]])
+      );
+      const hasFixedMatrixCol = Boolean(historicFixedSim && fixedByYear.size > 0);
+
+      const renderHistStatusCell = (res: typeof historicSim.runResults[number], xRight: number, yPos: number, compact: boolean) => {
+        if (res.isSuccess) {
+          doc.setTextColor(22, 101, 52);
+          doc.setFont('helvetica', 'bold');
+          doc.text('Sustained', xRight, yPos, { align: 'right' });
+        } else if ((res.depletedAtAge !== null && res.depletedAtAge < primaryAccessAge) || res.minPotBalance > 1000) {
+          doc.setTextColor(180, 83, 9);
+          doc.setFont('helvetica', 'bold');
+          const lbl = compact
+            ? `Bridge (${res.depletedAtAge ?? '?'})`
+            : `Bridge Gap${res.depletedAtAge ? ` (Age ${res.depletedAtAge})` : ''}`;
+          doc.text(lbl, xRight, yPos, { align: 'right' });
+        } else {
+          doc.setTextColor(225, 29, 72);
+          doc.setFont('helvetica', 'bold');
+          const lbl = compact
+            ? `Depleted (${res.depletedAtAge ?? '?'})`
+            : `Depleted${res.depletedAtAge ? ` (Age ${res.depletedAtAge})` : ''}`;
+          doc.text(lbl, xRight, yPos, { align: 'right' });
+        }
+      };
+
       const renderMatrixTable = (resultsChunk: typeof historicSim.runResults) => {
         let h2Y = 22;
 
@@ -8883,16 +9607,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFillColor(30, 41, 59);
         doc.rect(14, h2Y, 182, 6, 'F');
         doc.setTextColor(255, 255, 255);
-        doc.setFontSize(7.5);
+        doc.setFontSize(hasFixedMatrixCol ? 6.9 : 7.5);
         doc.setFont('helvetica', 'bold');
         doc.text('Start Year', 16, h2Y + 4.2);
-        doc.text('Historical Market Context / Event', 35, h2Y + 4.2);
-        doc.text('Final Real Wealth', 112, h2Y + 4.2);
-        doc.text('Min Pot Balance', 140, h2Y + 4.2);
-        doc.text('Status', 194, h2Y + 4.2, { align: 'right' });
+        doc.text('Historical Market Context / Event', hasFixedMatrixCol ? 31 : 35, h2Y + 4.2);
+        if (hasFixedMatrixCol) {
+          doc.text('Final Real', 115, h2Y + 4.2, { align: 'right' });
+          doc.text('Min Pot', 138, h2Y + 4.2, { align: 'right' });
+          doc.text('Flex Status', 166, h2Y + 4.2, { align: 'right' });
+          doc.text('Fixed Status', 194.5, h2Y + 4.2, { align: 'right' });
+        } else {
+          doc.text('Final Real Wealth', 112, h2Y + 4.2);
+          doc.text('Min Pot Balance', 140, h2Y + 4.2);
+          doc.text('Status', 194, h2Y + 4.2, { align: 'right' });
+        }
 
         h2Y += 6;
-        doc.setFontSize(6.5);
+        doc.setFontSize(6.4);
 
         resultsChunk.forEach((res, idx) => {
           if (idx % 2 === 1) {
@@ -8905,23 +9636,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.text(`${res.startYear}`, 16, h2Y + 3.8);
           doc.setFont('helvetica', 'normal');
 
-          const evtTxt = res.startEvent.length > 40 ? res.startEvent.substring(0, 38) + '...' : res.startEvent;
-          doc.text(evtTxt, 35, h2Y + 3.8);
-          doc.text(`£${Math.round(res.finalRealBalance).toLocaleString()}`, 112, h2Y + 3.8);
-          doc.text(`£${Math.round(res.minPotBalance).toLocaleString()}`, 140, h2Y + 3.8);
+          const maxEvtLen = hasFixedMatrixCol ? 35 : 40;
+          const evtTxt = res.startEvent.length > maxEvtLen ? res.startEvent.substring(0, maxEvtLen - 2) + '...' : res.startEvent;
+          doc.text(evtTxt, hasFixedMatrixCol ? 31 : 35, h2Y + 3.8);
 
-          if (res.isSuccess) {
-            doc.setTextColor(22, 101, 52);
-            doc.setFont('helvetica', 'bold');
-            doc.text('Sustained', 194, h2Y + 3.8, { align: 'right' });
-          } else if (res.minPotBalance > 1000) {
-            doc.setTextColor(180, 83, 9);
-            doc.setFont('helvetica', 'bold');
-            doc.text(`Bridge Gap${res.depletedAtAge ? ` (Age ${res.depletedAtAge})` : ''}`, 194, h2Y + 3.8, { align: 'right' });
+          if (hasFixedMatrixCol) {
+            doc.text(`£${Math.round(res.finalRealBalance).toLocaleString()}`, 115, h2Y + 3.8, { align: 'right' });
+            doc.text(`£${Math.round(res.minPotBalance).toLocaleString()}`, 138, h2Y + 3.8, { align: 'right' });
+            renderHistStatusCell(res, 166, h2Y + 3.8, true);
+            const fixRes = fixedByYear.get(res.startYear);
+            if (fixRes) {
+              renderHistStatusCell(fixRes, 194.5, h2Y + 3.8, true);
+            } else {
+              doc.setTextColor(148, 163, 184);
+              doc.setFont('helvetica', 'normal');
+              doc.text('—', 194.5, h2Y + 3.8, { align: 'right' });
+            }
           } else {
-            doc.setTextColor(225, 29, 72);
-            doc.setFont('helvetica', 'bold');
-            doc.text(`Depleted${res.depletedAtAge ? ` (Age ${res.depletedAtAge})` : ''}`, 194, h2Y + 3.8, { align: 'right' });
+            doc.text(`£${Math.round(res.finalRealBalance).toLocaleString()}`, 112, h2Y + 3.8);
+            doc.text(`£${Math.round(res.minPotBalance).toLocaleString()}`, 140, h2Y + 3.8);
+            renderHistStatusCell(res, 194, h2Y + 3.8, false);
           }
 
           h2Y += 5;
@@ -8939,13 +9673,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // Part 2a: Historic Performance Matrix (Chunk 1)
       doc.addPage();
       curPageNum++;
-      renderPageHeader(`Appendix 3 — Historic Performance Matrix (Part 2a: ${chunk1StartYear}–${chunk1EndYear})`, curPageNum);
+      renderPageHeader(`Appendix 3 — Historic Matrix (${chunk1StartYear}–${chunk1EndYear})`, curPageNum);
       renderMatrixTable(chunk1);
 
       // Part 2b: Historic Performance Matrix (Chunk 2)
       doc.addPage();
       curPageNum++;
-      renderPageHeader(`Appendix 3 — Historic Performance Matrix (Part 2b: ${chunk2StartYear}–${chunk2EndYear})`, curPageNum);
+      renderPageHeader(`Appendix 3 — Historic Matrix (${chunk2StartYear}–${chunk2EndYear})`, curPageNum);
       renderMatrixTable(chunk2);
 
       // Part 3a & 3b: Historical Returns Dataset (1950–2024 Real Data)
@@ -9061,12 +9795,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       doc.addPage();
       curPageNum++;
-      renderPageHeader(`Appendix 3 — Historical Returns Used (Part 3a: ${dataChunk1[0]?.year ?? 1950}–${dataChunk1[dataChunk1.length - 1]?.year ?? 1987})`, curPageNum);
+      renderPageHeader(`Appendix 3 — Historical Returns (${dataChunk1[0]?.year ?? 1950}–${dataChunk1[dataChunk1.length - 1]?.year ?? 1987})`, curPageNum);
       renderReturnsDatasetTable(dataChunk1, true, false);
 
       doc.addPage();
       curPageNum++;
-      renderPageHeader(`Appendix 3 — Historical Returns Used (Part 3b: ${dataChunk2[0]?.year ?? 1988}–${dataChunk2[dataChunk2.length - 1]?.year ?? 2024})`, curPageNum);
+      renderPageHeader(`Appendix 3 — Historical Returns (${dataChunk2[0]?.year ?? 1988}–${dataChunk2[dataChunk2.length - 1]?.year ?? 2024})`, curPageNum);
       renderReturnsDatasetTable(dataChunk2, false, true);
 
       // =========================================================================
@@ -9550,11 +10284,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.addPage();
         curPageNum++;
         recordTocPage('s21');
-        const sankeyBasisTag = profile.adjustForInflation !== false ? " (Today's £ Real)" : ' (Nominal £)';
+        const sankeyBasisShort = profile.adjustForInflation !== false ? 'Real' : 'Nom.';
         renderPageHeader(
           totalSankeyPages > 1
-            ? `Appendix ${hasActiveMortgageForPdf ? 5 : 4} — Cash Flow Sankey${sankeyBasisTag} (Part ${mIdx + 1} of ${totalSankeyPages})`
-            : `Appendix ${hasActiveMortgageForPdf ? 5 : 4} — Cash Flow Sankey Waterfall${sankeyBasisTag}`,
+            ? `Appendix ${hasActiveMortgageForPdf ? 5 : 4} — Cash Flow Sankey (${sankeyBasisShort}, ${mIdx + 1}/${totalSankeyPages})`
+            : `Appendix ${hasActiveMortgageForPdf ? 5 : 4} — Cash Flow Sankey (${sankeyBasisShort})`,
           curPageNum
         );
 
@@ -10239,16 +10973,19 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const isPart = ev.owner === 'partner';
           const partOff = isPart ? ((profile.partnerCurrentAge || curAge) - curAge) : 0;
           const pAgeAtEv = ev.age - partOff;
+          const partLabelPrefix = profile.partnerName || 'Partner';
+          const evNameClean = (ev.name || 'Life Event').trim();
+          const alreadyPrefixed = isPart && evNameClean.toLowerCase().startsWith(partLabelPrefix.toLowerCase());
           pdfMilestones.push({
-            label: `${isPart ? `${profile.partnerName || 'Partner'}: ` : ''}${ev.name}`,
-            shortLabel: ev.name.length > 15 ? ev.name.substring(0, 13) + '..' : ev.name,
+            label: isPart && !alreadyPrefixed ? `${partLabelPrefix}: ${evNameClean}` : evNameClean,
+            shortLabel: evNameClean.length > 14 ? evNameClean.substring(0, 12) + '..' : evNameClean,
             age: pAgeAtEv,
             displayAge: ev.age,
             year: baseYear + (pAgeAtEv - curAge),
             color: ev.type === 'income' ? [16, 185, 129] : [236, 72, 153],
             category: 'Life Event',
             impact: `${ev.type === 'income' ? '+' : '-'}£${Math.round(ev.amount).toLocaleString()} (${ev.targetPot || 'General'} pot)`,
-            owner: isPart ? (profile.partnerName || 'Partner') : (profile.name || 'Primary'),
+            owner: isPart ? partLabelPrefix : (profile.name || 'Primary'),
             level: 1,
           });
         });
@@ -10318,37 +11055,47 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.text(`Age ${a}`, tX, tBoxY + 4.5, { align: 'center' });
         }
 
-        // Render each milestone pin staggered above/below with non-overlapping card X clamping
+        // Render each milestone pin staggered above/below with non-overlapping card X & Y placement
         const placedBoxes: Array<{ x1: number; x2: number; y1: number; y2: number }> = [];
         pdfMilestones.forEach((m, mIdx) => {
           const mX = axisStart + ((m.age - minAgeSpan) / totalSpanYears) * axisLen;
-          const cardW = 26;
-          const cardH = 5.6;
-          const cardX = Math.max(tBoxX + 2, Math.min(tBoxX + tBoxW - cardW - 2, mX - cardW / 2));
+          const cardW = 24.0;
+          const cardH = 5.2;
+          const baseCardX = Math.max(tBoxX + 2, Math.min(tBoxX + tBoxW - cardW - 2, mX - cardW / 2));
 
-          // Find nearest non-overlapping vertical slot alternating above/below
+          // Find nearest non-overlapping vertical & horizontal slot alternating above/below
           let isBelow = mIdx % 2 === 1;
-          let cardY = isBelow ? axisLineY + 5.5 : axisLineY - 5.5 - cardH;
-          for (let attempt = 0; attempt < 8; attempt++) {
-            const tryBelow = (mIdx + attempt) % 2 === 1;
-            const tryTier = Math.floor(attempt / 2);
-            const tryStem = 5.0 + tryTier * 6.8;
-            const tryY = tryBelow ? axisLineY + tryStem : axisLineY - tryStem - cardH;
-            const overlaps = placedBoxes.some(
-              (b) => !(cardX + cardW + 1 < b.x1 || cardX - 1 > b.x2 || tryY + cardH + 0.8 < b.y1 || tryY - 0.8 > b.y2)
-            );
-            if (!overlaps && tryY >= tBoxY + 6 && tryY + cardH <= tBoxY + tBoxH - 2) {
-              isBelow = tryBelow;
-              cardY = tryY;
-              break;
+          let cardX = baseCardX;
+          let cardY = isBelow ? axisLineY + 4.5 : axisLineY - 4.5 - cardH;
+          let placed = false;
+          const xNudges = [0, 14, -14, 26, -26, 38, -38];
+          for (const dx of xNudges) {
+            if (placed) break;
+            const tryX = Math.max(tBoxX + 2, Math.min(tBoxX + tBoxW - cardW - 2, baseCardX + dx));
+            for (let attempt = 0; attempt < 10; attempt++) {
+              const tryBelow = (mIdx + attempt) % 2 === 1;
+              const tryTier = Math.floor(attempt / 2);
+              const tryStem = 4.0 + tryTier * 5.9;
+              const tryY = tryBelow ? axisLineY + tryStem : axisLineY - tryStem - cardH;
+              const overlaps = placedBoxes.some(
+                (b) => !(tryX + cardW + 0.8 < b.x1 || tryX - 0.8 > b.x2 || tryY + cardH + 0.6 < b.y1 || tryY - 0.6 > b.y2)
+              );
+              if (!overlaps && tryY >= tBoxY + 6 && tryY + cardH <= tBoxY + tBoxH - 1.5) {
+                isBelow = tryBelow;
+                cardX = tryX;
+                cardY = tryY;
+                placed = true;
+                break;
+              }
             }
           }
           placedBoxes.push({ x1: cardX, x2: cardX + cardW, y1: cardY, y2: cardY + cardH });
 
-          // Stalk
+          // Stalk (connects axis dot to card edge cleanly even when nudged)
           doc.setDrawColor(m.color[0], m.color[1], m.color[2]);
           doc.setLineWidth(0.45);
-          doc.line(mX, axisLineY, mX, isBelow ? cardY : cardY + cardH);
+          const stalkTargetX = Math.max(cardX + 2, Math.min(cardX + cardW - 2, mX));
+          doc.line(mX, axisLineY, stalkTargetX, isBelow ? cardY : cardY + cardH);
           doc.setLineWidth(0.2);
 
           // Card Tag
@@ -10359,18 +11106,18 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           // Colored dot
           doc.setFillColor(m.color[0], m.color[1], m.color[2]);
-          doc.circle(cardX + 2.2, cardY + cardH / 2, 0.9, 'F');
+          doc.circle(cardX + 2.0, cardY + cardH / 2, 0.85, 'F');
 
           // Tag Text
-          doc.setFontSize(4.6);
+          doc.setFontSize(4.4);
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(30, 41, 59);
-          doc.text(m.shortLabel.length > 15 ? m.shortLabel.substring(0, 14) + '.' : m.shortLabel, cardX + 4.2, cardY + 2.6);
+          doc.text(m.shortLabel.length > 14 ? m.shortLabel.substring(0, 13) + '.' : m.shortLabel, cardX + 3.9, cardY + 2.4);
 
-          doc.setFontSize(4.1);
+          doc.setFontSize(3.9);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(100, 116, 139);
-          doc.text(`Age ${m.displayAge ?? m.age}`, cardX + 4.2, cardY + 4.8);
+          doc.text(`Age ${m.displayAge ?? m.age}`, cardX + 3.9, cardY + 4.4);
 
           // Node circle on axis
           doc.setFillColor(m.color[0], m.color[1], m.color[2]);
@@ -10457,9 +11204,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         tmY += 6.5;
 
         pdfMilestones.forEach((m, mIdx) => {
-          const labelLines = doc.splitTextToSize(m.label || '', 47);
+          // Set exact active font before measuring splitTextToSize so bold labels never collide with Category col
+          doc.setFontSize(5.7);
+          doc.setFont('helvetica', 'bold');
+          const labelLines = doc.splitTextToSize(m.label || '', 46);
+          doc.setFontSize(5);
+          doc.setFont('helvetica', 'normal');
           const impactLines = doc.splitTextToSize(m.impact || '', 48);
-          const rowH = Math.max(5.5, Math.max(labelLines.length, impactLines.length) * 3.0 + 2.2);
+          const rowH = Math.max(5.5, Math.max(labelLines.length, impactLines.length) * 2.9 + 2.2);
 
           if (tmY + rowH > 274) {
             doc.addPage();
@@ -10476,10 +11228,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFillColor(m.color[0], m.color[1], m.color[2]);
           doc.circle(16.5, tmY + 2.8, 1, 'F');
 
-          doc.setFontSize(5.8);
+          doc.setFontSize(5.7);
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(30, 41, 59);
-          doc.text(labelLines, 19, tmY + 3.6);
+          doc.text(labelLines, 19, tmY + 3.5);
 
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(5.5);
