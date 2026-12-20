@@ -2697,12 +2697,23 @@ export async function generateFormulaExcelWorkbook(
     const paTaperBase = profile.customTaxBands?.enabled ? (profile.customTaxBands.paTaperThreshold ?? PA_TAPER_THRESHOLD) : PA_TAPER_THRESHOLD;
     const paTaperRef = `(${paTaperBase}${bandIdxMult})`;
     
+    const hasProtCashBuf = Boolean(profile.protectedCashBuffer?.enabled && (profile.protectedCashBuffer.ranges || []).some((r) => r.amount > 0));
+    const protCashFloorFormula = hasProtCashBuf
+      ? `IF(AND('Settings'!$B$37=TRUE, B${rowNum}>='Settings'!$B$38, B${rowNum}<='Settings'!$B$41), 'Settings'!$B$39 * IF('Settings'!$B$40=TRUE, (1 + 'Settings'!$B$11)^(${idx}), 1), 0)`
+      : '0';
+    const spendableCashYouExpr = hasProtCashBuf
+      ? `MAX(0, ${prevCashYouRef} - MIN(MAX(0, ${prevCashYouRef}), ${protCashFloorFormula}))`
+      : `${prevCashYouRef}`;
+    const spendableCashPartnerExpr = hasProtCashBuf && isCouple
+      ? `MAX(0, ${prevCashPartnerRef} - MIN(MAX(0, ${prevCashPartnerRef}), MAX(0, ${protCashFloorFormula} - MAX(0, ${prevCashYouRef}))))`
+      : `${prevCashPartnerRef}`;
+
     // Taxable Drawdown from Pension / Crystallised Drawdown Pot (Col O & P)
-    // Enforces NMPA access age ('Inputs & Setup'!$B$5 / $C$5), CPI-indexed tax bands when enabled, and each person's own drawdown strategy
+    // Enforces NMPA access age ('Inputs & Setup'!$B$5 / $C$5), CPI-indexed tax bands when enabled, protected cash reserve floor, and each person's own drawdown strategy
     const targetYouRef = isCouple ? `(F${rowNum}/2)` : `F${rowNum}`;
     const youLockedCond = `OR(D${rowNum}="Accumulation", B${rowNum}<'Inputs & Setup'!$B$5)`;
     const youAvailPension = `MAX(0, ${prevCrystYouRef} + (K${rowNum} - M${rowNum}) + (${prevUncrystYouRef} * 0.75))`;
-    const youResidualAfterIsaCash = `MAX(0, ${targetYouRef} - (G${rowNum} + I${rowNum} + (${spentLumpSumYouFormula}) + ${prevIsaYouRef} + ${prevCashYouRef})) / 0.8`;
+    const youResidualAfterIsaCash = `MAX(0, ${targetYouRef} - (G${rowNum} + I${rowNum} + (${spentLumpSumYouFormula}) + ${prevIsaYouRef} + ${spendableCashYouExpr})) / 0.8`;
     const capBracketFill = Boolean(profile.capBracketFillToSpending);
     const youSpendingCap = `MAX(0, ${targetYouRef} - (G${rowNum} + I${rowNum} + (${spentLumpSumYouFormula}))) / 0.8`;
     let taxableDrawdownYouFormula = '';
@@ -2725,7 +2736,7 @@ export async function generateFormulaExcelWorkbook(
     if (isCouple) {
       const partnerLockedCond = `OR(D${rowNum}="Accumulation", C${rowNum}<'Inputs & Setup'!$C$5)`;
       const partnerAvailPension = `MAX(0, ${prevCrystPartnerRef} + (L${rowNum} - N${rowNum}) + (${prevUncrystPartnerRef} * 0.75))`;
-      const partnerResidualAfterIsaCash = `MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + (${spentLumpSumPartnerFormula}) + ${prevIsaPartnerRef} + ${prevCashPartnerRef})) / 0.8`;
+      const partnerResidualAfterIsaCash = `MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + (${spentLumpSumPartnerFormula}) + ${prevIsaPartnerRef} + ${spendableCashPartnerExpr})) / 0.8`;
       const partnerSpendingCap = `MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + (${spentLumpSumPartnerFormula}))) / 0.8`;
       if (partnerStrategy === 'basic_rate_bracket') {
         const pBandFill = capBracketFill ? `MIN(${partnerSpendingCap}, MAX(0, ${brBandRef} - (H${rowNum} + J${rowNum})))` : `MAX(0, ${brBandRef} - (H${rowNum} + J${rowNum}))`;
@@ -2805,11 +2816,18 @@ export async function generateFormulaExcelWorkbook(
     const baseNetIncomePartnerFormula = isCouple ? `R${rowNum} - T${rowNum} + (${spentLumpSumPartnerFormula}) + (${taxFreeFixedPartnerFormula}) + ${dynamicPclsPartnerFormula}` : '0';
     const remainingShortfallPartnerFormula = isCouple ? `MAX(0, (F${rowNum}/2) + MAX(0, ${capitalEventPartner}) - (${baseNetIncomePartnerFormula}))` : '0';
 
+    const cashCapYouExpr = hasProtCashBuf
+      ? `IF(AND(B${rowNum}>='Inputs & Setup'!$B$5, (${prevUncrystYouRef} + ${prevCrystYouRef})>0), ${spendableCashYouExpr}, MAX(0, ${prevCashYouRef}))`
+      : `MAX(0, ${prevCashYouRef})`;
+    const cashCapPartnerExpr = hasProtCashBuf && isCouple
+      ? `IF(AND(C${rowNum}>='Inputs & Setup'!$C$5, (${prevUncrystPartnerRef} + ${prevCrystPartnerRef})>0), ${spendableCashPartnerExpr}, MAX(0, ${prevCashPartnerRef}))`
+      : `MAX(0, ${prevCashPartnerRef})`;
+
     let isaDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevIsaYouRef}), ${remainingShortfallYouFormula}))`;
-    let cashDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCashYouRef}), MAX(0, ${remainingShortfallYouFormula} - MIN(MAX(0, ${prevIsaYouRef}), ${remainingShortfallYouFormula}))))`;
+    let cashDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(${cashCapYouExpr}, MAX(0, ${remainingShortfallYouFormula} - MIN(MAX(0, ${prevIsaYouRef}), ${remainingShortfallYouFormula}))))`;
 
     let isaDrawdownPartnerFormula = isCouple ? `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevIsaPartnerRef}), ${remainingShortfallPartnerFormula}))` : '0';
-    let cashDrawdownPartnerFormula = isCouple ? `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevCashPartnerRef}), MAX(0, ${remainingShortfallPartnerFormula} - MIN(MAX(0, ${prevIsaPartnerRef}), ${remainingShortfallPartnerFormula}))))` : '0';
+    let cashDrawdownPartnerFormula = isCouple ? `IF(D${rowNum}="Accumulation", 0, MIN(${cashCapPartnerExpr}, MAX(0, ${remainingShortfallPartnerFormula} - MIN(MAX(0, ${prevIsaPartnerRef}), ${remainingShortfallPartnerFormula}))))` : '0';
 
     const netIncomeYouFormula = `IF(D${rowNum}="Accumulation", 0, ${baseNetIncomeYouFormula} + (${isaDrawdownYouFormula}) + (${cashDrawdownYouFormula}))`;
     const netIncomePartnerFormula = isCouple ? `IF(D${rowNum}="Accumulation", 0, ${baseNetIncomePartnerFormula} + (${isaDrawdownPartnerFormula}) + (${cashDrawdownPartnerFormula}))` : '0';
@@ -3142,8 +3160,38 @@ export async function generateFormulaExcelWorkbook(
     wsSettings.getCell(`B${r}`).numFmt = '£#,##0';
   }
 
+  // --- SECTION 6: PROTECTED CASH RESERVE FLOOR ---
+  wsSettings.addRow([]); // Row 35 Blank
+  wsSettings.addRow(['6. PROTECTED CASH RESERVE FLOOR', '', '', 'Soft withdrawal floor withholding Cash Savings until ISAs & accessible pensions are exhausted']); // Row 36
+  const setS6 = wsSettings.getRow(36);
+  setS6.height = 24;
+  setS6.eachCell((cell) => {
+    cell.fill = sectionHeaderFill;
+    cell.font = fontSectionHeader;
+    cell.alignment = { vertical: 'middle' };
+  });
+
+  const activeProtRanges = [...(profile.protectedCashBuffer?.ranges || [])]
+    .filter((r) => r.amount > 0)
+    .sort((a, b) => a.startAge - b.startAge);
+  const primaryProtRange = activeProtRanges[0];
+  const protCashEnabled = Boolean(profile.protectedCashBuffer?.enabled && primaryProtRange);
+  const protCashStartAge = primaryProtRange?.startAge ?? effectivePrimaryRetireAge;
+  const protCashAmount = primaryProtRange?.amount ?? 0;
+  const protCashCpiLinked = primaryProtRange ? primaryProtRange.inflationLinked !== false : true;
+  const protCashEndAge = (primaryProtRange?.endAge && primaryProtRange.endAge > 0) ? primaryProtRange.endAge : 120;
+
+  wsSettings.addRow(['Protected Cash Reserve Enabled', protCashEnabled, 'Boolean', 'Enforces soft cash floor in Ledger withdrawal formulas (Cell B37)']); // Row 37
+  wsSettings.addRow(['Protected Cash Reserve Start Age', protCashStartAge, 'Age', 'Primary age when cash reserve protection begins (Cell B38)']); // Row 38
+  wsSettings.addRow(['Protected Cash Reserve Amount Today (£)', protCashAmount, '£ Today', 'Cash Savings floor protected before pension/ISA exhaustion (Cell B39)']); // Row 39
+  wsSettings.addRow(['Protected Cash Reserve CPI Indexed', protCashCpiLinked, 'Boolean', 'Scales reserve floor by CPI inflation each year (Cell B40)']); // Row 40
+  wsSettings.addRow(['Protected Cash Reserve End Age', protCashEndAge, 'Age', 'Age when cash reserve protection ends (120 = lifetime, Cell B41)']); // Row 41
+  wsSettings.getCell('B38').numFmt = '0';
+  wsSettings.getCell('B39').numFmt = '£#,##0';
+  wsSettings.getCell('B41').numFmt = '0';
+
   wsSettings.eachRow((row, rowNumber) => {
-    if (rowNumber >= 4 && rowNumber !== 9 && rowNumber !== 16 && rowNumber !== 20 && rowNumber !== 25) {
+    if (rowNumber >= 4 && rowNumber !== 9 && rowNumber !== 16 && rowNumber !== 20 && rowNumber !== 25 && rowNumber !== 35 && rowNumber !== 36) {
       row.eachCell((cell) => {
         cell.border = borderThin;
       });

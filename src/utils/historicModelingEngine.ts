@@ -2,7 +2,7 @@ import { UserProfile, InvestmentPots, TaxCalculationResult } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 import { parseTransferYear } from './potTransferUtils';
 import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, getTaxBandInflationMultiplier, calculateUKStampDuty, getDrawdownStrategyForAge } from './ukTaxEngine';
-import { getTargetIncomeForAge, getActualSpendingTargetForAge } from './projectionEngine';
+import { getTargetIncomeForAge, getActualSpendingTargetForAge, getProtectedCashBufferForAge } from './projectionEngine';
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { HISTORIC_MARKET_DATA, getHistoricSequence, HistoricYearData } from '../data/historicMarketData';
 import { getPotFeePercent } from './assetAllocation';
@@ -1525,7 +1525,7 @@ export function runHistoricModelingSimulation(
               suspendCutsInLateRetirement: Boolean(rules.suspendCutsInLateRetirement),
               lateRetirementSuspensionYears: 12,
               floorMultiplier,
-              suppressProsperityRaise: hasMajorCapitalOutflowAtAge(profile, age),
+              suppressProsperityRaise: hasMajorCapitalOutflowAtAge(profile, age) || !canAccessPension,
             });
 
             gkMultiplier = gkStep.nextMultiplier;
@@ -1658,6 +1658,31 @@ export function runHistoricModelingSimulation(
 
         let netDrawdownAchieved = 0;
 
+        const currentProtectedCashBuffer = getProtectedCashBufferForAge(profile, age, cumulativeInflationFactor);
+        const getSpendableCashGiaForOwner = (owner: 'primary' | 'partner'): number => {
+          if (currentProtectedCashBuffer <= 0) {
+            return owner === 'primary' ? primaryCashGiaPot : partnerCashGiaPot;
+          }
+          const coupleActive = Boolean(profile.isCouplePlanning && !partnerDead);
+          const totalCash = primaryCashGiaPot + (coupleActive ? partnerCashGiaPot : 0);
+          let priFloor = 0;
+          let partFloor = 0;
+          if (totalCash <= currentProtectedCashBuffer) {
+            priFloor = primaryCashGiaPot;
+            partFloor = coupleActive ? partnerCashGiaPot : 0;
+          } else if (!coupleActive || partnerCashGiaPot <= 0) {
+            priFloor = Math.min(primaryCashGiaPot, currentProtectedCashBuffer);
+          } else if (primaryCashGiaPot <= 0) {
+            partFloor = Math.min(partnerCashGiaPot, currentProtectedCashBuffer);
+          } else {
+            priFloor = Math.min(primaryCashGiaPot, currentProtectedCashBuffer * (primaryCashGiaPot / totalCash));
+            partFloor = Math.min(partnerCashGiaPot, Math.max(0, currentProtectedCashBuffer - priFloor));
+          }
+          return owner === 'primary'
+            ? Math.max(0, primaryCashGiaPot - priFloor)
+            : Math.max(0, partnerCashGiaPot - partFloor);
+        };
+
         const executeStrategyForOwner = (rawStrategy: string, owner: 'primary' | 'partner', targetNetNeeded: number): number => {
           if (targetNetNeeded <= 0) return 0;
 
@@ -1667,7 +1692,7 @@ export function runHistoricModelingSimulation(
           const isPrimary = owner === 'primary';
           const pPot = isPrimary ? primaryPensionPot : partnerPensionPot;
           const iPot = isPrimary ? primaryIsaPot : partnerIsaPot;
-          const cPot = isPrimary ? primaryCashGiaPot : partnerCashGiaPot;
+          const cPot = getSpendableCashGiaForOwner(owner);
           const hasAccess = isPrimary ? canAccessPension : (profile.isCouplePlanning && partnerCanAccessPension && !partnerDead);
 
           let remaining = targetNetNeeded;
@@ -1761,8 +1786,8 @@ export function runHistoricModelingSimulation(
                 netAchieved += netDraw;
               }
             }
-            // Step 2: Cash/GIA (tax-free principal, reduces taxable drag)
-            const currentCPot = isPrimary ? primaryCashGiaPot : partnerCashGiaPot;
+            // Step 2: Spendable Cash/GIA above protected cash reserve floor
+            const currentCPot = getSpendableCashGiaForOwner(owner);
             if (currentCPot > 0 && remaining > 0) {
               const draw = Math.min(currentCPot, remaining);
               executeDeduct('cashGia', draw, owner);
@@ -1852,7 +1877,7 @@ export function runHistoricModelingSimulation(
               remaining -= draw;
               netAchieved += draw;
             }
-            const currentCPot = isPrimary ? primaryCashGiaPot : partnerCashGiaPot;
+            const currentCPot = getSpendableCashGiaForOwner(owner);
             if (currentCPot > 0 && remaining > 0) {
               const draw = Math.min(currentCPot, remaining);
               executeDeduct('cashGia', draw, owner);
@@ -1910,10 +1935,10 @@ export function runHistoricModelingSimulation(
         const primaryStrategy = getDrawdownStrategyForAge(profile, age, false);
         const partnerStrategy = profile.isCouplePlanning ? getDrawdownStrategyForAge(profile, partnerAge, true) : primaryStrategy;
 
-        let priAvailTotal = primaryIsaPot + primaryCashGiaPot + (canAccessPension ? primaryPensionPot : 0);
+        let priAvailTotal = primaryIsaPot + getSpendableCashGiaForOwner('primary') + (canAccessPension ? primaryPensionPot : 0);
         let partAvailTotal = 0;
         if (profile.isCouplePlanning && !partnerDead) {
-          partAvailTotal = partnerIsaPot + partnerCashGiaPot + (partnerCanAccessPension ? partnerPensionPot : 0);
+          partAvailTotal = partnerIsaPot + getSpendableCashGiaForOwner('partner') + (partnerCanAccessPension ? partnerPensionPot : 0);
         }
 
         const totalAvail = priAvailTotal + partAvailTotal;
@@ -1944,7 +1969,7 @@ export function runHistoricModelingSimulation(
         netDrawdownAchieved = priAchieved + partAchieved;
         let householdShortfall = remainingNeeded - netDrawdownAchieved;
 
-        // Household safety fallback: sweep remaining liquid pots and accessible pensions if individual passes didn't cover
+        // Household safety fallback: sweep ISAs, spendable Cash/GIA, accessible pensions, then last-resort protected Cash reserve
         if (householdShortfall > 0) {
           if (primaryIsaPot > 0 && householdShortfall > 0) {
             const draw = Math.min(primaryIsaPot, householdShortfall);
@@ -1958,14 +1983,16 @@ export function runHistoricModelingSimulation(
             householdShortfall -= draw;
             partAchieved += draw;
           }
-          if (primaryCashGiaPot > 0 && householdShortfall > 0) {
-            const draw = Math.min(primaryCashGiaPot, householdShortfall);
+          const priSpendCash = getSpendableCashGiaForOwner('primary');
+          if (priSpendCash > 0 && householdShortfall > 0) {
+            const draw = Math.min(priSpendCash, householdShortfall);
             executeDeduct('cashGia', draw, 'primary');
             householdShortfall -= draw;
             priAchieved += draw;
           }
-          if (profile.isCouplePlanning && !partnerDead && partnerCashGiaPot > 0 && householdShortfall > 0) {
-            const draw = Math.min(partnerCashGiaPot, householdShortfall);
+          const partSpendCash = (profile.isCouplePlanning && !partnerDead) ? getSpendableCashGiaForOwner('partner') : 0;
+          if (partSpendCash > 0 && householdShortfall > 0) {
+            const draw = Math.min(partSpendCash, householdShortfall);
             executeDeduct('cashGia', draw, 'partner');
             householdShortfall -= draw;
             partAchieved += draw;
@@ -1989,6 +2016,19 @@ export function runHistoricModelingSimulation(
               householdShortfall = Math.max(0, householdShortfall - netDraw);
               partAchieved += netDraw;
             }
+          }
+          // Last-resort dip into protected Cash reserve only after ISAs and accessible pensions are exhausted
+          if (householdShortfall > 0 && primaryCashGiaPot > 0) {
+            const draw = Math.min(primaryCashGiaPot, householdShortfall);
+            executeDeduct('cashGia', draw, 'primary');
+            householdShortfall -= draw;
+            priAchieved += draw;
+          }
+          if (householdShortfall > 0 && profile.isCouplePlanning && !partnerDead && partnerCashGiaPot > 0) {
+            const draw = Math.min(partnerCashGiaPot, householdShortfall);
+            executeDeduct('cashGia', draw, 'partner');
+            householdShortfall -= draw;
+            partAchieved += draw;
           }
         }
         netDrawdownAchieved = priAchieved + partAchieved;

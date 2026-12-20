@@ -3382,7 +3382,7 @@ function parseAnnuityTypeConfig(type?: string) {
             suspendCutsInLateRetirement: Boolean(rules.suspendCutsInLateRetirement),
             lateRetirementSuspensionYears: 12,
             floorMultiplier,
-            suppressProsperityRaise: hasMajorCapitalOutflowAtAge(profile, age) || phasedTaxFreeIncomeThisYear > 0,
+            suppressProsperityRaise: hasMajorCapitalOutflowAtAge(profile, age) || phasedTaxFreeIncomeThisYear > 0 || !canAccessPension,
           });
 
           gkSpendingMultiplier = gkStep.nextMultiplier;
