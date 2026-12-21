@@ -386,12 +386,20 @@ export function runPlanAuditAssertions(
     : partLsaCap;
   const minUncryst = rows.reduce((m, r) => Math.min(m, r.primaryUncrystallisedPot ?? 0, r.partnerUncrystallisedPot ?? 0), 0);
   const lsaOk = minPriLsaRem >= -1 && minPartLsaRem >= -1 && minUncryst >= -1;
+  const priCrystRows = rows.filter((r) => (r.primaryCrystallisedThisYear || 0) > 10 || (r.dbTaxFreeLumpSumReceived || 0) > 10);
+  const lastPriCrystRow = priCrystRows.length > 0 ? priCrystRows[priCrystRows.length - 1] : null;
+  const postTranchePriLsaRem = lastPriCrystRow?.primaryLsaRemaining !== undefined ? Math.max(0, Math.round(lastPriCrystRow.primaryLsaRemaining)) : null;
+  const lifetimePriLsaRem = Math.max(0, Math.round(minPriLsaRem));
+  const lsaBridgeDetail =
+    postTranchePriLsaRem !== null && postTranchePriLsaRem > lifetimePriLsaRem + 50
+      ? `Post-tranche Age ${lastPriCrystRow!.age} rem £${postTranchePriLsaRem.toLocaleString()} -> Lifetime rem £${lifetimePriLsaRem.toLocaleString()} after subsequent UFPLS draws.`
+      : `Primary lifetime rem £${lifetimePriLsaRem.toLocaleString()}.`;
   assertions.push({
     id: 'A4',
     check: 'HMRC Individual LSA & Crystallisation Cap',
     status: lsaOk ? 'PASS' : 'FAIL',
     detail: lsaOk
-      ? `All tranches bounded by uncrystallised pot & LSA (Primary rem £${Math.round(Math.max(0, minPriLsaRem)).toLocaleString()}).`
+      ? `All tranches bounded by uncrystallised pot & LSA (${lsaBridgeDetail})`
       : `LSA or uncrystallised balance breached below £0.`,
   });
 

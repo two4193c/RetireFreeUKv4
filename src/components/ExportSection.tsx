@@ -4276,9 +4276,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setTextColor(100, 116, 139);
         const totalLsaUsedFinal = Math.max(0, Math.round(mLsaCap - lastIndivLsaRem));
         const ufplsOtherLsa = Math.max(0, totalLsaUsedFinal - sumPcls - sumDbLump);
+        const lifetimeMinLsaRem = Math.max(
+          0,
+          Math.round(
+            (projections || []).reduce(
+              (m, r) => Math.min(m, isPartnerMember ? (r.partnerLsaRemaining ?? mLsaCap) : (r.primaryLsaRemaining ?? mLsaCap)),
+              mLsaCap
+            )
+          )
+        );
+        const postTableUfplsNote =
+          lastIndivLsaRem > lifetimeMinLsaRem + 50
+            ? ` Subsequent UFPLS draws use £${(lastIndivLsaRem - lifetimeMinLsaRem).toLocaleString()}, leaving £${lifetimeMinLsaRem.toLocaleString()} lifetime LSA at Age ${horizonAge}.`
+            : '';
         const lsaReconNote = (ufplsOtherLsa > 50 || sumDbLump > 0)
-          ? `LSA Reconciliation: Scheduled DC PCLS (£${sumPcls.toLocaleString()})${sumDbLump > 0 ? ` + DB Lump Sum (£${sumDbLump.toLocaleString()})` : ''}${ufplsOtherLsa > 50 ? ` + UFPLS 25% Tax-Free Cash (£${ufplsOtherLsa.toLocaleString()})` : ''} = £${totalLsaUsedFinal.toLocaleString()} LSA Used | £${lastIndivLsaRem.toLocaleString()} LSA Remaining (Indiv. Cap £${Math.round(mLsaCap).toLocaleString()}).`
-          : `Identity: Open Uncryst. - Crystallised + Net Growth = Close Uncryst. Balances strictly reflect ${mName}'s own uncrystallised Workplace + SIPP pots & individual £${Math.round(mLsaCap).toLocaleString()} LSA.`;
+          ? `LSA Reconciliation: Scheduled DC PCLS (£${sumPcls.toLocaleString()})${sumDbLump > 0 ? ` + DB Lump Sum (£${sumDbLump.toLocaleString()})` : ''}${ufplsOtherLsa > 50 ? ` + UFPLS 25% Tax-Free Cash (£${ufplsOtherLsa.toLocaleString()})` : ''} = £${totalLsaUsedFinal.toLocaleString()} LSA Used | £${lastIndivLsaRem.toLocaleString()} LSA Rem. (Cap £${Math.round(mLsaCap).toLocaleString()}).${postTableUfplsNote}`
+          : `Identity: Open Uncryst. - Crystallised + Net Growth = Close Uncryst. Balances strictly reflect ${mName}'s own uncrystallised Workplace + SIPP pots & individual £${Math.round(mLsaCap).toLocaleString()} LSA.${postTableUfplsNote}`;
         const lsaNoteLines: string[] = doc.splitTextToSize(lsaReconNote, 182);
         doc.text(lsaNoteLines, 14, p3Y + 2.6);
         p3Y += 5.5 + Math.max(0, (lsaNoteLines.length - 1) * 2.6);
@@ -6428,9 +6441,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
+      doc.setFontSize(9.5);
       recordTocPage('s13');
-      doc.text('Diagram 3: Annual Net Retirement Drawdown Income & Source Breakdown (Nominal £)', 18, p5Y + 8);
+      doc.text('Diagram 3: Actual Household Consumption by Funding Source (Nominal £, Excl. PCLS->ISA & Surplus)', 18, p5Y + 8);
 
       const d3BoxY = p5Y + 14;
 
@@ -6443,10 +6456,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { age: horizonAge, x: 180 },
       ];
 
-      // Y-Axis Grid Lines & Scales for Nominal Income Chart (£0 to £60k+) — exclude PCLS wrapper transfers
-      const nomIncomes = (projections || []).filter((p) => p.isRetired).map((p) => p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0)));
-      
-      const getNominalTarget = (p, age) => {
+      // Y-Axis Grid Lines & Scales for Nominal Consumption Chart — exclude PCLS wrapper transfers & reinvested surplus
+      const getNominalTarget = (p: YearProjection | undefined, age: number) => {
         let nominal = p?.targetRetirementIncome;
         if (!nominal) {
           const infFact = Math.pow(1 + (profile.expectedInflationRate ?? 2.5) / 100, Math.max(0, age - profile.currentAge));
@@ -6458,6 +6469,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         }
         return nominal;
       };
+
+      const nomIncomes = (projections || []).filter((p) => p.isRetired).map((p) => {
+        const spendable = p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0));
+        return Math.min(getNominalTarget(p, p.age), spendable);
+      });
 
       const nomTargets = (projections || []).filter((p) => p.isRetired).map((p) => getNominalTarget(p, p.age));
       const maxRetIncNom = Math.max(40000, ...nomIncomes, ...nomTargets);
@@ -6495,19 +6511,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const firstNomTarget = targetPointsNom[0]?.targetVal || 0;
       const allNomTargetsEqual = targetPointsNom.every((pt) => Math.abs(pt.targetVal - firstNomTarget) < 1);
 
-      // Stacked Income Layer Bars in Nominal £ (scaled to Net Spendable Income so bars match the Net Target line)
+      // Stacked Consumption Layer Bars in Nominal £ (strictly scaled to Actual Household Consumption, excluding PCLS->ISA & reinvested surplus)
       d3Ages.forEach((item) => {
         const p = (projections || []).find((proj) => proj.age === item.age) || retirementYear;
         const pYear = p.year || (new Date().getFullYear() + (item.age - currentAge));
 
         const stateIncNom = p.statePensionReceived || 0;
-        const dbIncNom = (p.dbPensionIncomeReceived || 0) + (p.taxableFixedIncomeReceived || 0) + (p.taxFreeFixedIncomeReceived || 0);
+        const dbIncNom = (p.dbPensionIncomeReceived || 0) + (p.taxableFixedIncomeReceived || 0) + (p.taxFreeFixedIncomeReceived || 0) + (p.transitionWorkingLivingSpend || 0);
         const annIncNom = p.annuityIncomeReceived || 0;
         const penDrawdownNom = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0));
-        const isaCashDrawdownNom = (p.isaDrawdown || 0) + (p.cashDrawdown || 0);
+        const isaCashDrawdownNom = (p.isaDrawdown || 0) + (p.cashDrawdown || 0) + (p.giltLadderIncomeReceived || 0);
         const grossBarSum = stateIncNom + dbIncNom + annIncNom + penDrawdownNom + isaCashDrawdownNom;
         const spendableNom = p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0));
-        const netScale = grossBarSum > 0 && spendableNom > 0 ? Math.min(1, spendableNom / grossBarSum) : 1;
+        const actualConsumptionNom = Math.min(getNominalTarget(p, item.age), spendableNom);
+        const netScale = grossBarSum > 0 && actualConsumptionNom > 0 ? Math.min(1, actualConsumptionNom / grossBarSum) : 1;
 
         const hState = Math.min(40, ((stateIncNom * netScale) / (maxRetIncNom || 1)) * 40);
         const hDb = Math.min(40, ((dbIncNom * netScale) / (maxRetIncNom || 1)) * 40);
@@ -6611,15 +6628,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.text("Diagram 4: Annual Net Retirement Drawdown Income & Source Breakdown (Today's £ Real Terms)", 18, p5Y + 8);
+      doc.setFontSize(9.5);
+      doc.text("Diagram 4: Actual Household Consumption by Funding Source (Today's £ Real, Excl. PCLS->ISA & Surplus)", 18, p5Y + 8);
 
       const d4BoxY = p5Y + 14;
 
       const realIncomes = (projections || []).filter((p) => p.isRetired).map((p) => {
         const infFact = Math.pow(1 + (profile.expectedInflationRate ?? 2.5) / 100, p.age - currentAge);
         const spendableNom = p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0));
-        return spendableNom / infFact;
+        return Math.min(getNominalTarget(p, p.age), spendableNom) / infFact;
       });
       
       const realTargets = (projections || []).filter((p) => p.isRetired).map((p) => {
@@ -6668,12 +6685,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const infFact = Math.pow(1 + (profile.expectedInflationRate ?? 2.5) / 100, item.age - currentAge);
 
         const stateIncReal = (p.statePensionReceived || 0) / infFact;
-        const dbIncReal = ((p.dbPensionIncomeReceived || 0) + (p.taxableFixedIncomeReceived || 0) + (p.taxFreeFixedIncomeReceived || 0)) / infFact;
+        const dbIncReal = ((p.dbPensionIncomeReceived || 0) + (p.taxableFixedIncomeReceived || 0) + (p.taxFreeFixedIncomeReceived || 0) + (p.transitionWorkingLivingSpend || 0)) / infFact;
         const annIncReal = (p.annuityIncomeReceived || 0) / infFact;
         const penDrawdownReal = Math.max(0, (p.pensionDrawdown || 0) - (p.pclsReinvestedToPots || 0)) / infFact;
-        const isaCashDrawdownReal = ((p.isaDrawdown || 0) + (p.cashDrawdown || 0)) / infFact;
+        const isaCashDrawdownReal = ((p.isaDrawdown || 0) + (p.cashDrawdown || 0) + (p.giltLadderIncomeReceived || 0)) / infFact;
         const grossRealSum = stateIncReal + dbIncReal + annIncReal + penDrawdownReal + isaCashDrawdownReal;
-        const spendableReal = (p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0))) / infFact;
+        const spendableNom4 = p.netLivingIncome ?? Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0));
+        const spendableReal = Math.min(getNominalTarget(p, item.age), spendableNom4) / infFact;
         const netRealScale = grossRealSum > 0 && spendableReal > 0 ? Math.min(1, spendableReal / grossRealSum) : 1;
 
         const hState = Math.min(40, ((stateIncReal * netRealScale) / (maxRetIncReal || 1)) * 40);
