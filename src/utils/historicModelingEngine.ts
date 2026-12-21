@@ -66,6 +66,7 @@ export interface HistoricRunResult {
   isSuccess: boolean;
   depletedAtAge: number | null;
   minPotBalance: number;
+  minRealPotBalance?: number;
   retirementPotBalance: number;
   finalNominalBalance: number;
   finalRealBalance: number;
@@ -233,6 +234,7 @@ export function runHistoricModelingSimulation(
     let depletedAtAge: number | null = null;
     let partnerDead = false;
     let minPotBalance = pensionPot + isaPot + cashGiaPot;
+    let minRealPotBalance = Number.POSITIVE_INFINITY;
     let retirementPotBalance = 0;
 
     let annuityPurchased = false;
@@ -2126,6 +2128,7 @@ export function runHistoricModelingSimulation(
       const totalPotReal = totalPot / cumulativeInflationFactor;
 
       if (totalPot < minPotBalance) minPotBalance = totalPot;
+      if (totalPotReal < minRealPotBalance) minRealPotBalance = totalPotReal;
 
       trajectory.push({
         yearIndex: yr,
@@ -2166,6 +2169,7 @@ export function runHistoricModelingSimulation(
       isSuccess,
       depletedAtAge,
       minPotBalance: Math.round(minPotBalance),
+      minRealPotBalance: Math.round(minRealPotBalance === Number.POSITIVE_INFINITY ? lastSnap.totalPotReal : minRealPotBalance),
       retirementPotBalance: Math.round(retirementPotBalance),
       finalNominalBalance: lastSnap.totalPot,
       finalRealBalance: lastSnap.totalPotReal,

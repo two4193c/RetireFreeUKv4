@@ -227,6 +227,7 @@ export interface AgePercentiles {
   p50PensionPot: number;
   p50IsaPot: number;
   p50CashGiaPot: number;
+  p50GiltLadderPot?: number;
   survivalRate: number; // % of runs with pot > 0 at this age AND income met
   incomeSurvivalRate: number; // % of runs where income is met (even if pot is depleted)
   // Flexible / Dynamic Spending (Guyton-Klinger Guardrails) telemetry (populated when dynamicSpendingRules.enabled)
@@ -582,6 +583,7 @@ function parseAnnuityTypeConfig(type?: string) {
   const simPensionPots: number[][] = Array.from({ length: numSimulations }, () => new Array(numYears).fill(0));
   const simIsaPots: number[][] = Array.from({ length: numSimulations }, () => new Array(numYears).fill(0));
   const simCashGiaPots: number[][] = Array.from({ length: numSimulations }, () => new Array(numYears).fill(0));
+  const simGiltPots: number[][] = Array.from({ length: numSimulations }, () => new Array(numYears).fill(0));
   const simRemainingNeeded: number[][] = Array.from({ length: numSimulations }, () => new Array(numYears).fill(0));
   
   const depletionAges: number[] = [];
@@ -2745,6 +2747,7 @@ function parseAnnuityTypeConfig(type?: string) {
       simPensionPots[sim][yr] = cleanDust(pensionPot / deflator);
       simIsaPots[sim][yr] = cleanDust(isaPot / deflator);
       simCashGiaPots[sim][yr] = cleanDust(cashGiaPot / deflator);
+      simGiltPots[sim][yr] = cleanDust(unmaturedGiltVal / deflator);
       simTotalPots[sim][yr] = cleanDust(totalPot / deflator);
       // Track whether this sim has ever had an unfunded shortfall
       // Once depleted, mark ALL subsequent years as failed (remainingNeeded >= 1)
@@ -2801,6 +2804,7 @@ function parseAnnuityTypeConfig(type?: string) {
     const pensionsThisYr = simPensionPots.map((s) => s[yr]).sort((a, b) => a - b);
     const isasThisYr = simIsaPots.map((s) => s[yr]).sort((a, b) => a - b);
     const cashsThisYr = simCashGiaPots.map((s) => s[yr]).sort((a, b) => a - b);
+    const giltsThisYr = simGiltPots.map((s) => s[yr]).sort((a, b) => a - b);
 
     const survivalRates = (() => {
       let incomeCount = 0;
@@ -2850,6 +2854,7 @@ function parseAnnuityTypeConfig(type?: string) {
       p50PensionPot: Math.round(getPercentile(pensionsThisYr, 50)),
       p50IsaPot: Math.round(getPercentile(isasThisYr, 50)),
       p50CashGiaPot: Math.round(getPercentile(cashsThisYr, 50)),
+      p50GiltLadderPot: Math.round(getPercentile(giltsThisYr, 50)),
       survivalRate: survivalRates.survivalRate,
       incomeSurvivalRate: survivalRates.incomeSurvivalRate,
       ...dynamicFields,

@@ -1597,10 +1597,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           color: planInsights.scorecard.isFullyFunded ? [16, 185, 129] : [225, 29, 72],
         },
         {
-          label: 'Initial SWR',
-          val: `${planInsights.scorecard.initialSwr}%`,
+          label: 'Initial Economic SWR',
+          val: (() => {
+            const firstRet = (projections || []).find((p) => p.isRetired);
+            if (!firstRet) return `${planInsights.scorecard.initialSwr}%`;
+            const grossD = firstRet.totalWithdrawalAmount > 0
+              ? firstRet.totalWithdrawalAmount
+              : (firstRet.pensionDrawdown || 0) + (firstRet.isaDrawdown || 0) + (firstRet.cashDrawdown || 0);
+            const pclsReinv = firstRet.pclsReinvestedToPots || 0;
+            const giltConsumed = firstRet.giltLadderIncomeReceived || 0;
+            const actualOut = Math.max(0, grossD - pclsReinv) + giltConsumed;
+            const recDraw = Math.max(0, grossD - Math.max(firstRet.pclsTaxFreeDrawnThisYear || 0, pclsReinv) - (firstRet.annualIncomeExcess || 0)) + giltConsumed;
+            const openPot = (firstRet.totalPot || 0) + actualOut;
+            const econSwr = openPot > 0 ? Number(((recDraw / openPot) * 100).toFixed(2)) : planInsights.scorecard.initialSwr;
+            return `${econSwr.toFixed(2)}%`;
+          })(),
           sub: (planInsights.scorecard.grossInitialSwr ?? 0) > planInsights.scorecard.initialSwr + 0.05
-            ? `Net of fixed inc. (${planInsights.scorecard.grossInitialSwr}% gross)`
+            ? `Incl. gilt principal (${planInsights.scorecard.grossInitialSwr}% gross)`
             : planInsights.scorecard.swrStatus === 'conservative' ? 'Conservative (<3.4%)' : planInsights.scorecard.swrStatus === 'moderate' ? 'Balanced (3.4%-4.2%)' : 'Elevated (>4.2%)',
           color: planInsights.scorecard.swrStatus === 'conservative' ? [16, 185, 129] : [79, 70, 229],
         },
@@ -3952,12 +3965,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const mCrystEvents = (projections || []).filter((p) =>
           isPartnerMember
             ? (p.partnerCrystallisedThisYear || 0) > 10
-            : (p.primaryCrystallisedThisYear || 0) > 10
+            : (p.primaryCrystallisedThisYear || 0) > 10 || (p.dbTaxFreeLumpSumReceived || 0) > 10
         );
         if (mCrystEvents.length === 0) return;
 
         const displayCrystRows = mCrystEvents.slice(0, 14);
-        const ledgerNeededH = 18 + displayCrystRows.length * 4.8 + 6;
+        const ledgerNeededH = 22 + displayCrystRows.length * 4.8 + 8;
         if (p3Y + ledgerNeededH > 272) {
           doc.addPage();
           curPageNum++;
@@ -3991,6 +4004,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         let sumCryst = 0;
         let sumPcls = 0;
+        let sumDbLump = 0;
         let sumDraw = 0;
         let sumGrowth = 0;
         let lastClosingUncryst = 0;
@@ -4019,6 +4033,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           sumCryst += crystAmt;
           sumPcls += pclsAmt;
+          sumDbLump += dbLumpThisYr;
           sumDraw += toDrawdown;
           sumGrowth += uncrystNetGrowth;
           lastClosingUncryst = closingUncryst;
@@ -4076,12 +4091,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFontSize(5.2);
         doc.setFont('helvetica', 'italic');
         doc.setTextColor(100, 116, 139);
-        doc.text(
-          `Identity: Open Uncryst. - Crystallised + Net Growth = Close Uncryst. Balances strictly reflect ${mName}'s own uncrystallised Workplace + SIPP pots & individual £${Math.round(mLsaCap).toLocaleString()} LSA.`,
-          14,
-          p3Y + 2.6
-        );
-        p3Y += 5.5;
+        const totalLsaUsedFinal = Math.max(0, Math.round(mLsaCap - lastIndivLsaRem));
+        const ufplsOtherLsa = Math.max(0, totalLsaUsedFinal - sumPcls - sumDbLump);
+        const lsaReconNote = (ufplsOtherLsa > 50 || sumDbLump > 0)
+          ? `LSA Reconciliation: Scheduled DC PCLS (£${sumPcls.toLocaleString()})${sumDbLump > 0 ? ` + DB Lump Sum (£${sumDbLump.toLocaleString()})` : ''}${ufplsOtherLsa > 50 ? ` + UFPLS 25% Tax-Free Cash (£${ufplsOtherLsa.toLocaleString()})` : ''} = £${totalLsaUsedFinal.toLocaleString()} LSA Used | £${lastIndivLsaRem.toLocaleString()} LSA Remaining (Indiv. Cap £${Math.round(mLsaCap).toLocaleString()}).`
+          : `Identity: Open Uncryst. - Crystallised + Net Growth = Close Uncryst. Balances strictly reflect ${mName}'s own uncrystallised Workplace + SIPP pots & individual £${Math.round(mLsaCap).toLocaleString()} LSA.`;
+        const lsaNoteLines: string[] = doc.splitTextToSize(lsaReconNote, 182);
+        doc.text(lsaNoteLines, 14, p3Y + 2.6);
+        p3Y += 5.5 + Math.max(0, (lsaNoteLines.length - 1) * 2.6);
       };
 
       renderMemberCrystAuditTable(false);
@@ -5726,7 +5743,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           ages: `${fi.startAge}–${fi.endAge ? fi.endAge : 'Life'}`,
           annualToday: Math.round(fi.annualAmount || 0),
           lumpSum: 0,
-          taxIndex: `${fi.taxable === false ? 'Tax-Free' : 'Taxable'} / ${fi.inflationLinked !== false ? 'CPI' : 'Fixed'}`,
+          taxIndex: `${fi.type === 'tax_free' ? 'Tax-Free' : 'Taxable'} / ${fi.inflationLinked !== false ? 'CPI' : 'Fixed'}`,
           isReviewable: isBenefitFi,
         });
       }
@@ -6989,22 +7006,31 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(8.5);
       doc.text('Median Pot Split Breakdown by Asset Class (P50 Trajectory)', 14, mcY);
 
+      const hasMcGiltCol = (mcNormal.agePercentiles || []).some((p) => (p.p50GiltLadderPot || 0) > 10);
       mcY += 4.5;
       doc.setFillColor(30, 41, 59);
       doc.rect(14, mcY, 182, 6, 'F');
       doc.setTextColor(255, 255, 255);
-      doc.setFontSize(7.5);
+      doc.setFontSize(7.2);
       doc.setFont('helvetica', 'bold');
-      doc.text('Age', 18, mcY + 4.2);
-      doc.text('P50 Pension Pot', 45, mcY + 4.2);
-      doc.text('P50 ISA Pot', 80, mcY + 4.2);
-      doc.text('P50 Cash/GIA Pot', 115, mcY + 4.2);
-      doc.text('Total Median Pot', 150, mcY + 4.2);
+      doc.text('Age', 17, mcY + 4.2);
+      if (hasMcGiltCol) {
+        doc.text('P50 Pension', 40, mcY + 4.2);
+        doc.text('P50 ISA', 72, mcY + 4.2);
+        doc.text('P50 Cash/GIA', 102, mcY + 4.2);
+        doc.text('P50 Gilts', 134, mcY + 4.2);
+        doc.text('Total Median', 162, mcY + 4.2);
+      } else {
+        doc.text('P50 Pension Pot', 45, mcY + 4.2);
+        doc.text('P50 ISA Pot', 80, mcY + 4.2);
+        doc.text('P50 Cash/GIA Pot', 115, mcY + 4.2);
+        doc.text('Total Median Pot', 150, mcY + 4.2);
+      }
 
       mcY += 6;
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(51, 65, 85);
-      doc.setFontSize(7.5);
+      doc.setFontSize(7.2);
 
       const cleanMcPotStr = (v?: number) => (((v ?? 0) < 5 ? 0 : Math.round(v ?? 0)).toLocaleString());
       uniqueMcAges.forEach((a, idx) => {
@@ -7013,13 +7039,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
           doc.rect(14, mcY, 182, 5, 'F');
         }
-        doc.text(`Age ${a}`, 18, mcY + 3.8);
-        doc.text(`£${cleanMcPotStr(rowData?.p50PensionPot)}`, 45, mcY + 3.8);
-        doc.text(`£${cleanMcPotStr(rowData?.p50IsaPot)}`, 80, mcY + 3.8);
-        doc.text(`£${cleanMcPotStr(rowData?.p50CashGiaPot)}`, 115, mcY + 3.8);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(13, 148, 136);
-        doc.text(`£${cleanMcPotStr(rowData?.p50TotalPot)}`, 150, mcY + 3.8);
+        doc.text(`Age ${a}`, 17, mcY + 3.8);
+        if (hasMcGiltCol) {
+          doc.text(`£${cleanMcPotStr(rowData?.p50PensionPot)}`, 40, mcY + 3.8);
+          doc.text(`£${cleanMcPotStr(rowData?.p50IsaPot)}`, 72, mcY + 3.8);
+          doc.text(`£${cleanMcPotStr(rowData?.p50CashGiaPot)}`, 102, mcY + 3.8);
+          doc.text(`£${cleanMcPotStr(rowData?.p50GiltLadderPot)}`, 134, mcY + 3.8);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(13, 148, 136);
+          doc.text(`£${cleanMcPotStr(rowData?.p50TotalPot)}`, 162, mcY + 3.8);
+        } else {
+          doc.text(`£${cleanMcPotStr(rowData?.p50PensionPot)}`, 45, mcY + 3.8);
+          doc.text(`£${cleanMcPotStr(rowData?.p50IsaPot)}`, 80, mcY + 3.8);
+          doc.text(`£${cleanMcPotStr(rowData?.p50CashGiaPot)}`, 115, mcY + 3.8);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(13, 148, 136);
+          doc.text(`£${cleanMcPotStr(rowData?.p50TotalPot)}`, 150, mcY + 3.8);
+        }
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(51, 65, 85);
         mcY += 5;
@@ -7325,22 +7361,31 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(8.5);
       doc.text('Median Pot Split Breakdown under Crash Scenario (P50 Trajectory)', 14, mc2Y);
 
+      const hasCrashGiltCol = (mcCrash.agePercentiles || []).some((p) => (p.p50GiltLadderPot || 0) > 10);
       mc2Y += 4.5;
       doc.setFillColor(153, 27, 27);
       doc.rect(14, mc2Y, 182, 6, 'F');
       doc.setTextColor(255, 255, 255);
-      doc.setFontSize(7.5);
+      doc.setFontSize(7.2);
       doc.setFont('helvetica', 'bold');
-      doc.text('Age', 18, mc2Y + 4.2);
-      doc.text('P50 Pension Pot', 45, mc2Y + 4.2);
-      doc.text('P50 ISA Pot', 80, mc2Y + 4.2);
-      doc.text('P50 Cash/GIA Pot', 115, mc2Y + 4.2);
-      doc.text('Total Median Pot', 150, mc2Y + 4.2);
+      doc.text('Age', 17, mc2Y + 4.2);
+      if (hasCrashGiltCol) {
+        doc.text('P50 Pension', 40, mc2Y + 4.2);
+        doc.text('P50 ISA', 72, mc2Y + 4.2);
+        doc.text('P50 Cash/GIA', 102, mc2Y + 4.2);
+        doc.text('P50 Gilts', 134, mc2Y + 4.2);
+        doc.text('Total Median', 162, mc2Y + 4.2);
+      } else {
+        doc.text('P50 Pension Pot', 45, mc2Y + 4.2);
+        doc.text('P50 ISA Pot', 80, mc2Y + 4.2);
+        doc.text('P50 Cash/GIA Pot', 115, mc2Y + 4.2);
+        doc.text('Total Median Pot', 150, mc2Y + 4.2);
+      }
 
       mc2Y += 6;
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(51, 65, 85);
-      doc.setFontSize(7.5);
+      doc.setFontSize(7.2);
 
       uniqueMcAges.forEach((a, idx) => {
         const rowData = mcCrash.agePercentiles?.find((p) => p.age === a) || mcCrash.agePercentiles?.[mcCrash.agePercentiles.length - 1];
@@ -7348,13 +7393,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFillColor(254, 242, 242);
           doc.rect(14, mc2Y, 182, 5, 'F');
         }
-        doc.text(`Age ${a}`, 18, mc2Y + 3.8);
-        doc.text(`£${cleanMcPotStr(rowData?.p50PensionPot)}`, 45, mc2Y + 3.8);
-        doc.text(`£${cleanMcPotStr(rowData?.p50IsaPot)}`, 80, mc2Y + 3.8);
-        doc.text(`£${cleanMcPotStr(rowData?.p50CashGiaPot)}`, 115, mc2Y + 3.8);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(185, 28, 28);
-        doc.text(`£${cleanMcPotStr(rowData?.p50TotalPot)}`, 150, mc2Y + 3.8);
+        doc.text(`Age ${a}`, 17, mc2Y + 3.8);
+        if (hasCrashGiltCol) {
+          doc.text(`£${cleanMcPotStr(rowData?.p50PensionPot)}`, 40, mc2Y + 3.8);
+          doc.text(`£${cleanMcPotStr(rowData?.p50IsaPot)}`, 72, mc2Y + 3.8);
+          doc.text(`£${cleanMcPotStr(rowData?.p50CashGiaPot)}`, 102, mc2Y + 3.8);
+          doc.text(`£${cleanMcPotStr(rowData?.p50GiltLadderPot)}`, 134, mc2Y + 3.8);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(185, 28, 28);
+          doc.text(`£${cleanMcPotStr(rowData?.p50TotalPot)}`, 162, mc2Y + 3.8);
+        } else {
+          doc.text(`£${cleanMcPotStr(rowData?.p50PensionPot)}`, 45, mc2Y + 3.8);
+          doc.text(`£${cleanMcPotStr(rowData?.p50IsaPot)}`, 80, mc2Y + 3.8);
+          doc.text(`£${cleanMcPotStr(rowData?.p50CashGiaPot)}`, 115, mc2Y + 3.8);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(185, 28, 28);
+          doc.text(`£${cleanMcPotStr(rowData?.p50TotalPot)}`, 150, mc2Y + 3.8);
+        }
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(51, 65, 85);
         mc2Y += 5;
@@ -9291,7 +9346,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           ? ' (or leaving >=10% to charity to cut IHT from 40% to 36%)'
           : '';
         const capNote = spaIhtCheckpoint.wasBasicBandCapped ? ', capped within 20% basic-rate band headroom' : '';
-        const spaText = `State Pension Age (Age ${spaIhtCheckpoint.spaStartAge}) Surplus Spending & IHT Arbitrage Checkpoint: Stay disciplined before State Pension Age while early sequence-of-returns risk is highest. Once State Pensions lock in at Age ${spaIhtCheckpoint.spaStartAge} — if your portfolio is at or above baseline — your Age ${spaIhtCheckpoint.evalAge} unspent terminal IHT-exposed surplus (£${spaIhtCheckpoint.spendableIhtSurplusReal.toLocaleString()} Today's £; ${spaIhtCheckpoint.pensionSharePct}% DC pension) supports up to +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr (net Today's £, PV-discounted for lost compounding${capNote}) in extra lifestyle spending or IHT-exempt gifts across Ages ${spaIhtCheckpoint.spaStartAge}–${spaIhtCheckpoint.windowEndAge}${charityTip}, saving approx. £${spaIhtCheckpoint.estTaxSavedReal.toLocaleString()} (Today's £) vs 40%–67% death taxes. Note: IHT figures assume frozen NRB/RNRB bands (with £2m taper) under deterministic growth; Monte Carlo median wealth is lower — validate actual balances at Age ${spaIhtCheckpoint.spaStartAge} before gifting.`;
+        const mcLastPct = mcNormal.agePercentiles?.[mcNormal.agePercentiles.length - 1];
+        const mcP50TermNote = mcLastPct && (mcLastPct.p50TotalPot ?? 0) > 0
+          ? ` vs Monte Carlo P50 real terminal wealth of £${Math.round(mcLastPct.p50TotalPot).toLocaleString()} — treat +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr as an illustrative deterministic ceiling, not a standing budget`
+          : '; Monte Carlo median wealth is lower';
+        const spaText = `State Pension Age (Age ${spaIhtCheckpoint.spaStartAge}) Surplus Spending & IHT Arbitrage Checkpoint: Stay disciplined before State Pension Age while early sequence-of-returns risk is highest. Once State Pensions lock in at Age ${spaIhtCheckpoint.spaStartAge} — if your portfolio is at or above baseline — your Age ${spaIhtCheckpoint.evalAge} deterministic terminal IHT-exposed surplus (£${spaIhtCheckpoint.spendableIhtSurplusReal.toLocaleString()} Today's £; ${spaIhtCheckpoint.pensionSharePct}% DC pension) supports up to +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr (net Today's £, PV-discounted for lost compounding${capNote}) in extra lifestyle spending or IHT-exempt gifts across Ages ${spaIhtCheckpoint.spaStartAge}–${spaIhtCheckpoint.windowEndAge}${charityTip}, saving approx. £${spaIhtCheckpoint.estTaxSavedReal.toLocaleString()} (Today's £) vs 40%–67% death taxes. Note: IHT figures assume frozen NRB/RNRB bands (with £2m taper) under deterministic growth${mcP50TermNote} — validate actual balances at Age ${spaIhtCheckpoint.spaStartAge} before committing.`;
         const spaLines = doc.splitTextToSize(spaText, 174);
         const spaBoxH = spaLines.length * 3.5 + 5;
         if (mc3Y + spaBoxH > 276) {
@@ -9317,7 +9376,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       );
       if (pipStreams.length > 0) {
         const pipSummary = pipStreams.map((fi) => `${fi.name} (£${Math.round(fi.annualAmount || 0).toLocaleString()}/yr${fi.inflationLinked ? ', CPI-linked' : ', 0% inflation'})`).join('; ');
-        const pipNoteText = `Benefit Longevity Caveat: ${pipSummary} is modeled as a guaranteed lifetime income stream. Because UK disability benefits (such as PIP) can be subject to periodic DWP reassessments prior to State Pension age, maintain a contingency buffer in case this stream changes.`;
+        const pipNoteText = `Benefit Longevity Caveat: ${pipSummary} is modeled as a tax-free, reviewable benefit stream (not unconditionally guaranteed for life). Because UK disability benefits (such as PIP) are subject to periodic DWP reassessments and policy reform, review the Zero-PIP Stress Test and maintain a contingency buffer in case this stream changes.`;
         const pipLines = doc.splitTextToSize(pipNoteText, 174);
         const pipBoxH = pipLines.length * 3.6 + 5;
         if (mc3Y + pipBoxH > 276) {
@@ -9960,12 +10019,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text('Historical Market Context / Event', hasFixedMatrixCol ? 31 : 35, h2Y + 4.2);
         if (hasFixedMatrixCol) {
           doc.text('Final Real', 115, h2Y + 4.2, { align: 'right' });
-          doc.text('Min Pot', 138, h2Y + 4.2, { align: 'right' });
+          doc.text('Min Real', 138, h2Y + 4.2, { align: 'right' });
           doc.text('Flex Status', 166, h2Y + 4.2, { align: 'right' });
           doc.text('Fixed Status', 194.5, h2Y + 4.2, { align: 'right' });
         } else {
           doc.text('Final Real Wealth', 112, h2Y + 4.2);
-          doc.text('Min Pot Balance', 140, h2Y + 4.2);
+          doc.text('Min Real Balance', 140, h2Y + 4.2);
           doc.text('Status', 194, h2Y + 4.2, { align: 'right' });
         }
 
@@ -9989,7 +10048,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
           if (hasFixedMatrixCol) {
             doc.text(`£${Math.round(res.finalRealBalance).toLocaleString()}`, 115, h2Y + 3.8, { align: 'right' });
-            doc.text(`£${Math.round(res.minPotBalance).toLocaleString()}`, 138, h2Y + 3.8, { align: 'right' });
+            doc.text(`£${Math.round(res.minRealPotBalance ?? res.minPotBalance).toLocaleString()}`, 138, h2Y + 3.8, { align: 'right' });
             renderHistStatusCell(res, 166, h2Y + 3.8, true);
             const fixRes = fixedByYear.get(res.startYear);
             if (fixRes) {
@@ -10001,7 +10060,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             }
           } else {
             doc.text(`£${Math.round(res.finalRealBalance).toLocaleString()}`, 112, h2Y + 3.8);
-            doc.text(`£${Math.round(res.minPotBalance).toLocaleString()}`, 140, h2Y + 3.8);
+            doc.text(`£${Math.round(res.minRealPotBalance ?? res.minPotBalance).toLocaleString()}`, 140, h2Y + 3.8);
             renderHistStatusCell(res, 194, h2Y + 3.8, false);
           }
 

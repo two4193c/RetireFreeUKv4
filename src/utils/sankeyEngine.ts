@@ -286,8 +286,8 @@ export function computeCashFlowSankeyData(
       if (partSpousalContrib > 0.5) {
         nodes.push({
           id: 'part_spousal_contrib',
-          label: `${partnerName} Spousal Contribution`,
-          sublabel: 'Household Net Cash Funding',
+          label: `${partnerName} Spousal Transfer`,
+          sublabel: 'Internal Transfer (Not External Income)',
           amount: partSpousalContrib,
           color: '#60a5fa',
           category: 'source',
@@ -297,8 +297,8 @@ export function computeCashFlowSankeyData(
       if (priSpousalContrib > 0.5) {
         nodes.push({
           id: 'pri_spousal_contrib',
-          label: `${primaryName} Net Cash Top-up`,
-          sublabel: 'Household Net Cash Funding',
+          label: `${primaryName} Internal Cash Top-Up`,
+          sublabel: 'Internal Transfer (Not External Income)',
           amount: priSpousalContrib,
           color: '#60a5fa',
           category: 'source',

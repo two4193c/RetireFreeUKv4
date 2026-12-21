@@ -642,20 +642,17 @@ export function computePlanInsights(
     const partnerEmployerMatchAnnual = partnerSalary * ((cleanPartnerPots.employerMatchPercentage || 0) / 100);
     const partnerTotalWorkplaceAnnual = partnerWorkplaceAnnualGross + partnerEmployerMatchAnnual;
 
-    // Check one-off and pot transfer regular contributions for partner (grossing up net SIPP relief-at-source by 1.25)
+    // Check recurring regular one-off contributions for partner (grossing up net SIPP relief-at-source by 1.25).
+    // Exclude single lump-sum / dated potTransfers from the recurring "/yr" rate so multi-year transfers aren't overstated.
     const partnerOneOffPensionAnnual = (profile.oneOffContributions || [])
-      .filter((c) => c.enabled && c.owner === 'partner' && (c.targetPot === 'sipp' || c.targetPot === 'workplace_pension'))
+      .filter((c) => c.enabled && c.owner === 'partner' && (c.targetPot === 'sipp' || c.targetPot === 'workplace_pension') && c.frequency === 'regular_monthly')
       .reduce((sum, c) => {
         const baseAmt = c.frequency === 'regular_monthly' ? (c.grossAmount || 0) * 12 : (c.grossAmount || 0);
         const grossAmt = c.targetPot === 'sipp' && (c as any).sippContributionType !== 'gross' ? baseAmt * 1.25 : baseAmt;
         return sum + grossAmt;
       }, 0);
 
-    const partnerPotTransfersToPension = (profile.potTransfers || [])
-      .filter((t) => t.enabled && t.destinationOwner === 'partner' && (t.destinationPot === 'sipp' || t.destinationPot === 'workplace_pension'))
-      .reduce((sum, t) => sum + (t.amount || 0), 0);
-
-    const partnerAnnualPensionContrib = partnerSippAnnualGross + partnerTotalWorkplaceAnnual + partnerOneOffPensionAnnual + partnerPotTransfersToPension;
+    const partnerAnnualPensionContrib = partnerSippAnnualGross + partnerTotalWorkplaceAnnual + partnerOneOffPensionAnnual;
 
     const projectedPartnerPensionAtRet = retProj ? (retProj.partnerPensionPot || 0) : partPension;
     const projectedPrimaryPensionAtRet = retProj ? (retProj.primaryPensionPot || 0) : priPension;
