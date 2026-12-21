@@ -16,7 +16,7 @@ export const TaxGuideCard: React.FC = () => {
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-primary-100 dark:bg-primary-950/80 text-primary-800 dark:text-primary-300 border border-primary-200 dark:border-primary-800">
                 Official Reference Guide
               </span>
-              <span className="text-xs text-slate-400 dark:text-slate-500 font-semibold">• 2024/25 & 2025/26</span>
+              <span className="text-xs text-slate-400 dark:text-slate-500 font-semibold">• 2026/27</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
               UK Tax Guide
@@ -97,7 +97,7 @@ export const TaxGuideCard: React.FC = () => {
             <Scale className="w-5 h-5 text-primary-600 dark:text-primary-400" />
             <span>UK Income Tax Bands (England, Wales & NI)</span>
           </h3>
-          <span className="text-xs text-slate-500 dark:text-slate-400">Frozen through 2027/28</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">Frozen through 2030/31</span>
         </div>
 
         <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
@@ -141,24 +141,24 @@ export const TaxGuideCard: React.FC = () => {
 
         {/* Scottish Tax Bands Sub-Table */}
         <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-700/80 space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-1">
             <h4 className="font-bold text-slate-900 dark:text-white text-xs flex items-center gap-1.5">
-              <span>🏴󠁧󠁢󠁳󠁣󠁴󠁿 Scottish Tax Rates (2024/25 & 2025/26)</span>
+              <span>🏴󠁧󠁢󠁳󠁣󠁴󠁿 Scottish Tax Rates (2026/27)</span>
             </h4>
-            <span className="text-[10px] font-semibold text-slate-500">Applies to Scottish Taxpayers on Non-Savings Income</span>
+            <span className="text-[10px] font-semibold text-slate-500">Applies to Scottish Taxpayers on Non-Savings Income (Personal Allowance £12,570)</span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
             <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
               <span className="text-slate-500 block text-[10px]">Starter (19%)</span>
-              <span className="font-bold text-slate-900 dark:text-white">£12,571–£14,876</span>
+              <span className="font-bold text-slate-900 dark:text-white">£12,571–£16,537</span>
             </div>
             <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
               <span className="text-slate-500 block text-[10px]">Basic (20%)</span>
-              <span className="font-bold text-slate-900 dark:text-white">£14,877–£26,561</span>
+              <span className="font-bold text-slate-900 dark:text-white">£16,538–£29,526</span>
             </div>
             <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
               <span className="text-slate-500 block text-[10px]">Intermediate (21%)</span>
-              <span className="font-bold text-slate-900 dark:text-white">£26,562–£43,662</span>
+              <span className="font-bold text-slate-900 dark:text-white">£29,527–£43,662</span>
             </div>
             <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
               <span className="text-slate-500 block text-[10px]">Higher (42%)</span>
@@ -249,8 +249,8 @@ export const TaxGuideCard: React.FC = () => {
                 <td className="p-3 font-bold text-primary-600 dark:text-primary-400">Tax-free growth & dividends</td>
               </tr>
               <tr className="bg-slate-50/50 dark:bg-slate-800/30">
-                <td className="p-3 font-extrabold text-slate-900 dark:text-white">Access Age</td>
-                <td className="p-3 text-amber-700 dark:text-amber-300 font-bold">Age 55 (rising to 57 in April 2028)</td>
+                <td className="p-3 font-extrabold text-slate-900 dark:text-white">Access Age (NMPA)</td>
+                <td className="p-3 text-amber-700 dark:text-amber-300 font-bold">Age 55 (rising to 57 from 6 April 2028; 1971–1973 births face a transitional lock-out window without scheme protection)</td>
                 <td className="p-3 font-bold text-primary-600 dark:text-primary-400">Anytime (LISA penalty-free at age 60)</td>
               </tr>
               <tr className="bg-white dark:bg-slate-900">
@@ -260,8 +260,8 @@ export const TaxGuideCard: React.FC = () => {
               </tr>
               <tr className="bg-slate-50/50 dark:bg-slate-800/30">
                 <td className="p-3 font-extrabold text-slate-900 dark:text-white">Inheritance Tax (IHT)</td>
-                <td className="p-3 font-bold text-indigo-600 dark:text-indigo-400">Generally outside estate for IHT</td>
-                <td className="p-3 text-slate-500 dark:text-slate-400">Forms part of taxable estate for IHT</td>
+                <td className="p-3 font-bold text-rose-700 dark:text-rose-400">Finance Act 2026 s.71: Unused DC funds &amp; death benefits fall inside the taxable estate for 40% IHT from 6 April 2027 (spousal exemption still applies on first death; post-75 death also carries beneficiary marginal income tax on withdrawals)</td>
+                <td className="p-3 text-slate-500 dark:text-slate-400">Forms part of taxable estate for IHT (Spousal APS exempt on 1st death)</td>
               </tr>
             </tbody>
           </table>
@@ -297,7 +297,7 @@ export const TaxGuideCard: React.FC = () => {
               <span className="text-purple-600 dark:text-purple-400">£1,073,100</span>
             </h4>
             <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-              Limits tax-free lump sum death benefits paid before age 75 (or serious ill-health lump sums). Excess is taxed at beneficiary's marginal rate.
+              Standard cap of £1,073,100 (reduced £1-for-£1 by lifetime tax-free lump sums) on tax-free lump sum death benefits paid before age 75 or serious ill-health lump sums. Designating pre-75 DC death benefits to Beneficiary Flexi-Access Drawdown avoids LSDBA lump-sum tax testing.
             </p>
           </div>
 
@@ -333,11 +333,12 @@ export const TaxGuideCard: React.FC = () => {
               <span>New State Pension (Post-April 2016)</span>
             </div>
             <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-              The full New State Pension is <strong>£221.20/week</strong> (£11,502.40/year) for 2024/25, rising to <strong>£230.25/week</strong> (£11,973/year) for 2025/26 under the Double Lock guarantee.
+              The full New State Pension is <strong>£241.30/week</strong> (£12,547.60/year) for <strong>2026/27</strong> under the UK <strong>Triple Lock</strong> guarantee (rising annually by the highest of CPI inflation, average earnings growth, or 2.5%).
             </p>
             <ul className="list-disc list-inside space-y-1 text-slate-600 dark:text-slate-400">
-              <li>Requires <strong>35 qualifying NI years</strong> for the full amount</li>
+              <li>Requires <strong>35 qualifying NI years</strong> for the full amount (~£358.50/yr per year)</li>
               <li>Minimum <strong>10 qualifying years</strong> to receive any State Pension</li>
+              <li>2026/27 Class 3 Voluntary NI rate: <strong>£18.40/week</strong> (£956.80/year per gap year)</li>
               <li>Check your forecast at <strong>gov.uk/check-state-pension</strong></li>
               <li>Can be deferred for a <strong>~5.8% increase per year</strong> of deferral</li>
             </ul>
@@ -444,11 +445,11 @@ export const TaxGuideCard: React.FC = () => {
               <span className="text-indigo-600 dark:text-indigo-400">£500 Annual Tax-Free</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-              Dividends earned from non-ISA shares/GIAs above £500/year are taxed according to your income band:
+              Dividends earned from non-ISA shares/GIAs above £500/year are taxed according to your 2026/27 income band:
             </p>
             <ul className="space-y-1 text-slate-600 dark:text-slate-400 list-disc list-inside">
-              <li><strong>Basic Rate:</strong> 8.75%</li>
-              <li><strong>Higher Rate:</strong> 33.75%</li>
+              <li><strong>Basic Rate:</strong> 10.75%</li>
+              <li><strong>Higher Rate:</strong> 35.75%</li>
               <li><strong>Additional Rate:</strong> 39.35%</li>
             </ul>
           </div>
@@ -462,7 +463,7 @@ export const TaxGuideCard: React.FC = () => {
           <span>April 2027 Inheritance Tax (IHT) Pension Inclusion Reform</span>
         </div>
         <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-          From <strong>6 April 2027</strong>, unspent defined contribution pension pots and death benefits will be brought into the scope of UK Inheritance Tax (IHT) at 40% on estates exceeding the Nil-Rate Band (£325k standard + £175k residence).
+          Under <strong>Finance Act 2026 s.71</strong>, from <strong>6 April 2027</strong> unspent defined contribution pension pots and death benefits fall within the taxable estate for UK Inheritance Tax (IHT) at 40% above the frozen Nil-Rate Band (£325k standard + £175k residence, frozen through 2030/31). Spousal exemption still applies on first death, while death at age 75+ also triggers beneficiary marginal income tax on withdrawals.
         </p>
         <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-purple-200 dark:border-purple-800 text-[11px] text-slate-700 dark:text-slate-300 space-y-1">
           <span className="font-bold text-purple-900 dark:text-purple-300 block">Planning Implication:</span>

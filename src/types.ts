@@ -542,6 +542,7 @@ export interface UserProfile {
   // Private Pension Access Age (NMPA or Scheme / Protected Age e.g. 50, 55, 57, 58)
   pensionAccessAge?: number;
   protectedPensionAccessAge?: number; // e.g. protected age 50 or 55 override
+  hasProtectedPensionAge55?: boolean; // Unqualified scheme right before 4 Nov 2021 (FA 2022 s.10)
   lumpSumTargetPot?: LumpSumTargetPot;
   lumpSumSplits?: LumpSumSplit[];
 
@@ -556,6 +557,7 @@ export interface UserProfile {
   partnerCustomLsaAllowance?: number;
   partnerPensionAccessAge?: number;
   partnerProtectedPensionAccessAge?: number;
+  partnerHasProtectedPensionAge55?: boolean;
   partnerLumpSumTargetPot?: LumpSumTargetPot;
   partnerLumpSumSplits?: LumpSumSplit[];
   
@@ -744,6 +746,7 @@ export interface PetGift {
   amount: number;
   yearsAgo: number; // 0 to 7 years
   recipient: string;
+  isJointGift?: boolean; // True only if explicitly gifted 50/50 jointly by both spouses (two £325k NRBs)
 }
 
 export interface IhtEstateSettings {
@@ -754,12 +757,15 @@ export interface IhtEstateSettings {
   passMainResidenceToDescendants: boolean; // Claim RNRB (£175k / £350k) toggle (default: true)
   annualGiftingStrategy: number; // Annual tax-free gifting e.g. £3,000/yr
   annualGiftingEnabled?: boolean; // Explicit toggle to apply annualGiftingStrategy in IHT calculation
+  annualGiftingIsNormalExpenditure?: boolean; // IHTA 1984 s.21 normal expenditure out of income exemption
 
   // Non-Pension Estate & Death Benefits Enhancements
   nonPensionBeneficiary?: 'spouse' | 'descendants' | 'mixed';
   charityGiftingPercent?: number; // e.g. 0% to 20%. If >= 10% of net estate, IHT rate drops from 40% to 36%
-  businessReliefAssets?: number; // AIM ISAs / BPR qualifying shares
-  businessReliefExemptionPercent?: number; // 50% (post-Oct 2024 budget) or 100%
+  businessReliefAssets?: number; // Unlisted BPR qualifying shares / business assets (£2.5m/£5m 100% cap, 50% excess from Apr 2026)
+  businessReliefExemptionPercent?: number; // Legacy override or 100% standard / 50% AIM
+  businessReliefAimAssets?: number; // AIM-listed BPR shares (flat 50% relief outside £2.5m cap from Apr 2026)
+  post75BeneficiaryTaxRate?: 0.20 | 0.40 | 0.45; // Beneficiary marginal income tax rate on post-75 inherited DC pension (default 0.20)
   lifeInsuranceInTrust?: number; // Whole of Life policy in trust payout to cover IHT
   petGifts?: PetGift[]; // Substantial gifts made in last 7 years
 }
@@ -868,14 +874,17 @@ export interface TaxCalculationResult {
   lisaAllowanceLimit: number; // £4,000
   lisaAllowanceRemaining: number;
 
-  // PCLS & LSA (Lump Sum Allowance) details
+  // PCLS, LSA & LSDBA (Lump Sum & Death Benefit Allowance) details
   maxTaxFreeCashCurrentBalance: number;
   projectedPensionAtAccessAge: number;
   maxTaxFreeCashAtAccessAge: number;
   lsaLimit: number;
+  lsdbaLimit?: number; // £1,073,100 standard cap (FA 2004 s.637R)
   pensionAccessAge: number; // 55 or 57 based on DOB / NMPA rules
-  isNmpaRestricted: boolean; // Born on/after 6 April 1971 -> age 57
+  isNmpaRestricted: boolean; // Born on/after 6 April 1971 -> age 57 (or transitional lock-out from 6 Apr 2028)
   isRetirementBeforeAccessAge: boolean; // Warning if targetRetirementAge < pensionAccessAge
+  nmpaTransitionalWarning?: string; // FA 2022 s.10 / HMRC PTM062205 lock-out notice for 6 Apr 1971 - 5 Apr 1973 cohort
+  lisaOpeningAgeWarning?: string; // SI 2017/466 warning if age 40-49 with £0 LISA balance configures contributions
 
   // HMRC PCLS Recycling Rule Warning (Schedule 29 Finance Act 2004)
   isPclsRecyclingRisk: boolean;
@@ -930,6 +939,14 @@ export interface YearProjection {
   primaryLsaRemaining?: number;
   partnerLsaRemaining?: number;
   totalLsaRemaining?: number;
+  primaryLsdbaRemaining?: number;
+  partnerLsdbaRemaining?: number;
+  totalLsdbaRemaining?: number;
+  primaryTaxFreeInheritedPensionPot?: number; // Pre-75 Partner Death Beneficiary FAD (0% Income Tax per ITEPA 2003 s.579CZA)
+  primaryMpaaAutoTriggered?: boolean;
+  partnerMpaaAutoTriggered?: boolean;
+  giltGrossCouponIncome?: number;
+  giaTransferCgtPaid?: number;
 
   // Primary vs Partner Pot Breakdown
   primaryPensionPot?: number;

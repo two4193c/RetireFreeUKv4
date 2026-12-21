@@ -1,7 +1,7 @@
 import { InvestmentPots, UserProfile, YearProjection } from '../types';
-import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
+import { STATE_PENSION_FULL_ANNUAL, LSDBA_STANDARD_LIMIT } from '../config/ukTaxRates';
 import { generateProjections, getProjectionEndAge } from './projectionEngine';
-import { getPensionAccessAge, getPartnerPensionAccessAge } from './ukTaxEngine';
+import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit } from './ukTaxEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 
 export interface SensitivityRow {
@@ -43,6 +43,7 @@ export interface SurvivorScenarioResult {
   isSolvent85?: boolean;
   firstShortfallAge85?: number | null;
   finalRealWealth85?: number;
+  lsdbaNote?: string;
 }
 
 export interface LiquidityRunwayRow {
@@ -60,9 +61,13 @@ export interface LiquidityRunwayRow {
   status: 'Strong' | 'Adequate' | 'Tight';
   essentialTargetNominal: number;
   guaranteedIncome: number;
+  statutoryGuaranteedIncome?: number;
+  reviewableBenefitsIncome?: number;
+  guaranteedIncomeWithReviewable?: number;
   essentialCashNeed: number;
   essentialRunwayYears: number;
   essentialCoveredByGuaranteed: boolean;
+  essentialCoveredWithReviewable?: boolean;
   essentialStatus: 'Strong' | 'Adequate' | 'Tight';
 }
 
@@ -570,7 +575,7 @@ export function computeSurvivorStressTests(
     },
     {
       id: 'part_dies_70',
-      label: `${partnerName} Passes @ Age ${70 + ageDelta} (${primaryName} Age 70, Pre-75)`,
+      label: `${partnerName} Passes @ Age ${70 + ageDelta} (${primaryName} Age 70, ${(70 + ageDelta) < 75 ? 'Pre-75' : 'Post-75'})`,
       deceasedOwner: 'partner',
       deathAgePrimary: Math.max(currentAge + 2, 70),
       retention: 0.75,
@@ -757,6 +762,14 @@ export function computeSurvivorStressTests(
         if (partnerFixedAnnual > 0) lostParts.push(`Fixed/PIP £${Math.round(partnerFixedAnnual).toLocaleString()}`);
         const lostTotal = Math.round(partnerSp + partnerDbAnnual * 0.5 + partnerFixedAnnual);
         const taxDeltaReal = res75.totalTaxReal - baseTotalTaxReal;
+        const snapAtDeath = baseProj.find((r) => r.age === tc.deathAgePrimary) || baseProj[baseProj.length - 1];
+        const inheritedPartnerDcAtDeath = snapAtDeath?.partnerPensionPot ?? 0;
+        const partnerLsaCap = getPartnerLsaLimit(profile);
+        const partnerLsaUsed = Math.max(0, partnerLsaCap - (snapAtDeath?.partnerLsaRemaining ?? partnerLsaCap));
+        const partnerExceedsLsdba = isPre75 && (inheritedPartnerDcAtDeath + partnerLsaUsed > LSDBA_STANDARD_LIMIT);
+        const lsdbaNote = partnerExceedsLsdba
+          ? `Beneficiary FAD avoids LSDBA (£${LSDBA_STANDARD_LIMIT.toLocaleString()}) lump-sum tax on £${Math.round(inheritedPartnerDcAtDeath).toLocaleString()} inherited DC`
+          : undefined;
 
         return {
           id: tc.id,
@@ -777,10 +790,11 @@ export function computeSurvivorStressTests(
           isSolvent85: res85.st.firstShortfallAge === null,
           firstShortfallAge85: res85.st.firstShortfallAge,
           finalRealWealth85: res85.st.finalRealWealth,
+          ...(lsdbaNote ? { lsdbaNote } : {}),
           summaryNote:
             res75.st.firstShortfallAge === null
-              ? `${primaryName} stays solvent to Age ${horizonAge} (${res85.st.firstShortfallAge === null ? `also solvent @ 85%: £${res85.st.finalRealWealth.toLocaleString()} real` : `85% spend shortfalls @ Age ${res85.st.firstShortfallAge}`}; peak ${res75.peakMarginalRatePct}% tax, loses ${lostParts.join(' + ')}/yr).`
-              : `Shortfall begins at Age ${res75.st.firstShortfallAge} after losing ${lostParts.join(' + ')}/yr & 1 Personal Allowance.`,
+              ? `${primaryName} stays solvent to Age ${horizonAge} (${res85.st.firstShortfallAge === null ? `also solvent @ 85%: £${res85.st.finalRealWealth.toLocaleString()} real` : `85% spend shortfalls @ Age ${res85.st.firstShortfallAge}`}; ${isPre75 ? 'Pre-75 0% tax Beneficiary FAD' : `Post-75 taxable DC, peak ${res75.peakMarginalRatePct}% tax`}, loses ${lostParts.join(' + ')}/yr${lsdbaNote ? `; ${lsdbaNote}` : ''}).`
+              : `Shortfall begins at Age ${res75.st.firstShortfallAge} after losing ${lostParts.join(' + ')}/yr & 1 Personal Allowance${lsdbaNote ? ` (${lsdbaNote})` : ''}.`,
         };
       }
 
@@ -793,6 +807,14 @@ export function computeSurvivorStressTests(
       if (primaryFixedAnnual > 0) lostParts.push(`Fixed £${Math.round(primaryFixedAnnual).toLocaleString()}`);
       const lostTotal = Math.round(primarySp + primaryDbAnnual * 0.5 + primaryFixedAnnual);
       const taxDeltaReal = res75.totalTaxReal - baseTotalTaxReal;
+      const snapAtPriDeath = baseProj.find((r) => r.age === tc.deathAgePrimary) || baseProj[baseProj.length - 1];
+      const inheritedPrimaryDcAtDeath = snapAtPriDeath?.primaryPensionPot ?? (snapAtPriDeath?.pensionPot || 0);
+      const primaryLsaCap = getLsaLimit(profile);
+      const primaryLsaUsed = Math.max(0, primaryLsaCap - (snapAtPriDeath?.primaryLsaRemaining ?? primaryLsaCap));
+      const primaryExceedsLsdba = isPre75 && (inheritedPrimaryDcAtDeath + primaryLsaUsed > LSDBA_STANDARD_LIMIT);
+      const priLsdbaNote = primaryExceedsLsdba
+        ? `Beneficiary FAD avoids LSDBA (£${LSDBA_STANDARD_LIMIT.toLocaleString()}) lump-sum tax on £${Math.round(inheritedPrimaryDcAtDeath).toLocaleString()} inherited DC`
+        : undefined;
 
       return {
         id: tc.id,
@@ -813,9 +835,10 @@ export function computeSurvivorStressTests(
         isSolvent85: res85.isSolvent,
         firstShortfallAge85: res85.firstShortfallAge,
         finalRealWealth85: res85.finalRealWealth,
+        ...(priLsdbaNote ? { lsdbaNote: priLsdbaNote } : {}),
         summaryNote: res75.isSolvent
-          ? `${partnerName} stays solvent to Age ${res75.endAge} (${res85.isSolvent ? `also solvent @ 85%: £${res85.finalRealWealth.toLocaleString()} real` : `85% spend shortfalls @ Age ${res85.firstShortfallAge}`}; ${isPre75 ? 'Pre-75 0% tax inherited DC' : `Post-75 taxable DC, peak ${res75.peakMarginalRatePct}% rate`}).`
-          : `${partnerName} faces a shortfall at Age ${res75.firstShortfallAge} (loses ${lostParts.join(' + ')}/yr & 1 Personal Allowance).`,
+          ? `${partnerName} stays solvent to Age ${res75.endAge} (${res85.isSolvent ? `also solvent @ 85%: £${res85.finalRealWealth.toLocaleString()} real` : `85% spend shortfalls @ Age ${res85.firstShortfallAge}`}; ${isPre75 ? 'Pre-75 0% tax Beneficiary FAD' : `Post-75 taxable DC, peak ${res75.peakMarginalRatePct}% rate`}${priLsdbaNote ? `; ${priLsdbaNote}` : ''}).`
+          : `${partnerName} faces a shortfall at Age ${res75.firstShortfallAge} (loses ${lostParts.join(' + ')}/yr & 1 Personal Allowance${priLsdbaNote ? `; ${priLsdbaNote}` : ''}).`,
       };
     });
 }
@@ -872,14 +895,18 @@ export function computeLiquidityRunway(
         ? matchingStage.essentialIncomeFloor
         : baseEssentialReal;
     const essentialNominalForAge = essentialRealForAge * Math.pow(1 + infRate, Math.max(0, p.age - currentAge));
-    const guaranteedIncome =
+    // Strictly separate statutory/contractual guaranteed income from health-assessed reviewable benefits (e.g. PIP)
+    const statutoryGuaranteedIncome =
       (p.statePensionReceived || 0) +
       (p.dbPensionIncomeReceived || 0) +
       (p.annuityIncomeReceived || 0) +
-      (p.taxableFixedIncomeReceived || 0) +
-      (p.taxFreeFixedIncomeReceived || 0);
-    const essentialCashNeed = Math.max(0, essentialNominalForAge - guaranteedIncome);
+      (p.taxableFixedIncomeReceived || 0);
+    const reviewableBenefitsIncome = p.taxFreeFixedIncomeReceived || 0;
+    const guaranteedIncome = statutoryGuaranteedIncome;
+    const guaranteedIncomeWithReviewable = statutoryGuaranteedIncome + reviewableBenefitsIncome;
+    const essentialCashNeed = Math.max(0, essentialNominalForAge - statutoryGuaranteedIncome);
     const essentialCoveredByGuaranteed = essentialCashNeed <= 1;
+    const essentialCoveredWithReviewable = Math.max(0, essentialNominalForAge - guaranteedIncomeWithReviewable) <= 1;
     const essentialRunwayYears = essentialCoveredByGuaranteed
       ? 25
       : Number(Math.min(25, totalLowRiskLiquid / essentialCashNeed).toFixed(1));
@@ -901,9 +928,13 @@ export function computeLiquidityRunway(
       status,
       essentialTargetNominal: Math.round(essentialNominalForAge),
       guaranteedIncome: Math.round(guaranteedIncome),
+      statutoryGuaranteedIncome: Math.round(statutoryGuaranteedIncome),
+      reviewableBenefitsIncome: Math.round(reviewableBenefitsIncome),
+      guaranteedIncomeWithReviewable: Math.round(guaranteedIncomeWithReviewable),
       essentialCashNeed: Math.round(essentialCashNeed),
       essentialRunwayYears,
       essentialCoveredByGuaranteed,
+      essentialCoveredWithReviewable,
       essentialStatus,
     };
   });

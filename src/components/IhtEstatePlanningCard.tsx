@@ -334,6 +334,31 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
                 </p>
               </div>
 
+              {/* Post-75 Beneficiary Income Tax Band */}
+              <div className="space-y-1.5">
+                <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Percent className="w-4 h-4 text-amber-500" />
+                  <span>Post-75 Beneficiary Income Tax Band</span>
+                </label>
+                <select
+                  value={iht.post75BeneficiaryTaxRate ?? 0.20}
+                  onChange={(e) =>
+                    handleUpdateIht(
+                      'post75BeneficiaryTaxRate',
+                      Number(e.target.value) as 0.20 | 0.40 | 0.45
+                    )
+                  }
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl font-semibold text-slate-900 dark:text-white"
+                >
+                  <option value={0.20}>20% Basic — 52% combined</option>
+                  <option value={0.40}>40% Higher — 64% combined</option>
+                  <option value={0.45}>45% Additional — 67% combined</option>
+                </select>
+                <p className="text-[10px] text-slate-400">
+                  Beneficiary marginal tax on post-75 inherited DC withdrawals after 40% IHT.
+                </p>
+              </div>
+
             </div>
           )}
 
@@ -531,10 +556,10 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
                 <p className="text-[10px] text-slate-400">AIM-listed ISA shares or qualifying unquoted business assets held 2+ yrs.</p>
               </div>
 
-              {/* BPR Exemption Percentage (Oct 2024 Budget 50% vs 100%) */}
+              {/* BPR Exemption Percentage (Post-6 April 2026 Reform) */}
               <div className="space-y-1.5">
                 <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                  <span>BPR Relief Rate (Post-Oct 2024 Reform)</span>
+                  <span>BPR Relief Rate (Post-6 April 2026 Reform)</span>
                   <span className="font-extrabold text-indigo-600 dark:text-indigo-400">
                     {iht.businessReliefExemptionPercent ?? 50}% Relief
                   </span>
@@ -544,10 +569,10 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
                   onChange={(e) => handleUpdateIht('businessReliefExemptionPercent', Number(e.target.value))}
                   className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl font-semibold text-slate-900 dark:text-white"
                 >
-                  <option value={50}>50% Relief (Effective 20% IHT - Oct 2024 Budget Standard)</option>
-                  <option value={100}>100% Relief (Under £1m BPR Threshold / Legacy Rules)</option>
+                  <option value={50}>50% Relief (Flat 50% on AIM-Listed Shares Outside Cap / Excess Above £2.5m)</option>
+                  <option value={100}>100% Relief (£2.5m Individual / £5m Couple BPR Cap; 50% Above Cap)</option>
                 </select>
-                <p className="text-[10px] text-slate-400">October 2024 UK Budget introduced 50% BPR relief on AIM shares.</p>
+                <p className="text-[10px] text-slate-400">Post-6 April 2026 statutory BPR: £2.5m individual / £5m couple 100% BPR allowance (50% relief above cap; flat 50% on AIM-listed shares outside cap).</p>
               </div>
 
               {/* Whole of Life Insurance Policy in Trust */}
@@ -1069,7 +1094,7 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
                     <li className="flex items-start gap-2">
                       <span className="text-primary-500 font-bold">•</span>
                       <span>
-                        <strong className="text-slate-900 dark:text-white">Death Before Age 75:</strong> Beneficiaries can withdraw inherited pension funds <strong className="text-primary-600 dark:text-primary-400">100% Tax-Free</strong> for Income Tax (up to £1,073,100 LSDBA limit).
+                        <strong className="text-slate-900 dark:text-white">Death Before Age 75 &amp; LSDBA (£1,073,100):</strong> Lump-sum death benefits are Income Tax-free up to remaining LSDBA (£1,073,100 standard cap reduced £1-for-£1 by lifetime tax-free lump sums). <strong className="text-primary-600 dark:text-primary-400">Designating pre-75 DC death benefits to Beneficiary Flexi-Access Drawdown (FAD) avoids LSDBA lump-sum tax testing.</strong>
                       </span>
                     </li>
                     <li className="flex items-start gap-2">

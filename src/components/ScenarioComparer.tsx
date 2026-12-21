@@ -229,7 +229,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
         startAge: stateAge,
         startYear,
         annualAmount: amount,
-        indexing: 'Double Lock / CPI',
+        indexing: 'Triple Lock / CPI',
       });
     }
 
@@ -246,7 +246,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
         startAge: partStateAge,
         startYear,
         annualAmount: amount,
-        indexing: 'Double Lock / CPI',
+        indexing: 'Triple Lock / CPI',
       });
     }
 

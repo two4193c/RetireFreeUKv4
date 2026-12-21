@@ -73,7 +73,8 @@ describe('Bug Fixes Verification Suite', () => {
         statePensionAge: 67,
         includeStatePension: true,
         qualifyingYears: 35,
-        enableTripleLock: false, // fixed for simplicity
+        enableTripleLock: false, // CPI-only; set 0% inflation to verify exact base STATE_PENSION_FULL_ANNUAL
+        expectedInflationRate: 0,
         statePensionAmountAnnual: undefined as any,
         fullStatePensionAmount: undefined as any,
       };

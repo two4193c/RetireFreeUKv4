@@ -1,4 +1,13 @@
 import { GiltLadderConfig, GiltLadderRung, GiltLadderSummary, UserProfile, InvestmentPots } from '../types';
+import { PERSONAL_ALLOWANCE, RUK_BASIC_THRESHOLD, RUK_ADDITIONAL_THRESHOLD } from '../config/ukTaxRates';
+import { getTaxBandInflationMultiplier } from './ukTaxEngine';
+
+export interface GiltLadderRungWithGross extends GiltLadderRung {
+  /** Total gross coupon cashflow received in this rung's year (own coupon + gross coupons from longer-dated rungs). */
+  annualGrossCouponCashflow: number;
+  /** Gross coupons received in this rung's year from longer-dated unmatured rungs (before tax). */
+  futureGrossCouponsReceived: number;
+}
 
 export interface GiltReferenceData {
   isin: string;
@@ -171,13 +180,17 @@ export interface CouponTaxRateOptions {
   isRetired?: boolean;
   /** Estimated post-retirement taxable income (used instead of pre-retirement salary when retired). */
   estimatedRetirementIncome?: number;
-  /** Estimated annual gross gilt coupon/savings interest (£) to apply UK Personal Savings Allowance (PSA). */
+  /** Estimated annual gross gilt coupon/savings interest (£) to apply UK Personal Savings Allowance (PSA) & Starting Rate for Savings. */
   estimatedAnnualCouponIncome?: number;
+  /** Inflation multiplier applied to UK Personal Allowance & Income Tax band thresholds when purchaseAge > currentAge. */
+  taxBandInflationMultiplier?: number;
 }
 
 /**
  * Determines the effective marginal income tax rate on Gilt coupons based on funding source,
- * investor tax bracket, retirement status, and UK Personal Savings Allowance (£1,000 basic / £500 higher / £0 additional).
+ * investor tax bracket, retirement status, £5,000 Starting Rate for Savings (ITA 2007 s.12B),
+ * UK Personal Savings Allowance (£1,000 basic / £500 higher / £0 additional),
+ * and inflation-scaled income tax thresholds when purchased in a future tax year.
  */
 export function getCouponTaxRate(
   fundingSource: GiltLadderConfig['fundingSource'],
@@ -190,8 +203,16 @@ export function getCouponTaxRate(
     return 0.0;
   }
 
+  const bandMult = Math.max(1, options?.taxBandInflationMultiplier ?? 1);
+  const paThreshold = PERSONAL_ALLOWANCE * bandMult;
+  const basicCeiling = (PERSONAL_ALLOWANCE + RUK_BASIC_THRESHOLD) * bandMult;
+  const additionalThreshold = RUK_ADDITIONAL_THRESHOLD * bandMult;
+  const STARTING_RATE_SAVINGS_MAX = 5_000;
+
   let marginalRate: number;
   let personalSavingsAllowance: number;
+  let startingRateAllowance = 0;
+  let unusedPersonalAllowance = 0;
 
   if (taxBracketOverride && taxBracketOverride !== 'auto') {
     switch (taxBracketOverride) {
@@ -219,13 +240,23 @@ export function getCouponTaxRate(
       ? (options.estimatedRetirementIncome ?? 30000)
       : profileGrossSalary;
 
-    if (effectiveIncome > 125140) {
+    const nonSavingsAbovePa = Math.max(0, effectiveIncome - paThreshold);
+    unusedPersonalAllowance = Math.max(0, paThreshold - effectiveIncome);
+    startingRateAllowance = Math.max(0, STARTING_RATE_SAVINGS_MAX - nonSavingsAbovePa);
+
+    if (effectiveIncome > additionalThreshold) {
       marginalRate = 0.45;
       personalSavingsAllowance = 0;
-    } else if (effectiveIncome > 50270) {
+    } else if (effectiveIncome > basicCeiling) {
       marginalRate = 0.40;
       personalSavingsAllowance = 500;
-    } else if (effectiveIncome <= 12570) {
+    } else if (effectiveIncome <= paThreshold) {
+      // Below PA: 0% marginal rate on initial savings; if coupon income is supplied and exceeds
+      // unused PA + £5,000 Starting Rate for Savings + £1,000 PSA, excess is taxed at 20% basic rate.
+      marginalRate = options?.estimatedAnnualCouponIncome !== undefined ? 0.20 : 0.0;
+      personalSavingsAllowance = 1000;
+    } else if (effectiveIncome < paThreshold + STARTING_RATE_SAVINGS_MAX && options?.estimatedAnnualCouponIncome === undefined) {
+      // Within £5,000 Starting Rate for Savings band when coupon size is not specified
       marginalRate = 0.0;
       personalSavingsAllowance = 1000;
     } else {
@@ -234,13 +265,14 @@ export function getCouponTaxRate(
     }
   }
 
-  // Factor in UK Personal Savings Allowance when annual coupon/interest income is provided
+  // Factor in unused PA, £5,000 Starting Rate for Savings (ITA 2007 s.12B), and UK PSA when annual coupon income is provided
   if (
     marginalRate > 0 &&
     options?.estimatedAnnualCouponIncome !== undefined &&
     options.estimatedAnnualCouponIncome > 0
   ) {
-    const taxableCoupon = Math.max(0, options.estimatedAnnualCouponIncome - personalSavingsAllowance);
+    const totalZeroRateHeadroom = unusedPersonalAllowance + startingRateAllowance + personalSavingsAllowance;
+    const taxableCoupon = Math.max(0, options.estimatedAnnualCouponIncome - totalZeroRateHeadroom);
     return marginalRate * (taxableCoupon / options.estimatedAnnualCouponIncome);
   }
 
@@ -337,12 +369,21 @@ export function calculateGiltLadder(
     ? new Date(personDOB).getFullYear()
     : currentYear - personCurrentAge;
 
+  const inflationRate = (profile.expectedInflationRate ?? 2.5) / 100;
+  const yearsUntilPurchase = Math.max(0, purchaseAge - personCurrentAge);
+  const purchaseCalendarYear = currentYear + yearsUntilPurchase;
+  const cumulativeInflationToPurchase = Math.pow(1 + inflationRate, yearsUntilPurchase);
+  const taxBandInflationMultiplier = yearsUntilPurchase > 0
+    ? getTaxBandInflationMultiplier(profile, purchaseCalendarYear, cumulativeInflationToPurchase, currentYear)
+    : 1;
+
   const isRetiredAtPurchase = purchaseAge >= personRetireAge;
-  const estimatedRetirementIncome = profile.isCouplePlanning
+  const baseRetirementIncome = profile.isCouplePlanning
     ? (profile.targetRetirementIncomeAnnual || 30000) / 2
     : (profile.targetRetirementIncomeAnnual || 30000);
-
-  const inflationRate = (profile.expectedInflationRate ?? 2.5) / 100;
+  const estimatedRetirementIncome = yearsUntilPurchase > 0
+    ? baseRetirementIncome * cumulativeInflationToPurchase
+    : baseRetirementIncome;
   const isInflationLinked = Boolean(config.inflationLinked || config.inflationAdjusted);
   const defaultYtm = Math.max(-99, Number.isFinite(config.customYieldPercent ?? 4.35) ? (config.customYieldPercent ?? 4.35) : 4.35);
   const resolvedGiltType: 'low_coupon' | 'benchmark' | 'custom' = config.giltType
@@ -371,6 +412,7 @@ export function calculateGiltLadder(
     grossCouponIncome: number;
     netCouponIncome: number;
     futureCouponsReceived: number;
+    futureGrossCouponsReceived: number;
     totalNetPayout: number;
     taxFreeGain: number;
     taxPaid: number;
@@ -407,6 +449,7 @@ export function calculateGiltLadder(
       grossCouponIncome: 0,
       netCouponIncome: 0,
       futureCouponsReceived: 0,
+      futureGrossCouponsReceived: 0,
       totalNetPayout: 0,
       taxFreeGain: 0,
       taxPaid: 0,
@@ -426,6 +469,7 @@ export function calculateGiltLadder(
       isRetired: isRetiredAtPurchase,
       estimatedRetirementIncome,
       estimatedAnnualCouponIncome: avgAnnualGrossCoupon,
+      taxBandInflationMultiplier,
     }
   );
 
@@ -434,17 +478,20 @@ export function calculateGiltLadder(
     const current = rawRungs[i];
     const netCouponPerPound = (current.couponPercent / 100) * (1 - couponTaxRate);
 
-    // Sum net coupons coming in year `i` from all longer-dated gilts (j > i)
+    // Sum gross and net coupons coming in year `i` from all longer-dated gilts (j > i)
     let couponsFromFutureRungs = 0;
+    let grossCouponsFromFutureRungs = 0;
     let couponsTaxFromFutureRungs = 0;
     for (let j = i + 1; j < durationYears; j++) {
       const futureRung = rawRungs[j];
       const futureGrossCoupon = futureRung.nominal * (futureRung.couponPercent / 100);
       const futureNetCoupon = futureGrossCoupon * (1 - couponTaxRate);
+      grossCouponsFromFutureRungs += futureGrossCoupon;
       couponsFromFutureRungs += futureNetCoupon;
       couponsTaxFromFutureRungs += (futureGrossCoupon - futureNetCoupon);
     }
     current.futureCouponsReceived = Math.round(couponsFromFutureRungs);
+    current.futureGrossCouponsReceived = Math.round(grossCouponsFromFutureRungs);
 
     // Remaining cash needed from rung `i` at maturity
     const netCashNeeded = Math.max(0, current.targetNetCashflow - couponsFromFutureRungs);
@@ -487,6 +534,7 @@ export function calculateGiltLadder(
       isRetired: isRetiredAtPurchase,
       estimatedRetirementIncome,
       estimatedAnnualCouponIncome: estAnnualBankInterest,
+      taxBandInflationMultiplier,
     }
   );
   const bankNetYield = Math.max(-0.99, bankGrossYield * (1 - bankInterestTaxRate));
@@ -529,7 +577,7 @@ export function calculateGiltLadder(
     isFundingSufficient = available >= totalUpfrontCost;
   }
 
-  const finalRungs: GiltLadderRung[] = rawRungs.map((r) => ({
+  const finalRungs: GiltLadderRungWithGross[] = rawRungs.map((r) => ({
     year: r.year,
     age: r.age,
     giltName: r.giltName,
@@ -544,7 +592,9 @@ export function calculateGiltLadder(
     grossCouponIncome: r.grossCouponIncome,
     netCouponIncome: r.netCouponIncome,
     annualCouponCashflow: r.netCouponIncome + (r.futureCouponsReceived || 0),
+    annualGrossCouponCashflow: r.grossCouponIncome + (r.futureGrossCouponsReceived || 0),
     futureCouponsReceived: r.futureCouponsReceived,
+    futureGrossCouponsReceived: r.futureGrossCouponsReceived,
     totalNetPayout: r.totalNetPayout,
     taxFreeGain: r.taxFreeGain,
     taxFreeCapitalGain: r.taxFreeGain,

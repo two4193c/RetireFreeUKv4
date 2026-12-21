@@ -9,7 +9,7 @@
  * - Guyton-Klinger net-withdrawal-rate dynamic spending guardrails
  */
 
-import { ISA_ANNUAL_LIMIT, LISA_ANNUAL_LIMIT } from '../config/ukTaxRates';
+import { ISA_ANNUAL_LIMIT, LISA_ANNUAL_LIMIT, TRIPLE_LOCK_MIN_FLOOR, LISA_PENALTY_FREE_AGE, LISA_EARLY_WITHDRAWAL_PENALTY } from '../config/ukTaxRates';
 import type { UserProfile, InvestmentPots } from '../types';
 
 export function clampFiniteNumber(
@@ -480,6 +480,52 @@ export function hasMajorCapitalOutflowAtAge(
       ev.age === evalAge &&
       (ev.amount || 0) >= minAmount
   );
+}
+
+/**
+ * Computes the exact working fraction w in (0, 1) of the transition calendar year when
+ * targetRetirementInputMode === 'date' specifies a mid-year departure date (e.g. '2027-07-01' -> 0.50).
+ * Returns 0 when retirement is age-based or falls on 1 January / outside the transition row.
+ */
+/**
+ * Computes the cumulative UK State Pension indexation factor from Year 0 to `yearOffset`.
+ * - When `enableTripleLock === true`: compounds at `max(2.5%, CPI)` (UK Triple Lock floor,
+ *   matching `excelFormulaExporter.ts` Settings!B15).
+ * - When `enableTripleLock === false`: compounds at plain CPI (`inflationRatePercent`),
+ *   matching the PDF/UI disclosure ("CPI") rather than freezing at 0% nominal.
+ */
+export function computeStatePensionIndexFactor(
+  inflationRatePercent: number,
+  yearOffset: number,
+  enableTripleLock: boolean = true
+): number {
+  const cpi = clampFiniteNumber(inflationRatePercent, 2.5, -50, 100) / 100;
+  const yrs = Math.max(0, clampFiniteNumber(yearOffset, 0));
+  const rate = enableTripleLock ? Math.max(TRIPLE_LOCK_MIN_FLOOR, cpi) : cpi;
+  return Math.pow(1 + rate, yrs);
+}
+
+/**
+ * Computes gross LISA withdrawal, net cash received, and HMRC 25% early-withdrawal penalty
+ * (Lifetime ISA Regulations 2017, SI 2017/466 reg. 11) when drawing from a LISA before age 60.
+ */
+export function computeLisaWithdrawalForNetNeed(
+  netNeeded: number,
+  lisaBalance: number,
+  ownerAge: number
+): { grossDrawn: number; netReceived: number; penalty: number } {
+  const need = Math.max(0, clampFiniteNumber(netNeeded, 0));
+  const bal = Math.max(0, clampFiniteNumber(lisaBalance, 0));
+  if (need <= 0 || bal <= 0) return { grossDrawn: 0, netReceived: 0, penalty: 0 };
+  if (ownerAge >= LISA_PENALTY_FREE_AGE) {
+    const grossDrawn = Math.min(bal, need);
+    return { grossDrawn, netReceived: grossDrawn, penalty: 0 };
+  }
+  const grossRequired = need / (1 - LISA_EARLY_WITHDRAWAL_PENALTY);
+  const grossDrawn = Math.min(bal, grossRequired);
+  const penalty = grossDrawn * LISA_EARLY_WITHDRAWAL_PENALTY;
+  const netReceived = grossDrawn - penalty;
+  return { grossDrawn, netReceived, penalty };
 }
 
 /**

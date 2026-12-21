@@ -24,10 +24,18 @@ import {
   SCOT_TOP_RATE,
   EMPLOYER_NI_RATE,
   LSA_STANDARD_LIMIT,
+  LSDBA_STANDARD_LIMIT,
   PENSION_ANNUAL_ALLOWANCE,
+  MPAA_LIMIT,
   ISA_ANNUAL_LIMIT,
   LISA_ANNUAL_LIMIT,
+  LISA_MAX_OPENING_AGE,
+  LISA_MAX_CONTRIBUTION_AGE,
+  PCLS_RECYCLING_THRESHOLD,
+  PCLS_RECYCLING_PERCENTAGE,
   STATE_PENSION_FULL_ANNUAL,
+  NMPA_CURRENT,
+  NMPA_FROM_2028,
 } from '../config/ukTaxRates';
 
 export const DEFAULT_TAX_BAND_UNFREEZE_YEAR = 2031;
@@ -244,25 +252,145 @@ export function computeIncomeTaxOnAmount(
   return { tax, marginalRate };
 }
 
-export function getPensionAccessAge(profile: UserProfile): number {
-  if (profile.pensionAccessAge !== undefined && profile.pensionAccessAge !== null && !isNaN(profile.pensionAccessAge) && profile.pensionAccessAge > 0) {
-    return profile.pensionAccessAge;
+function parseUtcIsoDate(dateStr?: string): { year: number; month: number; day: number; ms: number } | null {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const trimmed = dateStr.trim();
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(trimmed);
+  if (isoMatch) {
+    const year = parseInt(isoMatch[1], 10);
+    const month = parseInt(isoMatch[2], 10) - 1;
+    const day = parseInt(isoMatch[3], 10);
+    const ms = Date.UTC(year, month, day);
+    if (!isNaN(ms)) return { year, month, day, ms };
   }
-  if (profile.protectedPensionAccessAge !== undefined && profile.protectedPensionAccessAge !== null && !isNaN(profile.protectedPensionAccessAge) && profile.protectedPensionAccessAge > 0) {
-    return profile.protectedPensionAccessAge;
+  const parsed = new Date(trimmed);
+  if (isNaN(parsed.getTime())) return null;
+  const year = parsed.getUTCFullYear();
+  const month = parsed.getUTCMonth();
+  const day = parsed.getUTCDate();
+  return { year, month, day, ms: Date.UTC(year, month, day) };
+}
+
+const NMPA_TRANSITIONAL_COHORT_START_MS = Date.UTC(1971, 3, 6); // 6 April 1971
+const NMPA_TRANSITIONAL_COHORT_END_MS = Date.UTC(1973, 3, 5);   // 5 April 1973
+const NMPA_INCREASE_EFFECTIVE_MS = Date.UTC(2028, 3, 6);        // 6 April 2028
+
+/**
+ * Evaluates statutory Normal Minimum Pension Age (NMPA) under Finance Act 2022 s.10 & HMRC PTM062205,
+ * including the 6 April 1971 – 5 April 1973 transitional lock-out cohort.
+ */
+export function evaluateNmpaStatus(
+  profile: UserProfile,
+  isPartner: boolean = false
+): { accessAge: number; isTransitionalCohort: boolean; isTransitionalLockedOut: boolean; transitionalWarning?: string } {
+  const explicitAccessAge = isPartner ? profile.partnerPensionAccessAge : profile.pensionAccessAge;
+  if (explicitAccessAge !== undefined && explicitAccessAge !== null && !isNaN(explicitAccessAge) && explicitAccessAge > 0) {
+    return { accessAge: explicitAccessAge, isTransitionalCohort: false, isTransitionalLockedOut: false };
   }
-  if (profile.dateOfBirth) {
-    const dob = new Date(profile.dateOfBirth);
-    if (!isNaN(dob.getTime())) {
-      // Born before 6 April 1973 -> Normal Minimum Pension Age (NMPA) is 55
-      // Born on or after 6 April 1973 -> NMPA increases to 57 starting 6 April 2028
-      const cutoff = new Date('1973-04-06');
-      return dob < cutoff ? 55 : 57;
+  const protectedAccessAge = isPartner ? profile.partnerProtectedPensionAccessAge : profile.protectedPensionAccessAge;
+  if (protectedAccessAge !== undefined && protectedAccessAge !== null && !isNaN(protectedAccessAge) && protectedAccessAge > 0) {
+    return { accessAge: protectedAccessAge, isTransitionalCohort: false, isTransitionalLockedOut: false };
+  }
+  const hasProtected55 = isPartner
+    ? Boolean(profile.partnerHasProtectedPensionAge55)
+    : Boolean(profile.hasProtectedPensionAge55);
+  if (hasProtected55) {
+    return { accessAge: NMPA_CURRENT, isTransitionalCohort: false, isTransitionalLockedOut: false };
+  }
+
+  const dobStr = isPartner ? (profile.partnerDateOfBirth ?? profile.dateOfBirth) : profile.dateOfBirth;
+  const dob = parseUtcIsoDate(dobStr);
+  if (dob) {
+    if (dob.ms < NMPA_TRANSITIONAL_COHORT_START_MS) {
+      return { accessAge: NMPA_CURRENT, isTransitionalCohort: false, isTransitionalLockedOut: false };
     }
+    if (dob.ms > NMPA_TRANSITIONAL_COHORT_END_MS) {
+      return { accessAge: NMPA_FROM_2028, isTransitionalCohort: false, isTransitionalLockedOut: false };
+    }
+
+    // Transitional cohort: DOB between 6 April 1971 and 5 April 1973 inclusive.
+    // Reaches age 55 before 6 April 2028, but turns 57 on or after 6 April 2028.
+    const turns55Ms = Date.UTC(dob.year + NMPA_CURRENT, dob.month, dob.day);
+    const turns57Ms = Date.UTC(dob.year + NMPA_FROM_2028, dob.month, dob.day);
+
+    const targetDateStr = isPartner ? profile.partnerTargetRetirementDate : profile.targetRetirementDate;
+    const targetInputMode = isPartner ? profile.partnerTargetRetirementInputMode : profile.targetRetirementInputMode;
+    const targetRetAge = isPartner
+      ? (profile.partnerTargetRetirementAge ?? profile.partnerRetirementAge)
+      : profile.targetRetirementAge;
+    const lumpSumTiming = isPartner ? profile.partnerLumpSumTiming : profile.lumpSumTiming;
+    const lumpSumCustomAge = isPartner ? profile.partnerLumpSumCustomAge : profile.lumpSumCustomAge;
+
+    let isLockedOut = turns55Ms >= NMPA_INCREASE_EFFECTIVE_MS;
+
+    // Check explicit target retirement date falling on/after 6 April 2028 while still under age 57
+    const parsedTargetDate = parseUtcIsoDate(targetDateStr);
+    if (parsedTargetDate && parsedTargetDate.ms >= NMPA_INCREASE_EFFECTIVE_MS && parsedTargetDate.ms < turns57Ms) {
+      isLockedOut = true;
+    }
+
+    // Check target retirement age falling in [55, 57) on/after 6 April 2028
+    if (
+      !isLockedOut &&
+      targetInputMode !== 'date' &&
+      targetRetAge !== undefined &&
+      targetRetAge >= NMPA_CURRENT &&
+      targetRetAge < NMPA_FROM_2028
+    ) {
+      const wholeYears = Math.floor(targetRetAge);
+      const extraMonths = Math.round((targetRetAge - wholeYears) * 12);
+      const targetAgeDateMs = Date.UTC(dob.year + wholeYears, dob.month + extraMonths, dob.day);
+      if (targetAgeDateMs >= NMPA_INCREASE_EFFECTIVE_MS && targetAgeDateMs < turns57Ms) {
+        isLockedOut = true;
+      }
+    }
+
+    // Check custom PCLS take age falling in [55, 57) on/after 6 April 2028
+    if (
+      !isLockedOut &&
+      lumpSumTiming === 'custom' &&
+      lumpSumCustomAge !== undefined &&
+      lumpSumCustomAge >= NMPA_CURRENT &&
+      lumpSumCustomAge < NMPA_FROM_2028
+    ) {
+      const wholeYears = Math.floor(lumpSumCustomAge);
+      const extraMonths = Math.round((lumpSumCustomAge - wholeYears) * 12);
+      const customAgeDateMs = Date.UTC(dob.year + wholeYears, dob.month + extraMonths, dob.day);
+      if (customAgeDateMs >= NMPA_INCREASE_EFFECTIVE_MS && customAgeDateMs < turns57Ms) {
+        isLockedOut = true;
+      }
+    }
+
+    if (isLockedOut) {
+      return {
+        accessAge: NMPA_FROM_2028,
+        isTransitionalCohort: true,
+        isTransitionalLockedOut: true,
+        transitionalWarning:
+          'HMRC NMPA Transitional Lock-Out (FA 2022 s.10 / PTM062205): Born between 6 April 1971 and 5 April 1973, your planned access falls on or after 6 April 2028 while under age 57. Without a Protected Pension Age (55) established before 4 November 2021, uncrystallised pension access is locked out until age 57 unless benefits are crystallised before 6 April 2028.',
+      };
+    }
+
+    return {
+      accessAge: NMPA_CURRENT,
+      isTransitionalCohort: true,
+      isTransitionalLockedOut: false,
+      transitionalWarning:
+        'HMRC NMPA Transitional Window (FA 2022 s.10 / PTM062205): Born between 6 April 1971 and 5 April 1973, you can access your pension from age 55 before 6 April 2028. Any uncrystallised pension not accessed before 6 April 2028 will be locked out until age 57 unless you hold a Protected Pension Age (55).',
+    };
   }
-  const age = profile.currentAge ?? 35;
+
+  const age = isPartner ? (profile.partnerCurrentAge ?? profile.currentAge ?? 35) : (profile.currentAge ?? 35);
   const birthYear = new Date().getFullYear() - age;
-  return birthYear < 1973 ? 55 : 57;
+  return {
+    accessAge: birthYear < 1973 ? NMPA_CURRENT : NMPA_FROM_2028,
+    isTransitionalCohort: false,
+    isTransitionalLockedOut: false,
+  };
+}
+
+export function getPensionAccessAge(profile: UserProfile): number {
+  return evaluateNmpaStatus(profile, false).accessAge;
 }
 
 export function getLumpSumTakeAge(profile: UserProfile): number {
@@ -399,6 +527,28 @@ export function getLsaLimit(profile: UserProfile): number {
     return profile.customLsaAllowance;
   }
   return 268275; // Standard UK 2024/25 Lump Sum Allowance limit
+}
+
+export function getLsdbaLimit(profile: UserProfile): number {
+  if (profile.lsaProtectionType === 'fixed_2014') return 1_500_000;
+  if (profile.lsaProtectionType === 'fixed_2016') return 1_250_000;
+  if (
+    profile.lsaProtectionType === 'individual_2014' ||
+    profile.lsaProtectionType === 'individual_2016' ||
+    profile.lsaProtectionType === 'custom'
+  ) {
+    return getLsaLimit(profile) * 4;
+  }
+  if (profile.lsaProtectionType === 'standard') return LSDBA_STANDARD_LIMIT;
+  if (
+    profile.customLsaAllowance !== undefined &&
+    profile.customLsaAllowance !== null &&
+    !isNaN(profile.customLsaAllowance) &&
+    profile.customLsaAllowance >= 0
+  ) {
+    return profile.customLsaAllowance * 4;
+  }
+  return LSDBA_STANDARD_LIMIT; // Standard UK £1,073,100 LSDBA cap (FA 2004 s.637R)
 }
 
 export function calculateMaxPcls(pensionBalance: number, profile: UserProfile) {
@@ -595,22 +745,7 @@ export function getDrawdownStrategyForAge(
 }
 
 export function getPartnerPensionAccessAge(profile: UserProfile): number {
-  if (profile.partnerPensionAccessAge !== undefined && profile.partnerPensionAccessAge !== null && !isNaN(profile.partnerPensionAccessAge) && profile.partnerPensionAccessAge > 0) {
-    return profile.partnerPensionAccessAge;
-  }
-  if (profile.partnerProtectedPensionAccessAge !== undefined && profile.partnerProtectedPensionAccessAge !== null && !isNaN(profile.partnerProtectedPensionAccessAge) && profile.partnerProtectedPensionAccessAge > 0) {
-    return profile.partnerProtectedPensionAccessAge;
-  }
-  if (profile.partnerDateOfBirth) {
-    const dob = new Date(profile.partnerDateOfBirth);
-    if (!isNaN(dob.getTime())) {
-      const cutOff = new Date('1973-04-06');
-      return dob < cutOff ? 55 : 57;
-    }
-  }
-  const partnerAge = profile.partnerCurrentAge ?? profile.currentAge ?? 35;
-  const partnerBirthYear = new Date().getFullYear() - partnerAge;
-  return partnerBirthYear < 1973 ? 55 : 57;
+  return evaluateNmpaStatus(profile, true).accessAge;
 }
 
 export function getPartnerLumpSumTakeAge(profile: UserProfile): number {
@@ -647,6 +782,28 @@ export function getPartnerLsaLimit(profile: UserProfile): number {
     return profile.partnerCustomLsaAllowance;
   }
   return 268275;
+}
+
+export function getPartnerLsdbaLimit(profile: UserProfile): number {
+  if (profile.partnerLsaProtectionType === 'fixed_2014') return 1_500_000;
+  if (profile.partnerLsaProtectionType === 'fixed_2016') return 1_250_000;
+  if (
+    profile.partnerLsaProtectionType === 'individual_2014' ||
+    profile.partnerLsaProtectionType === 'individual_2016' ||
+    profile.partnerLsaProtectionType === 'custom'
+  ) {
+    return getPartnerLsaLimit(profile) * 4;
+  }
+  if (profile.partnerLsaProtectionType === 'standard') return LSDBA_STANDARD_LIMIT;
+  if (
+    profile.partnerCustomLsaAllowance !== undefined &&
+    profile.partnerCustomLsaAllowance !== null &&
+    !isNaN(profile.partnerCustomLsaAllowance) &&
+    profile.partnerCustomLsaAllowance >= 0
+  ) {
+    return profile.partnerCustomLsaAllowance * 4;
+  }
+  return LSDBA_STANDARD_LIMIT;
 }
 
 export function calculatePartnerMaxPcls(pensionBalance: number, profile: UserProfile) {
@@ -1250,7 +1407,7 @@ export function calculateUKTax(
   const lisaLimit = profile.customTaxBands?.enabled
     ? (profile.customTaxBands.lisaAnnualAllowance ?? LISA_ANNUAL_LIMIT)
     : LISA_ANNUAL_LIMIT;
-  const lisaEligibleAge = currentEvalAge < 50;
+  const lisaEligibleAge = currentEvalAge < LISA_MAX_CONTRIBUTION_AGE;
 
   let oneOffIsaOverflowToGiaAnnual = 0;
 
@@ -1318,7 +1475,18 @@ export function calculateUKTax(
   const giaAnnual = regularGiaAnnual + oneOffGia + oneOffIsaOverflowToGiaAnnual;
   const cashSavingsAnnual = regularCashSavingsAnnual + oneOffCashSavings;
 
-  const lisaBonusAnnual = lisaEligibleAge ? Math.min(lisaAnnual, lisaLimit) * 0.25 : 0;
+  // SI 2017/466: HMRC prohibits opening a new Lifetime ISA from age 40 onwards.
+  // If the member is currently age 40-49 with £0 existing LISA balance and configures LISA contributions,
+  // warn them and do not award a phantom 25% government bonus.
+  const cannotOpenNewLisa =
+    ownerCurrentAge >= LISA_MAX_OPENING_AGE &&
+    currentEvalAge < LISA_MAX_CONTRIBUTION_AGE &&
+    (pots.lisaBalance || 0) <= 0 &&
+    lisaAnnual > 0;
+  const lisaOpeningAgeWarning = cannotOpenNewLisa
+    ? `HMRC Lifetime ISA Opening Rule (SI 2017/466): You cannot open a new Lifetime ISA from age ${LISA_MAX_OPENING_AGE} onwards. With a £0 existing LISA balance at age ${ownerCurrentAge}, no 25% government bonus applies unless you already hold a LISA opened before age 40.`
+    : undefined;
+  const lisaBonusAnnual = lisaEligibleAge && !cannotOpenNewLisa ? Math.min(lisaAnnual, lisaLimit) * 0.25 : 0;
 
   let effectiveGross = gross;
   let salarySacrificeNicSavedEmployee = 0;
@@ -1377,14 +1545,41 @@ export function calculateUKTax(
   const totalEmployeePensionGross = totalWorkplacePensionGross + grossSippAnnual;
   const totalPensionContributionsAnnual = totalEmployeePensionGross + employerMatchAnnual;
 
+  // FA 2004 s.190 Relevant UK Earnings Cap on Personal Pension Tax Relief:
+  // Personal contributions eligible for income tax relief (20% RAS basic-rate top-up, band extension, and net-pay)
+  // are strictly capped at 100% of relevant UK earnings (minimum £3,600 gross basic-rate floor for non/low earners).
+  // Under salary sacrifice, workplace contributions are employer contributions (uncapped by relevant earnings,
+  // subject only to Annual Allowance), so post-sacrifice salary caps any personal SIPP contributions.
+  const postSacrificeSalary = profile.pensionContributionMethod === 'salary_sacrifice'
+    ? Math.max(0, grossSalary - totalWorkplacePensionGross)
+    : grossSalary;
+  const eligibleEarnings = Math.max(3600, postSacrificeSalary);
+
+  let relievableWorkplaceNetPayGross = 0;
+  let relievableSippGross = 0;
+  let relievableRasGross = 0;
+
+  if (profile.pensionContributionMethod === 'salary_sacrifice') {
+    relievableWorkplaceNetPayGross = totalWorkplacePensionGross; // Employer contribution via sacrifice
+    relievableSippGross = Math.min(grossSippAnnual, eligibleEarnings);
+    relievableRasGross = relievableSippGross;
+  } else if (profile.pensionContributionMethod === 'net_pay') {
+    relievableWorkplaceNetPayGross = Math.min(totalWorkplacePensionGross, eligibleEarnings);
+    const remainingEarningsForSipp = Math.max(0, eligibleEarnings - relievableWorkplaceNetPayGross);
+    relievableSippGross = Math.min(grossSippAnnual, remainingEarningsForSipp);
+    relievableRasGross = relievableSippGross;
+  } else {
+    // relief_at_source: both workplace employee and SIPP are personal RAS contributions capped at eligibleEarnings
+    relievableRasGross = Math.min(totalWorkplacePensionGross + grossSippAnnual, eligibleEarnings);
+    const relievableWorkplaceRas = Math.min(totalWorkplacePensionGross, relievableRasGross);
+    relievableSippGross = Math.max(0, relievableRasGross - relievableWorkplaceRas);
+  }
+
   // Adjusted Net Income for Personal Allowance Tapering
-  // ANI = Taxable Income - Gross Personal Pension Contributions (Relief at source grossed up)
+  // ANI = Taxable Income - Relievable Personal Pension Contributions (capped at FA 2004 s.190 relevant UK earnings)
   const isNetPayOrSacrifice = profile.pensionContributionMethod === 'salary_sacrifice' || profile.pensionContributionMethod === 'net_pay';
-  const taxableIncomeBase = isNetPayOrSacrifice ? Math.max(0, gross - totalWorkplacePensionGross) : gross;
-  // Deduct SIPP gross contributions (and workplace gross contributions if relief at source) to compute Adjusted Net Income
-  const grossPensionReliefAtSourceToDeduct = profile.pensionContributionMethod === 'relief_at_source'
-    ? (totalWorkplacePensionGross + grossSippAnnual)
-    : grossSippAnnual;
+  const taxableIncomeBase = isNetPayOrSacrifice ? Math.max(0, gross - relievableWorkplaceNetPayGross) : gross;
+  const grossPensionReliefAtSourceToDeduct = relievableRasGross;
   
   const adjustedNetIncome = Math.max(0, taxableIncomeBase - grossPensionReliefAtSourceToDeduct);
 
@@ -1448,9 +1643,7 @@ export function calculateUKTax(
     ? adjustedNetIncome - paTaperThresh
     : 0;
 
-  const grossRasToExtendBand = profile.pensionContributionMethod === 'relief_at_source'
-    ? (totalWorkplacePensionGross + grossSippAnnual)
-    : grossSippAnnual;
+  const grossRasToExtendBand = relievableRasGross;
 
   const scotStarterThresh = cEnabled && cb?.scotStarterThreshold != null ? cb.scotStarterThreshold : SCOT_STARTER_THRESHOLD;
   const scotBasicThresh = cEnabled && cb?.scotBasicThreshold != null ? cb.scotBasicThreshold : SCOT_BASIC_THRESHOLD;
@@ -1592,32 +1785,29 @@ export function calculateUKTax(
   let totalPensionTaxRelief = 0;
 
   if (profile.pensionContributionMethod === 'relief_at_source') {
-    pensionBasicRateTaxRelief = (totalWorkplacePensionGross + grossSippAnnual) * 0.20;
-    pensionHigherRateTaxReliefClaimable = Math.max(0, totalIncomeTaxSaved - pensionBasicRateTaxRelief);
+    pensionBasicRateTaxRelief = relievableRasGross * 0.20;
+    // Under Relief at Source, 20% basic-rate relief is claimed by the provider from HMRC rather than reducing PAYE tax,
+    // so totalIncomeTaxSaved (band extension + PA taper restoration) is strictly the higher/additional-rate relief claimable.
+    pensionHigherRateTaxReliefClaimable = Math.max(0, totalIncomeTaxSaved);
     totalPensionTaxRelief = pensionBasicRateTaxRelief + pensionHigherRateTaxReliefClaimable;
   } else if (profile.pensionContributionMethod === 'salary_sacrifice') {
-    const taxWithoutWorkplace = computeIncomeTaxOnAmount(Math.max(0, gross - totalWorkplacePensionGross), isScottishRegion, profile.customTaxBands).tax;
+    const taxWithoutWorkplace = computeIncomeTaxOnAmount(Math.max(0, gross - relievableWorkplaceNetPayGross), isScottishRegion, profile.customTaxBands).tax;
     const workplaceIncomeTaxSaved = Math.max(0, taxWithoutPension - taxWithoutWorkplace);
-    pensionBasicRateTaxRelief = grossSippAnnual * 0.20;
+    pensionBasicRateTaxRelief = relievableSippGross * 0.20;
     const sippTaxSaved = Math.max(0, totalIncomeTaxSaved - workplaceIncomeTaxSaved);
-    pensionHigherRateTaxReliefClaimable = Math.max(0, sippTaxSaved - pensionBasicRateTaxRelief);
+    pensionHigherRateTaxReliefClaimable = Math.max(0, sippTaxSaved);
     totalPensionTaxRelief = workplaceIncomeTaxSaved + salarySacrificeNicSavedEmployee + pensionBasicRateTaxRelief + pensionHigherRateTaxReliefClaimable;
   } else {
     // net_pay
-    const taxWithoutWorkplace = computeIncomeTaxOnAmount(Math.max(0, gross - totalWorkplacePensionGross), isScottishRegion, profile.customTaxBands).tax;
+    const taxWithoutWorkplace = computeIncomeTaxOnAmount(Math.max(0, gross - relievableWorkplaceNetPayGross), isScottishRegion, profile.customTaxBands).tax;
     const workplaceIncomeTaxSaved = Math.max(0, taxWithoutPension - taxWithoutWorkplace);
-    pensionBasicRateTaxRelief = grossSippAnnual * 0.20;
+    pensionBasicRateTaxRelief = relievableSippGross * 0.20;
     const sippTaxSaved = Math.max(0, totalIncomeTaxSaved - workplaceIncomeTaxSaved);
-    pensionHigherRateTaxReliefClaimable = Math.max(0, sippTaxSaved - pensionBasicRateTaxRelief);
+    pensionHigherRateTaxReliefClaimable = Math.max(0, sippTaxSaved);
     totalPensionTaxRelief = workplaceIncomeTaxSaved + pensionBasicRateTaxRelief + pensionHigherRateTaxReliefClaimable;
   }
 
-  // Allowances & Pension Cap Checks
-  // Under salary sacrifice, relevant UK earnings for additional personal SIPP relief is post-sacrifice salary
-  const postSacrificeSalary = profile.pensionContributionMethod === 'salary_sacrifice'
-    ? Math.max(0, grossSalary - totalWorkplacePensionGross)
-    : grossSalary;
-  const eligibleEarnings = Math.max(3600, postSacrificeSalary);
+  // Allowances & Pension Cap Checks (postSacrificeSalary & eligibleEarnings computed above per FA 2004 s.190)
 
   // Threshold Income Test (£200,000): Taxable earnings minus member pension contributions
   const thresholdIncome = Math.max(0, gross - totalWorkplacePensionGross - grossSippAnnual);
@@ -1634,7 +1824,7 @@ export function calculateUKTax(
     ? (profile.customTaxBands.pensionAnnualAllowance ?? PENSION_ANNUAL_ALLOWANCE)
     : PENSION_ANNUAL_ALLOWANCE;
 
-  let pensionAnnualAllowanceLimit = hasTriggeredMpaa ? 10000 : (basePensionAnnualAllowance + carryForward);
+  let pensionAnnualAllowanceLimit = hasTriggeredMpaa ? MPAA_LIMIT : (basePensionAnnualAllowance + carryForward);
   let isTaperedAnnualAllowance = false;
   let taperedReduction = 0;
 
@@ -1729,47 +1919,228 @@ export function calculateUKTax(
     : LISA_ANNUAL_LIMIT;
   const lisaAllowanceUsed = lisaAnnual;
 
-  // PCLS & NMPA calculations
+  // PCLS, LSA, LSDBA & NMPA calculations
   const totalCurrentPension = pots.workplacePensionBalance + pots.sippBalance;
   // Use regular pension contributions for ongoing annual projections (including any salary sacrifice employer NI pass-through)
   const annualPensionContributionTotal = workplaceEmployeeAnnual + (regularEmployerMatchAnnual + employerNiRebateRegularAnnual + (!hasWorkplaceInActive && currentEvalAge < ownerRetireAge ? grossSalary * ((pots.employerMatchPercentage || 0) / 100) : 0)) + regularSippGrossAnnual;
   const projectedPensionAtAccessAge = getProjectedPensionAtAccessAge(profile, pots, annualPensionContributionTotal);
   const { maxTaxFreeCash: maxTaxFreeCashCurrentBalance } = calculateMaxPcls(totalCurrentPension, profile);
   const { maxTaxFreeCash: maxTaxFreeCashAtAccessAge } = calculateMaxPcls(projectedPensionAtAccessAge, profile);
-  const lsaLimit = getLsaLimit(profile);
-  const pensionAccessAge = getPensionAccessAge(profile);
+  const lsaLimit = isPartner && profile.partnerLsaProtectionType ? getPartnerLsaLimit(profile) : getLsaLimit(profile);
+  const lsdbaLimit = isPartner && profile.partnerLsaProtectionType ? getPartnerLsdbaLimit(profile) : getLsdbaLimit(profile);
+  const nmpaStatus = evaluateNmpaStatus(profile, isPartner);
+  const pensionAccessAge = nmpaStatus.accessAge;
+  const nmpaTransitionalWarning = nmpaStatus.transitionalWarning;
   const isNmpaRestricted = pensionAccessAge === 57;
-  const isRetirementBeforeAccessAge = getEffectiveRetirementAge(profile, false) < pensionAccessAge;
+  const isRetirementBeforeAccessAge = getEffectiveRetirementAge(profile, isPartner) < pensionAccessAge;
 
-  // HMRC PCLS Recycling Rule Check (Schedule 29 Finance Act 2004 & HMRC PTM133800)
-  // Recycling only occurs if:
-  // 1. Upfront tax-free lump sum (PCLS) > £7,500 is taken.
-  // 2. There is a SIGNIFICANT INCREASE (>30% of PCLS and >£7,500) in pension contributions resulting from the PCLS.
-  // NOTE: Maintaining normal, pre-existing, routine workplace pension contributions paid from normal salary
-  // does NOT constitute recycling because there is no "significant increase" resulting from the lump sum (PTM133800).
-  const isUpfrontPcls = (profile.crystallisationMode === 'upfront') || (profile.takeLumpSumAtStart ?? false);
-  const pclsLumpSumValue = Math.round(maxTaxFreeCashCurrentBalance);
-  
+  // HMRC PCLS Recycling Rule Check (FA 2004 Sch 29 para 3A & HMRC PTM133810)
+  // Evaluates upfront PCLS, phased PCLS tranches (12m cumulative), and UFPLS (annual tax-free > £7,500)
+  // against 5-tax-year cumulative contribution increases (2 yrs prior + PCLS year + 2 yrs post),
+  // including both one-off top-ups/transfers and step-ups in regular monthly pension contributions.
+  // Routine pre-existing workplace/SIPP contributions continuing unchanged from normal salary are exempt (PTM133800).
+  const activeMode = isPartner ? (profile.partnerCrystallisationMode ?? profile.crystallisationMode) : profile.crystallisationMode;
+  const takeLumpAtStart = isPartner ? (profile.partnerTakeLumpSumAtStart ?? false) : (profile.takeLumpSumAtStart ?? false);
+  const isUpfrontPcls = activeMode === 'upfront' || takeLumpAtStart;
+  const isPhasedPcls = activeMode === 'phased_tranches';
+  const isUfplsMode = activeMode === 'ufpls' && !takeLumpAtStart;
+
+  const resolveContribAge = (c: { startAge?: number; date?: string }): number | undefined => {
+    if (c.startAge !== undefined && c.startAge > 0) return c.startAge;
+    if (c.date && c.date.trim() !== '') {
+      const parts = c.date.trim().split('-');
+      if (parts.length >= 3) {
+        const y = parseInt(parts[0], 10);
+        const m = parseInt(parts[1], 10);
+        const d = parseInt(parts[2], 10);
+        if (!isNaN(y) && !isNaN(m) && !isNaN(d)) {
+          const taxYearStart = (m > 4 || (m === 4 && d >= 6)) ? y : y - 1;
+          return ownerCurrentAge + (taxYearStart - currentCalYear);
+        }
+      } else if (parts.length >= 1) {
+        const y = parseInt(parts[0], 10);
+        if (!isNaN(y)) return ownerCurrentAge + (y - currentCalYear);
+      }
+    }
+    return undefined;
+  };
+
+  const getPensionItemAnnualGross = (c: (typeof activeContributions)[number]): number => {
+    if (c.targetPot !== 'workplace_pension' && c.targetPot !== 'sipp') return 0;
+    if (c.frequency === 'regular_monthly') {
+      if (c.targetPot === 'workplace_pension') {
+        if (c.workplaceContributionType === 'fixed') {
+          return ((c.employeeMonthlyAmount ?? c.grossAmount ?? 0) + (c.employerMonthlyAmount ?? 0)) * 12;
+        }
+        return grossSalary * (((c.employeePercent ?? 5) + (c.employerPercent ?? 3)) / 100);
+      }
+      const rawAnnual = (c.grossAmount || 0) * 12;
+      return c.sippContributionType === 'gross' ? rawAnnual : rawAnnual * 1.25;
+    }
+    const rawAmt = c.grossAmount || 0;
+    if (c.targetPot === 'sipp') {
+      return c.sippContributionType === 'gross' ? rawAmt : rawAmt * 1.25;
+    }
+    return rawAmt;
+  };
+
+  const compute5YearContributionIncrease = (pclsAge: number): number => {
+    const windowStart = pclsAge - 2;
+    const windowEnd = pclsAge + 2;
+    let cumulativeIncrease = 0;
+
+    // 1. One-off pension contributions inside [pclsAge - 2, pclsAge + 2]
+    for (const c of activeContributions) {
+      if (c.frequency === 'regular_monthly') continue;
+      if (c.targetPot !== 'workplace_pension' && c.targetPot !== 'sipp') continue;
+      const cAge = resolveContribAge(c);
+      const grossAmt = getPensionItemAnnualGross(c);
+      if (grossAmt <= 0) continue;
+      if (cAge !== undefined) {
+        if (cAge >= windowStart && cAge <= windowEnd) {
+          cumulativeIncrease += grossAmt;
+        }
+      } else if (evalAge === undefined || Math.abs(currentEvalAge - pclsAge) <= 2) {
+        // Undated one-off contribution in current planning snapshot
+        cumulativeIncrease += grossAmt;
+      }
+    }
+
+    // 2. Taxable-pot transfers (GIA / Cash) into Pension inside [pclsAge - 2, pclsAge + 2]
+    for (const t of activeTransfers) {
+      if (t.sourcePot !== 'gia' && t.sourcePot !== 'cash_savings') continue;
+      if (t.destinationPot !== 'workplace_pension' && t.destinationPot !== 'sipp') continue;
+      const rawAmt = t.amount || 0;
+      if (rawAmt <= 0) continue;
+      let tAge: number | undefined;
+      if (t.transferAge !== undefined && t.transferAge > 0) {
+        tAge = t.transferAge;
+      } else if (t.transferDate) {
+        const tYear = parseTransferYear(t.transferDate);
+        if (tYear !== undefined && !isNaN(tYear)) {
+          tAge = ownerCurrentAge + (tYear - currentCalYear);
+        }
+      }
+      if (tAge !== undefined && tAge >= windowStart && tAge <= windowEnd) {
+        cumulativeIncrease += t.destinationPot === 'sipp' ? rawAmt * 1.25 : rawAmt;
+      }
+    }
+
+    // 3. Step-ups in regular monthly pension contributions starting or increasing within [pclsAge - 2, pclsAge + 2]
+    const regularPensionItems = activeContributions.filter(
+      (c) => c.frequency === 'regular_monthly' && (c.targetPot === 'workplace_pension' || c.targetPot === 'sipp')
+    );
+    if (regularPensionItems.length > 0) {
+      const regularTotalAtAge = (yrAge: number): number => {
+        if (yrAge >= ownerRetireAge) return 0;
+        let sum = 0;
+        for (const c of regularPensionItems) {
+          const sAge = resolveContribAge(c) ?? ownerCurrentAge;
+          const eAge = c.endAge ?? ownerRetireAge;
+          if (yrAge >= sAge && yrAge <= eAge) {
+            sum += getPensionItemAnnualGross(c);
+          }
+        }
+        return sum;
+      };
+      // Baseline is the pre-window routine regular pension contribution rate at pclsAge - 3
+      const baselineAge = pclsAge - 3;
+      const baselineRegular = baselineAge >= 0 ? regularTotalAtAge(baselineAge) : 0;
+      for (let yrAge = windowStart; yrAge <= windowEnd; yrAge++) {
+        if (yrAge < ownerCurrentAge) continue;
+        const yrTotal = regularTotalAtAge(yrAge);
+        if (yrTotal > baselineRegular) {
+          cumulativeIncrease += (yrTotal - baselineRegular);
+        }
+      }
+    }
+
+    return Math.round(cumulativeIncrease);
+  };
+
+  interface PclsCandidateEvent {
+    pclsAge: number;
+    pclsAmount: number;
+    modeLabel: string;
+  }
+
+  const pclsCandidates: PclsCandidateEvent[] = [];
+
+  if (isUpfrontPcls) {
+    const takeAgeForRecycling = isPartner ? getPartnerLumpSumTakeAge(profile) : getLumpSumTakeAge(profile);
+    const pclsVal = Math.round(maxTaxFreeCashCurrentBalance);
+    if (pclsVal > PCLS_RECYCLING_THRESHOLD) {
+      pclsCandidates.push({ pclsAge: takeAgeForRecycling, pclsAmount: pclsVal, modeLabel: 'upfront PCLS' });
+    }
+  }
+
+  if (isPhasedPcls) {
+    const ownerTranches = (
+      (isPartner && profile.partnerCrystallisationTranches && profile.partnerCrystallisationTranches.length > 0)
+        ? profile.partnerCrystallisationTranches
+        : (profile.crystallisationTranches || [])
+    ).filter((t) => t.enabled !== false && (isPartner ? t.owner === 'partner' : (t.owner || 'primary') !== 'partner'));
+
+    const pclsByAge = new Map<number, number>();
+    const defaultPclsPct = (isPartner ? profile.partnerPclsLumpSumPercent : profile.pclsLumpSumPercent) ?? 25;
+    for (const tranche of ownerTranches) {
+      const annualTranchePcls = Math.round((tranche.amount || 0) * ((tranche.pclsPercent ?? defaultPclsPct) / 100));
+      if (annualTranchePcls <= 0) continue;
+      if (tranche.frequency === 'recurring') {
+        const endAge = tranche.endAge ?? Math.max(tranche.age, ownerRetireAge + 5);
+        for (let a = tranche.age; a <= endAge; a++) {
+          pclsByAge.set(a, Math.min(lsaLimit, (pclsByAge.get(a) || 0) + annualTranchePcls));
+        }
+      } else {
+        pclsByAge.set(tranche.age, Math.min(lsaLimit, (pclsByAge.get(tranche.age) || 0) + annualTranchePcls));
+      }
+    }
+    pclsByAge.forEach((pclsVal, ageKey) => {
+      if (pclsVal > PCLS_RECYCLING_THRESHOLD) {
+        pclsCandidates.push({ pclsAge: ageKey, pclsAmount: pclsVal, modeLabel: 'phased PCLS tranche' });
+      }
+    });
+  }
+
+  if (isUfplsMode) {
+    const ufplsStartAge = Math.max(pensionAccessAge, ownerRetireAge);
+    const annualIncomeTarget = profile.isCouplePlanning
+      ? (profile.targetRetirementIncomeAnnual || 0) * 0.5
+      : (profile.targetRetirementIncomeAnnual || 0);
+    const availablePensionForUfpls = Math.max(totalCurrentPension, projectedPensionAtAccessAge);
+    const estimatedAnnualUfplsTaxFree = Math.round(
+      Math.min(annualIncomeTarget, availablePensionForUfpls) * 0.25
+    );
+    if (estimatedAnnualUfplsTaxFree > PCLS_RECYCLING_THRESHOLD) {
+      pclsCandidates.push({
+        pclsAge: ufplsStartAge,
+        pclsAmount: estimatedAnnualUfplsTaxFree,
+        modeLabel: 'UFPLS tax-free lump sum',
+      });
+    }
+  }
+
   let isPclsRecyclingRisk = false;
   let pclsRecyclingDetails: { pclsAmount: number; annualContributions: number; threshold: number; recyclingReason: string } | undefined = undefined;
 
-  const takeAgeForRecycling = isPartner ? getPartnerLumpSumTakeAge(profile) : getLumpSumTakeAge(profile);
-  const inRecyclingWindow = evalAge === undefined || Math.abs(currentEvalAge - takeAgeForRecycling) <= 2;
-
-  if (isUpfrontPcls && inRecyclingWindow && pclsLumpSumValue > 7500) {
-    const recyclingThreshold = Math.round(pclsLumpSumValue * 0.3);
-
-    // Additional one-off pension contributions in the current tax year window beyond baseline routine salary contributions
-    const totalIncreasedPensionContributions = totalOneOffPensionGross;
-
-    if (totalIncreasedPensionContributions > recyclingThreshold) {
+  for (const candidate of pclsCandidates) {
+    const inWindow = evalAge === undefined || Math.abs(currentEvalAge - candidate.pclsAge) <= 2;
+    if (!inWindow) continue;
+    const recyclingThreshold = Math.round(candidate.pclsAmount * PCLS_RECYCLING_PERCENTAGE);
+    const windowed5YearIncrease = compute5YearContributionIncrease(candidate.pclsAge);
+    const cumulative5YearIncrease =
+      evalAge === undefined
+        ? Math.max(windowed5YearIncrease, Math.round(totalOneOffPensionGross))
+        : windowed5YearIncrease;
+    if (cumulative5YearIncrease > recyclingThreshold) {
       isPclsRecyclingRisk = true;
       pclsRecyclingDetails = {
-        pclsAmount: pclsLumpSumValue,
-        annualContributions: totalIncreasedPensionContributions,
+        pclsAmount: candidate.pclsAmount,
+        annualContributions: cumulative5YearIncrease,
         threshold: recyclingThreshold,
-        recyclingReason: `HMRC Schedule 29 rules flag a potential PCLS recycling risk because you are making £${totalIncreasedPensionContributions.toLocaleString()} of additional one-off pension contributions in the PCLS extraction window. This exceeds 30% of your PCLS (£${recyclingThreshold.toLocaleString()}) and £7,500. Standard pre-existing routine workplace pension contributions from normal salary are exempt, but direct re-contributions or new lump-sum top-ups trigger unauthorised payment tax charges up to 55%.`,
+        recyclingReason: `HMRC Schedule 29 (FA 2004 / PTM133810) flags a potential PCLS recycling risk around age ${candidate.pclsAge} (${candidate.modeLabel} of £${candidate.pclsAmount.toLocaleString()}): cumulative 5-tax-year pension contribution increases (2 years prior + PCLS year + 2 years post) total £${cumulative5YearIncrease.toLocaleString()}, exceeding 30% of the tax-free lump sum (£${recyclingThreshold.toLocaleString()}). Routine pre-existing salary contributions are exempt, but lump-sum top-ups or stepped-up regular contributions can trigger unauthorised payment charges up to 55%.`,
       };
+      break;
     }
   }
 
@@ -1846,9 +2217,12 @@ export function calculateUKTax(
     projectedPensionAtAccessAge,
     maxTaxFreeCashAtAccessAge: Math.round(maxTaxFreeCashAtAccessAge),
     lsaLimit,
+    lsdbaLimit,
     pensionAccessAge,
     isNmpaRestricted,
     isRetirementBeforeAccessAge,
+    nmpaTransitionalWarning,
+    lisaOpeningAgeWarning,
     isPclsRecyclingRisk,
     pclsRecyclingDetails,
     savingsInterestEarned,
@@ -1986,9 +2360,12 @@ export function calculatePartnerUKTax(
     pensionContributionMethod: profile.partnerPensionContributionMethod || profile.pensionContributionMethod,
     currentAge: partnerAge,
     targetRetirementAge: profile.partnerTargetRetirementAge ?? 60,
+    targetRetirementDate: profile.partnerTargetRetirementDate,
+    targetRetirementInputMode: profile.partnerTargetRetirementInputMode,
     dateOfBirth: profile.partnerDateOfBirth || `${partnerBirthYear}-06-15`,
     pensionAccessAge: profile.partnerPensionAccessAge,
     protectedPensionAccessAge: profile.partnerProtectedPensionAccessAge,
+    hasProtectedPensionAge55: profile.partnerHasProtectedPensionAge55,
     pclsLumpSumPercent: profile.partnerPclsLumpSumPercent ?? 25,
     takeLumpSumAtStart: profile.partnerTakeLumpSumAtStart ?? false,
     crystallisationMode: profile.partnerCrystallisationMode ?? profile.crystallisationMode,

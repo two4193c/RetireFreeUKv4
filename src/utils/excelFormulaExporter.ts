@@ -50,7 +50,7 @@ import { calculateUKTax } from './ukTaxEngine';
  * or Scotland (6-band: 19%/20%/21%/42%/45%/48%), including Personal Allowance taper
  * (£1 reduction per £2 over £100,000, scaled by bandIdxMult).
  */
-function buildIncomeTaxFormula(
+export function buildIncomeTaxFormula(
   grossCell: string,
   paBandRef: string,
   brBandRef: string,
@@ -89,7 +89,10 @@ function buildIncomeTaxFormula(
   const rBasic = useOverrides ? (customTaxBands?.basicRatePercent ?? 20) / 100 : RUK_BASIC_RATE;
   const rHigher = useOverrides ? (customTaxBands?.higherRatePercent ?? 40) / 100 : RUK_HIGHER_RATE;
   const rAdd = useOverrides ? (customTaxBands?.additionalRatePercent ?? 45) / 100 : RUK_ADDITIONAL_RATE;
-  return `IF(${grossCell}>${pa}, MAX(0, MIN(${grossCell}-${pa}, ${brBandRef}-${pa})*${rBasic}) + MAX(0, MIN(${grossCell}-${brBandRef}, ${hrBandRef}-${brBandRef}))*${rHigher} + MAX(0, ${grossCell}-${hrBandRef})*${rAdd}, 0)`;
+  // ITA 2007 s.10 & s.35(2): Basic Rate band width is strictly fixed at (brBandRef - paFullRef) (£37,700 base year)
+  // and must NEVER expand as Personal Allowance tapers from £12,570 to £0 between £100,000 and £125,140.
+  const basicWidth = `(${brBandRef} - ${paBandRef})`;
+  return `IF(${grossCell}>${pa}, MAX(0, MIN(${grossCell} - ${pa}, ${basicWidth}))*${rBasic} + MAX(0, MIN(${grossCell}, ${hrBandRef}) - (${pa} + ${basicWidth}))*${rHigher} + MAX(0, ${grossCell} - ${hrBandRef})*${rAdd}, 0)`;
 }
 
 function getPotCategoryName(pot: InvestmentPotType): string {
@@ -2965,6 +2968,24 @@ export async function generateFormulaExcelWorkbook(
       ? `MAX(0, ${prevCashPartnerRef} - MIN(MAX(0, ${prevCashPartnerRef}), MAX(0, ${protCashFloorFormula} - MAX(0, ${prevCashYouRef}))))`
       : `${prevCashPartnerRef}`;
 
+    const isPrimaryScottish = profile.taxRegion === 'scotland';
+    const isPartnerScottish = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
+    const priBasicCeilingRef = isPrimaryScottish ? `(${paBandRef} + ('Settings'!$B$31${bandIdxMult}))` : brBandRef;
+    const partBasicCeilingRef = isPartnerScottish ? `(${paBandRef} + ('Settings'!$B$31${bandIdxMult}))` : brBandRef;
+    const useCustomBands = Boolean(profile.customTaxBands?.enabled);
+    const priBasicRateNum = useCustomBands ? (profile.customTaxBands?.basicRatePercent ?? 20) / 100 : RUK_BASIC_RATE;
+    const priBasicNetFactor = Number((1 - priBasicRateNum).toFixed(4));
+    const priHigherRateNum = isPrimaryScottish
+      ? (useCustomBands ? (profile.customTaxBands?.scotHigherRatePercent ?? 42) / 100 : SCOT_HIGHER_RATE)
+      : (useCustomBands ? (profile.customTaxBands?.higherRatePercent ?? 40) / 100 : RUK_HIGHER_RATE);
+    const priHigherNetFactor = Number((1 - priHigherRateNum).toFixed(4));
+    const partBasicRateNum = useCustomBands ? (profile.customTaxBands?.basicRatePercent ?? 20) / 100 : RUK_BASIC_RATE;
+    const partBasicNetFactor = Number((1 - partBasicRateNum).toFixed(4));
+    const partHigherRateNum = isPartnerScottish
+      ? (useCustomBands ? (profile.customTaxBands?.scotHigherRatePercent ?? 42) / 100 : SCOT_HIGHER_RATE)
+      : (useCustomBands ? (profile.customTaxBands?.higherRatePercent ?? 40) / 100 : RUK_HIGHER_RATE);
+    const partHigherNetFactor = Number((1 - partHigherRateNum).toFixed(4));
+
     // Taxable Drawdown from Pension / Crystallised Drawdown Pot (Col O & P)
     // Enforces NMPA access age ('Inputs & Setup'!$B$5 / $C$5), CPI-indexed tax bands when enabled, protected cash reserve floor, UFPLS preference, and each person's own drawdown strategy
     const preferUfpls = Boolean(profile.preferUfplsFromUncrystallised);
@@ -2977,8 +2998,14 @@ export async function generateFormulaExcelWorkbook(
     const youTotalAccessible = `(${prevIsaYouRef} + ${spendableCashYouExpr} + ${youAvailPension})`;
     let taxableDrawdownYouFormula = '';
     if (strategy === 'tax_optimizer') {
-      const paFill = `MIN(${youSpendingCap}, MAX(0, ${paBandRef} - (G${rowNum} + I${rowNum})))`;
-      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, MAX(${paFill}, ${youResidualAfterIsaCash})))`;
+      // Unified Tax Optimizer: draw pension up to 20% Basic Rate ceiling capped strictly at spending need,
+      // then Cash/GIA, then ISA, then Higher-Rate pension overflow (matching projectionEngine / taxOptimizerSolver).
+      const targetNetYouExpr = `MAX(0, ${targetYouRef} - (${spentLumpSumYouFormula}))`;
+      const grossNeedYouExpr = `MAX(${targetNetYouExpr}, (${targetNetYouExpr} - ${priBasicRateNum} * ${paBandRef}) / ${priBasicNetFactor})`;
+      const brFillYou = `MIN(MAX(0, ${grossNeedYouExpr} - (G${rowNum} + I${rowNum})), MAX(0, ${priBasicCeilingRef} - (G${rowNum} + I${rowNum})))`;
+      const brNetFloorYou = `(${paBandRef} + (${priBasicCeilingRef} - ${paBandRef}) * ${priBasicNetFactor} + MAX(0, (G${rowNum} + I${rowNum}) - ${priBasicCeilingRef}) * ${priHigherNetFactor})`;
+      const hrOverflowYou = `MAX(0, ${targetNetYouExpr} - ${brNetFloorYou} - ${spendableCashYouExpr} - ${prevIsaYouRef}) / ${priHigherNetFactor}`;
+      taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, ${brFillYou} + ${hrOverflowYou}))`;
     } else if (strategy === 'pro_rata') {
       const proRataNeed = `MAX(0, ${targetYouRef} - (G${rowNum} + I${rowNum} + (${spentLumpSumYouFormula})))`;
       taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, IF(${youTotalAccessible}>0, (${proRataNeed} * (${youAvailPension} / ${youTotalAccessible})) / 0.8, 0)))`;
@@ -3005,8 +3032,12 @@ export async function generateFormulaExcelWorkbook(
       const partnerSpendingCap = `MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + (${spentLumpSumPartnerFormula}))) / 0.8`;
       const partnerTotalAccessible = `(${prevIsaPartnerRef} + ${spendableCashPartnerExpr} + ${partnerAvailPension})`;
       if (partnerStrategy === 'tax_optimizer') {
-        const pPaFill = `MIN(${partnerSpendingCap}, MAX(0, ${paBandRef} - (H${rowNum} + J${rowNum})))`;
-        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, MAX(${pPaFill}, ${partnerResidualAfterIsaCash})))`;
+        const targetNetPartnerExpr = `MAX(0, (F${rowNum}/2) - (${spentLumpSumPartnerFormula}))`;
+        const grossNeedPartnerExpr = `MAX(${targetNetPartnerExpr}, (${targetNetPartnerExpr} - ${partBasicRateNum} * ${paBandRef}) / ${partBasicNetFactor})`;
+        const brFillPartner = `MIN(MAX(0, ${grossNeedPartnerExpr} - (H${rowNum} + J${rowNum})), MAX(0, ${partBasicCeilingRef} - (H${rowNum} + J${rowNum})))`;
+        const brNetFloorPartner = `(${paBandRef} + (${partBasicCeilingRef} - ${paBandRef}) * ${partBasicNetFactor} + MAX(0, (H${rowNum} + J${rowNum}) - ${partBasicCeilingRef}) * ${partHigherNetFactor})`;
+        const hrOverflowPartner = `MAX(0, ${targetNetPartnerExpr} - ${brNetFloorPartner} - ${spendableCashPartnerExpr} - ${prevIsaPartnerRef}) / ${partHigherNetFactor}`;
+        taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, ${brFillPartner} + ${hrOverflowPartner}))`;
       } else if (partnerStrategy === 'pro_rata') {
         const pProRataNeed = `MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + (${spentLumpSumPartnerFormula})))`;
         taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, IF(${partnerTotalAccessible}>0, (${pProRataNeed} * (${partnerAvailPension} / ${partnerTotalAccessible})) / 0.8, 0)))`;
@@ -3028,9 +3059,6 @@ export async function generateFormulaExcelWorkbook(
 
     const totalTaxableYouFormula = `G${rowNum} + I${rowNum} + O${rowNum}`;
     const totalTaxablePartnerFormula = `H${rowNum} + J${rowNum} + P${rowNum}`;
-
-    const isPrimaryScottish = profile.taxRegion === 'scotland';
-    const isPartnerScottish = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
 
     const decumTaxPaidYouFormula = buildIncomeTaxFormula(
       `Q${rowNum}`,
@@ -3111,11 +3139,26 @@ export async function generateFormulaExcelWorkbook(
       ? `IF(AND(C${rowNum}>='Inputs & Setup'!$C$5, (${prevUncrystPartnerRef} + ${prevCrystPartnerRef})>0), ${spendableCashPartnerExpr}, MAX(0, ${prevCashPartnerRef}))`
       : `MAX(0, ${prevCashPartnerRef})`;
 
-    const isaDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevIsaYouRef}), ${remainingShortfallYouFormula}))`;
-    const cashDrawdownYouFormula = `IF(D${rowNum}="Accumulation", 0, MIN(${cashCapYouExpr}, MAX(0, ${remainingShortfallYouFormula} - MAX(0, ${prevIsaYouRef}))))`;
+    const drawCashBeforeIsaYou = strategy === 'tax_optimizer' || strategy === 'cash_first';
+    const drawCashBeforeIsaPartner = partnerStrategy === 'tax_optimizer' || partnerStrategy === 'cash_first';
 
-    const isaDrawdownPartnerFormula = isCouple ? `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevIsaPartnerRef}), ${remainingShortfallPartnerFormula}))` : '0';
-    const cashDrawdownPartnerFormula = isCouple ? `IF(D${rowNum}="Accumulation", 0, MIN(${cashCapPartnerExpr}, MAX(0, ${remainingShortfallPartnerFormula} - MAX(0, ${prevIsaPartnerRef}))))` : '0';
+    const cashDrawdownYouFormula = drawCashBeforeIsaYou
+      ? `IF(D${rowNum}="Accumulation", 0, MIN(${cashCapYouExpr}, ${remainingShortfallYouFormula}))`
+      : `IF(D${rowNum}="Accumulation", 0, MIN(${cashCapYouExpr}, MAX(0, ${remainingShortfallYouFormula} - MAX(0, ${prevIsaYouRef}))))`;
+    const isaDrawdownYouFormula = drawCashBeforeIsaYou
+      ? `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevIsaYouRef}), MAX(0, ${remainingShortfallYouFormula} - (${cashCapYouExpr}))))`
+      : `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevIsaYouRef}), ${remainingShortfallYouFormula}))`;
+
+    const cashDrawdownPartnerFormula = isCouple
+      ? (drawCashBeforeIsaPartner
+          ? `IF(D${rowNum}="Accumulation", 0, MIN(${cashCapPartnerExpr}, ${remainingShortfallPartnerFormula}))`
+          : `IF(D${rowNum}="Accumulation", 0, MIN(${cashCapPartnerExpr}, MAX(0, ${remainingShortfallPartnerFormula} - MAX(0, ${prevIsaPartnerRef}))))`)
+      : '0';
+    const isaDrawdownPartnerFormula = isCouple
+      ? (drawCashBeforeIsaPartner
+          ? `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevIsaPartnerRef}), MAX(0, ${remainingShortfallPartnerFormula} - (${cashCapPartnerExpr}))))`
+          : `IF(D${rowNum}="Accumulation", 0, MIN(MAX(0, ${prevIsaPartnerRef}), ${remainingShortfallPartnerFormula}))`)
+      : '0';
 
     const netIncomeYouFormula = `IF(D${rowNum}="Accumulation", 0, ${baseNetIncomeYouFormula} + MIN(MAX(0, ${prevIsaYouRef}) + (${cashCapYouExpr}), ${remainingShortfallYouFormula}))`;
     const netIncomePartnerFormula = isCouple ? `IF(D${rowNum}="Accumulation", 0, ${baseNetIncomePartnerFormula} + MIN(MAX(0, ${prevIsaPartnerRef}) + (${cashCapPartnerExpr}), ${remainingShortfallPartnerFormula}))` : '0';
@@ -3377,7 +3420,7 @@ export async function generateFormulaExcelWorkbook(
   const spGrowthRate = profile.enableTripleLock !== false
     ? Math.max(0.025, (profile.expectedInflationRate ?? 2.5) / 100)
     : (profile.expectedInflationRate ?? 2.5) / 100;
-  wsSettings.addRow(['State Pension Double Lock Growth (%)', spGrowthRate, '% / year', 'Annual State Pension Index (Cell B15)']); // Row 15
+  wsSettings.addRow(['State Pension Triple Lock Growth (%)', spGrowthRate, '% / year', 'Annual State Pension Index (Cell B15)']); // Row 15
 
   for (let r = 11; r <= 15; r++) {
     wsSettings.getCell(`B${r}`).numFmt = '0.00%';

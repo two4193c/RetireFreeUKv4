@@ -55,7 +55,7 @@ export const StatePensionNiGuideCard: React.FC = () => {
         <div className="p-4 rounded-xl bg-primary-50/60 dark:bg-primary-950/30 border border-primary-200/80 dark:border-primary-800/80 space-y-1.5">
           <span className="text-primary-900 dark:text-primary-300 font-medium">State Pension Deferral Rate</span>
           <div className="text-xl font-black text-primary-950 dark:text-primary-200">+5.8% <span className="text-xs font-normal text-slate-500">per year</span></div>
-          <p className="text-[11px] text-slate-600 dark:text-slate-400">Increases by 1% for every 9 weeks deferred. Deferring 1 year boosts annual payout by ~<strong>£667/year for life</strong>.</p>
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">Increases by 1% for every 9 weeks deferred. Deferring 1 year boosts annual payout by ~<strong>£728/year for life</strong>.</p>
         </div>
       </div>
 
@@ -74,15 +74,15 @@ export const StatePensionNiGuideCard: React.FC = () => {
             <ul className="space-y-2 text-slate-700 dark:text-slate-300">
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-primary-500 shrink-0 mt-0.5" />
-                <span><strong>Cost per gap year:</strong> ~£907.40 (Class 3 voluntary rate).</span>
+                <span><strong>Cost per gap year (2026/27):</strong> £956.80 (£18.40/week Class 3 voluntary rate).</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-primary-500 shrink-0 mt-0.5" />
-                <span><strong>Income added:</strong> 1/35th of full pension = <strong>+£328.64 per year</strong>.</span>
+                <span><strong>Income added:</strong> 1/35th of full 2026/27 pension = <strong>+£358.50 per year</strong>.</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-primary-500 shrink-0 mt-0.5" />
-                <span><strong>Double Lock Inflation Protection:</strong> Rises annually by CPI, wage growth, or 2.5%.</span>
+                <span><strong>Triple Lock Inflation Protection:</strong> Rises annually by the highest of CPI, average earnings growth, or 2.5%.</span>
               </li>
             </ul>
           </div>
@@ -95,7 +95,7 @@ export const StatePensionNiGuideCard: React.FC = () => {
               </span>
             </div>
             <p className="text-slate-600 dark:text-slate-300 text-[11px] leading-relaxed">
-              Paying £907 upfront yields £328.64 every single year in retirement. In under 3 years of receiving State Pension, you have fully recovered your initial outlay. Living 20 years past State Pension age yields over <strong>£6,500+ in inflation-indexed income</strong> for an initial £907 outlay.
+              Paying £956.80 upfront yields £358.50 every single year in retirement. In under 3 years of receiving State Pension, you have fully recovered your initial outlay. Living 20 years past State Pension age yields over <strong>£7,100+ in inflation-indexed income</strong> for an initial £957 outlay.
             </p>
             <div className="p-2.5 rounded-lg bg-primary-50 dark:bg-primary-950/50 border border-primary-200 dark:border-primary-800 text-[11px] text-primary-900 dark:text-primary-300 font-medium">
               Class 2 Note: Eligible self-employed individuals with gaps can pay Class 2 voluntary rates at just <strong>~£179.40 per year</strong> — achieving break-even in under 6 months!

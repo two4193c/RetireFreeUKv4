@@ -1,8 +1,16 @@
-import { UserProfile, YearProjection } from '../types';
+import { UserProfile, YearProjection, IhtEstateSettings } from '../types';
 import { DEFAULT_IHT_SETTINGS } from './defaultData';
 import { getRemainingMortgageAtAge } from './mortgageEngine';
 import { getEffectiveDecumulationReturn } from './assetAllocation';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
+import { getLsdbaLimit } from './ukTaxEngine';
+import {
+  LSDBA_STANDARD_LIMIT,
+  BPR_STANDARD_CAP_INDIVIDUAL,
+  BPR_STANDARD_CAP_COUPLE,
+  BPR_EXCESS_RELIEF_RATE,
+  BPR_AIM_RELIEF_RATE,
+} from '../config/ukTaxRates';
 
 export interface IhtMilestoneResult {
   age: number;
@@ -34,6 +42,9 @@ export interface IhtMilestoneResult {
   insurancePayout: number;
   netIhtLiability: number;
   post75BeneficiaryIncomeTax: number;
+  lsdbaRemaining?: number;
+  pre75LumpSumExcessTax?: number;
+  clawedBackAnnualGifting?: number;
   netPassedToHeirs: number;
   netPassedToHeirsAfterPensionTax: number;
   effectiveIhtRate: string;
@@ -56,7 +67,7 @@ export function calculateIhtAtAge(
   projectionRow: YearProjection | undefined,
   age: number
 ): IhtMilestoneResult {
-  const iht = profile.ihtSettings || DEFAULT_IHT_SETTINGS;
+  const iht: IhtEstateSettings = profile.ihtSettings || DEFAULT_IHT_SETTINGS;
   const isCouple = profile.isCouplePlanning ?? false;
   const currentAge = profile.currentAge || 35;
   const targetAge = age;
@@ -117,17 +128,38 @@ export function calculateIhtAtAge(
   const totalGiltPot = Math.round(projectionRow?.giltLadderPot || 0);
   const grossNonPensionWealth = totalIsaPot + totalCashGiaPot + totalGiltPot;
 
-  // Business Property Relief (AIM ISAs / BPR shares)
-  const bprAmount = Math.min(grossNonPensionWealth, iht.businessReliefAssets || 0);
-  const bprExemptionPct = (iht.businessReliefExemptionPercent ?? 50) / 100;
-  const bprExemptionDeduction = Math.round(bprAmount * bprExemptionPct);
-  const taxableNonPensionWealth = Math.max(0, grossNonPensionWealth - bprExemptionDeduction);
-
   // Pension wealth (Workplace + SIPP) at target age
   const pensionWealth = Math.round(projectionRow?.pensionPot || 0);
 
   // Other taxable physical assets (BTL, vehicles, art)
   const otherAssets = iht.otherTaxableAssets || 0;
+
+  // Post-6 April 2026 Business Property Relief (BPR) Statutory Cap:
+  // - Unlisted qualifying BPR assets (businessReliefAssets): 100% relief up to £2.5m individual
+  //   (£5.0m combined transferable couple cap), and 50% relief on any excess above the cap.
+  //   Respects explicit user-set businessReliefExemptionPercent < 100 (e.g. 50%).
+  // - AIM-listed shares (businessReliefAimAssets): flat 50% relief outside the £2.5m/£5.0m cap.
+  const bprEligiblePool = grossNonPensionWealth + otherAssets;
+  const unlistedBprAssets = Math.min(bprEligiblePool, Math.max(0, iht.businessReliefAssets || 0));
+  const remainingPoolForAim = Math.max(0, bprEligiblePool - unlistedBprAssets);
+  const aimBprAssets = Math.min(remainingPoolForAim, Math.max(0, iht.businessReliefAimAssets || 0));
+
+  const bprAllowanceCap = isCouple ? BPR_STANDARD_CAP_COUPLE : BPR_STANDARD_CAP_INDIVIDUAL;
+  const withinCapRate =
+    iht.businessReliefExemptionPercent !== undefined && iht.businessReliefExemptionPercent < 100
+      ? Math.max(0, iht.businessReliefExemptionPercent) / 100
+      : 1.0;
+  const unlistedWithinCap = Math.min(unlistedBprAssets, bprAllowanceCap);
+  const unlistedExcess = Math.max(0, unlistedBprAssets - bprAllowanceCap);
+  const unlistedBprDeduction =
+    unlistedWithinCap * withinCapRate + unlistedExcess * Math.min(withinCapRate, BPR_EXCESS_RELIEF_RATE);
+  const aimBprDeduction = aimBprAssets * BPR_AIM_RELIEF_RATE;
+  const bprExemptionDeduction = Math.round(unlistedBprDeduction + aimBprDeduction);
+
+  const bprAgainstFinancial = Math.min(grossNonPensionWealth, bprExemptionDeduction);
+  const bprAgainstOther = Math.max(0, bprExemptionDeduction - bprAgainstFinancial);
+  const taxableNonPensionWealth = Math.max(0, grossNonPensionWealth - bprAgainstFinancial);
+  const taxableOtherAssets = Math.max(0, otherAssets - bprAgainstOther);
 
   // Beneficiary Spousal Exemption check
   const nonPensionBeneficiary = iht.nonPensionBeneficiary || (isCouple ? 'spouse' : 'descendants');
@@ -138,7 +170,7 @@ export function calculateIhtAtAge(
   const grossEstateValuation = Math.max(0, propertyValue + grossNonPensionWealth + pensionWealth + otherAssets - excessMortgageDebt);
 
   // Non-Pension & Property Taxable Portion
-  let taxablePropertyAndAssets = Math.max(0, propertyValue + taxableNonPensionWealth + otherAssets - excessMortgageDebt);
+  let taxablePropertyAndAssets = Math.max(0, propertyValue + taxableNonPensionWealth + taxableOtherAssets - excessMortgageDebt);
   if (isSpouseTransfer) {
     taxablePropertyAndAssets = 0;
   } else if (isMixedBeneficiary) {
@@ -157,11 +189,20 @@ export function calculateIhtAtAge(
   const grossTaxableEstateBeforeGifting = taxablePropertyAndAssets + taxablePensionPortion;
 
   // Cumulative Annual Gifting Deduction (only applied when annual gifting is explicitly toggled on)
+  // IHTA 1984 s.19 (£3,000/yr single / £6,000/yr couple) & s.21 (100% exempt if normal expenditure out of income).
+  // Any annual gifting ABOVE the annual exemption (when not s.21) in the final 7 years before death
+  // is clawed back into the taxable estate as failed PETs.
   const retirementAge = getEffectiveRetirementAge(profile, false);
   const giftingYears = Math.max(0, targetAge - retirementAge);
-  const cumulativeAnnualGifting = iht.annualGiftingEnabled
-    ? (iht.annualGiftingStrategy || 0) * giftingYears
-    : 0;
+  const annualGiftAmount = iht.annualGiftingEnabled ? Math.max(0, iht.annualGiftingStrategy || 0) : 0;
+  const cumulativeAnnualGifting = annualGiftAmount * giftingYears;
+
+  const annualExemptAllowance = iht.annualGiftingIsNormalExpenditure
+    ? annualGiftAmount
+    : (isCouple ? 6000 : 3000);
+  const annualNonExemptExcess = Math.max(0, annualGiftAmount - annualExemptAllowance);
+  const recentClawbackYears = annualNonExemptExcess > 0 ? Math.min(7, giftingYears) : 0;
+  const clawedBackAnnualGifting = Math.round(annualNonExemptExcess * recentClawbackYears);
 
   // Gross Estate for RNRB Tapering (before BPR and Spousal Exemption, net of cumulative annual gifting & excess debt)
   const grossEstateForTaper = Math.max(
@@ -175,28 +216,72 @@ export function calculateIhtAtAge(
   );
 
   // Evaluate Potentially Exempt Transfers (PETs) under HMRC 7-Year Rule & Taper Relief
-  // HMRC requires applying NRB chronologically (oldest gift first -> highest yearsAgo first)
-  const petGifts = [...(iht.petGifts || [])].sort(
-    (a, b) => (Number(b.yearsAgo) || 0) - (Number(a.yearsAgo) || 0)
-  );
-  let failedPetTaxLiability = 0;
-  const fullNrb = isCouple ? 650000 : 325000;
-  let remainingNrbAfterPets = fullNrb;
+  // - Individual gifts use a single £325,000 NRB by default; only explicitly marked `isJointGift: true` (couple)
+  //   splits 50/50 across both spouses' £325,000 NRBs (£650,000 combined).
+  // - Non-exempt annual gifts from the final 7 years before death are appended as failed PETs.
+  // - HMRC requires applying NRB chronologically (oldest gift first -> highest totalYearsSinceGift first).
+  interface EffectivePet {
+    amount: number;
+    totalYearsSinceGift: number;
+    isJointGift: boolean;
+  }
 
-  for (const gift of petGifts) {
+  const allPets: EffectivePet[] = [];
+  for (const gift of iht.petGifts || []) {
     const giftAmount = Math.max(0, Number(gift.amount) || 0);
     if (giftAmount <= 0) continue;
     const totalYearsSinceGift = Math.max(0, (Number(gift.yearsAgo) || 0) + yearsFromNow);
     if (totalYearsSinceGift < 7) {
-      const nrbUsed = Math.min(remainingNrbAfterPets, giftAmount);
-      remainingNrbAfterPets -= nrbUsed;
-      const excessAboveNrb = giftAmount - nrbUsed;
+      allPets.push({
+        amount: giftAmount,
+        totalYearsSinceGift,
+        isJointGift: Boolean(gift.isJointGift && isCouple),
+      });
+    }
+  }
+
+  // Claw back excess annual gifts from the final 7 years before death (at 0..6 years prior to death)
+  for (let yrBeforeDeath = 0; yrBeforeDeath < recentClawbackYears; yrBeforeDeath++) {
+    allPets.push({
+      amount: annualNonExemptExcess,
+      totalYearsSinceGift: yrBeforeDeath,
+      isJointGift: isCouple,
+    });
+  }
+
+  allPets.sort((a, b) => b.totalYearsSinceGift - a.totalYearsSinceGift);
+
+  let failedPetTaxLiability = 0;
+  let primaryNrbRemaining = 325000;
+  let partnerNrbRemaining = isCouple ? 325000 : 0;
+
+  const getPetTaperRate = (totalYrs: number): number => {
+    if (totalYrs >= 6) return 0.08;
+    if (totalYrs >= 5) return 0.16;
+    if (totalYrs >= 4) return 0.24;
+    if (totalYrs >= 3) return 0.32;
+    return 0.40;
+  };
+
+  for (const pet of allPets) {
+    const petRate = getPetTaperRate(pet.totalYearsSinceGift);
+    if (pet.isJointGift && isCouple) {
+      // Joint 50/50 gift: each spouse applies their own £325,000 NRB to their half
+      const half = pet.amount / 2;
+      const priUsed = Math.min(primaryNrbRemaining, half);
+      primaryNrbRemaining -= priUsed;
+      const partUsed = Math.min(partnerNrbRemaining, half);
+      partnerNrbRemaining -= partUsed;
+      const excessAboveNrb = (half - priUsed) + (half - partUsed);
       if (excessAboveNrb > 0) {
-        let petRate = 0.40;
-        if (totalYearsSinceGift >= 6) petRate = 0.08;
-        else if (totalYearsSinceGift >= 5) petRate = 0.16;
-        else if (totalYearsSinceGift >= 4) petRate = 0.24;
-        else if (totalYearsSinceGift >= 3) petRate = 0.32;
+        failedPetTaxLiability += Math.round(excessAboveNrb * petRate);
+      }
+    } else {
+      // Individual gift: strictly limited to a single £325,000 NRB even for couples
+      const nrbUsed = Math.min(primaryNrbRemaining, pet.amount);
+      primaryNrbRemaining -= nrbUsed;
+      const excessAboveNrb = pet.amount - nrbUsed;
+      if (excessAboveNrb > 0) {
         failedPetTaxLiability += Math.round(excessAboveNrb * petRate);
       }
     }
@@ -208,7 +293,7 @@ export function calculateIhtAtAge(
   );
 
   // Allowances (NRB & RNRB)
-  const baseNrb = remainingNrbAfterPets;
+  const baseNrb = primaryNrbRemaining + partnerNrbRemaining;
 
   let baseRnrb = 0;
   let rnrbTaperLoss = 0;
@@ -270,6 +355,8 @@ export function calculateIhtAtAge(
 
   // Post-75 Beneficiary Income Tax on unused DC pension pots (non-spouse death at Age >= 75)
   // Under post-April 2027 rules, unused pensions suffer IHT (if in estate) and beneficiaries pay marginal Income Tax on the remainder
+  // Configurable beneficiary tax rate (0.20 / 0.40 / 0.45 -> 52% / 64% / 67% combined IHT + Income Tax drag).
+  const beneficiaryTaxRate = iht.post75BeneficiaryTaxRate ?? 0.20;
   let post75BeneficiaryIncomeTax = 0;
   if (targetAge >= 75 && !isSpouseTransfer && pensionWealth > 0) {
     const pensionFractionOfTaxable =
@@ -278,8 +365,21 @@ export function calculateIhtAtAge(
         : 0;
     const ihtAttributedToPension = Math.round(netIhtLiability * pensionFractionOfTaxable);
     const survivingPensionForHeirs = Math.max(0, (isMixedBeneficiary ? Math.round(pensionWealth * 0.5) : pensionWealth) - ihtAttributedToPension);
-    post75BeneficiaryIncomeTax = Math.round(survivingPensionForHeirs * 0.20); // Conservative 20% basic-rate beneficiary benchmark
+    post75BeneficiaryIncomeTax = Math.round(survivingPensionForHeirs * beneficiaryTaxRate);
   }
+
+  // FA 2004 s.637R / HMRC PTM174300: Lump Sum & Death Benefit Allowance (LSDBA, standard £1,073,100)
+  // Pre-75 death lump sums exceeding remaining LSDBA incur Income Tax at beneficiary's marginal rate.
+  // (Designating to Beneficiary Flexi-Access Drawdown avoids LSDBA testing under ITEPA 2003 s.579CZA.)
+  const defaultLsdba = getLsdbaLimit(profile) || LSDBA_STANDARD_LIMIT;
+  const lsdbaRemaining =
+    projectionRow?.totalLsdbaRemaining !== undefined
+      ? Math.max(0, Math.round(projectionRow.totalLsdbaRemaining))
+      : defaultLsdba;
+  const pre75LumpSumExcessTax =
+    targetAge < 75 && pensionWealth > lsdbaRemaining
+      ? Math.round((pensionWealth - lsdbaRemaining) * beneficiaryTaxRate)
+      : 0;
 
   // Net Estate passed to beneficiaries / heirs
   const netPassedToHeirs = Math.max(0, grossEstateValuation - netIhtLiability - charityDeduction);
@@ -319,6 +419,9 @@ export function calculateIhtAtAge(
     insurancePayout,
     netIhtLiability,
     post75BeneficiaryIncomeTax,
+    lsdbaRemaining,
+    pre75LumpSumExcessTax,
+    clawedBackAnnualGifting,
     netPassedToHeirs,
     netPassedToHeirsAfterPensionTax,
     effectiveIhtRate,
@@ -367,7 +470,7 @@ export function calculateSpaSurplusSpendingCheckpoint(
   if (!pObj) return null;
 
   const baseRes = calculateIhtAtAge(profile, pObj, evalAge);
-  const ihtSettings = profile.ihtSettings || DEFAULT_IHT_SETTINGS;
+  const ihtSettings: IhtEstateSettings = profile.ihtSettings || DEFAULT_IHT_SETTINGS;
   const finalRes = baseRes.isSpouseTransfer
     ? calculateIhtAtAge(
         { ...profile, ihtSettings: { ...ihtSettings, nonPensionBeneficiary: 'descendants' } },
@@ -412,9 +515,10 @@ export function calculateSpaSurplusSpendingCheckpoint(
   const pensionShare =
     liquidFinancialNominal > 0 ? Math.min(1, Math.max(0, finalRes.pensionWealth / liquidFinancialNominal)) : 0;
   const effectiveDrawTaxRate = pensionShare * 0.20; // Basic-rate drawdown while alive
+  const beneficiaryRate = ihtSettings.post75BeneficiaryTaxRate ?? 0.20;
   const deathTaxRate =
     finalRes.applicableIhtRate +
-    (ihtSettings.includePensionsInEstate ? pensionShare * (1 - finalRes.applicableIhtRate) * 0.20 : 0);
+    (ihtSettings.includePensionsInEstate ? pensionShare * (1 - finalRes.applicableIhtRate) * beneficiaryRate : 0);
 
   let grossAnnualExtraReal = Math.round(spendableIhtSurplusReal / Math.max(1, fvFactor));
 
@@ -515,7 +619,7 @@ export function computeIhtStrategyTradeoffs(
   const pObj = projections.find((p) => p.age === resolvedEvalAge) || projections[projections.length - 1];
   if (!pObj) return [];
 
-  const iht = profile.ihtSettings || DEFAULT_IHT_SETTINGS;
+  const iht: IhtEstateSettings = profile.ihtSettings || DEFAULT_IHT_SETTINGS;
   const isCouple = Boolean(profile.isCouplePlanning);
   const secondDeathProfile: UserProfile = {
     ...profile,

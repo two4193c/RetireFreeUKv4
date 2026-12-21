@@ -1066,7 +1066,7 @@ export const DrawdownPlanner: React.FC<DrawdownPlannerProps> = ({
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex justify-between">
                     <span>Lump Sum Allowance Protection</span>
-                    <span className="text-[10px] text-primary-600 dark:text-primary-400 font-semibold">2024/25 Preset</span>
+                    <span className="text-[10px] text-primary-600 dark:text-primary-400 font-semibold">2026/27 UK Preset</span>
                   </label>
                   <select
                     value={profile.lsaProtectionType || 'standard'}
@@ -1325,7 +1325,7 @@ export const DrawdownPlanner: React.FC<DrawdownPlannerProps> = ({
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex justify-between">
                     <span>Partner Lump Sum Protection</span>
-                    <span className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold">2024/25 Preset</span>
+                    <span className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold">2026/27 UK Preset</span>
                   </label>
                   <select
                     value={profile.partnerLsaProtectionType || 'standard'}

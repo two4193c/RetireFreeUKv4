@@ -186,7 +186,7 @@ describe('Audit 2 — Tax, Rates, Allowances & Auxiliary Engines Regression Suit
         targetRetirementAge: 60,
         grossAnnualSalary: 50000,
       });
-      const res40 = calculateUKTax(under50, { ...ZERO_POTS, lisaMonthlyContribution: 500 }); // £6k/yr
+      const res40 = calculateUKTax(under50, { ...ZERO_POTS, lisaBalance: 1000, lisaMonthlyContribution: 500 }); // £6k/yr into existing LISA opened before age 40
       expect(res40.lisaAllowanceUsed).toBe(4000);
       expect(res40.lisaGovernmentBonusAnnual).toBe(1000);
       expect(res40.regularGiaContributionsAnnual).toBe(2000);

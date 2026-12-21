@@ -925,7 +925,7 @@ export const AccumulationLedgerCard: React.FC<AccumulationLedgerCardProps> = ({
           <div className="flex items-center gap-2">
             <Landmark className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
             <span className="font-extrabold text-xs text-purple-950 dark:text-purple-100 uppercase tracking-wider">
-              Pension Annual Allowance Review (2025/26)
+              Pension Annual Allowance Review (2026/27)
             </span>
           </div>
           <span className="text-[11px] font-semibold text-purple-700 dark:text-purple-300">
@@ -1016,7 +1016,7 @@ export const AccumulationLedgerCard: React.FC<AccumulationLedgerCardProps> = ({
                     <span>Annual Allowance Limit Exceeded — Carry Forward Notice</span>
                   </div>
                   <p className="text-indigo-800 dark:text-indigo-300/90 leading-relaxed">
-                    Annual pension contributions (£{Math.round(primaryTaxResult.pensionAnnualAllowanceUsed).toLocaleString()}) exceed the statutory annual allowance limit of £{Math.round(primaryTaxResult.pensionAnnualAllowanceLimit).toLocaleString()}, but are within your eligible UK earnings (£{Math.round(primaryTaxResult.eligibleEarnings).toLocaleString()}). You can utilize Carry Forward of unused pension allowances from the 3 previous tax years (2022/23, 2023/24, 2024/25) to avoid an Annual Allowance tax charge.
+                    Annual pension contributions (£{Math.round(primaryTaxResult.pensionAnnualAllowanceUsed).toLocaleString()}) exceed the statutory annual allowance limit of £{Math.round(primaryTaxResult.pensionAnnualAllowanceLimit).toLocaleString()}, but are within your eligible UK earnings (£{Math.round(primaryTaxResult.eligibleEarnings).toLocaleString()}). You can utilize Carry Forward of unused pension allowances from the 3 previous tax years (2023/24, 2024/25, 2025/26) to avoid an Annual Allowance tax charge.
                   </p>
                 </div>
               )}
@@ -1105,7 +1105,7 @@ export const AccumulationLedgerCard: React.FC<AccumulationLedgerCardProps> = ({
                     <span>Partner Annual Allowance Limit Exceeded — Carry Forward Notice</span>
                   </div>
                   <p className="text-indigo-800 dark:text-indigo-300/90 leading-relaxed">
-                    Partner annual pension contributions (£{Math.round(partnerTaxResult.pensionAnnualAllowanceUsed).toLocaleString()}) exceed the statutory annual allowance limit of £{Math.round(partnerTaxResult.pensionAnnualAllowanceLimit).toLocaleString()}, but are within eligible UK earnings (£{Math.round(partnerTaxResult.eligibleEarnings).toLocaleString()}). Carry Forward of unused pension allowances from the 3 previous tax years (2022/23, 2023/24, 2024/25) can be utilized to avoid an Annual Allowance tax charge.
+                    Partner annual pension contributions (£{Math.round(partnerTaxResult.pensionAnnualAllowanceUsed).toLocaleString()}) exceed the statutory annual allowance limit of £{Math.round(partnerTaxResult.pensionAnnualAllowanceLimit).toLocaleString()}, but are within eligible UK earnings (£{Math.round(partnerTaxResult.eligibleEarnings).toLocaleString()}). Carry Forward of unused pension allowances from the 3 previous tax years (2023/24, 2024/25, 2025/26) can be utilized to avoid an Annual Allowance tax charge.
                   </p>
                 </div>
               )}

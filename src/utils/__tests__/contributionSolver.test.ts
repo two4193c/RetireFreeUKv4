@@ -321,9 +321,10 @@ describe('solveContributionIncrease', () => {
     expect(res.hasSolution).toBe(true);
     expect(res.sippSolution).not.toBeNull();
     // With no ISA contributions, ISA option IS displayed and solves within the £1,666/mo ISA limit
-    // (accounting for accurate PSA savings-interest tax on the £84,979 unsheltered cash balance)
+    // (accounting for accurate PSA savings-interest tax on the £84,979 unsheltered cash balance,
+    //  frozen tax bands on decumulation savings/divs, and UK Triple Lock 2.5% floor when CPI=2.0%)
     expect(res.isaSolution).not.toBeNull();
-    expect(res.isaSolution?.monthlyGross).toBe(1245);
+    expect(res.isaSolution?.monthlyGross).toBe(1193);
 
     // Apply SIPP "Bridging the Gap"
     const sippProfile = {

@@ -784,7 +784,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           rawEvents.push({
             primaryAge: primarySpaVal,
             title: `${isCouple ? `${priName} ` : ''}State Pension Start (Age ${primarySpaVal})`,
-            subtitle: `Guaranteed DWP State Pension commencement (£${Math.round(profile.statePensionAmountAnnual ?? profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL).toLocaleString()}/yr Double-Lock floor)`,
+            subtitle: `Guaranteed DWP State Pension commencement (£${Math.round(profile.statePensionAmountAnnual ?? profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL).toLocaleString()}/yr Triple-Lock floor)`,
             phaseLabel: `State Pension Age (${primarySpaVal})`,
             priority: 6,
           });
@@ -1316,7 +1316,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setTextColor(51, 65, 85);
       doc.text('This comprehensive report models your entire financial trajectory from current pre-retirement accumulation', 18, covY + 13);
       doc.text('through full post-retirement decumulation. It incorporates current UK tax laws, allowances (PCLS, LSA, Personal Allowance),', 18, covY + 18);
-      doc.text('State Pension rules (including Double Lock indexing), defined benefit pensions, annuity structures, and spending phases.', 18, covY + 23);
+      doc.text('State Pension rules (including Triple Lock indexing), defined benefit pensions, annuity structures, and spending phases.', 18, covY + 23);
       const pdfAssumptionHash = computePlanAssumptionHash(profile, pots, fileNameSlug);
       doc.text(`Furthermore, it includes Monte Carlo stochastic volatility analysis (${pdfMcRuns} iterations) and 75-year (1950–2024) historic sequence stress testing.`, 18, covY + 28);
       doc.setFontSize(6.6);
@@ -1327,10 +1327,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       covY += 38;
 
       // Card 4: Important UK Financial Planning Guidance Notice & Legal Disclaimer
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.6);
+      const covCobsLines: string[] = doc.splitTextToSize(
+        '• FCA COBS 19.1 & Open Market Option: Transferring safeguarded Defined Benefit (DB) rights >£30,000 legally requires regulated Pension Transfer Specialist advice. Before buying an annuity, exercise your Open Market Option (and check enhanced/impaired-life rates) rather than accepting an incumbent provider\'s default quote.',
+        174
+      );
+      const covCard4H = 39 + covCobsLines.length * 3.2 + 3;
       doc.setFillColor(255, 251, 235);
-      doc.roundedRect(14, covY, 182, 42, 3, 3, 'F');
+      doc.roundedRect(14, covY, 182, covCard4H, 3, 3, 'F');
       doc.setDrawColor(252, 211, 77);
-      doc.roundedRect(14, covY, 182, 42, 3, 3, 'D');
+      doc.roundedRect(14, covY, 182, covCard4H, 3, 3, 'D');
 
       doc.setTextColor(180, 83, 9);
       doc.setFont('helvetica', 'bold');
@@ -1338,14 +1345,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('Important UK Financial Planning Guidance Notice & Legal Disclaimer', 18, covY + 6.5);
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7);
+      doc.setFontSize(6.6);
       doc.setTextColor(51, 65, 85);
-      doc.text('• Non-Regulated Financial Guidance: This document is produced strictly for illustrative and educational financial modeling purposes.', 18, covY + 13);
-      doc.text('  It does not constitute formal regulated financial, legal, tax, or accounting advice under the Financial Services and Markets Act 2000 (FSMA).', 18, covY + 17);
-      doc.text('• UK Tax Legislation & Allowances: Projections reflect current HMRC tax rules, including Personal Allowances, PCLS limits, LSA (£268,275),', 18, covY + 22);
-      doc.text('  Money Purchase Annual Allowance (MPAA), Capital Gains Tax thresholds, and April 2027 Inheritance Tax (IHT) rules regarding pension pots.', 18, covY + 26);
-      doc.text('• Projections & Market Risk: Deterministic return paths assume smooth annual growth and do not account for short-term market crashes.', 18, covY + 31);
-      doc.text(`  Stochastic Monte Carlo stress testing (${pdfMcRuns} iterations) and 75-year (1950–2024) historic sequence analysis model sequence-of-returns risk.`, 18, covY + 35);
+      doc.text('• Non-Regulated Financial Guidance: This document is produced strictly for illustrative and educational financial modeling purposes.', 18, covY + 12.5);
+      doc.text('  It does not constitute formal regulated financial, legal, tax, or accounting advice under the Financial Services and Markets Act 2000 (FSMA).', 18, covY + 16.2);
+      doc.text('• UK Tax Legislation & Allowances: Projections reflect 2026/27 HMRC rules, Personal Allowances, PCLS, LSA (£268,275), LSDBA (£1,073,100),', 18, covY + 20.8);
+      doc.text('  MPAA (£10,000), Capital Gains Tax thresholds, and Finance Act 2026 s.71 (unused pensions in estate for IHT from 6 April 2027).', 18, covY + 24.5);
+      doc.text('• Projections & Market Risk: Deterministic return paths assume smooth annual growth and do not account for short-term market crashes.', 18, covY + 29.1);
+      doc.text(`  Stochastic Monte Carlo stress testing (${pdfMcRuns} iterations) and 75-year (1950–2024) historic sequence analysis model sequence-of-returns risk.`, 18, covY + 32.8);
+      doc.text(covCobsLines, 18, covY + 37.4);
 
       // Cover page footer is stamped in the final two-pass loop with exact page totals
 
@@ -1367,7 +1375,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const hasActiveMortgageForPdf = Boolean(profile.mortgage?.enabled && (profile.mortgage.currentBalance || 0) > 0);
       const tocItems = [
         { id: 's1', section: '1. Executive Summary, Strategic Narrative & Plan Insights', desc: 'Overall feasibility verdict, strategic narrative analysis, health scorecard, and actionable tax opportunities.' },
-        { id: 's2', section: '2. Detailed Household Income & Personal Profile', desc: 'Current salaries, access ages, State Pension inclusion & Double Lock details.' },
+        { id: 's2', section: '2. Detailed Household Income & Personal Profile', desc: 'Current salaries, access ages, State Pension inclusion & Triple Lock details.' },
         { id: 's3', section: '3. Current Investment Pot Assets Breakdown', desc: 'Baseline asset breakdown across Pensions, ISAs, GIAs, and Cash Savings.' },
         { id: 's4', section: '4. Accumulation Summary & Pre-Retirement Savings Strategy', desc: 'Summary of monthly savings, lump sums, and pot transfers (full schedule in Appendix 1).' },
         { id: 's4a', section: '4a. Year-by-Year Tax Relief & Allowances Breakdown', desc: 'Annual tax relief gained, savings interest tax, pension allowance, and ISA allowance.' },
@@ -2098,8 +2106,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const effMacroPreNet = isFeeEnabled && isPerPotFees ? (macroPre - weightedAvgFeePercent) : macroPreNet;
       const effMacroPostNet = isFeeEnabled && isPerPotFees ? (macroPost - weightedAvgFeePercent) : macroPostNet;
 
-      const priTripleLockStr = (profile.enableTripleLock !== false) ? 'Double Lock Enabled' : 'CPI / Fixed Indexing';
-      const partTripleLockStr = (profile.partnerEnableTripleLock !== false) ? 'Double Lock Enabled' : 'CPI / Fixed Indexing';
+      const priTripleLockStr = (profile.enableTripleLock !== false) ? 'Triple Lock (max 2.5%/CPI)' : 'CPI';
+      const partTripleLockStr = (profile.partnerEnableTripleLock !== false) ? 'Triple Lock (max 2.5%/CPI)' : 'CPI';
 
       interface ProfileCardRow {
         label: string;
@@ -4361,6 +4369,55 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         renderMemberCrystAuditTable(true);
       }
 
+      // LSDBA (£1,073,100) Death Benefit Allowance Disclosure Box (Section 10)
+      {
+        const LSDBA_STANDARD_CAP = 1073100;
+        const priLsaCapSec10 = primaryMaxPcls.lsaLimit || 268275;
+        const priMinLsaRem = Math.max(
+          0,
+          Math.round(
+            (projections || []).reduce((m, r) => Math.min(m, r.primaryLsaRemaining ?? priLsaCapSec10), priLsaCapSec10)
+          )
+        );
+        const priLifetimeTaxFreeUsed = Math.max(0, Math.round(priLsaCapSec10 - priMinLsaRem));
+        const priLsdbaRem = Math.max(0, LSDBA_STANDARD_CAP - priLifetimeTaxFreeUsed);
+
+        let lsdbaMemberSummary = `${primaryName}: Est. Remaining LSDBA £${priLsdbaRem.toLocaleString()} (Standard Cap £1,073,100 less £${priLifetimeTaxFreeUsed.toLocaleString()} lifetime tax-free lump sums).`;
+        if (profile.isCouplePlanning) {
+          const partLsaCapSec10 = partnerMaxPcls.lsaLimit || 268275;
+          const partMinLsaRem = Math.max(
+            0,
+            Math.round(
+              (projections || []).reduce((m, r) => Math.min(m, r.partnerLsaRemaining ?? partLsaCapSec10), partLsaCapSec10)
+            )
+          );
+          const partLifetimeTaxFreeUsed = Math.max(0, Math.round(partLsaCapSec10 - partMinLsaRem));
+          const partLsdbaRem = Math.max(0, LSDBA_STANDARD_CAP - partLifetimeTaxFreeUsed);
+          lsdbaMemberSummary += `  |  ${partnerName || 'Partner'}: Est. Remaining LSDBA £${partLsdbaRem.toLocaleString()} (less £${partLifetimeTaxFreeUsed.toLocaleString()} tax-free lump sums).`;
+        }
+
+        const lsdbaText = `Lump Sum & Death Benefit Allowance (LSDBA — £1,073,100 Statutory Cap): ${lsdbaMemberSummary} Lifetime tax-free lump sums (PCLS, DB lump sums & UFPLS tax-free cash) reduce LSDBA £1-for-£1. Crucially, designating pre-75 DC death benefits to Beneficiary Flexi-Access Drawdown (FAD) avoids LSDBA lump-sum tax testing (whereas pre-75 lump sums exceeding remaining LSDBA are taxed at the beneficiary's marginal income tax rate).`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.5);
+        const lsdbaLines: string[] = doc.splitTextToSize(lsdbaText, 174);
+        const lsdbaBoxH = lsdbaLines.length * 3.2 + 5.5;
+        if (p3Y + lsdbaBoxH > 274) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Sec. 10 — LSDBA & Crystallisation Compliance', curPageNum);
+          p3Y = 24;
+        } else {
+          p3Y += 2;
+        }
+        doc.setFillColor(245, 243, 255);
+        doc.roundedRect(14, p3Y, 182, lsdbaBoxH, 2, 2, 'F');
+        doc.setDrawColor(196, 181, 253);
+        doc.roundedRect(14, p3Y, 182, lsdbaBoxH, 2, 2, 'D');
+        doc.setTextColor(76, 29, 149);
+        doc.text(lsdbaLines, 18, p3Y + 4.0);
+        p3Y += lsdbaBoxH + 2.5;
+      }
+
       // Check PCLS Recycling Risk
       const primaryTax = exportTaxResult;
       const partnerPotsObj: InvestmentPots = sanitizePots(profile.partnerPots, DEFAULT_PARTNER_POTS);
@@ -5900,7 +5957,19 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         if (pdfAnnuityRows.length > 0) {
           p3Y += 4;
-          const boxH = 18 + (pdfAnnuityRows.length * 6);
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(6.2);
+          const annNoteLines: string[] = doc.splitTextToSize(
+            '• Income Tax & PCLS Note: 100% of annuity payments are taxable income under PAYE. Extracting 25% PCLS tax-free upfront reduces annuity size & income tax exposure.  • Open Market Option (OMO): Always compare whole-of-market quotes and check enhanced / impaired-life underwriting rates rather than accepting an incumbent provider\'s default annuity offer.',
+            174
+          );
+          const boxH = 17 + (pdfAnnuityRows.length * 5.5) + annNoteLines.length * 3.0 + 2;
+          if (p3Y + boxH > 275) {
+            doc.addPage();
+            curPageNum++;
+            renderPageHeader('Key Milestone Annuity Purchase & Execution Details', curPageNum);
+            p3Y = 24;
+          }
           doc.setFillColor(245, 243, 255); // Purple tint box
           doc.roundedRect(14, p3Y, 182, boxH, 2, 2, 'F');
           doc.setDrawColor(221, 214, 254);
@@ -5944,11 +6013,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             boxY += 5.5;
           });
 
-          // PCLS & Income Tax Advice Note inside Annuity Box
+          // PCLS, Income Tax & Open Market Option Advice Note inside Annuity Box
           doc.setFont('helvetica', 'italic');
-          doc.setFontSize(6.5);
+          doc.setFontSize(6.2);
           doc.setTextColor(100, 116, 139);
-          doc.text('• Income Tax & PCLS Note: 100% of annuity payments are taxable income under PAYE. Extracting 25% PCLS tax-free upfront reduces annuity size & income tax exposure.', 18, boxY + 2);
+          doc.text(annNoteLines, 18, boxY + 3);
 
           p3Y += boxH + 8;
         }
@@ -5981,7 +6050,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             ages: `${priSpEffAge}–Life`,
             annualToday: priSpAmt,
             lumpSum: 0,
-            taxIndex: `Taxable / ${profile.enableTripleLock !== false ? 'Double Lock' : 'CPI'}`,
+            taxIndex: `Taxable / ${profile.enableTripleLock !== false ? 'Triple Lock' : 'CPI'}`,
             isReviewable: false,
           });
         }
@@ -6001,7 +6070,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             ages: `${partSpEffAge}–Life`,
             annualToday: partSpAmt,
             lumpSum: 0,
-            taxIndex: `Taxable / ${profile.partnerEnableTripleLock !== false ? 'Double Lock' : 'CPI'}`,
+            taxIndex: `Taxable / ${profile.partnerEnableTripleLock !== false ? 'Triple Lock' : 'CPI'}`,
             isReviewable: false,
           });
         }
@@ -6140,6 +6209,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         } else {
           p3Y += 2;
         }
+
+        const hasContractualDb = unifiedIncomeRows.some((r) => r.classification === 'Contractual DB');
+        if (hasContractualDb) {
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(6.0);
+          doc.setTextColor(51, 65, 85);
+          const cobsDbLines: string[] = doc.splitTextToSize(
+            'FCA COBS 19.1 Safeguarded Benefits Notice: Transferring safeguarded Defined Benefit (DB) pension rights with a Cash Equivalent Transfer Value (CETV) >£30,000 legally requires regulated advice from an FCA-authorised Pension Transfer Specialist (PTS).',
+            182
+          );
+          if (p3Y + cobsDbLines.length * 3.0 + 2 > 276) {
+            doc.addPage();
+            curPageNum++;
+            renderPageHeader('Sec. 11a — Fixed-Income Regulatory Notice', curPageNum);
+            p3Y = 23;
+          }
+          doc.text(cobsDbLines, 14, p3Y + 1.0);
+          p3Y += cobsDbLines.length * 3.0 + 2.5;
+        }
       }
 
       // UK GILT LADDER DETAILS SUMMARY CALLOUT BOX & TABLE (IF GILT LADDER PURCHASED)
@@ -6153,7 +6241,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         // Check if Gilt Ladder box fits on current page
         const numRungs = Math.min(gSummary.rungs.length, 12);
-        const giltBoxH = 25 + (numRungs * 5.2) + 7;
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(6.0);
+        const giltFooterNoteLines: string[] = doc.splitTextToSize(
+          '• TCGA 1992 s.115 Statutory Exemption: Capital gains on UK Gilts are 100% exempt from CGT. Low-coupon gilts purchased below par yield tax-free gains.  • Pricing & Execution Disclosure: Quoted gilt prices are clean prices excluding accrued interest (dirty price) and broker dealing spreads (~5–15 bps), which must be verified at execution.',
+          174
+        );
+        const giltBoxH = 25 + (numRungs * 5.2) + 3 + giltFooterNoteLines.length * 2.9;
         if (p3Y + giltBoxH > 275) {
           doc.addPage();
           curPageNum++;
@@ -6247,11 +6341,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           gBoxY += 5.2;
         });
 
-        // Statutory note at bottom of box
+        // Statutory & execution pricing disclosure note at bottom of box
         doc.setFont('helvetica', 'italic');
-        doc.setFontSize(6.2);
+        doc.setFontSize(6.0);
         doc.setTextColor(100, 116, 139);
-        doc.text('• TCGA 1992 s.115 Statutory Exemption: Capital gains on UK Gilts are 100% exempt from CGT. Low-coupon gilts purchased below par yield tax-free gains.', 18, gBoxY + 3.2);
+        doc.text(giltFooterNoteLines, 18, gBoxY + 3.2);
 
         p3Y += giltBoxH + 6;
       }
@@ -6957,7 +7051,39 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       // Regulatory Disclaimers & FCA Compliance Notice (Page 6 Bottom)
       p6Y += 88;
-      const disBoxH = hasRecyclingRisk ? 44 : 38;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.8);
+      const disItems: Array<{ text: string; bold?: boolean; color?: [number, number, number] }> = [
+        {
+          text: `1. Educational Model Only: This document is generated by ${appName} for educational and planning modeling purposes only. It does not constitute formal financial, tax, or investment advice regulated by the Financial Conduct Authority (FCA).`,
+        },
+        {
+          text: '2. UK Tax Legislation: Tax calculations reflect UK 2026/27 tax bands, Scottish tax rates (where enabled), LSA (£268,275), LSDBA (£1,073,100), and Finance Act 2026 s.71 (IHT on unused pensions from 6 April 2027). Tax treatment depends on individual circumstances and may change in future UK Finance Acts.',
+        },
+        {
+          text: '3. FCA COBS 19.1 (Defined Benefit Transfers): Transferring safeguarded Defined Benefit pension rights valued over £30,000 legally requires regulated advice from an FCA-authorised Pension Transfer Specialist (PTS).',
+        },
+        {
+          text: '4. Annuity Open Market Option: Before purchasing an annuity, retirees should exercise their Open Market Option (and check enhanced or impaired-life underwriting rates) rather than accepting an incumbent provider\'s default quote.',
+        },
+        {
+          text: '5. Professional Advice: Before executing pension withdrawals, gilt trades, estate gifting, or annuity purchases, consult an FCA-regulated Independent Financial Adviser (IFA).',
+        },
+        ...(hasRecyclingRisk
+          ? [{
+              text: '6. HMRC Schedule 29 Notice: PCLS Recycling Risk detected. Review ongoing pension contributions during the PCLS extraction window.',
+              bold: true,
+              color: [185, 28, 28] as [number, number, number],
+            }]
+          : []),
+      ];
+      const wrappedDisItems = disItems.map((it) => {
+        doc.setFont('helvetica', it.bold ? 'bold' : 'normal');
+        doc.setFontSize(6.8);
+        return { ...it, lines: doc.splitTextToSize(it.text, 174) as string[] };
+      });
+      const totalDisLines = wrappedDisItems.reduce((sum, it) => sum + it.lines.length, 0);
+      const disBoxH = 12 + totalDisLines * 3.3 + wrappedDisItems.length * 1.4;
       doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
       doc.roundedRect(14, p6Y, 182, disBoxH, 3, 3, 'F');
       doc.setDrawColor(226, 232, 240);
@@ -6968,19 +7094,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(9);
       doc.text('Important UK Financial Planning Guidance Notice & Legal Disclaimer', 18, p6Y + 7);
 
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7);
-      doc.setTextColor(100, 116, 139);
-      doc.text(`1. Educational Model Only: This document is generated by ${appName} for educational and planning modeling purposes only.`, 18, p6Y + 14);
-      doc.text('   It does not constitute formal financial, tax, or investment advice regulated by the Financial Conduct Authority (FCA).', 18, p6Y + 18);
-      doc.text('2. UK Tax Legislation: Tax calculations reflect UK 2026/27 tax bands, Scottish tax rates (where enabled), and HMRC rules.', 18, p6Y + 24);
-      doc.text('   Tax treatment depends on individual circumstances and may change in future UK Finance Acts.', 18, p6Y + 28);
-      doc.text('3. Professional Advice: Before executing pension withdrawals or buying annuities, consult an FCA-regulated advisor.', 18, p6Y + 34);
-      if (hasRecyclingRisk) {
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(185, 28, 28);
-        doc.text('4. HMRC Schedule 29 Notice: PCLS Recycling Risk detected. Review ongoing pension contributions during PCLS extraction window.', 18, p6Y + 40);
-      }
+      let disCursorY = p6Y + 12.5;
+      wrappedDisItems.forEach((it) => {
+        doc.setFont('helvetica', it.bold ? 'bold' : 'normal');
+        doc.setFontSize(6.8);
+        const col = it.color || [100, 116, 139];
+        doc.setTextColor(col[0], col[1], col[2]);
+        doc.text(it.lines, 18, disCursorY);
+        disCursorY += it.lines.length * 3.3 + 1.4;
+      });
 
       // =========================================================================
       // MONTE CARLO VOLATILITY & STRESS TEST ANALYSIS (PART 1, 2, 3)
@@ -9776,9 +9898,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const heirIht90 = iht90.isSpouse ? iht90.secondDeathIht : iht90.ihtTax;
       const heirIht100 = iht100.isSpouse ? iht100.secondDeathIht : iht100.ihtTax;
 
-      const post75PenTax80 = Math.round(iht80.pen * (heirIht80 > 0 ? 0.60 : 1.0) * 0.20);
-      const post75PenTax90 = Math.round(iht90.pen * (heirIht90 > 0 ? 0.60 : 1.0) * 0.20);
-      const post75PenTax100 = Math.round(iht100.pen * (heirIht100 > 0 ? 0.60 : 1.0) * 0.20);
+      const post75RatePdf = ihtSettings.post75BeneficiaryTaxRate ?? 0.20;
+      const post75BandLabelPdf = post75RatePdf >= 0.45 ? '45% Add.' : post75RatePdf >= 0.40 ? '40% Higher' : '20% Basic';
+      const post75PenTax80 = Math.round(iht80.pen * (heirIht80 > 0 ? 0.60 : 1.0) * post75RatePdf);
+      const post75PenTax90 = Math.round(iht90.pen * (heirIht90 > 0 ? 0.60 : 1.0) * post75RatePdf);
+      const post75PenTax100 = Math.round(iht100.pen * (heirIht100 > 0 ? 0.60 : 1.0) * post75RatePdf);
       const showPost75PenTax =
         ihtSettings.includePensionsInEstate && (post75PenTax80 > 0 || post75PenTax90 > 0 || post75PenTax100 > 0);
 
@@ -9829,7 +9953,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               { label: 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
             ]),
         ...(showPost75PenTax
-          ? [{ label: 'Est. Post-75 Beneficiary Pension Tax (20% Basic)*', a80: post75PenTax80, a90: post75PenTax90, a100: post75PenTax100, isTax: true }]
+          ? [{ label: `Est. Post-75 Beneficiary Pension Tax (${post75BandLabelPdf})*`, a80: post75PenTax80, a90: post75PenTax90, a100: post75PenTax100, isTax: true }]
           : []),
         { label: iht80.isSpouse ? 'True Net Estate to Heirs (2nd Death, Nom.)' : showPost75PenTax ? 'True Net Estate After IHT & Pension Tax (Nom.)' : 'Net Wealth Inherited by Heirs (Nominal £)', a80: trueNet80, a90: trueNet90, a100: trueNet100, isNet: true },
         { label: iht80.isSpouse ? "True Net Estate to Heirs (2nd Death, Today's £)" : showPost75PenTax ? "True Net Estate Inherited (Today's £ Real)" : "Net Wealth Inherited (Today's £ Real)", a80: deflateIht(trueNet80, 80), a90: deflateIht(trueNet90, 90), a100: deflateIht(trueNet100, 100) },
@@ -9967,7 +10091,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const gkParadoxPrefix = profile.dynamicSpendingRules?.enabled
           ? 'Guardrail-vs-IHT Paradox & Post-Age 75 Double-Taxation: Your Guyton-Klinger guardrails may cut your 60s–70s lifestyle while still leaving a large estate to HMRC. '
           : 'IHT Mitigation Strategy & Post-Age 75 Double-Taxation: ';
-        const ihtTipText = `${gkParadoxPrefix}Under Finance Act 2026 s.71 (unused pensions in estate from 6 Apr 2027; thresholds frozen through 2030/31), unused DC pensions fall inside the estate for 40% IHT, and if death occurs at Age 75+, beneficiaries also pay Income Tax (20%–45%) on withdrawals — a combined drag of 52%–67% (*table estimates 20% basic rate on post-IHT pension residual; 40%–45% higher-rate beneficiaries pay more). Consider accelerating drawdowns within ${profile.isCouplePlanning ? "both spouses'" : 'your'} 20% band during your 60s–70s for higher lifestyle spending or IHT-exempt gifts.`;
+        const ihtTipText = `${gkParadoxPrefix}Under Finance Act 2026 s.71 (unused pensions in estate from 6 Apr 2027; thresholds frozen through 2030/31), unused DC pensions fall inside the estate for 40% IHT, and if death occurs at Age 75+, beneficiaries also pay Income Tax (20%–45%) on withdrawals — a combined drag of 52%–67% (*table uses ${Math.round(post75RatePdf * 100)}% beneficiary rate on post-IHT pension residual; 40%–45% higher-rate beneficiaries pay more). Consider accelerating drawdowns within ${profile.isCouplePlanning ? "both spouses'" : 'your'} 20% band during your 60s–70s for higher lifestyle spending or IHT-exempt gifts.`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
         const ihtTipLines = doc.splitTextToSize(ihtTipText, 174);
         const tipBoxH = ihtTipLines.length * 3.6 + 5;
         if (mc3Y + tipBoxH > 276) {
@@ -9999,6 +10125,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           ? ` vs Monte Carlo P50 real terminal wealth of £${Math.round(mcLastPct.p50TotalPot).toLocaleString()} — treat +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr as an illustrative deterministic ceiling, not a standing budget`
           : '; Monte Carlo median wealth is lower';
         const spaText = `State Pension Age (Age ${spaIhtCheckpoint.spaStartAge}) Surplus Spending & IHT Arbitrage Checkpoint: Stay disciplined before State Pension Age while early sequence-of-returns risk is highest. Once State Pensions lock in at Age ${spaIhtCheckpoint.spaStartAge} — if your portfolio is at or above baseline — your Age ${spaIhtCheckpoint.evalAge} deterministic terminal IHT-exposed surplus (£${spaIhtCheckpoint.spendableIhtSurplusReal.toLocaleString()} Today's £; ${spaIhtCheckpoint.pensionSharePct}% DC pension) supports up to +£${spaIhtCheckpoint.netAnnualExtraSpendReal.toLocaleString()}/yr (net Today's £, PV-discounted for lost compounding${capNote}) in extra lifestyle spending or IHT-exempt gifts across Ages ${spaIhtCheckpoint.spaStartAge}–${spaIhtCheckpoint.windowEndAge}${charityTip}, saving approx. £${spaIhtCheckpoint.estTaxSavedReal.toLocaleString()} (Today's £) vs 40%–67% death taxes. Note: IHT figures assume frozen NRB/RNRB bands (with £2m taper) under deterministic growth${mcP50TermNote} — validate actual balances at Age ${spaIhtCheckpoint.spaStartAge} before committing.`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.9);
         const spaLines = doc.splitTextToSize(spaText, 174);
         const spaBoxH = spaLines.length * 3.5 + 5;
         if (mc3Y + spaBoxH > 276) {
@@ -10025,6 +10153,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       if (pipStreams.length > 0) {
         const pipSummary = pipStreams.map((fi) => `${fi.name} (£${Math.round(fi.annualAmount || 0).toLocaleString()}/yr${fi.inflationLinked ? ', CPI-linked' : ', 0% inflation'})`).join('; ');
         const pipNoteText = `Benefit Longevity Caveat: ${pipSummary} is modeled as a tax-free, reviewable benefit stream (not unconditionally guaranteed for life). Because UK disability benefits (such as PIP) are subject to periodic DWP reassessments and policy reform, review the Zero-PIP Stress Test and maintain a contingency buffer in case this stream changes.`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
         const pipLines = doc.splitTextToSize(pipNoteText, 174);
         const pipBoxH = pipLines.length * 3.6 + 5;
         if (mc3Y + pipBoxH > 276) {
@@ -10041,6 +10171,77 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFontSize(7);
         doc.setTextColor(51, 65, 85);
         doc.text(pipLines, 18, mc3Y + 4.2);
+        mc3Y += pipBoxH + 3;
+      }
+
+      // LSDBA (£1,073,100) Estate & Pre-75 Death Benefit Disclosure (Section 16 / IHT)
+      {
+        const LSDBA_CAP_IHT = 1073100;
+        const priLsaLimIht = primaryMaxPcls.lsaLimit || 268275;
+        const priMinLsaIht = Math.max(
+          0,
+          Math.round((projections || []).reduce((m, r) => Math.min(m, r.primaryLsaRemaining ?? priLsaLimIht), priLsaLimIht))
+        );
+        const priTaxFreeTakenIht = Math.max(0, Math.round(priLsaLimIht - priMinLsaIht));
+        const priLsdbaRemIht = Math.max(0, LSDBA_CAP_IHT - priTaxFreeTakenIht);
+        let lsdbaIhtSummary = `${primaryName} Est. Remaining LSDBA: £${priLsdbaRemIht.toLocaleString()}`;
+        if (profile.isCouplePlanning) {
+          const partLsaLimIht = partnerMaxPcls.lsaLimit || 268275;
+          const partMinLsaIht = Math.max(
+            0,
+            Math.round((projections || []).reduce((m, r) => Math.min(m, r.partnerLsaRemaining ?? partLsaLimIht), partLsaLimIht))
+          );
+          const partTaxFreeTakenIht = Math.max(0, Math.round(partLsaLimIht - partMinLsaIht));
+          const partLsdbaRemIht = Math.max(0, LSDBA_CAP_IHT - partTaxFreeTakenIht);
+          lsdbaIhtSummary += `  |  ${partnerName || 'Partner'} Est. Remaining LSDBA: £${partLsdbaRemIht.toLocaleString()}`;
+        }
+        const lsdbaIhtText = `LSDBA (£1,073,100) Pre-75 Pension Death Benefit Disclosure: ${lsdbaIhtSummary} (standard £1,073,100 cap reduced £1-for-£1 by lifetime tax-free lump sums). Designating pre-75 DC pension death benefits to Beneficiary Flexi-Access Drawdown (FAD) avoids LSDBA lump-sum tax testing, preserving income-tax-free beneficiary drawdown alongside Finance Act 2026 s.71 estate planning.`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.7);
+        const lsdbaIhtLines: string[] = doc.splitTextToSize(lsdbaIhtText, 174);
+        const lsdbaIhtBoxH = lsdbaIhtLines.length * 3.4 + 5;
+        if (mc3Y + lsdbaIhtBoxH > 276) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Inheritance Tax & Estate Planning (Continued)', curPageNum);
+          mc3Y = 23;
+        }
+        doc.setFillColor(245, 243, 255);
+        doc.roundedRect(14, mc3Y, 182, lsdbaIhtBoxH, 2, 2, 'F');
+        doc.setDrawColor(196, 181, 253);
+        doc.roundedRect(14, mc3Y, 182, lsdbaIhtBoxH, 2, 2, 'D');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.7);
+        doc.setTextColor(76, 29, 149);
+        doc.text(lsdbaIhtLines, 18, mc3Y + 4.0);
+        mc3Y += lsdbaIhtBoxH + 3;
+      }
+
+      // Long-Term Care (LTC) Funding Risk & Shock Sensitivity Box (FCA Consumer Duty)
+      {
+        const termRealNet100 = deflateIht(trueNet100, 100);
+        const postLtc3Yr = Math.max(0, termRealNet100 - 180000);
+        const postLtc5Yr = Math.max(0, termRealNet100 - 300000);
+        const ltcText = `Long-Term Care (LTC) Funding Risk & Sensitivity Caveat: Age-100 terminal wealth & IHT estimates above assume ZERO residential or nursing care depletion. Self-funded UK residential/nursing care typically costs ~£60,000/yr (Today's £ real) — a 3-to-5 year late-life care shock represents £180,000–£300,000 (Today's £) of capital drawdown (illustrative net Age-100 estate impact: £${termRealNet100.toLocaleString()} -> £${postLtc3Yr.toLocaleString()} after 3 yrs / £${postLtc5Yr.toLocaleString()} after 5 yrs, Today's £, before any IHT reduction on spent capital). Maintain liquid reserves or consider immediate-needs care planning in later life.`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.7);
+        const ltcLines: string[] = doc.splitTextToSize(ltcText, 174);
+        const ltcBoxH = ltcLines.length * 3.4 + 5;
+        if (mc3Y + ltcBoxH > 276) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Inheritance Tax & Estate Planning (Continued)', curPageNum);
+          mc3Y = 23;
+        }
+        doc.setFillColor(255, 241, 242);
+        doc.roundedRect(14, mc3Y, 182, ltcBoxH, 2, 2, 'F');
+        doc.setDrawColor(253, 164, 175);
+        doc.roundedRect(14, mc3Y, 182, ltcBoxH, 2, 2, 'D');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.7);
+        doc.setTextColor(159, 18, 57);
+        doc.text(ltcLines, 18, mc3Y + 4.0);
+        mc3Y += ltcBoxH + 3;
       }
 
       // =========================================================================
@@ -11912,7 +12113,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           category: 'Pension',
           impact: pDefYrs > 0 
             ? `DWP State Pension commences (deferred +${pDefYrs}y, +${(pDefYrs * 5.8).toFixed(1)}% boost)`
-            : 'DWP State Pension Double-Lock floor commences',
+            : 'DWP State Pension Triple-Lock floor commences',
           owner: profile.name || 'Primary',
           level: 2,
         });
@@ -12360,7 +12561,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(5.5);
           doc.setTextColor(100, 116, 139);
-          doc.text('• Plan milestones reflect statutory UK Normal Minimum Pension Age gates, Double-Lock State Pension commencement, and personalized decumulation transitions.', 18, tmY + 11);
+          doc.text('• Plan milestones reflect statutory UK Normal Minimum Pension Age gates, Triple-Lock State Pension commencement, and personalized decumulation transitions.', 18, tmY + 11);
         }
 
       // Dynamic Two-Pass TOC Page Numbering & Footer Pass across all actual pages

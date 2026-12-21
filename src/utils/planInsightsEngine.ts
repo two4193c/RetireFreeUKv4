@@ -2,7 +2,7 @@ import { UserProfile, InvestmentPots, TaxCalculationResult, YearProjection } fro
 import { getPensionAccessAge, getPartnerPensionAccessAge, getProjectedPensionAtTakeAge, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getLsaLimit, calculateMaxPcls, calculatePartnerMaxPcls, calculatePartnerUKTax, buildLsaAudit } from './ukTaxEngine';
 import { sanitizePots, DEFAULT_POTS, DEFAULT_PARTNER_POTS } from './defaultData';
 import { solveMaximizedSpend } from './maximizedSpendSolver';
-import { STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT } from '../config/ukTaxRates';
+import { STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT, CLASS3_NI_ANNUAL_RATE } from '../config/ukTaxRates';
 import { MonteCarloResult } from './monteCarloEngine';
 import { getProjectionEndAge, getActualSpendingTargetForAge } from './projectionEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
@@ -280,7 +280,20 @@ export function computePlanInsights(
     ? (retProj.taxFreeFixedIncomeReceived || 0)
     : reviewableBenefitsAmount;
 
-  const essentialSpending = Math.round(targetIncome * 0.7);
+  const configuredPhaseEssential = profile.spendingPhases?.enabled
+    ? (profile.spendingPhases.customRanges || []).find(
+        (r) => targetAge >= r.startAge && targetAge <= r.endAge && (r.essentialIncomeFloor || 0) > 0
+      )?.essentialIncomeFloor
+    : undefined;
+  const configuredEssentialFloor =
+    configuredPhaseEssential && configuredPhaseEssential > 0
+      ? configuredPhaseEssential
+      : profile.essentialRetirementIncomeAnnual && profile.essentialRetirementIncomeAnnual > 0
+      ? profile.essentialRetirementIncomeAnnual
+      : undefined;
+  const essentialSpending = configuredEssentialFloor
+    ? Math.round(configuredEssentialFloor)
+    : Math.round(targetIncome * 0.7);
   const guaranteedFloorCoveragePct = essentialSpending > 0
     ? Math.min(250, Math.round((guaranteedFloorAmount / essentialSpending) * 100))
     : 100;
@@ -412,7 +425,7 @@ export function computePlanInsights(
       type: 'state_pension',
       title: `${isCouple ? `${primaryName} ` : ''}State Pension Inflection (${ageYearLabel(priSpaAge)})`,
       age: priSpaAge,
-      summary: `${isCouple ? `${primaryName}'s ` : ''}State Pension injects £${Math.round(priStatePension).toLocaleString()}/yr of guaranteed, double-lock income from ${yearAtPrimaryAge(priSpaAge)}.`,
+      summary: `${isCouple ? `${primaryName}'s ` : ''}State Pension injects £${Math.round(priStatePension).toLocaleString()}/yr of guaranteed, triple-lock income from ${yearAtPrimaryAge(priSpaAge)}.`,
       detail: `At ${ageYearLabel(priSpaAge)}, private pot withdrawal dependency drops by ${dropPct > 0 ? `${dropPct}%` : 'a substantial margin'}, dramatically reducing sequence-of-returns vulnerability for remaining retirement.`,
       badge: `+£${Math.round(priStatePension).toLocaleString()}/yr Guaranteed`,
       badgeColor: 'emerald',
@@ -430,7 +443,7 @@ export function computePlanInsights(
       type: 'state_pension',
       title: `${partnerName} State Pension Inflection (${partnerName} Age ${partSpaAge} / ${partSpaYear})`,
       age: primaryAgeAtPartSpa,
-      summary: `${partnerName}'s State Pension commences in ${partSpaYear}, injecting £${Math.round(partStatePension).toLocaleString()}/yr of guaranteed, double-lock income into the household.`,
+      summary: `${partnerName}'s State Pension commences in ${partSpaYear}, injecting £${Math.round(partStatePension).toLocaleString()}/yr of guaranteed, triple-lock income into the household.`,
       detail: `When ${partnerName} reaches age ${partSpaAge} (${primaryName} age ${primaryAgeAtPartSpa}, ${partSpaYear}), the additional guaranteed pension provides household stability and reduces reliance on private drawdown assets.`,
       badge: `+£${Math.round(partStatePension).toLocaleString()}/yr Guaranteed`,
       badgeColor: 'emerald',
@@ -630,7 +643,7 @@ export function computePlanInsights(
       if (qualifyingYears < 35) {
         const missingYears = 35 - qualifyingYears;
         const annualStatePensionLoss = Math.round(missingYears * (fullSp / 35));
-        const estClass3Cost = Math.round(missingYears * 907.4);
+        const estClass3Cost = Math.round(missingYears * CLASS3_NI_ANNUAL_RATE);
         opportunities.push({
           id: `state_pension_gap_fill_${ownerPrefix}`,
           category: 'Allowances & Reliefs',
@@ -654,7 +667,7 @@ export function computePlanInsights(
           status: 'already_optimised',
           observation: `35 qualifying National Insurance years entered (full New State Pension £${Math.round(fullSp).toLocaleString()}/yr assumed; verify via GOV.UK State Pension Forecast as pre-April 2016 contracting-out can require >35 years).`,
           actionableStep: `Maintain NI record until State Pension Age (${spaAge}).`,
-          projectedBenefit: `Guarantees £${Math.round(fullSp * (horizonAge - spaAge)).toLocaleString()} of cumulative double-lock indexed income across retirement.`,
+          projectedBenefit: `Guarantees £${Math.round(fullSp * (horizonAge - spaAge)).toLocaleString()} of cumulative triple-lock indexed income across retirement.`,
         owner: ownerPrefix === 'primary' ? 'Primary' : 'Partner',
         });
       }
