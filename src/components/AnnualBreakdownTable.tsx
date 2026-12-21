@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { YearProjection, UserProfile, TaxCalculationResult } from '../types';
+import { getProjectionEndAge } from '../utils/projectionEngine';
+import { formatCsvRow } from '../utils/csvUtils';
 import {
   Table,
   Search,
@@ -42,8 +44,9 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
   const [rowsPerPage, setRowsPerPage] = useState<number>(15); // 15 or 0 for All
   const [showTaxBreakdownModal, setShowTaxBreakdownModal] = useState<YearProjection | null>(null);
 
-  // Inflation rate
+  // Inflation rate & projection horizon
   const inflationRate = (profile.expectedInflationRate ?? 2.5) / 100;
+  const projectionEndAge = getProjectionEndAge(profile);
 
   // Format currency helper
   const formatCurrency = (val: number, isReal = false, yearOffset = 0) => {
@@ -140,7 +143,7 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
       'Estimated Growth (£)',
       'Total Withdrawals (£)',
       'Tax on Withdrawals (£)',
-      'Net Retirement Income (£)',
+      'Net Living Income (£)',
       'Target Income Requirement (£)',
       'Income Shortfall (£)',
       'State Pension (£)',
@@ -156,7 +159,7 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
       const yearOffset = p.age - profile.currentAge;
       const scale = adjustInflation ? 1 / Math.pow(1 + inflationRate, yearOffset) : 1;
 
-      return [
+      return formatCsvRow([
         p.age,
         p.year,
         p.isRetired ? 'Retirement' : 'Accumulation',
@@ -169,7 +172,7 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
         Math.round((p.estimatedPotGrowth || 0) * scale),
         Math.round(Math.max(0, (p.totalWithdrawalAmount || 0) - (p.pclsReinvestedToPots || 0)) * scale),
         Math.round((p.taxOnWithdrawal || 0) * scale),
-        Math.round((p.netRetirementIncome || 0) * scale),
+        Math.round((p.netLivingIncome ?? p.netRetirementIncome ?? 0) * scale),
         Math.round((p.targetRetirementIncome || 0) * scale),
         Math.round((p.incomeShortfall || 0) * scale),
         Math.round((p.statePensionReceived || 0) * scale),
@@ -179,15 +182,15 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
         Math.round((p.annuityIncomeReceived || 0) * scale),
         Math.round((p.giltLadderIncomeReceived || 0) * scale),
         Math.round((p.annualContributionTotal || 0) * scale),
-      ].join(',');
+      ]);
     });
 
-    const csvContent = [headers.join(','), ...csvRows].join('\n');
+    const csvContent = [formatCsvRow(headers), ...csvRows].join('\n');
     const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `uk_retirement_annual_breakdown_age_${profile.currentAge}_to_100.csv`);
+    link.setAttribute('download', `uk_retirement_annual_breakdown_age_${profile.currentAge}_to_${projectionEndAge}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -213,7 +216,7 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
                 Annual Breakdown Table
               </h2>
               <span className="text-[10px] font-extrabold text-primary-800 dark:text-primary-300 bg-primary-100 dark:bg-primary-950 px-2 py-0.5 rounded-full border border-primary-200 dark:border-primary-800/80">
-                Age {profile.currentAge} → 100
+                Age {profile.currentAge} → {projectionEndAge}
               </span>
             </div>
             <p className="text-xs text-slate-400 dark:text-slate-500">
@@ -314,7 +317,7 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
         <div className="bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700/60">
           <div className="text-[10px] text-slate-400 dark:text-slate-400 font-bold uppercase tracking-wider flex items-center gap-1">
             <PiggyBank className="w-3 h-3 text-amber-500" />
-            <span>Age 100 Estate</span>
+            <span>Age {projectionEndAge} Estate</span>
           </div>
           <div className="text-base font-black text-slate-900 dark:text-white mt-0.5">
             £{(kpiSummary.finalPot || 0).toLocaleString()}
@@ -435,7 +438,7 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
               <th scope="col" className="py-3 px-3.5 text-right text-rose-600 dark:text-rose-400">
                 Income Tax (Retirement / Salary)
               </th>
-              <th scope="col" className="py-3 px-3.5 text-right">Net Income vs Target</th>
+              <th scope="col" className="py-3 px-3.5 text-right" title="Spendable household living income (excluding reinvested PCLS-to-ISA transfers) vs Target">Net Living Income vs Target</th>
               <th scope="col" className="py-3 px-3.5 text-right text-teal-600 dark:text-teal-400">Annual Surplus (£/yr)</th>
               <th scope="col" className="py-3 px-3.5 text-right text-teal-700 dark:text-teal-300">Cumulative Surplus (£)</th>
               <th scope="col" className="py-3 px-2 text-center">Info</th>
@@ -618,12 +621,12 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
                       )}
                     </td>
 
-                    {/* Net Income vs Target */}
+                    {/* Net Living Income vs Target */}
                     <td className="py-3 px-3.5 text-right font-semibold whitespace-nowrap">
                       {p.isRetired ? (
-                        <div className="flex flex-col text-right">
+                        <div className="flex flex-col text-right" title="Spendable household living income excluding reinvested PCLS-to-pot transfers">
                           <span className={hasShortfall ? "text-rose-600 dark:text-rose-400 font-extrabold" : "text-slate-900 dark:text-slate-100 font-bold"}>
-                            {formatCurrency(p.netRetirementIncome, adjustInflation, yearOffset)} /yr
+                            {formatCurrency(p.netLivingIncome ?? p.netRetirementIncome, adjustInflation, yearOffset)} /yr
                           </span>
                           <span className="text-[10px] text-slate-400 dark:text-slate-500 font-normal">
                             Target: {formatCurrency(p.targetRetirementIncome || 0, adjustInflation, yearOffset)}
@@ -956,9 +959,9 @@ export const AnnualBreakdownTable: React.FC<AnnualBreakdownTableProps> = ({
                       )}
 
                       <div className="py-2 flex justify-between items-center pt-3 border-t border-slate-200 dark:border-slate-700 font-extrabold text-sm">
-                        <span className="text-slate-900 dark:text-white">Net Retirement Income:</span>
+                        <span className="text-slate-900 dark:text-white">Net Living Income:</span>
                         <span className="text-primary-600 dark:text-primary-400">
-                          £{(showTaxBreakdownModal.netRetirementIncome || 0).toLocaleString()} /yr
+                          £{(showTaxBreakdownModal.netLivingIncome ?? showTaxBreakdownModal.netRetirementIncome ?? 0).toLocaleString()} /yr
                         </span>
                       </div>
 

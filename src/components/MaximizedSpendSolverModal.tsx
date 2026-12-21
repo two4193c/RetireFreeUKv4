@@ -120,28 +120,53 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
 
   const [solverResult, setSolverResult] = useState<SolveMaximizedSpendResult | null>(null);
   const [isCalculating, setIsCalculating] = useState(false);
+  const [solverError, setSolverError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const workerRef = useRef<Worker | null>(null);
+  const latestRequestIdRef = useRef(0);
 
   useEffect(() => {
     if (!isOpen) return;
-    workerRef.current = new Worker(new URL('../workers/solverWorker.ts', import.meta.url), { type: 'module' });
-    workerRef.current.onmessage = (e) => {
-      if (e.data.type === 'SOLVE_MAX_SPEND_SUCCESS') {
-        setSolverResult(e.data.payload);
+    setSolverError(null);
+    const worker = new Worker(new URL('../workers/solverWorker.ts', import.meta.url), { type: 'module' });
+    workerRef.current = worker;
+
+    worker.onmessage = (e: MessageEvent) => {
+      const data = e.data || {};
+      if (data.id !== undefined && data.id !== latestRequestIdRef.current) {
+        return; // Ignore stale out-of-order responses
+      }
+      if (data.type === 'SOLVE_MAX_SPEND_SUCCESS') {
+        setSolverResult(data.payload);
+        setSolverError(null);
+        setIsCalculating(false);
+      } else if (data.type === 'SOLVE_MAX_SPEND_ERROR') {
+        setSolverError(data.error || 'Failed to compute maximized spend.');
         setIsCalculating(false);
       }
     };
-    return () => {
-      workerRef.current?.terminate();
-      workerRef.current = null;
+
+    worker.onerror = (err: ErrorEvent) => {
+      console.error('Maximized spend solver worker error:', err);
+      setSolverError(err?.message || 'An unexpected error occurred while running the solver.');
+      setIsCalculating(false);
     };
-  }, [isOpen]);
+
+    return () => {
+      worker.terminate();
+      if (workerRef.current === worker) {
+        workerRef.current = null;
+      }
+    };
+  }, [isOpen, retryNonce]);
 
   useEffect(() => {
     if (!isOpen || !workerRef.current) return;
+    const requestId = ++latestRequestIdRef.current;
     setIsCalculating(true);
+    setSolverError(null);
     workerRef.current.postMessage({
-      id: Date.now(),
+      id: requestId,
       type: 'SOLVE_MAX_SPEND',
       payload: {
         profile,
@@ -165,6 +190,7 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
     });
   }, [
     isOpen,
+    retryNonce,
     profile,
     pots,
     coupleScope,
@@ -365,6 +391,29 @@ export const MaximizedSpendSolverModal: React.FC<MaximizedSpendSolverModalProps>
 
         {/* MODAL BODY */}
         <div className={`p-5 sm:p-6 overflow-y-auto space-y-6 flex-1 transition-opacity duration-300 ${isCalculating ? 'opacity-50 pointer-events-none' : 'opacity-100'}`}>
+          {solverError && (
+            <div
+              role="alert"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-extrabold">Solver Calculation Error</div>
+                  <div className="text-rose-700 dark:text-rose-300 mt-0.5">{solverError}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRetryNonce((n) => n + 1)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition-colors cursor-pointer shrink-0 self-start sm:self-center"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
+            </div>
+          )}
+
           {/* TOP KPI HIGHLIGHT GRID */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {/* KPI 1: MAXIMIZED ANNUAL SPEND */}

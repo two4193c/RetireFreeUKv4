@@ -39,7 +39,25 @@ async function startServer() {
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
   app.disable('x-powered-by');
+  if (process.env.TRUST_PROXY) {
+    const tp = process.env.TRUST_PROXY.trim();
+    app.set('trust proxy', tp === 'true' ? 1 : /^\d+$/.test(tp) ? parseInt(tp, 10) : tp);
+  }
+  const isProd = process.env.NODE_ENV === 'production';
+  const cspHeader = [
+    "default-src 'self'",
+    isProd ? "script-src 'self'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    isProd ? "connect-src 'self'" : "connect-src 'self' ws: wss:",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+  ].join('; ');
   app.use((_req, res, next) => {
+    res.setHeader('Content-Security-Policy', cspHeader);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -65,16 +83,28 @@ async function startServer() {
         });
       }
 
-      // Use custom API key from header (preferred) or request body if provided, otherwise fall back to env
+      // Use custom API key strictly from request header (never req.body) or fall back to env
       const headerApiKey = typeof req.headers['x-gemini-api-key'] === 'string' ? req.headers['x-gemini-api-key'].trim() : '';
-      const apiKey = headerApiKey || req.body?.customApiKey || process.env.GEMINI_API_KEY;
+      const apiKey = headerApiKey || process.env.GEMINI_API_KEY;
       if (!apiKey) {
         return res.status(400).json({
           error: 'No API key available. Please set GEMINI_API_KEY environment variable or provide a custom API key.',
         });
       }
 
-      const { profile, pots, taxResult, projectedAtRetirement, depletionAge } = req.body;
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        return res.status(400).json({ error: 'Invalid request body: expected a JSON object.' });
+      }
+      const { profile, pots, taxResult, projectedAtRetirement, depletionAge } = req.body as Record<string, any>;
+      if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+        return res.status(400).json({ error: 'Invalid request payload: "profile" object is required.' });
+      }
+      if (pots !== undefined && (typeof pots !== 'object' || pots === null || Array.isArray(pots))) {
+        return res.status(400).json({ error: 'Invalid request payload: "pots" must be an object.' });
+      }
+      if (taxResult !== undefined && (typeof taxResult !== 'object' || taxResult === null || Array.isArray(taxResult))) {
+        return res.status(400).json({ error: 'Invalid request payload: "taxResult" must be an object.' });
+      }
 
       const ai = new GoogleGenAI({
         apiKey,
@@ -139,13 +169,27 @@ Return ONLY a valid JSON object matching this TypeScript format:
   "nextSteps": ["Actionable step 1", "Actionable step 2"]
 }`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          temperature: 0.2,
-        },
+      const GEMINI_TIMEOUT_MS = 30_000;
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            temperature: 0.2,
+            abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+          },
+        }),
+        new Promise<never>((_resolve, reject) => {
+          timeoutHandle = setTimeout(() => {
+            const err = new Error('Gemini API request timed out');
+            (err as any).code = 'ETIMEDOUT';
+            reject(err);
+          }, GEMINI_TIMEOUT_MS);
+        }),
+      ]).finally(() => {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
       });
 
       const rawText = (response.text || '{}')
@@ -163,6 +207,10 @@ Return ONLY a valid JSON object matching this TypeScript format:
 
       return res.json(parsedData);
     } catch (err: any) {
+      if (err?.code === 'ETIMEDOUT' || err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        console.error('Gemini API Timeout:', err);
+        return res.status(504).json({ error: 'AI analysis request timed out. Please try again.' });
+      }
       console.error('Gemini API Error:', err);
       return res.status(502).json({ error: 'Failed to analyze retirement plan with Gemini AI.' });
     }

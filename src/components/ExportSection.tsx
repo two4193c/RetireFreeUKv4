@@ -18,6 +18,7 @@ import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint } from '../uti
 import { computePlanInsights } from '../utils/planInsightsEngine';
 import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngine';
 import { parseAndValidateImportJson, MAX_IMPORT_FILE_BYTES } from '../utils/importValidation';
+import { formatCsvRow } from '../utils/csvUtils';
 import {
   computeCashFlowSankeyData,
   computeSankeyLayout,
@@ -188,7 +189,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         ];
       });
 
-      const csvStr = [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
+      const csvStr = [formatCsvRow(headers), ...rows.map((e) => formatCsvRow(e))].join('\n');
       const blob = new Blob(['\uFEFF' + csvStr], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
 
@@ -2524,9 +2525,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const effCashSurp = transRowPdf?.transitionEmploymentCashSurplus ?? Math.max(0, effNetPay - effWorkSpend);
         const effPenC = transRowPdf?.transitionPensionContributions ?? partialTransition.omittedPensionContribEst;
         const effRetSpend = Math.max(0, (transRowPdf?.targetRetirementIncome ?? partialTransition.fullYearSpendingCharged) - effWorkSpend);
+        const effRegSavings = Math.max(0, effNetPay - effWorkSpend - effCashSurp);
+        const regSavingsLabel = effRegSavings > 5 ? ` + £${effRegSavings.toLocaleString()} H1 regular ISA/Cash/GIA savings` : '';
         const ptText1 = `Date & Age Alignment: Retiring ${partialTransition.retirementDateStr}${ageAlignStr}. Calendar year ${partialTransition.transitionYear} is natively pro-rated in the engine into ${partialTransition.workingMonthsInYear} working month(s) and ${partialTransition.retiredMonthsInYear} retired month(s) — no approximate external buffer required.`;
         const sacLabel = effSalSac > 0 ? ` - £${effSalSac.toLocaleString()} salary sacrifice` : '';
-        const ptText2 = `Jan–Jun Working Period (${partialTransition.workingMonthsInYear}m): £${effGross.toLocaleString()} gross pay${sacLabel} - £${effTaxNi.toLocaleString()} PAYE Tax & NI = £${effNetPay.toLocaleString()} net pay -> funds £${effWorkSpend.toLocaleString()} H1 living costs + banks +£${effCashSurp.toLocaleString()} cash surplus (+£${effPenC.toLocaleString()} workplace pension credited).`;
+        const ptText2 = `Jan–Jun Working Period (${partialTransition.workingMonthsInYear}m): £${effGross.toLocaleString()} gross pay${sacLabel} - £${effTaxNi.toLocaleString()} PAYE Tax & NI = £${effNetPay.toLocaleString()} net pay -> funds £${effWorkSpend.toLocaleString()} H1 living costs${regSavingsLabel} + banks +£${effCashSurp.toLocaleString()} cash surplus (+£${effPenC.toLocaleString()} workplace pension credited).`;
         const ptText3 = `Jul–Dec Retired Period (${partialTransition.retiredMonthsInYear}m): £${effRetSpend.toLocaleString()} retired living expenditure funded via scheduled fixed income / gilt maturity / drawdown (Total ${partialTransition.transitionYear} living spend funded: £${(effWorkSpend + effRetSpend).toLocaleString()}, £0 shortfall).`;
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(6.3);
@@ -9282,9 +9285,31 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // Automated Engineering Self-Audit Assertions & External Verification Report (PASS / WARN / FAIL / EXTERNAL — FIX-20..26)
       const auditAssertions = pdfValidationReport.assertions;
       const extChecksPdf = pdfValidationReport.externalChecks;
-      const auditBlockH = 16 + auditAssertions.length * 5.0 + (extChecksPdf.length > 0 ? 6 + extChecksPdf.length * 4.5 : 0);
+      const auditCheckColW = 59;
+      const auditDetailColW = 94;
+      doc.setFontSize(5.7);
+      const preparedAuditRows = auditAssertions.map((a) => {
+        doc.setFont('helvetica', 'bold');
+        const checkLines: string[] = doc.splitTextToSize(a.check || '', auditCheckColW);
+        doc.setFont('helvetica', 'normal');
+        const detailLines: string[] = doc.splitTextToSize(a.detail || '', auditDetailColW);
+        const rowH = Math.max(4.9, Math.max(1, checkLines.length, detailLines.length) * 2.65 + 2.2);
+        return { a, checkLines, detailLines, rowH };
+      });
+      const preparedExtRows = extChecksPdf.map((ext) => {
+        doc.setFont('helvetica', 'bold');
+        const areaLines: string[] = doc.splitTextToSize(ext.area || '', auditCheckColW);
+        doc.setFont('helvetica', 'normal');
+        const reqLines: string[] = doc.splitTextToSize(ext.requirement || '', auditDetailColW);
+        const rowH = Math.max(4.8, Math.max(1, areaLines.length, reqLines.length) * 2.65 + 2.1);
+        return { ext, areaLines, reqLines, rowH };
+      });
+      const auditBlockH =
+        16 +
+        preparedAuditRows.reduce((s, r) => s + r.rowH, 0) +
+        (preparedExtRows.length > 0 ? 4 + preparedExtRows.reduce((s, r) => s + r.rowH, 0) : 0);
       rwY += 6;
-      if (rwY + auditBlockH > 274) {
+      if (rwY + Math.min(auditBlockH, 90) > 274 || (rwY > 40 && rwY + auditBlockH > 274)) {
         doc.addPage();
         curPageNum++;
         renderPageHeader('Model Validation & Protected-Reserve Audit', curPageNum);
@@ -9298,51 +9323,70 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text(`Model Validation Report (${passCnt}/${auditAssertions.length} PASS${failCnt > 0 ? `, ${failCnt} FAIL` : ''} | ${pdfValidationReport.untestedExternalCount} External Check(s) | ${pdfValidationReport.engineVersion} · ${pdfValidationReport.assumptionHash})`, 14, rwY);
       rwY += 4.2;
 
-      doc.setFillColor(30, 41, 59);
-      doc.rect(14, rwY, 182, 5.4, 'F');
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(6.2);
-      doc.setFont('helvetica', 'bold');
-      doc.text('ID', 16, rwY + 3.7);
-      doc.text('Assertion / External Requirement', 24, rwY + 3.7);
-      doc.text('Status', 86, rwY + 3.7);
-      doc.text('Verification Evidence / Required Action', 102, rwY + 3.7);
-      rwY += 5.4;
+      const renderAuditTableHeader = () => {
+        doc.setFillColor(30, 41, 59);
+        doc.rect(14, rwY, 182, 5.4, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(6.2);
+        doc.setFont('helvetica', 'bold');
+        doc.text('ID', 16, rwY + 3.7);
+        doc.text('Assertion / External Requirement', 24, rwY + 3.7);
+        doc.text('Status', 85, rwY + 3.7);
+        doc.text('Verification Evidence / Required Action', 100, rwY + 3.7);
+        rwY += 5.4;
+      };
+      renderAuditTableHeader();
 
       doc.setFontSize(5.7);
-      auditAssertions.forEach((a, idx) => {
+      preparedAuditRows.forEach(({ a, checkLines, detailLines, rowH }, idx) => {
+        if (rwY + rowH > 274) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Model Validation & Protected-Reserve Audit (cont.)', curPageNum);
+          rwY = 23;
+          renderAuditTableHeader();
+          doc.setFontSize(5.7);
+        }
         if (idx % 2 === 1) {
           doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
-          doc.rect(14, rwY, 182, 4.9, 'F');
+          doc.rect(14, rwY, 182, rowH, 'F');
         }
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(71, 85, 105);
         doc.text(a.id, 16, rwY + 3.4);
         doc.setTextColor(30, 41, 59);
-        doc.text(a.check.length > 41 ? a.check.slice(0, 39) + '..' : a.check, 24, rwY + 3.4);
+        doc.text(checkLines, 24, rwY + 3.4);
         if (a.status === 'PASS') doc.setTextColor(22, 101, 52);
         else if (a.status === 'WARN') doc.setTextColor(180, 83, 9);
         else doc.setTextColor(190, 18, 60);
-        doc.text(a.status, 86, rwY + 3.4);
+        doc.text(a.status, 85, rwY + 3.4);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(51, 65, 85);
-        doc.text(a.detail.length > 92 ? a.detail.slice(0, 89) + '...' : a.detail, 102, rwY + 3.4);
-        rwY += 4.9;
+        doc.text(detailLines, 100, rwY + 3.4);
+        rwY += rowH;
       });
 
-      if (extChecksPdf.length > 0) {
-        extChecksPdf.forEach((ext, idx) => {
+      if (preparedExtRows.length > 0) {
+        preparedExtRows.forEach(({ ext, areaLines, reqLines, rowH }, idx) => {
+          if (rwY + rowH > 274) {
+            doc.addPage();
+            curPageNum++;
+            renderPageHeader('Model Validation & Protected-Reserve Audit (cont.)', curPageNum);
+            rwY = 23;
+            renderAuditTableHeader();
+            doc.setFontSize(5.7);
+          }
           doc.setFillColor(idx % 2 === 0 ? 255 : 254, idx % 2 === 0 ? 251 : 243, idx % 2 === 0 ? 235 : 199);
-          doc.rect(14, rwY, 182, 4.8, 'F');
+          doc.rect(14, rwY, 182, rowH, 'F');
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(146, 64, 14);
           doc.text(ext.id, 16, rwY + 3.4);
-          doc.text(ext.area.length > 40 ? ext.area.slice(0, 38) + '..' : ext.area, 24, rwY + 3.4);
-          doc.text(ext.status === 'MODEL_SUPPORTED' ? 'CUSTOM SET' : 'EXTERNAL', 86, rwY + 3.4);
+          doc.text(areaLines, 24, rwY + 3.4);
+          doc.text(ext.status === 'MODEL_SUPPORTED' ? 'CUSTOM SET' : 'EXTERNAL', 85, rwY + 3.4);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(120, 53, 15);
-          doc.text(ext.requirement.length > 92 ? ext.requirement.slice(0, 89) + '...' : ext.requirement, 102, rwY + 3.4);
-          rwY += 4.8;
+          doc.text(reqLines, 100, rwY + 3.4);
+          rwY += rowH;
         });
       }
 
@@ -9833,7 +9877,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const realEndPot = Math.round((lastP.totalPot || 0) / defl);
           const nomEndDraw = Math.max(0, (lastP.pensionDrawdown || 0) - (lastP.pclsReinvestedToPots || 0)) + (lastP.isaDrawdown || 0) + (lastP.cashDrawdown || 0);
           const realEndDraw = Math.round(nomEndDraw / defl);
-          const realEndNet = Math.round((lastP.netRetirementIncome || 0) / defl);
+          const nomEndNet = lastP.netLivingIncome ?? lastP.netRetirementIncome ?? 0;
+          const realEndNet = Math.round(nomEndNet / defl);
 
           appY += 4;
           doc.setFillColor(241, 245, 249);
@@ -9848,7 +9893,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFontSize(6.8);
           doc.setTextColor(51, 65, 85);
           doc.text(
-            `Total Pot: £${Math.round(lastP.totalPot || 0).toLocaleString()} Nominal = £${realEndPot.toLocaleString()} Today's £  |  Drawdown: £${Math.round(nomEndDraw).toLocaleString()} Nominal = £${realEndDraw.toLocaleString()} Today's £  |  Net Income: £${Math.round(lastP.netRetirementIncome || 0).toLocaleString()} Nominal = £${realEndNet.toLocaleString()} Today's £`,
+            `Total Pot: £${Math.round(lastP.totalPot || 0).toLocaleString()} Nominal = £${realEndPot.toLocaleString()} Today's £  |  Drawdown: £${Math.round(nomEndDraw).toLocaleString()} Nominal = £${realEndDraw.toLocaleString()} Today's £  |  Net Income: £${Math.round(nomEndNet).toLocaleString()} Nominal = £${realEndNet.toLocaleString()} Today's £`,
             17,
             appY + 9.8
           );
@@ -10003,7 +10048,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const realEndPot = Math.round((lastP.totalPot || 0) / defl);
           const nomEndDraw = Math.max(0, (lastP.pensionDrawdown || 0) - (lastP.pclsReinvestedToPots || 0)) + (lastP.isaDrawdown || 0) + (lastP.cashDrawdown || 0);
           const realEndDraw = Math.round(nomEndDraw / defl);
-          const realEndNet = Math.round((lastP.netRetirementIncome || 0) / defl);
+          const nomEndNet = lastP.netLivingIncome ?? lastP.netRetirementIncome ?? 0;
+          const realEndNet = Math.round(nomEndNet / defl);
 
           appY += 4;
           doc.setFillColor(241, 245, 249);
@@ -10018,7 +10064,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFontSize(6.8);
           doc.setTextColor(51, 65, 85);
           doc.text(
-            `Total Pot: £${Math.round(lastP.totalPot || 0).toLocaleString()} Nominal = £${realEndPot.toLocaleString()} Today's £  |  Drawdown: £${Math.round(nomEndDraw).toLocaleString()} Nominal = £${realEndDraw.toLocaleString()} Today's £  |  Net Income: £${Math.round(lastP.netRetirementIncome || 0).toLocaleString()} Nominal = £${realEndNet.toLocaleString()} Today's £`,
+            `Total Pot: £${Math.round(lastP.totalPot || 0).toLocaleString()} Nominal = £${realEndPot.toLocaleString()} Today's £  |  Drawdown: £${Math.round(nomEndDraw).toLocaleString()} Nominal = £${realEndDraw.toLocaleString()} Today's £  |  Net Income: £${Math.round(nomEndNet).toLocaleString()} Nominal = £${realEndNet.toLocaleString()} Today's £`,
             17,
             appY + 9.8
           );
@@ -12235,7 +12281,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                 <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">CSV Data Export</h4>
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                Complete spreadsheet CSV with 17 detailed columns of year-by-year pot balances, withdrawals, and tax paid for Excel/Google Sheets.
+                Complete spreadsheet CSV with 40 detailed columns of year-by-year pot balances, withdrawals, and tax paid for Excel/Google Sheets.
               </p>
             </div>
 
@@ -12454,7 +12500,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">CSV Data Export</h4>
             </div>
             <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-              Complete spreadsheet CSV with 17 detailed columns of year-by-year pot balances, withdrawals, and tax paid for Excel/Google Sheets.
+              Complete spreadsheet CSV with 40 detailed columns of year-by-year pot balances, withdrawals, and tax paid for Excel/Google Sheets.
             </p>
           </div>
 

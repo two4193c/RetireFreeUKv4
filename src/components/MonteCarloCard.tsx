@@ -17,6 +17,7 @@ import { runMonteCarloSimulation, MonteCarloParams, MarketScenario, calculateCas
 import { runMonteCarloBundleAsync, MonteCarloBundleResult } from '../utils/simulationWorkerClient';
 import { getPensionAccessAge, getPartnerPensionAccessAge } from '../utils/ukTaxEngine';
 import { getProjectionEndAge } from '../utils/projectionEngine';
+import { getEffectiveRetirementAge } from '../utils/dateAgeUtils';
 import { Dices, ShieldAlert, Sparkles, Sliders, TrendingUp, TrendingDown, AlertTriangle, CheckCircle2, Zap, RefreshCw } from 'lucide-react';
 
 interface MonteCarloCardProps {
@@ -59,6 +60,8 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
 }) => {
   const isStudioMode = appMode === 'studio';
   const targetHorizonAge = getProjectionEndAge(profile);
+  const effectiveRetirementAge = getEffectiveRetirementAge(profile);
+  const partnerEffectiveRetirementAge = getEffectiveRetirementAge(profile, true);
 
   const initialParams: MonteCarloParams = useMemo(() => ({
     numSimulations: (profile.monteCarloParams?.numSimulations && profile.monteCarloParams.numSimulations !== 500) ? profile.monteCarloParams.numSimulations : 10000,
@@ -67,13 +70,13 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
     maxAge: getProjectionEndAge(profile),
     marketScenario: profile.monteCarloParams?.marketScenario ?? 'standard',
     stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
-    crashStartAge: profile.monteCarloParams?.crashStartAge ?? profile.targetRetirementAge,
+    crashStartAge: profile.monteCarloParams?.crashStartAge ?? effectiveRetirementAge,
     crashDurationYears: profile.monteCarloParams?.crashDurationYears ?? 2,
     crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
     useCashBuffer: profile.monteCarloParams?.useCashBuffer ?? false,
     cashBufferYears: profile.monteCarloParams?.cashBufferYears ?? 2,
     useFatTails: profile.monteCarloParams?.useFatTails ?? false,
-  }), [profile.monteCarloParams, targetHorizonAge, profile.targetRetirementAge]);
+  }), [profile.monteCarloParams, targetHorizonAge, effectiveRetirementAge]);
 
   const [params, setParams] = useState<MonteCarloParams>(initialParams);
   const [localParams, setLocalParams] = useState<MonteCarloParams>(initialParams);
@@ -105,14 +108,14 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
   }, [profile.monteCarloParams]);
 
   const prevTargetHorizonRef = React.useRef(targetHorizonAge);
-  const prevTargetRetAgeRef = React.useRef(profile.targetRetirementAge);
+  const prevTargetRetAgeRef = React.useRef(effectiveRetirementAge);
 
   React.useEffect(() => {
     const horizonChanged = prevTargetHorizonRef.current !== targetHorizonAge;
-    const retAgeChanged = prevTargetRetAgeRef.current !== profile.targetRetirementAge;
+    const retAgeChanged = prevTargetRetAgeRef.current !== effectiveRetirementAge;
     const prevRetAge = prevTargetRetAgeRef.current;
     prevTargetHorizonRef.current = targetHorizonAge;
-    prevTargetRetAgeRef.current = profile.targetRetirementAge;
+    prevTargetRetAgeRef.current = effectiveRetirementAge;
 
     if (!horizonChanged && !retAgeChanged) return;
 
@@ -120,7 +123,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
       const nextMaxAge = horizonChanged ? targetHorizonAge : prev.maxAge;
       const nextCrashStartAge =
         retAgeChanged && prev.crashStartAge === prevRetAge
-          ? profile.targetRetirementAge
+          ? effectiveRetirementAge
           : prev.crashStartAge;
       if (prev.maxAge === nextMaxAge && prev.crashStartAge === nextCrashStartAge) {
         return prev;
@@ -131,7 +134,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
         crashStartAge: nextCrashStartAge,
       };
     });
-  }, [targetHorizonAge, profile.targetRetirementAge]);
+  }, [targetHorizonAge, effectiveRetirementAge]);
 
   // Debounced sync to params and parent profile for slider/text inputs
   React.useEffect(() => {
@@ -207,8 +210,8 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
   const partnerSpaPrimaryAge = partnerEffectiveSpa - partnerAgeDiff;
   const isSameSpaYear = primarySpEnabled && partnerSpEnabled && (primarySpa === partnerSpaPrimaryAge);
 
-  const primaryRetireAge = profile.targetRetirementAge || 60;
-  const partnerRetirePrimaryAge = (profile.partnerTargetRetirementAge || profile.targetRetirementAge || 60) - partnerAgeDiff;
+  const primaryRetireAge = effectiveRetirementAge;
+  const partnerRetirePrimaryAge = partnerEffectiveRetirementAge - partnerAgeDiff;
   const isSameRetireYear = isCouple && (primaryRetireAge === partnerRetirePrimaryAge);
 
   const primaryAccessAge = getPensionAccessAge(profile);
@@ -216,7 +219,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
   const partnerAccessPrimaryAge = partnerAccessAgeRaw - partnerAgeDiff;
   const isSameAccessYear = isCouple && (primaryAccessAge === partnerAccessPrimaryAge);
 
-  const currentCrashStartAge = localParams.crashStartAge ?? profile.targetRetirementAge;
+  const currentCrashStartAge = localParams.crashStartAge ?? effectiveRetirementAge;
   const currentCrashDuration = Math.max(1, localParams.crashDurationYears ?? 2);
   const currentCrashYearDrops = useMemo(() => {
     const drops = localParams.crashYearDropsPercent || [30, 15];
@@ -310,7 +313,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
       (params.marketScenario !== 'stressed' ||
         params.stressedReturnDropPercent === precomputedResult.params.stressedReturnDropPercent) &&
       (params.marketScenario !== 'early_crash' ||
-        ((params.crashStartAge ?? profile.targetRetirementAge) === precomputedResult.params.crashStartAge &&
+        ((params.crashStartAge ?? effectiveRetirementAge) === precomputedResult.params.crashStartAge &&
           (params.crashDurationYears ?? 2) === precomputedResult.params.crashDurationYears &&
           Boolean(params.useCashBuffer) === Boolean(precomputedResult.params.useCashBuffer)))
     ) {
@@ -434,6 +437,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
       p50Pension: p.p50PensionPot,
       p50Isa: p.p50IsaPot,
       p50Cash: p.p50CashGiaPot,
+      p50GiltLadder: p.p50GiltLadderPot || 0,
       survivalRate: p.survivalRate,
     }));
   };
@@ -472,8 +476,9 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
     return `£${val}`;
   };
 
-  const retirementYr = mcResult.agePercentiles.find((p) => p.age === profile.targetRetirementAge);
+  const retirementYr = mcResult.agePercentiles.find((p) => p.age === effectiveRetirementAge);
   const endYr = mcResult.agePercentiles[mcResult.agePercentiles.length - 1];
+  const hasGiltLadderPot = chartData.some((d) => (d.p50GiltLadder || 0) > 0);
 
   const successColor =
     mcResult.successRateAge85 >= 85
@@ -685,7 +690,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
             {/* Median Pot at Retirement */}
             <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 flex flex-col justify-between">
               <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider">
-                Target Age {profile.targetRetirementAge} Pot (Median)
+                Target Age {effectiveRetirementAge} Pot (Median)
               </span>
               <div className="text-2xl font-black text-slate-900 dark:text-slate-100 mt-1">
                 {formatCurrency(retirementYr?.p50TotalPot || 0)}
@@ -1096,6 +1101,10 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                     <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.8} />
                     <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.1} />
                   </linearGradient>
+                  <linearGradient id="giltGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#14b8a6" stopOpacity={0.8} />
+                    <stop offset="95%" stopColor="#14b8a6" stopOpacity={0.1} />
+                  </linearGradient>
                 </defs>
 
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
@@ -1190,9 +1199,12 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                 <Area type="monotone" dataKey="p50Pension" name="Median Pension Pot" stackId="1" stroke="#10b981" fill="url(#pensionGradient)" />
                 <Area type="monotone" dataKey="p50Isa" name="Median ISA Pot" stackId="1" stroke="#6366f1" fill="url(#isaGradient)" />
                 <Area type="monotone" dataKey="p50Cash" name="Median Cash & GIA" stackId="1" stroke="#f59e0b" fill="url(#cashGradient)" />
+                {hasGiltLadderPot && (
+                  <Area type="monotone" dataKey="p50GiltLadder" name="Median Gilt Ladder" stackId="1" stroke="#14b8a6" fill="url(#giltGradient)" />
+                )}
               </AreaChart>
             ) : (
-              <LineChart data={chartData.filter((d) => d.age >= profile.targetRetirementAge)} margin={{ top: 30, right: 15, left: 0, bottom: 0 }}>
+              <LineChart data={chartData.filter((d) => d.age >= effectiveRetirementAge)} margin={{ top: 30, right: 15, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                 <XAxis dataKey="age" tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                 <YAxis domain={[0, 100]} tickFormatter={(v) => `${v}%`} tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }} />
@@ -1416,7 +1428,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                   type="button"
                   onClick={() => {
                     const defaults = {
-                      crashStartAge: profile.targetRetirementAge,
+                      crashStartAge: effectiveRetirementAge,
                       crashDurationYears: 2,
                       crashYearDropsPercent: [30, 15],
                     };
@@ -1439,7 +1451,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                 {/* Crash Start Age */}
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-rose-900 dark:text-rose-200 block">
-                    Crash Start Timing (Default: Retirement Start - Age {profile.targetRetirementAge}):
+                    Crash Start Timing (Default: Retirement Start - Age {effectiveRetirementAge}):
                   </label>
                   <select
                     value={currentCrashStartAge}
@@ -1449,9 +1461,9 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
                     {Array.from({ length: Math.max(1, (localParams.maxAge || 95) - profile.currentAge + 1) }, (_, i) => profile.currentAge + i).map((a) => {
                       const pAccessAge = getPensionAccessAge(profile);
                       let labelTag = '';
-                      if (a === profile.targetRetirementAge && a >= pAccessAge) {
+                      if (a === effectiveRetirementAge && a >= pAccessAge) {
                         labelTag = ' — Retirement & Pension Drawdown Start (Default)';
-                      } else if (a === profile.targetRetirementAge) {
+                      } else if (a === effectiveRetirementAge) {
                         labelTag = ' — Retirement Start (Default)';
                       } else if (a === pAccessAge) {
                         labelTag = ' — Private Pension Access Age';

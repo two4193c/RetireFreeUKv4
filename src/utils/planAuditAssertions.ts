@@ -48,35 +48,52 @@ export interface ModelValidationReport {
 }
 
 /**
- * Deterministic 32-bit FNV-1a hex hash of core financial assumptions & starting pots (FIX-21).
- * Intentionally excludes display filenames/labels so PDF Cover, PDF Validation Report, CSV,
- * Excel, and UI Dashboard always emit the exact same hash for identical deterministic inputs.
+ * Canonical sorted JSON serializer so equivalent objects always hash identically
+ * regardless of property insertion order.
+ */
+function canonicalStableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalStableStringify(item)).join(',')}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  const pairs: string[] = [];
+  for (const k of keys) {
+    const v = obj[k];
+    if (v === undefined) continue;
+    pairs.push(`${JSON.stringify(k)}:${canonicalStableStringify(v)}`);
+  }
+  return `{${pairs.join(',')}}`;
+}
+
+/**
+ * Deterministic 32-bit FNV-1a hex hash of all economically active financial assumptions
+ * & starting pots (FIX-21 / P1-5). Excludes purely cosmetic metadata (scenario labels,
+ * display names, timestamps) while capturing all income streams, life events, spending
+ * phases, DB pensions, crystallisation tranches, gilt ladders, reserves, tax settings,
+ * asset allocation, fees, and per-pot starting balances so materially different scenarios
+ * never collide.
  */
 export function computePlanAssumptionHash(
   profile: UserProfile,
   pots: InvestmentPots,
   _scenarioId: string = 'active'
 ): string {
-  const payload = JSON.stringify({
-    ca: profile.currentAge,
-    ra: profile.targetRetirementAge,
-    rd: profile.targetRetirementInputMode === 'date' ? profile.targetRetirementDate : null,
-    le: profile.lifeExpectancyAge,
-    cp: Boolean(profile.isCouplePlanning),
-    pca: profile.partnerCurrentAge,
-    pra: profile.partnerTargetRetirementAge,
-    inc: profile.targetRetirementIncomeAnnual,
-    inf: profile.expectedInflationRate ?? 2.5,
-    retA: profile.expectedInvestmentReturn ?? 6.5,
-    retD: profile.postRetirementReturn ?? 4.5,
-    str: profile.drawdownStrategy,
-    cryst: profile.crystallisationMode,
-    ufpls: Boolean(profile.preferUfplsFromUncrystallised),
-    gk: Boolean(profile.dynamicSpendingRules?.enabled),
-    p0: Math.round((pots?.workplacePensionBalance || 0) + (pots?.sippBalance || 0) + (pots?.stocksAndSharesIsaBalance || 0) + (pots?.cashIsaBalance || 0) + (pots?.giaBalance || 0) + (pots?.cashSavingsBalance || 0) + (pots?.premiumBondsBalance || 0)),
-    p1: profile.isCouplePlanning && profile.partnerPots
-      ? Math.round((profile.partnerPots.workplacePensionBalance || 0) + (profile.partnerPots.sippBalance || 0) + (profile.partnerPots.stocksAndSharesIsaBalance || 0) + (profile.partnerPots.cashIsaBalance || 0) + (profile.partnerPots.giaBalance || 0) + (profile.partnerPots.cashSavingsBalance || 0) + (profile.partnerPots.premiumBondsBalance || 0))
-      : 0,
+  // Omit purely cosmetic/display fields from the financial fingerprint
+  const {
+    name: _name,
+    primaryName: _pName,
+    partnerName: _partName,
+    ...economicProfile
+  } = (profile || {}) as UserProfile & Record<string, unknown>;
+
+  const payload = canonicalStableStringify({
+    v: 2,
+    profile: economicProfile,
+    pots: pots || {},
   });
   let hash = 0x811c9dc5;
   for (let i = 0; i < payload.length; i++) {

@@ -47,6 +47,7 @@ export interface TaxOptimizerAnnualInput {
   // Multi-year lookahead metrics
   remainingRetirementYears: number;
   customTaxBands?: UserProfile['customTaxBands'];
+  preferUfplsFromUncrystallised?: boolean;
 }
 
 export interface TaxOptimizerAnnualResult {
@@ -101,6 +102,7 @@ export function solveTaxOptimalAnnualDrawdown(
     isCouple,
     remainingRetirementYears,
     customTaxBands,
+    preferUfplsFromUncrystallised = false,
   } = input;
 
   const canAccessPriPension = age >= pensionAccessAge;
@@ -207,9 +209,10 @@ export function solveTaxOptimalAnnualDrawdown(
     const priG = Math.min(canAccessPriPension ? priTotalPension : 0, Math.max(0, priGross));
     const partG = Math.min(canAccessPartPension ? partTotalPension : 0, Math.max(0, partGross));
 
-    // Primary split
-    const priCrystDrawn = Math.min(pots.primaryCrystallisedPot, priG);
-    const priUncrystDrawn = Math.min(pots.primaryUncrystallisedPot, Math.max(0, priG - priCrystDrawn));
+    // Primary split (respects UFPLS-from-uncrystallised preference when enabled)
+    const priUncrystDrawn = preferUfplsFromUncrystallised
+      ? Math.min(pots.primaryUncrystallisedPot, priG)
+      : Math.min(pots.primaryUncrystallisedPot, Math.max(0, priG - Math.min(pots.primaryCrystallisedPot, priG)));
     const priTaxFree = Math.min(priUncrystDrawn * 0.25, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn));
     const priTaxable = priG - priTaxFree;
 
@@ -291,23 +294,54 @@ export function solveTaxOptimalAnnualDrawdown(
   const priPaRoom = Math.max(0, singlePA - primaryTaxableGuaranteed);
   const partPaRoom = isCouple ? Math.max(0, singlePA - partnerTaxableGuaranteed) : 0;
 
-  const getGrossForTaxableTarget = (taxableTarget: number, crystPot: number, remainingLsa: number): number => {
-    if (taxableTarget <= crystPot) return taxableTarget;
-    let targetUncrystTaxable = taxableTarget - crystPot;
-    const maxUncrystTaxableWithPcls = remainingLsa * 3;
-    if (targetUncrystTaxable <= maxUncrystTaxableWithPcls) {
-      return crystPot + (targetUncrystTaxable / 0.75);
+  const getGrossForTaxableTarget = (
+    taxableTarget: number,
+    crystPot: number,
+    uncrystPot: number,
+    remainingLsa: number,
+    preferUfplsFirst: boolean = false
+  ): number => {
+    if (taxableTarget <= 0) return 0;
+    const uncrystWithPcls = Math.min(Math.max(0, uncrystPot), Math.max(0, remainingLsa) * 4);
+    const maxTaxableWithPcls = uncrystWithPcls * 0.75;
+    if (preferUfplsFirst) {
+      if (taxableTarget <= maxTaxableWithPcls) {
+        return taxableTarget / 0.75;
+      }
+      return uncrystWithPcls + (taxableTarget - maxTaxableWithPcls);
     }
-    targetUncrystTaxable -= maxUncrystTaxableWithPcls;
-    return crystPot + (maxUncrystTaxableWithPcls / 0.75) + targetUncrystTaxable;
+    if (taxableTarget <= crystPot) return taxableTarget;
+    const remTaxable = taxableTarget - crystPot;
+    if (remTaxable <= maxTaxableWithPcls) {
+      return crystPot + (remTaxable / 0.75);
+    }
+    return crystPot + uncrystWithPcls + (remTaxable - maxTaxableWithPcls);
   };
 
   const priMaxGrossForPA = canAccessPriPension
-    ? Math.min(priTotalPension, getGrossForTaxableTarget(priPaRoom, pots.primaryCrystallisedPot, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn)))
+    ? Math.min(
+        priTotalPension,
+        getGrossForTaxableTarget(
+          priPaRoom,
+          pots.primaryCrystallisedPot,
+          pots.primaryUncrystallisedPot,
+          Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn),
+          Boolean(preferUfplsFromUncrystallised)
+        )
+      )
     : 0;
 
   const partMaxGrossForPA = canAccessPartPension
-    ? Math.min(partTotalPension, getGrossForTaxableTarget(partPaRoom, pots.partnerCrystallisedPot, Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn)))
+    ? Math.min(
+        partTotalPension,
+        getGrossForTaxableTarget(
+          partPaRoom,
+          pots.partnerCrystallisedPot,
+          pots.partnerUncrystallisedPot,
+          Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn),
+          false
+        )
+      )
     : 0;
 
   // 2. Calculate Basic Rate (20% Max Tax) Capacity
@@ -315,11 +349,29 @@ export function solveTaxOptimalAnnualDrawdown(
   const partBrRoom = isCouple ? Math.max(0, partBasicLimit - partnerTaxableGuaranteed) : 0;
 
   const priMaxGrossForBR = canAccessPriPension
-    ? Math.min(priTotalPension, getGrossForTaxableTarget(priBrRoom, pots.primaryCrystallisedPot, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn)))
+    ? Math.min(
+        priTotalPension,
+        getGrossForTaxableTarget(
+          priBrRoom,
+          pots.primaryCrystallisedPot,
+          pots.primaryUncrystallisedPot,
+          Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn),
+          Boolean(preferUfplsFromUncrystallised)
+        )
+      )
     : 0;
 
   const partMaxGrossForBR = canAccessPartPension
-    ? Math.min(partTotalPension, getGrossForTaxableTarget(partBrRoom, pots.partnerCrystallisedPot, Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn)))
+    ? Math.min(
+        partTotalPension,
+        getGrossForTaxableTarget(
+          partBrRoom,
+          pots.partnerCrystallisedPot,
+          pots.partnerUncrystallisedPot,
+          Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn),
+          false
+        )
+      )
     : 0;
 
   // Evaluate full Personal Allowance fill

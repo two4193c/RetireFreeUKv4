@@ -67,7 +67,7 @@ describe('AnnualBreakdownTable', () => {
     );
 
     expect(screen.getByText('Annual Breakdown Table')).toBeInTheDocument();
-    expect(screen.getByText(/Age 55 → 100/i)).toBeInTheDocument();
+    expect(screen.getByText(/Age 55 → 90/i)).toBeInTheDocument();
     expect(screen.getByText('Plan Failure')).toBeInTheDocument();
     expect(screen.getByText(/Total Lifetime Growth/i)).toBeInTheDocument();
     expect(screen.getByText(/Total Drawdown/i)).toBeInTheDocument();

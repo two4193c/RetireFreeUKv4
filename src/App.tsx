@@ -455,13 +455,23 @@ function App() {
   const [renameTarget, setRenameTarget] = useState<{ id: string; name: string } | null>(null);
   const [isEditingInlineName, setIsEditingInlineName] = useState(false);
   const [inlineNameText, setInlineNameText] = useState('');
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   // Save scenarios to localStorage whenever they change
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(scenarios));
+      setStorageWarning(null);
     } catch (e) {
       console.warn('Failed to save scenarios:', e);
+      const isQuotaError =
+        e instanceof DOMException &&
+        (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22);
+      setStorageWarning(
+        isQuotaError
+          ? 'Browser storage quota exceeded — recent changes could not be saved locally. Export a JSON backup or remove unused plans to free space.'
+          : 'Unable to save plans to browser storage (storage may be restricted or full). Export a JSON backup to avoid losing changes.'
+      );
     }
   }, [scenarios]);
 
@@ -703,26 +713,15 @@ function App() {
     );
   }, [activeScenarioId]);
 
-  const handlePartnerPotsChange = (updatedPartnerPots: InvestmentPots) => {
+  const handlePartnerPotsChange = useCallback((updatedPartnerPots: InvestmentPots) => {
     const cleanPartnerPots = sanitizePots(updatedPartnerPots, ZERO_POTS);
-    setScenarios((prev) =>
-      prev.map((s) =>
-        s.id === activeScenarioId
-          ? {
-              ...s,
-              profile: {
-                ...s.profile,
-                partnerPots: cleanPartnerPots,
-                partnerWorkplacePensionBalance: cleanPartnerPots.workplacePensionBalance,
-                partnerSippBalance: cleanPartnerPots.sippBalance,
-                partnerIsaBalance: cleanPartnerPots.stocksAndSharesIsaBalance,
-              },
-              updatedAt: new Date().toISOString(),
-            }
-          : s
-      )
-    );
-  };
+    handleProfileChange({
+      partnerPots: cleanPartnerPots,
+      partnerWorkplacePensionBalance: cleanPartnerPots.workplacePensionBalance,
+      partnerSippBalance: cleanPartnerPots.sippBalance,
+      partnerIsaBalance: cleanPartnerPots.stocksAndSharesIsaBalance,
+    });
+  }, [handleProfileChange]);
 
   // Scenario management actions
   const handleSelectScenario = (id: string) => {
@@ -1115,6 +1114,7 @@ function App() {
         crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
         useCashBuffer: profile.monteCarloParams?.useCashBuffer ?? false,
         cashBufferYears: profile.monteCarloParams?.cashBufferYears ?? 2,
+        useFatTails: profile.monteCarloParams?.useFatTails ?? false,
       });
     } catch {
       return null;
@@ -1160,6 +1160,7 @@ function App() {
         crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
         useCashBuffer: profile.monteCarloParams?.useCashBuffer ?? false,
         cashBufferYears: profile.monteCarloParams?.cashBufferYears ?? 2,
+        useFatTails: profile.monteCarloParams?.useFatTails ?? false,
       })
         .then((mc) => {
           if (cancelled) return;
@@ -1439,6 +1440,27 @@ function App() {
 
         {/* Main Dashboard Content Area */}
         <div className="w-full space-y-6">
+            {/* Local Storage Persistence Warning Banner */}
+            {storageWarning && (
+              <div
+                role="alert"
+                className="flex items-start justify-between gap-3 bg-amber-50 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 px-4 py-3 rounded-2xl text-xs font-semibold shadow-xs"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <span>{storageWarning}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStorageWarning(null)}
+                  className="text-amber-700 dark:text-amber-300 hover:text-amber-900 dark:hover:text-amber-100 p-0.5 rounded-lg cursor-pointer shrink-0"
+                  aria-label="Dismiss storage warning"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {/* Plan Loading Failure Fallback Banner */}
             {calculationError && (
               <div className="bg-rose-50 dark:bg-rose-950/60 p-6 rounded-3xl border border-rose-300 dark:border-rose-800 space-y-4 text-center my-4">

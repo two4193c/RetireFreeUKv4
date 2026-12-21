@@ -96,14 +96,17 @@ export function parseAndValidateImportJson(
     };
   }
 
+  const isValidScenarioItem = (item: unknown): boolean =>
+    isPlainObject(item) &&
+    isPlainObject(item.profile) &&
+    (item.pots === undefined || isPlainObject(item.pots));
+
   if (Array.isArray(parsed)) {
-    const allHaveProfile =
-      parsed.length > 0 &&
-      parsed.every((item) => isPlainObject(item) && isPlainObject(item.profile));
-    if (!allHaveProfile) {
+    const allValid = parsed.length > 0 && parsed.every(isValidScenarioItem);
+    if (!allValid) {
       return {
         ok: false,
-        error: 'Invalid JSON file: Scenario array must contain valid scenario objects with a profile.',
+        error: 'Invalid JSON format: No valid scenario objects found in scenario array.',
       };
     }
     return { ok: true, data: parsed };
@@ -116,7 +119,22 @@ export function parseAndValidateImportJson(
   if (!hasScenariosArray && !hasProfileObject) {
     return {
       ok: false,
-      error: 'Invalid JSON file: Expected a "scenarios" array or a "profile" object.',
+      error: 'Invalid JSON format: No valid scenario objects found. Expected a "scenarios" array or a "profile" object.',
+    };
+  }
+
+  if (hasScenariosArray) {
+    const scenarios = obj.scenarios as unknown[];
+    if (scenarios.length === 0 || !scenarios.every(isValidScenarioItem)) {
+      return {
+        ok: false,
+        error: 'Invalid JSON format: No valid scenario objects found in "scenarios" array.',
+      };
+    }
+  } else if (obj.pots !== undefined && !isPlainObject(obj.pots)) {
+    return {
+      ok: false,
+      error: 'Invalid JSON format: No valid scenario objects found ("pots" must be an object).',
     };
   }
 

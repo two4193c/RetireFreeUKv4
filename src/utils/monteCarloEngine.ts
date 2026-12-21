@@ -72,10 +72,11 @@ export function calculateCashBufferRequiredDetails(
     let projCash = startingCashToday;
     const cashGrowthRate = 0.02;
 
+    const effRetAgeCashBuf = getEffectiveRetirementAge(profile, false);
     for (let y = 0; y < yearsToCrash; y++) {
       const evalAge = safeCurrentAge + y;
       projCash = projCash * (1 + cashGrowthRate);
-      if (evalAge < (Number(profile.targetRetirementAge) || 60)) {
+      if (evalAge < effRetAgeCashBuf) {
         projCash += totalAnnualCashContrib;
       }
     }
@@ -507,7 +508,7 @@ export function runMonteCarloSimulation(
   let meanDecumReturn = getEffectiveDecumulationReturn(profile.postRetirementReturn ?? 4.5, profile.assetAllocationSplit, profile.investmentFees) / 100;
 
   const stressedReturnDrop = (customParams?.stressedReturnDropPercent ?? 2.0) / 100;
-  const crashStartAge = customParams?.crashStartAge ?? profile.targetRetirementAge;
+  const crashStartAge = customParams?.crashStartAge ?? getEffectiveRetirementAge(profile, false);
   const crashDuration = Math.max(1, customParams?.crashDurationYears ?? 2);
 
   const getCrashDropForYearIndex = (yearIdx: number): number => {
@@ -2544,21 +2545,35 @@ function parseAnnuityTypeConfig(type?: string) {
             const scotIntThresh = cEnabled && cb.scotIntermediateThreshold != null ? cb.scotIntermediateThreshold : SCOT_INTERMEDIATE_THRESHOLD;
             const scotHigherThresh = cEnabled && cb.scotHigherThreshold != null ? cb.scotHigherThreshold : SCOT_HIGHER_THRESHOLD;
 
-            const getGrossForTaxableTarget = (taxableTarget: number, cryst: number, remainingLsa: number): number => {
+            const getGrossForTaxableTarget = (
+              taxableTarget: number,
+              cryst: number,
+              uncryst: number,
+              remainingLsa: number,
+              preferUfplsFirst: boolean
+            ): number => {
               if (taxableTarget <= 0) return 0;
-              if (taxableTarget <= cryst) return taxableTarget;
-              let targetUncrystTaxable = taxableTarget - cryst;
-              const maxUncrystTaxableWithPcls = remainingLsa * 3;
-              if (targetUncrystTaxable <= maxUncrystTaxableWithPcls) {
-                return cryst + (targetUncrystTaxable / 0.75);
+              const uncrystWithPcls = Math.min(Math.max(0, uncryst), Math.max(0, remainingLsa) * 4);
+              const maxTaxableWithPcls = uncrystWithPcls * 0.75;
+              if (preferUfplsFirst) {
+                if (taxableTarget <= maxTaxableWithPcls) {
+                  return taxableTarget / 0.75;
+                }
+                return uncrystWithPcls + (taxableTarget - maxTaxableWithPcls);
               }
-              targetUncrystTaxable -= maxUncrystTaxableWithPcls;
-              return cryst + (maxUncrystTaxableWithPcls / 0.75) + targetUncrystTaxable;
+              if (taxableTarget <= cryst) return taxableTarget;
+              const remTaxable = taxableTarget - cryst;
+              if (remTaxable <= maxTaxableWithPcls) {
+                return cryst + (remTaxable / 0.75);
+              }
+              return cryst + uncrystWithPcls + (remTaxable - maxTaxableWithPcls);
             };
 
             const incomeAlready = (isPrimary ? primaryTaxableGuaranteed : partnerTaxableGuaranteed) + (isPrimary ? primaryTaxableDrawnThisYear : partnerTaxableDrawnThisYear);
             const remLsa = Math.max(0, (isPrimary ? maxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
             const crystPot = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
+            const uncrystPot = isPrimary ? primaryUncrystallisedPot : partnerUncrystallisedPot;
+            const preferUfplsFirst = Boolean(isPrimary && profile.preferUfplsFromUncrystallised && hasAccess);
 
             if (activeStrategy === 'tax_optimizer') {
               // CRIT-09: Tax-optimal drawdown NEVER over-withdraws full Basic Rate band!
@@ -2566,7 +2581,7 @@ function parseAnnuityTypeConfig(type?: string) {
               const paRoom = Math.max(0, singlePersonalAllowance - incomeAlready);
               const curP1 = isPrimary ? primaryPensionPot : partnerPensionPot;
               if (hasAccess && curP1 > 0 && paRoom > 0 && remaining > 0) {
-                const maxGrossPA = getGrossForTaxableTarget(paRoom, crystPot, remLsa);
+                const maxGrossPA = getGrossForTaxableTarget(paRoom, crystPot, uncrystPot, remLsa, preferUfplsFirst);
                 const grossNeededForRem = getGrossPensionNeededForNetForOwner(remaining, curP1, owner);
                 const targetGrossPA = Math.min(curP1, maxGrossPA, grossNeededForRem);
                 if (targetGrossPA > 0) executePensionDeduct(targetGrossPA);
@@ -2602,7 +2617,7 @@ function parseAnnuityTypeConfig(type?: string) {
               }
 
               const room = Math.max(0, thresholdGross - incomeAlready);
-              const maxGrossForBracket = hasAccess ? getGrossForTaxableTarget(room, crystPot, remLsa) : 0;
+              const maxGrossForBracket = hasAccess ? getGrossForTaxableTarget(room, crystPot, uncrystPot, remLsa, preferUfplsFirst) : 0;
               let targetGross = Math.min(hasAccess ? pPot : 0, maxGrossForBracket);
               if (profile.capBracketFillToSpending && targetGross > 0) {
                 const maxNet = approximateNetFromGrossForOwner(targetGross, owner);
@@ -2803,7 +2818,9 @@ function parseAnnuityTypeConfig(type?: string) {
       // Partner Mortality Inheritance
       if (profile.isCouplePlanning && !partnerDead && partnerAge >= (profile.partnerLifeExpectancyAge || profile.lifeExpectancyAge || 95)) {
         partnerDead = true;
-        primarySsIsaPot += partnerPensionPot + partnerSsIsaPot;
+        // Inherited DC pension transfers into primaryCrystallisedPot (taxable drawdown, no further PCLS)
+        primaryCrystallisedPot += partnerUncrystallisedPot + partnerCrystallisedPot;
+        primarySsIsaPot += partnerSsIsaPot;
         primaryCashIsaPot += partnerCashIsaPot;
         primaryGiaPot += partnerGiaPot;
         primaryCashSavingsPot += partnerCashSavingsPot;

@@ -199,8 +199,9 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
 
     const p = selectedProjection;
     const inflationFactor = Math.pow(1 + (profile.expectedInflationRate ?? 2.5) / 100, p.age - profile.currentAge);
-      const scale = adjustInflation ? 1 / inflationFactor : 1;
-      const scaledMortgageAnnual = mortgagePaymentAnnual * scale;
+    const scale = adjustInflation ? 1 / inflationFactor : 1;
+    const effectiveMortgageAnnual = p.mortgagePaymentThisYear !== undefined ? p.mortgagePaymentThisYear : mortgagePaymentAnnual;
+    const scaledMortgageAnnual = effectiveMortgageAnnual * scale;
     const partnerAgeDiff = (profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge;
     const partnerAge = p.age + partnerAgeDiff;
 
@@ -989,6 +990,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
       const priCashDrawdown = (p.primaryCashDrawdown ?? (isCouple ? ((p.cashDrawdown || 0) * 0.5) : (p.cashDrawdown || 0))) * scale;
       const priLifeEventsInc = (p.primaryLifeEventsIncome ?? (isCouple ? ((p.lifeEventsIncome || 0) * 0.5) : (p.lifeEventsIncome || 0))) * scale;
       const priDownsizeInc = (p.propertyDownsizeEquityReleased ? (isCouple ? p.propertyDownsizeEquityReleased * 0.5 : p.propertyDownsizeEquityReleased) : 0) * scale;
+      const priTransitionWorkSpend = (p.transitionWorkingLivingSpend || 0) * scale;
       const priTaxPaid = (p.primaryTaxPaid ?? (isCouple ? ((p.totalTaxPaid || 0) * 0.5) : (p.totalTaxPaid || 0))) * scale;
 
       const priGrossTotal =
@@ -1001,6 +1003,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
         priTaxFreeFixed +
         priLifeEventsInc +
         priDownsizeInc +
+        priTransitionWorkSpend +
         priPensionDrawdownTotal +
         priIsaDrawdown +
         priCashDrawdown;
@@ -1060,7 +1063,24 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
       );
       let priPclsReinvested = 0;
       let partPclsReinvested = 0;
-      if (totalPclsDrawnScaled > 0) {
+      if (p.primaryPclsReinvestedToPots !== undefined || p.partnerPclsReinvestedToPots !== undefined) {
+        priPclsReinvested = (p.primaryPclsReinvestedToPots || 0) * scale;
+        partPclsReinvested = isCouple ? (p.partnerPclsReinvestedToPots || 0) * scale : 0;
+      } else if (p.pclsReinvestedToPots !== undefined) {
+        const totalPclsReinvestScaled = (p.pclsReinvestedToPots || 0) * scale;
+        if (!isCouple) {
+          priPclsReinvested = totalPclsReinvestScaled;
+        } else {
+          const priCryst = p.primaryCrystallisedThisYear || 0;
+          const partCryst = p.partnerCrystallisedThisYear || 0;
+          const totalCryst = priCryst + partCryst;
+          const priShare = totalCryst > 0
+            ? priCryst / totalCryst
+            : (priTaxFreeDrawdown + partTaxFreeDrawdown > 0 ? priTaxFreeDrawdown / (priTaxFreeDrawdown + partTaxFreeDrawdown) : 0.5);
+          priPclsReinvested = totalPclsReinvestScaled * priShare;
+          partPclsReinvested = totalPclsReinvestScaled * (1 - priShare);
+        }
+      } else if (totalPclsDrawnScaled > 0) {
         if (!isCouple) {
           priPclsReinvested = totalPclsDrawnScaled * priPclsReinvestFrac;
         } else {
@@ -1284,6 +1304,18 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
             icon: Home,
           });
         }
+        if (priTransitionWorkSpend > 0) {
+          nodes.push({
+            id: 'pri_transition_work_pay',
+            label: `${primaryName} Pre-Retirement Pay (H1)`,
+            sublabel: 'Split-year employment net pay funding living spend',
+            amount: priTransitionWorkSpend,
+            color: '#3b82f6',
+            category: 'source',
+            column: 0,
+            icon: Wallet,
+          });
+        }
 
         // Column 0: Partner Retirement Sources
         if (partStatePension > 0) {
@@ -1455,6 +1487,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
         if (priCashDrawdown > 0) links.push({ sourceId: 'pri_cash_dd', targetId: 'pri_retire_hub', amount: priCashDrawdown, color: '#f59e0b' });
         if (priLifeEventsInc > 0) links.push({ sourceId: 'pri_life_event', targetId: 'pri_retire_hub', amount: priLifeEventsInc, color: '#06b6d4' });
         if (priDownsizeInc > 0) links.push({ sourceId: 'pri_downsize', targetId: 'pri_retire_hub', amount: priDownsizeInc, color: '#d97706' });
+        if (priTransitionWorkSpend > 0) links.push({ sourceId: 'pri_transition_work_pay', targetId: 'pri_retire_hub', amount: priTransitionWorkSpend, color: '#3b82f6' });
 
         nodes.push({
           id: 'part_retire_hub',
@@ -1645,7 +1678,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
           links,
           metrics: {
             taxRateEffective: totalGrossRetire > 0 ? (totalTaxPaid / totalGrossRetire) * 100 : 0,
-            guaranteedFloor: priStatePension + priDbPension + priAnnuity + priGiltIncome + partStatePension + partDbPension + partAnnuity,
+            guaranteedFloor: priStatePension + priDbPension + priAnnuity + priGiltIncome + partStatePension + partDbPension + partAnnuity + partGiltIncome,
             portfolioDrawdown: priPensionDrawdownTotal + priIsaDrawdown + priCashDrawdown + partPensionDrawdownTotal + partIsaDrawdown + partCashDrawdown,
             netIncome: totalNetRetire,
             essentialSpend: essentialLiving,
@@ -1667,6 +1700,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
       let taxFreeFixed = (p.taxFreeFixedIncomeReceived || 0) * scale;
       let lifeEventsInc = (p.lifeEventsIncome || 0) * scale;
       let downsizeInc = (p.propertyDownsizeEquityReleased || 0) * scale;
+      let transitionWorkSpend = activeViewMode === 'partner' ? 0 : priTransitionWorkSpend;
 
       let pensionDrawdownTaxable = (p.pensionDrawdownTaxable || 0) * scale;
       let pensionDrawdownTaxFree = (p.pensionDrawdownTaxFree || 0) * scale;
@@ -1723,6 +1757,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
         taxFreeFixed +
         lifeEventsInc +
         downsizeInc +
+        transitionWorkSpend +
         pensionDrawdownTotal +
         isaDrawdown +
         cashDrawdown;
@@ -1748,7 +1783,20 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
       const spendableAfterMortgage = Math.max(0, netRetirementIncome - mortgageAlloc);
 
       const reinvestSurplus = Math.min(spendableAfterMortgage, annualExcess);
-      const availableForLiving = Math.max(0, spendableAfterMortgage - reinvestSurplus - giltCapital);
+      const rawLifeEventsExpense = activeViewMode === 'primary'
+        ? (p.primaryLifeEventsExpense !== undefined
+            ? p.primaryLifeEventsExpense * scale
+            : (isCouple ? (p.lifeEventsExpense || 0) * 0.5 : (p.lifeEventsExpense || 0)) * scale)
+        : activeViewMode === 'partner'
+          ? (p.partnerLifeEventsExpense !== undefined
+              ? p.partnerLifeEventsExpense * scale
+              : ((p.lifeEventsExpense || 0) * 0.5) * scale)
+          : (p.lifeEventsExpense || 0) * scale;
+      const lifeEventsExpenseAlloc = Math.min(
+        Math.max(0, spendableAfterMortgage - reinvestSurplus - giltCapital),
+        rawLifeEventsExpense
+      );
+      const availableForLiving = Math.max(0, spendableAfterMortgage - reinvestSurplus - giltCapital - lifeEventsExpenseAlloc);
 
       const essentialLiving = Math.min(availableForLiving, inflatedEssentialTarget);
       const discretionaryLiving = Math.max(0, availableForLiving - essentialLiving);
@@ -1923,6 +1971,19 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
         });
       }
 
+      if (transitionWorkSpend > 0) {
+        nodes.push({
+          id: 'transition_work_pay',
+          label: activeViewMode === 'primary' ? `${primaryName} Pre-Retirement Pay (H1)` : 'Pre-Retirement Employment Pay (H1)',
+          sublabel: 'Split-year net employment pay funding living spend',
+          amount: transitionWorkSpend,
+          color: '#3b82f6', // blue-500
+          category: 'source',
+          column: 0,
+          icon: Wallet,
+        });
+      }
+
       // Column 1: Gross Inflows Hub
       const hubRetireLabel = activeViewMode === 'combined'
         ? 'Total Gross Income & Drawdowns'
@@ -1952,6 +2013,7 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
       if (cashDrawdown > 0) links.push({ sourceId: 'cash_drawdown', targetId: 'gross_retirement_hub', amount: cashDrawdown, color: '#f59e0b' });
       if (lifeEventsInc > 0) links.push({ sourceId: 'life_events_inflow', targetId: 'gross_retirement_hub', amount: lifeEventsInc, color: '#06b6d4' });
       if (downsizeInc > 0) links.push({ sourceId: 'downsize_equity', targetId: 'gross_retirement_hub', amount: downsizeInc, color: '#d97706' });
+      if (transitionWorkSpend > 0) links.push({ sourceId: 'transition_work_pay', targetId: 'gross_retirement_hub', amount: transitionWorkSpend, color: '#3b82f6' });
 
       // Column 2: Tax Deductions vs Net Cash
       if (totalTaxPaid > 0) {
@@ -1993,6 +2055,20 @@ export const CashFlowSankeyCard: React.FC<CashFlowSankeyCardProps> = ({
           icon: ShieldCheck,
         });
         links.push({ sourceId: 'net_spendable_hub', targetId: 'gilt_ladder_capital_alloc', amount: giltCapital, color: '#0d9488' });
+      }
+
+      if (lifeEventsExpenseAlloc > 0) {
+        nodes.push({
+          id: 'life_events_expense',
+          label: 'Life Events Capital',
+          sublabel: p.decumulationLifeEventsSummary || 'One-off capital expenses',
+          amount: lifeEventsExpenseAlloc,
+          color: '#f59e0b',
+          category: 'allocation',
+          column: 3,
+          icon: Sparkles,
+        });
+        links.push({ sourceId: 'net_spendable_hub', targetId: 'life_events_expense', amount: lifeEventsExpenseAlloc, color: '#f59e0b' });
       }
 
       if (mortgageAlloc > 0) {

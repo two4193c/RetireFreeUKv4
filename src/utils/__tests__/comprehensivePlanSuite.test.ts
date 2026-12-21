@@ -164,7 +164,7 @@ describe('Comprehensive 15-Persona App & Output Audit Suite', () => {
           (s) => s.enabled !== false && (s.annualAmount || 0) > 0
         );
         const expectedSensitivityCount =
-          (profile.targetRetirementAge - 1 <= profile.currentAge ? 8 : 9) +
+          (profile.targetRetirementAge - 1 <= profile.currentAge ? 9 : 10) +
           (hasActiveFixedIncome ? 2 : 0);
         expect(stressReport.sensitivityRows.length).toBe(expectedSensitivityCount);
         expect(stressReport.sensitivityByAge.length).toBe(5);
@@ -225,14 +225,16 @@ describe('Comprehensive 15-Persona App & Output Audit Suite', () => {
         expect(narrative.stochasticRisk).not.toContain('grows to £0');
         expect(narrative.executiveSummary.length).toBeGreaterThan(30);
 
-        // 13. Full 12-Tab Excel Formula Workbook Verification
-        const excelBlob = await generateFormulaExcelWorkbook(profile, pots, projections, rawScenario.name);
+        // 13. Full 14-Tab Excel Formula Workbook Verification
+        const excelBlob = await generateFormulaExcelWorkbook(profile, pots, projections, rawScenario.name, { mcRunsOverride: 100 });
         const buf = Buffer.from(await excelBlob.arrayBuffer());
         const wb = new ExcelJS.Workbook();
         await wb.xlsx.load(buf as any);
-        expect(wb.worksheets.length).toBe(12);
+        expect(wb.worksheets.length).toBe(14);
         expect(wb.getWorksheet('Ledger')).toBeDefined();
         expect(wb.getWorksheet('Action Playbook')).toBeDefined();
+        expect(wb.getWorksheet('Reserve & Wrapper Audit')).toBeDefined();
+        expect(wb.getWorksheet('Monte Carlo & Validation')).toBeDefined();
 
         wb.worksheets.forEach((ws) => {
           ws.eachRow((row) => {

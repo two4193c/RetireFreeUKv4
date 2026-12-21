@@ -204,6 +204,40 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
     return runHistoricSimulation(fixedProfile, pots, taxResult, maxAge, effectiveAllocation, reverseSequence);
   }, [profile, pots, taxResult, maxAge, effectiveAllocation, reverseSequence]);
 
+  // Evaluated runs based on custom success & failure threshold criteria
+  const evaluatedRuns = useMemo(() => {
+    return simSummary.runResults.map((run) => {
+      const finalVal = adjustReal ? run.finalRealBalance : run.finalNominalBalance;
+      const isDepleted = run.depletedAtAge !== null;
+
+      let isSuccess = true;
+      if (failIfDepleted && isDepleted) {
+        isSuccess = false;
+      } else if (finalVal < minSuccessWealth) {
+        isSuccess = false;
+      }
+
+      let statusTag: 'success_strong' | 'success_low' | 'failed' = 'success_strong';
+      if (!isSuccess || isDepleted) {
+        statusTag = 'failed';
+      } else if (finalVal < cautionWealthThreshold) {
+        statusTag = 'success_low';
+      }
+
+      return {
+        ...run,
+        isSuccess,
+        statusTag,
+        finalVal,
+        fillColor: statusTag === 'failed'
+          ? '#ef4444'
+          : statusTag === 'success_low'
+          ? '#f59e0b'
+          : '#10b981',
+      };
+    });
+  }, [simSummary.runResults, adjustReal, minSuccessWealth, cautionWealthThreshold, failIfDepleted]);
+
   // Set default selected start year once computed
   React.useEffect(() => {
     if (selectedStartYear === null && simSummary.worstStartYear) {
@@ -212,16 +246,18 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
   }, [simSummary]);
 
   const selectedRun = useMemo(() => {
-    if (!selectedStartYear) return simSummary.worstStartYear;
-    return simSummary.runResults.find((r) => r.startYear === selectedStartYear) || simSummary.worstStartYear;
-  }, [simSummary, selectedStartYear]);
+    if (!selectedStartYear) {
+      return evaluatedRuns.find((r) => r.startYear === simSummary.worstStartYear?.startYear) || evaluatedRuns[0] || simSummary.worstStartYear;
+    }
+    return evaluatedRuns.find((r) => r.startYear === selectedStartYear) || evaluatedRuns[0] || simSummary.worstStartYear;
+  }, [evaluatedRuns, simSummary.worstStartYear, selectedStartYear]);
 
   const activeYear = hoveredStartYear ?? selectedStartYear;
 
   const activeRun = useMemo(() => {
     if (!activeYear) return selectedRun;
-    return simSummary.runResults.find((r) => r.startYear === activeYear) || selectedRun;
-  }, [simSummary, activeYear, selectedRun]);
+    return evaluatedRuns.find((r) => r.startYear === activeYear) || selectedRun;
+  }, [evaluatedRuns, activeYear, selectedRun]);
 
   // Handle asset allocation slider changes
   const handleEquityChange = (eq: number) => {
@@ -300,40 +336,6 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
     });
   }, [simSummary, adjustReal, selectedRun]);
 
-  // Evaluated runs based on custom success & failure threshold criteria
-  const evaluatedRuns = useMemo(() => {
-    return simSummary.runResults.map((run) => {
-      const finalVal = adjustReal ? run.finalRealBalance : run.finalNominalBalance;
-      const isDepleted = run.depletedAtAge !== null;
-
-      let isSuccess = true;
-      if (failIfDepleted && isDepleted) {
-        isSuccess = false;
-      } else if (finalVal < minSuccessWealth) {
-        isSuccess = false;
-      }
-
-      let statusTag: 'success_strong' | 'success_low' | 'failed' = 'success_strong';
-      if (!isSuccess || isDepleted) {
-        statusTag = 'failed';
-      } else if (finalVal < cautionWealthThreshold) {
-        statusTag = 'success_low';
-      }
-
-      return {
-        ...run,
-        isSuccess,
-        statusTag,
-        finalVal,
-        fillColor: statusTag === 'failed'
-          ? '#ef4444'
-          : statusTag === 'success_low'
-          ? '#f59e0b'
-          : '#10b981',
-      };
-    });
-  }, [simSummary.runResults, adjustReal, minSuccessWealth, cautionWealthThreshold, failIfDepleted]);
-
   const successfulRunsCount = useMemo(() => {
     return evaluatedRuns.filter((r) => r.isSuccess).length;
   }, [evaluatedRuns]);
@@ -350,14 +352,14 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
         startYear: run.startYear,
         event: run.startEvent,
         finalWealth: Math.max(0, run.finalVal),
-        minWealth: run.minPotBalance,
+        minWealth: adjustReal ? (run.minRealPotBalance ?? run.minPotBalance) : run.minPotBalance,
         retirementPot: run.retirementPotBalance,
         isSuccess: run.isSuccess,
         depletedAtAge: run.depletedAtAge,
         fillColor: run.fillColor,
       };
     });
-  }, [evaluatedRuns]);
+  }, [evaluatedRuns, adjustReal]);
 
   // Prepare data for All 75 Overlaid Sequence Trajectories (Age vs Wealth across all 75 sequences)
   const all50OverlaidTrajectories = useMemo(() => {
@@ -603,7 +605,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
               </span>
             ) : (
               <span className="text-xs bg-amber-200 dark:bg-amber-900/80 text-amber-800 dark:text-amber-200 font-bold px-2 py-0.5 rounded-md">
-                Min {formatCurrency(simSummary.worstStartYear?.minPotBalance || 0)}
+                Min {formatCurrency(adjustReal ? (simSummary.worstStartYear?.minRealPotBalance ?? simSummary.worstStartYear?.minPotBalance ?? 0) : (simSummary.worstStartYear?.minPotBalance || 0))}
               </span>
             )}
           </div>
@@ -948,9 +950,9 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
               onMouseLeave={() => setHoveredStartYear(null)}
               className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none shrink-0"
             >
-              {simSummary.runResults.map((r) => (
+              {evaluatedRuns.map((r) => (
                 <option key={r.startYear} value={r.startYear}>
-                  {r.startYear} - {r.startEvent} ({r.isSuccess ? 'Succeeded' : `Failed Age ${r.depletedAtAge}`})
+                  {r.startYear} - {r.startEvent} ({r.isSuccess ? 'Succeeded' : r.depletedAtAge !== null ? `Failed Age ${r.depletedAtAge}` : `Below ${formatCurrency(minSuccessWealth)}`})
                 </option>
               ))}
             </select>
@@ -1036,7 +1038,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
                                       : 'bg-primary-500/30 text-primary-300'
                                   }`}
                                 >
-                                  {data.isSuccess ? 'Succeeded' : `Failed at Age ${data.depletedAtAge}`}
+                                  {data.isSuccess ? 'Succeeded' : data.depletedAtAge !== null ? `Failed at Age ${data.depletedAtAge}` : `Below ${formatCurrency(minSuccessWealth)}`}
                                 </span>
                               </div>
                               <div className="text-slate-300 font-medium text-[11px]">{data.event}</div>
@@ -1156,7 +1158,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
                                     : 'bg-primary-500/30 text-primary-300'
                                 }`}
                               >
-                                {activeRun?.isSuccess ? 'Succeeded' : `Depleted Age ${activeRun?.depletedAtAge}`}
+                                {activeRun?.isSuccess ? 'Succeeded' : activeRun?.depletedAtAge !== null ? `Depleted Age ${activeRun?.depletedAtAge}` : `Below ${formatCurrency(minSuccessWealth)}`}
                               </span>
                             </div>
 
@@ -1267,8 +1269,17 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
                       </>
                     )}
 
+                    {minSuccessWealth > 0 && (
+                      <ReferenceLine
+                        y={minSuccessWealth}
+                        stroke="#f59e0b"
+                        strokeDasharray="4 4"
+                        label={{ value: `Goal (${formatCurrency(minSuccessWealth)})`, fill: '#f59e0b', fontSize: 10, fontWeight: 'bold', position: 'insideTopRight' }}
+                      />
+                    )}
+
                     {/* RENDER LINES: Highlight active hovered/selected year line */}
-                    {simSummary.runResults.map((run) => {
+                    {evaluatedRuns.map((run) => {
                       const isTarget = activeYear === run.startYear;
                       if (isolateSelected && !isTarget) {
                         return null; // Isolate active year only
@@ -1556,7 +1567,11 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
                         <span className="inline-flex items-center gap-1 text-primary-600 dark:text-primary-400">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Succeeded
                         </span>
-                      ) : run.minPotBalance > 1000 ? (
+                      ) : run.depletedAtAge === null ? (
+                        <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                          <AlertTriangle className="w-3.5 h-3.5" /> Below {formatCurrency(minSuccessWealth)} Goal
+                        </span>
+                      ) : (adjustReal ? (run.minRealPotBalance ?? run.minPotBalance) : run.minPotBalance) > 1000 ? (
                         <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
                           <AlertTriangle className="w-3.5 h-3.5" /> Bridge Gap at Age {run.depletedAtAge}
                         </span>
@@ -1567,7 +1582,7 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
                       )}
                     </td>
                     <td className="p-3 text-right font-semibold">{formatCurrency(run.retirementPotBalance)}</td>
-                    <td className="p-3 text-right font-semibold">{formatCurrency(run.minPotBalance)}</td>
+                    <td className="p-3 text-right font-semibold">{formatCurrency(adjustReal ? (run.minRealPotBalance ?? run.minPotBalance) : run.minPotBalance)}</td>
                     <td className="p-3 text-right font-bold text-slate-800 dark:text-slate-100">
                       {formatCurrency(adjustReal ? run.finalRealBalance : run.finalNominalBalance)}
                     </td>
@@ -1647,7 +1662,11 @@ export const HistoricModelingCard: React.FC<HistoricModelingCardProps> = ({
                     <span className="text-[10px] font-bold bg-primary-100 dark:bg-primary-500/20 text-primary-800 dark:text-primary-300 border border-primary-200 dark:border-primary-500/30 px-2 py-0.5 rounded-md">
                       Succeeded to Age {maxAge}
                     </span>
-                  ) : selectedRun.minPotBalance > 1000 ? (
+                  ) : selectedRun.depletedAtAge === null ? (
+                    <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 px-2 py-0.5 rounded-md">
+                      Below {formatCurrency(minSuccessWealth)} Goal
+                    </span>
+                  ) : (adjustReal ? (selectedRun.minRealPotBalance ?? selectedRun.minPotBalance) : selectedRun.minPotBalance) > 1000 ? (
                     <span className="text-[10px] font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 px-2 py-0.5 rounded-md">
                       Bridge Gap at Age {selectedRun.depletedAtAge}
                     </span>
