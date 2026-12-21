@@ -115,10 +115,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         'Taxable Fixed Income (Nominal £)',
         'Tax-Free Fixed Income / PIP (Nominal £)',
         'UK Gilt Ladder Payout (Nominal £)',
-        'Pension Drawdown (Nominal £)',
-        'Reinvested PCLS Transfers (Nominal £)',
+        'Gross Pension Crystallised (Nominal £)',
+        'Tax-Free PCLS Extracted (Nominal £)',
+        'Taxable Pension Withdrawals (Nominal £)',
+        'Pension Drawdown Total (Nominal £)',
+        'Internal PCLS->ISA/Pot Transfers (Nominal £)',
         'Total Tax Paid (Nominal £)',
-        'Net Spendable Retirement Income (Nominal £)',
+        'Transition Employment Net Pay (Nominal £)',
+        'Transition H1 Living Spend (Nominal £)',
+        'Retirement Cash Inflows Excl. PCLS (Nominal £)',
+        'Actual Household Consumption (Nominal £)',
         'Target Requirement (Nominal £)',
         'Shortfall Deficit (Nominal £)',
         'Reinvested Surplus (Nominal £)',
@@ -130,6 +136,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const reqReserveNom = p.isRetired ? Math.round(getProtectedCashBufferForAge(profile, p.age, infMult)) : 0;
         const bankCashNom = Math.round(p.cashSavingsPot || 0);
         const strictReserveHeadroomNom = p.isRetired && reqReserveNom > 0 ? bankCashNom - reqReserveNom : bankCashNom;
+        const totalNetInflowsExclPcls = p.netLivingIncome ?? p.netRetirementIncome ?? 0;
+        const transWorkSpend = p.transitionWorkingLivingSpend || 0;
+        const retInflowsExclPcls = Math.max(0, totalNetInflowsExclPcls - transWorkSpend);
+        const actualConsumption = p.isRetired
+          ? Math.min(p.targetRetirementIncome || 0, totalNetInflowsExclPcls)
+          : 0;
         return [
           MODEL_ENGINE_VERSION,
           csvAssumptionHash,
@@ -155,10 +167,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           p.taxableFixedIncomeReceived || 0,
           p.taxFreeFixedIncomeReceived || 0,
           p.giltLadderIncomeReceived || 0,
+          p.crystallisedThisYear || 0,
+          p.pclsTaxFreeDrawnThisYear || 0,
+          p.pensionDrawdownTaxable || 0,
           p.pensionDrawdown || 0,
           p.pclsReinvestedToPots || 0,
           p.totalTaxPaid || 0,
-          p.netLivingIncome ?? p.netRetirementIncome ?? 0,
+          p.transitionEmploymentNetPay || 0,
+          transWorkSpend,
+          retInflowsExclPcls,
+          actualConsumption,
           p.targetRetirementIncome || 0,
           p.incomeShortfall || 0,
           p.annualIncomeExcess || 0,
@@ -190,9 +208,36 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const handleExportFormulaExcel = async () => {
     setIsExportingExcel(true);
     try {
-      setExportSuccessMsg('Generating Formula Spreadsheet (.xlsx)...');
+      setExportSuccessMsg('Generating Formula Spreadsheet (.xlsx) with full Monte Carlo audit...');
       const { generateFormulaExcelWorkbook } = await import('../utils/excelFormulaExporter');
-      const blob = await generateFormulaExcelWorkbook(profile, pots, projections || [], effectivePlanName);
+      const excelTax = taxResult || calculateUKTax(profile, pots);
+      const mcSimCount = Math.min(10000, Math.max(250, Number(profile.monteCarloParams?.numSimulations) || 10000));
+      const mcExcelFlex = await runMonteCarloAsync(profile, pots, excelTax, {
+        ...(profile.monteCarloParams || {}),
+        numSimulations: mcSimCount,
+        marketScenario: 'standard',
+        maxAge: profile.lifeExpectancyAge || 100,
+      });
+      const mcExcelFixed = profile.dynamicSpendingRules?.enabled
+        ? await runMonteCarloAsync(
+            { ...profile, dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false } },
+            pots,
+            excelTax,
+            {
+              ...(profile.monteCarloParams || {}),
+              numSimulations: mcSimCount,
+              marketScenario: 'standard',
+              maxAge: profile.lifeExpectancyAge || 100,
+            }
+          )
+        : mcExcelFlex;
+      const blob = await generateFormulaExcelWorkbook(
+        profile,
+        pots,
+        projections || [],
+        effectivePlanName,
+        { flex: mcExcelFlex, fixed: mcExcelFixed }
+      );
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.setAttribute('href', url);
@@ -5102,7 +5147,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       }
       doc.setTextColor(100, 116, 139);
       const swrSubStr = `Economic SWR (incl. gilt principal, excl. PCLS->ISA) & Portfolio Change (Nom ${swrAvgNetChange >= 0 ? '+' : ''}${swrAvgNetChange}% | Real ${swrAvgRealChange >= 0 ? '+' : ''}${swrAvgRealChange}%/yr)${residualSwrSuffix}.`;
-      const swrSubLines: string[] = doc.splitTextToSize(swrSubStr, 182);
+      const totCrystSwr = swrRetiredYears.reduce((s, r) => s + (r.crystallisedThisYear || 0), 0);
+      const totPclsSwr = swrRetiredYears.reduce((s, r) => s + (r.pclsTaxFreeDrawnThisYear || 0), 0);
+      const totPclsReinvSwr = swrRetiredYears.reduce((s, r) => s + (r.pclsReinvestedToPots || 0), 0);
+      const totTaxablePenSwr = swrRetiredYears.reduce((s, r) => s + (r.pensionDrawdownTaxable || 0), 0);
+      const totActualSpendSwr = swrRetiredYears.reduce((s, r) => s + Math.min(r.targetRetirementIncome || 0, r.netLivingIncome ?? r.netRetirementIncome ?? 0), 0);
+      const swr5WayStr = totCrystSwr > 0
+        ? ` Lifetime 5-Way Cash-Flow Separation (Nom.): Gross Crystallised £${Math.round(totCrystSwr).toLocaleString()} | PCLS Extracted £${Math.round(totPclsSwr).toLocaleString()} | Internal PCLS->ISA Transfers £${Math.round(totPclsReinvSwr).toLocaleString()} (£0 wealth impact) | Taxable Pension Draws £${Math.round(totTaxablePenSwr).toLocaleString()} | Actual Consumption £${Math.round(totActualSpendSwr).toLocaleString()}.`
+        : '';
+      const swrSubLines: string[] = doc.splitTextToSize(`${swrSubStr}${swr5WayStr}`, 182);
       doc.text(swrSubLines, 14, p3Y + 4.5);
 
       p3Y += 4.5 + swrSubLines.length * 3.4;

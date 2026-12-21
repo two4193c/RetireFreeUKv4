@@ -41,7 +41,7 @@ import { getEffectiveRetirementAge } from './dateAgeUtils';
 import { calculateGiltLadder } from './giltLadderEngine';
 import { runPlanAuditAssertions, buildModelValidationReport } from './planAuditAssertions';
 import { getProtectedCashBufferForAge } from './projectionEngine';
-import { runMonteCarloSimulation } from './monteCarloEngine';
+import { runMonteCarloSimulation, MonteCarloResult } from './monteCarloEngine';
 import { calculateUKTax } from './ukTaxEngine';
 
 /**
@@ -311,7 +311,8 @@ export async function generateFormulaExcelWorkbook(
   profile: UserProfile,
   pots: InvestmentPots,
   projections: YearProjection[],
-  planName?: string
+  planName?: string,
+  precomputedMc?: { flex: MonteCarloResult; fixed?: MonteCarloResult }
 ): Promise<Blob> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'RetireFree UK Engine';
@@ -3674,15 +3675,16 @@ export async function generateFormulaExcelWorkbook(
   ];
 
   const valReport = buildModelValidationReport(profile, pots, projections, planName || profile.name || 'Active Plan');
-  const mcAuditSimCount = Math.min(2500, Math.max(250, Number(profile.monteCarloParams?.numSimulations) || 2500));
+  const mcAuditSimCount = precomputedMc?.flex?.params?.numSimulations
+    ?? Math.min(10000, Math.max(250, Number(profile.monteCarloParams?.numSimulations) || 10000));
   const mcBaseTax = calculateUKTax(profile, sanitizePots(pots));
-  const mcFlexAudit = runMonteCarloSimulation(profile, pots, mcBaseTax, {
+  const mcFlexAudit = precomputedMc?.flex ?? runMonteCarloSimulation(profile, pots, mcBaseTax, {
     ...(profile.monteCarloParams || {}),
     numSimulations: mcAuditSimCount,
     marketScenario: 'standard',
     maxAge: profile.lifeExpectancyAge || 100,
   });
-  const mcFixedAudit = profile.dynamicSpendingRules?.enabled
+  const mcFixedAudit = precomputedMc?.fixed ?? (profile.dynamicSpendingRules?.enabled
     ? runMonteCarloSimulation(
         { ...profile, dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false } },
         pots,
@@ -3694,7 +3696,7 @@ export async function generateFormulaExcelWorkbook(
           maxAge: profile.lifeExpectancyAge || 100,
         }
       )
-    : mcFlexAudit;
+    : mcFlexAudit);
 
   wsValidation.mergeCells('A1:J1');
   const valTitle = wsValidation.getCell('A1');

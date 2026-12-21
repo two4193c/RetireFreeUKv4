@@ -49,14 +49,15 @@ export interface ModelValidationReport {
 
 /**
  * Deterministic 32-bit FNV-1a hex hash of core financial assumptions & starting pots (FIX-21).
+ * Intentionally excludes display filenames/labels so PDF Cover, PDF Validation Report, CSV,
+ * Excel, and UI Dashboard always emit the exact same hash for identical deterministic inputs.
  */
 export function computePlanAssumptionHash(
   profile: UserProfile,
   pots: InvestmentPots,
-  scenarioId: string = 'active'
+  _scenarioId: string = 'active'
 ): string {
   const payload = JSON.stringify({
-    s: scenarioId,
     ca: profile.currentAge,
     ra: profile.targetRetirementAge,
     rd: profile.targetRetirementInputMode === 'date' ? profile.targetRetirementDate : null,
