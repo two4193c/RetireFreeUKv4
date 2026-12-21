@@ -6,7 +6,7 @@ import { getTargetIncomeForAge, getActualSpendingTargetForAge, getProtectedCashB
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT, LISA_ANNUAL_LIMIT } from '../config/ukTaxRates';
 import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn, getPotAssetAllocation } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
+import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge, getPrimaryTransitionWorkingFraction } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 
@@ -283,6 +283,25 @@ export interface DynamicSpendingSummary {
   probMeeting95Pct?: number;
   /** % of runs whose lifetime average spending is >= 90% of baseline target */
   probMeeting90Pct?: number;
+  /** Median (P50) cumulative real lifetime underspending vs baseline target (£ Today's money) */
+  p50CumulativeUnderspendReal?: number;
+  /** 90th-percentile (P90) cumulative real lifetime underspending vs baseline target (£ Today's money) */
+  p90CumulativeUnderspendReal?: number;
+  /** Average years for a below-target episode to recover back to >=99.5% of baseline target */
+  avgRecoveryYearsToTarget?: number;
+  /** % of below-target episodes that recover back to >=99.5% of baseline target before horizon end */
+  pctEpisodesRecovering?: number;
+}
+
+export interface MonteCarloReproducibilityMeta {
+  prngAlgorithm: 'mulberry32';
+  shockMatrixSeed: number;
+  distribution: string;
+  driftEquation: string;
+  accumNetMeanPct: number;
+  decumNetMeanPct: number;
+  accumVolPct: number;
+  decumVolPct: number;
 }
 
 export interface MonteCarloResult {
@@ -317,6 +336,7 @@ export interface MonteCarloResult {
   medianDepletionAge?: number;
   dynamicSpendingSummary?: DynamicSpendingSummary;
   failureBreakdown?: FailureBreakdown;
+  reproducibilityMeta?: MonteCarloReproducibilityMeta;
 }
 
 // 32-bit Mulberry32 PRNG for deterministic, reproducible simulation runs
@@ -632,6 +652,11 @@ function parseAnnuityTypeConfig(type?: string) {
   const simMaxCutPcts = trackDynamicSpending ? new Float32Array(numSimulations) : null;
   const simMaxBelowStreaks = trackDynamicSpending ? new Int32Array(numSimulations) : null;
   const simLifetimeDeliveryPcts = trackDynamicSpending ? new Float32Array(numSimulations) : null;
+  const simCumUnderspendReals = trackDynamicSpending ? new Float32Array(numSimulations) : null;
+  let totalBelowEpisodes = 0;
+  let totalRecoveredEpisodes = 0;
+  let totalRecoveredEpisodeYears = 0;
+  const baseCalYrMc = new Date().getFullYear();
   const mortgageSchedule = computeMortgageSchedule(profile, effectiveMaxAge);
   const mcPriGiltSummary = profile.giltLadderConfig?.enabled
     ? calculateGiltLadder({ ...profile.giltLadderConfig, owner: 'primary' }, profile, cleanPots)
@@ -651,6 +676,7 @@ function parseAnnuityTypeConfig(type?: string) {
     let simMaxCutPct = 0;
     let simCurrentBelowStreak = 0;
     let simMaxBelowStreak = 0;
+    let simCumUnderspendReal = 0;
     let mcPropertyValue = profile.propertyDownsizePlan?.enabled ? profile.propertyDownsizePlan.currentPropertyValue : 0;
     let mcHasDownsized = false;
     let mcPriGiltPurchased = false;
@@ -761,6 +787,10 @@ function parseAnnuityTypeConfig(type?: string) {
       const age = safeCurrentAge + yr;
       const partnerAge = age + (safePartnerCurrentAge - safeCurrentAge);
       const isRetired = age >= safeTargetRetirementAge;
+      const calendarYearMc = baseCalYrMc + yr;
+      const primaryTransitionWorkFrac = isRetired
+        ? getPrimaryTransitionWorkingFraction(profile, calendarYearMc, age, safeTargetRetirementAge)
+        : 0;
       const isPartnerWorking = profile.isCouplePlanning && !partnerDead && partnerAge < safePartnerTargetRetirementAge;
       const isPhasedPrimary = profile.crystallisationMode === 'phased_tranches';
       const isPhasedPartner = profile.partnerCrystallisationMode === 'phased_tranches';
@@ -774,14 +804,20 @@ function parseAnnuityTypeConfig(type?: string) {
         evalPrimaryPots: taxEvalPrimaryPots,
         evalPartnerPots: taxEvalPartnerPots,
       } = buildEscalatedTaxInputs(profile, cleanPots, partnerPots, yr);
-      const primaryTaxThisYr = !isRetired ? calculateUKTax(taxEvalProfile, taxEvalPrimaryPots, false, age) : null;
+      const priMcTaxProfile = primaryTransitionWorkFrac > 0
+        ? { ...taxEvalProfile, targetRetirementInputMode: 'age' as const, targetRetirementAge: age + 1 }
+        : taxEvalProfile;
+      const primaryTaxThisYr = (!isRetired || primaryTransitionWorkFrac > 0)
+        ? calculateUKTax(priMcTaxProfile, taxEvalPrimaryPots, false, age)
+        : null;
       const partnerTaxThisYr = isPartnerWorking ? calculatePartnerUKTax(taxEvalProfile, taxEvalPartnerPots, partnerAge) : null;
 
-      let primaryIsaSubscribedThisYear = primaryTaxThisYr
-        ? Math.min(isaLimit, Math.max(0, primaryTaxThisYr.regularIsaContributionsAnnual ?? 0))
+      const priMcWorkScale = !isRetired ? 1 : primaryTransitionWorkFrac;
+      let primaryIsaSubscribedThisYear = (primaryTaxThisYr && priMcWorkScale > 0)
+        ? Math.min(isaLimit, Math.max(0, (primaryTaxThisYr.regularIsaContributionsAnnual ?? 0) * priMcWorkScale))
         : 0;
-      let primaryLisaSubscribedThisYear = primaryTaxThisYr
-        ? Math.min(lisaLimit, Math.max(0, primaryTaxThisYr.regularLisaContributionsAnnual ?? 0))
+      let primaryLisaSubscribedThisYear = (primaryTaxThisYr && priMcWorkScale > 0)
+        ? Math.min(lisaLimit, Math.max(0, (primaryTaxThisYr.regularLisaContributionsAnnual ?? 0) * priMcWorkScale))
         : 0;
       let partnerIsaSubscribedThisYear = partnerTaxThisYr
         ? Math.min(isaLimit, Math.max(0, partnerTaxThisYr.regularIsaContributionsAnnual ?? 0))
@@ -2205,10 +2241,16 @@ function parseAnnuityTypeConfig(type?: string) {
             const cutPct = ((baseSpendingTarget - actualSpendingBase) / baseSpendingTarget) * 100;
             totalBelowTargetCutPctSum += cutPct;
             totalBelowTargetYears++;
+            simCumUnderspendReal += Math.max(0, baseSpendingTarget - actualSpendingBase);
             if (cutPct > simMaxCutPct) simMaxCutPct = cutPct;
+            if (simCurrentBelowStreak === 0) totalBelowEpisodes++;
             simCurrentBelowStreak++;
             if (simCurrentBelowStreak > simMaxBelowStreak) simMaxBelowStreak = simCurrentBelowStreak;
           } else {
+            if (simCurrentBelowStreak > 0) {
+              totalRecoveredEpisodes++;
+              totalRecoveredEpisodeYears += simCurrentBelowStreak;
+            }
             simCurrentBelowStreak = 0;
           }
         }
@@ -2222,11 +2264,43 @@ function parseAnnuityTypeConfig(type?: string) {
             ? mortgageStep.annualPaymentOutflow
             : 0;
 
-        const requiredNetIncomeTarget = actualSpendingBase * incomeIncreaseFactor + lifeEventsExpenseThisYear + mcMortgageService;
+        const fullRequiredNetIncomeTarget = actualSpendingBase * incomeIncreaseFactor + lifeEventsExpenseThisYear + mcMortgageService;
         const isBracketStrategy = !profile.capBracketFillToSpending && (['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, age, false))
           || (profile.isCouplePlanning && ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, partnerAge, true))));
         const effectiveReinvestExcess = isReinvestExcess || isBracketStrategy;
-        const drawdownNetTarget = effectiveReinvestExcess ? (maxDrawdownIncomeTarget * incomeIncreaseFactor + lifeEventsExpenseThisYear + mcMortgageService) : requiredNetIncomeTarget;
+        const fullDrawdownNetTarget = effectiveReinvestExcess ? (maxDrawdownIncomeTarget * incomeIncreaseFactor + lifeEventsExpenseThisYear + mcMortgageService) : fullRequiredNetIncomeTarget;
+
+        // Pro-rate mid-year employment -> retirement transition cash flows when configured
+        let transLivingFundedMc = 0;
+        if (primaryTransitionWorkFrac > 0 && primaryTaxThisYr) {
+          const priPenC = (primaryTaxThisYr.regularPensionContributionsAnnual ?? primaryTaxThisYr.totalPensionContributionsAnnual) * primaryTransitionWorkFrac;
+          const priSsIsaC = (primaryTaxThisYr.regularSsIsaContributionsAnnual ?? primaryTaxThisYr.regularIsaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
+          const priCashIsaC = (primaryTaxThisYr.regularCashIsaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
+          const priLisaC = (primaryTaxThisYr.regularLisaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
+          const priLisaB = (age >= 18 && age < 50) ? Math.min(priLisaC, lisaLimit) * 0.25 : 0;
+          const priGiaC = (primaryTaxThisYr.regularGiaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
+          const priCashSavC = (primaryTaxThisYr.regularCashSavingsContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
+          if (priPenC > 0) addProRata('pension', priPenC * (1 + randomReturn * 0.5), false);
+          if (priSsIsaC + priLisaC + priLisaB > 0) addProRata('isa', (priSsIsaC + priLisaC + priLisaB) * (1 + randomReturn * 0.5), false, 'ss_isa');
+          if (priCashIsaC > 0) addProRata('isa', priCashIsaC * (1 + cashIsaReturnRate * 0.5), false, 'cash_isa');
+          if (priGiaC > 0) addProRata('cashGia', priGiaC * (1 + randomReturn * 0.5), false, 'gia');
+          if (priCashSavC > 0) addProRata('cashGia', priCashSavC * (1 + cashYield * 0.5), false, 'cash_savings');
+
+          const trueAnnTakeHome = Math.max(
+            0,
+            (primaryTaxThisYr.effectiveGrossIncomeAfterSacrifice ?? (taxEvalProfile.grossAnnualSalary || 0)) -
+              (primaryTaxThisYr.totalIncomeTax || 0) -
+              (primaryTaxThisYr.totalNationalInsurance || 0)
+          );
+          const h1Disp = Math.max(0, trueAnnTakeHome * primaryTransitionWorkFrac - (priSsIsaC + priCashIsaC + priLisaC + priGiaC + priCashSavC));
+          transLivingFundedMc = Math.min(fullRequiredNetIncomeTarget * primaryTransitionWorkFrac, h1Disp);
+          const h1CashSurp = Math.max(0, h1Disp - transLivingFundedMc);
+          if (h1CashSurp > 0) {
+            addProRata('cashGia', h1CashSurp * (1 + cashYield * 0.5), false, 'cash_savings');
+          }
+        }
+        const requiredNetIncomeTarget = Math.max(0, fullRequiredNetIncomeTarget - transLivingFundedMc);
+        const drawdownNetTarget = Math.max(requiredNetIncomeTarget, fullDrawdownNetTarget - transLivingFundedMc);
 
         const applyReinvest = (opt: string, amt: number, isPartner: boolean) => {
           if (amt <= 0 || opt === 'none') return;
@@ -2788,6 +2862,9 @@ function parseAnnuityTypeConfig(type?: string) {
       if (simLifetimeDeliveryPcts) {
         simLifetimeDeliveryPcts[sim] = simSumBaseSpend > 0 ? (simSumActualSpend / simSumBaseSpend) * 100 : 100;
       }
+      if (simCumUnderspendReals) {
+        simCumUnderspendReals[sim] = simCumUnderspendReal;
+      }
     }
   }
 
@@ -2926,6 +3003,18 @@ function parseAnnuityTypeConfig(type?: string) {
       probMeeting100Pct: Number(((cnt100 / numSimulations) * 100).toFixed(1)),
       probMeeting95Pct: Number(((cnt95 / numSimulations) * 100).toFixed(1)),
       probMeeting90Pct: Number(((cnt90 / numSimulations) * 100).toFixed(1)),
+      p50CumulativeUnderspendReal: simCumUnderspendReals
+        ? Math.round(getPercentile(Array.from(simCumUnderspendReals).sort((a, b) => a - b), 50))
+        : 0,
+      p90CumulativeUnderspendReal: simCumUnderspendReals
+        ? Math.round(getPercentile(Array.from(simCumUnderspendReals).sort((a, b) => a - b), 90))
+        : 0,
+      avgRecoveryYearsToTarget: totalRecoveredEpisodes > 0
+        ? Number((totalRecoveredEpisodeYears / totalRecoveredEpisodes).toFixed(1))
+        : 0,
+      pctEpisodesRecovering: totalBelowEpisodes > 0
+        ? Number(((totalRecoveredEpisodes / totalBelowEpisodes) * 100).toFixed(1))
+        : 100,
     };
   }
 
@@ -3024,6 +3113,18 @@ function parseAnnuityTypeConfig(type?: string) {
     medianDepletionAge: medianDepletionAge ? Math.round(medianDepletionAge) : undefined,
     ...(dynamicSpendingSummary ? { dynamicSpendingSummary } : {}),
     failureBreakdown,
+    reproducibilityMeta: {
+      prngAlgorithm: 'mulberry32',
+      shockMatrixSeed: usePreGeneratedShocks ? (useFatTails ? 20260407 : 20260406) : baseSeed,
+      distribution: useFatTails
+        ? 'Student-t (df=5, variance-normalised sqrt(5/3), clamped [-6.5, 6.5])'
+        : 'Standard Normal N(0,1) via Box-Muller',
+      driftEquation: 'R = exp(ln(1 + mu) - 0.5 * sigma^2 + sigma * z) - 1',
+      accumNetMeanPct: Number((getEffectiveAccumulationReturn(profile.expectedInvestmentReturn ?? 6.5, profile.assetAllocationSplit, profile.investmentFees)).toFixed(2)),
+      decumNetMeanPct: Number((getEffectiveDecumulationReturn(profile.postRetirementReturn ?? 4.5, profile.assetAllocationSplit, profile.investmentFees)).toFixed(2)),
+      accumVolPct: Number((accumulationVolatility * 100).toFixed(2)),
+      decumVolPct: Number((decumulationVolatility * 100).toFixed(2)),
+    },
   };
 }
 

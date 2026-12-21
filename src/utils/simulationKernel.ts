@@ -463,3 +463,33 @@ export function hasMajorCapitalOutflowAtAge(
   );
 }
 
+/**
+ * Computes the exact working fraction w in (0, 1) of the transition calendar year when
+ * targetRetirementInputMode === 'date' specifies a mid-year departure date (e.g. '2027-07-01' -> 0.50).
+ * Returns 0 when retirement is age-based or falls on 1 January / outside the transition row.
+ */
+export function getPrimaryTransitionWorkingFraction(
+  profile: UserProfile,
+  calendarYear: number,
+  age: number,
+  safeTargetRetirementAge: number
+): number {
+  if (
+    age !== safeTargetRetirementAge ||
+    profile.targetRetirementInputMode !== 'date' ||
+    !profile.targetRetirementDate ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(profile.targetRetirementDate)
+  ) {
+    return 0;
+  }
+  const [retY, retM, retD] = profile.targetRetirementDate.slice(0, 10).split('-').map(Number);
+  if (!retY || !retM || !retD || retM < 1 || retM > 12 || retY !== calendarYear) {
+    return 0;
+  }
+  const daysInMonth = new Date(retY, retM, 0).getDate() || 30;
+  const workingMonths = Math.max(0, Math.min(12, (retM - 1) + Math.max(0, retD - 1) / Math.max(28, daysInMonth)));
+  const frac = workingMonths / 12;
+  return frac > 0.001 && frac < 0.999 ? frac : 0;
+}
+
+

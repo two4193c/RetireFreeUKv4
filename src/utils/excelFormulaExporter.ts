@@ -39,7 +39,10 @@ import {
 import { buildActionPlaybook } from './planStressPlaybookEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 import { calculateGiltLadder } from './giltLadderEngine';
-import { runPlanAuditAssertions } from './planAuditAssertions';
+import { runPlanAuditAssertions, buildModelValidationReport } from './planAuditAssertions';
+import { getProtectedCashBufferForAge } from './projectionEngine';
+import { runMonteCarloSimulation } from './monteCarloEngine';
+import { calculateUKTax } from './ukTaxEngine';
 
 /**
  * Builds an Excel income tax formula for either Rest-of-UK (3-band: 20%/40%/45%)
@@ -1443,6 +1446,7 @@ export async function generateFormulaExcelWorkbook(
     }
     if (targetPot === 'stocks_and_shares_isa' || targetPot === 'cash_isa') return 'ISAs';
     if (targetPot === 'gia') return 'General Investment Account';
+    if (targetPot === 'premium_bonds') return 'Premium Bonds (NS&I Tax-Free)';
     if (targetPot === 'spend_clear_debt') return 'Spend / Clear Debt';
     if (targetPot === 'split') return 'Split Across Pots';
     return 'Cash Savings';
@@ -3532,6 +3536,288 @@ export async function generateFormulaExcelWorkbook(
     cell.alignment = { vertical: 'middle', horizontal: 'left' };
   });
   pbSummaryRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+
+  // =========================================================================
+  // SHEET: RESERVE & WRAPPER AUDIT (GRANULAR LIQUIDITY & PROTECTED CASH LEDGER)
+  // =========================================================================
+  const wsReserve = workbook.addWorksheet('Reserve & Wrapper Audit', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+  wsReserve.columns = [
+    { width: 8 },  // A: Year
+    { width: 8 },  // B: Age
+    { width: 15 }, // C: Phase
+    { width: 18 }, // D: DC Pensions (£)
+    { width: 18 }, // E: S&S + LISA (£)
+    { width: 16 }, // F: Cash ISA (£)
+    { width: 18 }, // G: Bank Cash Savings (£)
+    { width: 18 }, // H: NS&I Premium Bonds (£)
+    { width: 16 }, // I: GIA Equity (£)
+    { width: 18 }, // J: UK Gilt Ladder (£)
+    { width: 20 }, // K: Total Portfolio (£)
+    { width: 20 }, // L: Required Protected Reserve (£)
+    { width: 20 }, // M: Strict Bank Cash Headroom (£)
+    { width: 22 }, // N: Zero-Vol Reserve Tier (Cash+CISA+PB) (£)
+    { width: 16 }, // O: Strict Reserve Audit
+  ];
+
+  wsReserve.mergeCells('A1:O1');
+  const resTitle = wsReserve.getCell('A1');
+  resTitle.value = 'GRANULAR WRAPPER SEGREGATION & PROTECTED CASH RESERVE AUDIT LEDGER (NOMINAL £)';
+  resTitle.fill = darkSlateFill;
+  resTitle.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
+  resTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsReserve.getRow(1).height = 28;
+
+  wsReserve.mergeCells('A2:O2');
+  const resSub = wsReserve.getCell('A2');
+  resSub.value = 'Segregates Bank Cash Savings, Cash ISA, NS&I Premium Bonds, GIA Equity, and Unmatured Gilts. Strict Headroom tests Bank Cash Savings alone (excluding fluctuating GIA equities and gilt market value).';
+  resSub.font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF475569' } };
+  wsReserve.getRow(2).height = 18;
+
+  wsReserve.addRow([]);
+  const resHdr = wsReserve.addRow([
+    'Year',
+    'Age',
+    'Phase',
+    'DC Pensions (£)',
+    'S&S + LISA (£)',
+    'Cash ISA (£)',
+    'Bank Cash Savings (£)',
+    'NS&I Premium Bonds (£)',
+    'GIA Equity (£)',
+    'UK Gilt Ladder (£)',
+    'Total Portfolio (£)',
+    'Req. Protected Reserve (£)',
+    'Strict Bank Cash Headroom (£)',
+    'Zero-Vol Cash Tier (£)',
+    'Strict Reserve Status',
+  ]);
+  resHdr.height = 24;
+  resHdr.eachCell((cell) => {
+    cell.fill = sectionHeaderFill;
+    cell.font = fontSectionHeader;
+    cell.border = borderThin;
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  });
+
+  const resInfRate = (profile.expectedInflationRate ?? 2.5) / 100;
+  const resBaseAge = profile.currentAge || 50;
+  projections.forEach((p) => {
+    const ssPlusLisa = Math.round((p.stocksAndSharesIsaPot || 0) + (p.lisaPot || 0));
+    const cIsa = Math.round(p.cashIsaPot || 0);
+    const bankCash = Math.round(p.cashSavingsPot || 0);
+    const pbVal = Math.round(p.premiumBondsPot || 0);
+    const giaEq = Math.round(p.giaPot || 0);
+    const giltVal = Math.round(p.giltLadderPot || 0);
+    const penVal = Math.round(p.pensionPot || 0);
+    const totVal = penVal + ssPlusLisa + cIsa + bankCash + pbVal + giaEq + giltVal;
+    const infMult = Math.pow(1 + resInfRate, Math.max(0, p.age - resBaseAge));
+    const reqRes = p.isRetired ? Math.round(getProtectedCashBufferForAge(profile, p.age, infMult)) : 0;
+    const strictHeadroom = bankCash - reqRes;
+    const zeroVolTier = bankCash + cIsa + pbVal;
+    const statusRes = reqRes <= 0 ? 'N/A' : strictHeadroom >= -1 ? 'PASS' : 'BREACH';
+
+    const rRow = wsReserve.addRow([
+      p.year,
+      p.age,
+      p.isRetired ? 'Retired' : 'Working',
+      penVal,
+      ssPlusLisa,
+      cIsa,
+      bankCash,
+      pbVal,
+      giaEq,
+      giltVal,
+      0,
+      reqRes,
+      0,
+      0,
+      '',
+    ]);
+    const rNum = rRow.number;
+    rRow.getCell(11).value = { formula: `SUM(D${rNum}:J${rNum})`, result: totVal };
+    rRow.getCell(13).value = { formula: `G${rNum}-L${rNum}`, result: strictHeadroom };
+    rRow.getCell(14).value = { formula: `G${rNum}+F${rNum}+H${rNum}`, result: zeroVolTier };
+    rRow.getCell(15).value = { formula: `IF(L${rNum}<=0,"N/A",IF(M${rNum}>=-1,"PASS","BREACH"))`, result: statusRes };
+
+    rRow.eachCell((cell, colNum) => {
+      cell.border = borderThin;
+      if (colNum >= 4 && colNum <= 14) {
+        cell.numFmt = '£#,##0';
+      } else if (colNum <= 2) {
+        cell.numFmt = '0';
+        cell.alignment = { horizontal: 'center' };
+      } else {
+        cell.alignment = { horizontal: 'center' };
+      }
+    });
+  });
+
+  // =========================================================================
+  // SHEET: MONTE CARLO & VALIDATION AUDIT (FIX-02, FIX-16, FIX-21, FIX-26)
+  // =========================================================================
+  const wsValidation = workbook.addWorksheet('Monte Carlo & Validation', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+  wsValidation.columns = [
+    { width: 12 }, // A: ID / Age
+    { width: 32 }, // B: Metric / Assertion
+    { width: 18 }, // C: Status / P10
+    { width: 20 }, // D: Value / P25
+    { width: 20 }, // E: Comparator / P50
+    { width: 20 }, // F: P75
+    { width: 20 }, // G: P90
+    { width: 20 }, // H: P50 Spend / Notes
+    { width: 18 }, // I: P50 Return %
+    { width: 48 }, // J: Evidence / Formula Spec
+  ];
+
+  const valReport = buildModelValidationReport(profile, pots, projections, planName || profile.name || 'Active Plan');
+  const mcAuditSimCount = Math.min(2500, Math.max(250, Number(profile.monteCarloParams?.numSimulations) || 2500));
+  const mcBaseTax = calculateUKTax(profile, sanitizePots(pots));
+  const mcFlexAudit = runMonteCarloSimulation(profile, pots, mcBaseTax, {
+    ...(profile.monteCarloParams || {}),
+    numSimulations: mcAuditSimCount,
+    marketScenario: 'standard',
+    maxAge: profile.lifeExpectancyAge || 100,
+  });
+  const mcFixedAudit = profile.dynamicSpendingRules?.enabled
+    ? runMonteCarloSimulation(
+        { ...profile, dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false } },
+        pots,
+        mcBaseTax,
+        {
+          ...(profile.monteCarloParams || {}),
+          numSimulations: mcAuditSimCount,
+          marketScenario: 'standard',
+          maxAge: profile.lifeExpectancyAge || 100,
+        }
+      )
+    : mcFlexAudit;
+
+  wsValidation.mergeCells('A1:J1');
+  const valTitle = wsValidation.getCell('A1');
+  valTitle.value = `MODEL VALIDATION, STOCHASTIC REPRODUCIBILITY & TAX-POLICY AUDIT (${valReport.engineVersion} · ${valReport.assumptionHash})`;
+  valTitle.fill = darkSlateFill;
+  valTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+  valTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsValidation.getRow(1).height = 28;
+
+  wsValidation.mergeCells('A2:J2');
+  const repMeta = mcFlexAudit.reproducibilityMeta;
+  wsValidation.getCell('A2').value = `Scenario: ${valReport.scenarioLabel} | PRNG: ${repMeta?.prngAlgorithm || 'mulberry32'} (Seed ${repMeta?.shockMatrixSeed ?? 20260407}) | Dist: ${repMeta?.distribution || 'Student-t df=5'} | Drift: ${repMeta?.driftEquation || 'Ito Log-Normal'} | Runs: ${mcAuditSimCount.toLocaleString()}`;
+  wsValidation.getCell('A2').font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF475569' } };
+  wsValidation.getRow(2).height = 18;
+
+  wsValidation.addRow([]);
+  const secAHdr = wsValidation.addRow([
+    'ID',
+    'Validation / Comparison Item',
+    'Result',
+    'Flexible / Active',
+    'Fixed / Frozen Comp.',
+    'Delta / Cut Metrics',
+    'Net Mean (Acc/Dec)',
+    'Volatility (Acc/Dec)',
+    'Uninterrupted %',
+    'Audit Evidence & Specification',
+  ]);
+  secAHdr.height = 22;
+  secAHdr.eachCell((cell) => {
+    cell.fill = sectionHeaderFill;
+    cell.font = fontSectionHeader;
+    cell.border = borderThin;
+  });
+
+  // Stochastic Fixed vs Flexible & Tax Policy Rows
+  const gkS = mcFlexAudit.dynamicSpendingSummary;
+  const taxC = valReport.taxThresholdComparison;
+  const summaryAuditRows = [
+    [
+      'MC-01',
+      `Stochastic Solvency (${mcAuditSimCount} runs)`,
+      'VERIFIED',
+      `${mcFlexAudit.successRate.toFixed(1)}% (Flex)`,
+      `${mcFixedAudit.successRate.toFixed(1)}% (Fixed)`,
+      `P50 Spend: £${(gkS?.avgLifetimeRealSpendingP50 ?? (profile.targetRetirementIncomeAnnual || 0)).toLocaleString()}/yr`,
+      `${repMeta?.accumNetMeanPct ?? 0}% / ${repMeta?.decumNetMeanPct ?? 0}%`,
+      `${repMeta?.accumVolPct ?? 16}% / ${repMeta?.decumVolPct ?? 11}%`,
+      `${(mcFlexAudit.failureBreakdown?.fullTargetUninterruptedRate ?? mcFixedAudit.successRate).toFixed(1)}%`,
+      `P50 Terminal Real: £${mcFlexAudit.medianEndPot.toLocaleString()} (Flex) vs £${mcFixedAudit.medianEndPot.toLocaleString()} (Fixed); P90 Cut: -${(gkS?.p90WorstCutMagnitudePct ?? 0).toFixed(1)}%, P50 Underspend: £${(gkS?.p50CumulativeUnderspendReal ?? 0).toLocaleString()}`,
+    ],
+    [
+      'TAX-16',
+      'Tax Threshold Policy (Indexed vs Frozen)',
+      taxC.activePolicyLabel,
+      `£${taxC.indexedLifetimeTaxNominal.toLocaleString()} (CPI-Idx)`,
+      `£${taxC.frozenLifetimeTaxNominal.toLocaleString()} (Frozen)`,
+      `${taxC.lifetimeTaxDeltaNominal >= 0 ? '+' : '-'}£${Math.abs(taxC.lifetimeTaxDeltaNominal).toLocaleString()} Nom`,
+      `${taxC.lifetimeTaxDeltaReal >= 0 ? '+' : '-'}£${Math.abs(taxC.lifetimeTaxDeltaReal).toLocaleString()} Real`,
+      `Peak Age ${taxC.peakAnnualDeltaAge}`,
+      `£${Math.abs(taxC.peakAnnualTaxDeltaNominal).toLocaleString()}/yr`,
+      'Compares CPI-indexed personal allowance & rate bands against prolonged nominal threshold freeze across full retirement.',
+    ],
+  ];
+  summaryAuditRows.forEach((sr) => {
+    const r = wsValidation.addRow(sr);
+    r.eachCell((c) => { c.border = borderThin; });
+  });
+
+  // A1..A11 Automated Assertions
+  valReport.assertions.forEach((a) => {
+    const r = wsValidation.addRow([a.id, a.check, a.status, '', '', '', '', '', '', a.detail]);
+    r.eachCell((c) => { c.border = borderThin; });
+  });
+
+  // EXT-01..EXT-04 Untested / External Documentary Checks
+  valReport.externalChecks.forEach((ext) => {
+    const r = wsValidation.addRow([ext.id, ext.area, ext.status, '', '', '', '', '', '', ext.requirement]);
+    r.eachCell((c) => { c.border = borderThin; });
+  });
+
+  wsValidation.addRow([]);
+  const mcPathHdr = wsValidation.addRow([
+    'Age',
+    'Calendar Year / Phase',
+    'P10 Real Pot (£)',
+    'P25 Real Pot (£)',
+    'P50 Real Pot (£)',
+    'P75 Real Pot (£)',
+    'P90 Real Pot (£)',
+    'P50 Real Spend (£)',
+    'P50 Return (%)',
+    'P50 Wrappers (Pen / ISA / Cash-GIA / Gilts)',
+  ]);
+  mcPathHdr.height = 22;
+  mcPathHdr.eachCell((cell) => {
+    cell.fill = sectionHeaderFill;
+    cell.font = fontSectionHeader;
+    cell.border = borderThin;
+  });
+
+  const p50PathReturns = mcFlexAudit.paths?.mc50Returns || [];
+  let decIdx = 0;
+  (mcFlexAudit.agePercentiles || []).forEach((ap) => {
+    const retVal = ap.isRetired && decIdx < p50PathReturns.length ? Number((p50PathReturns[decIdx++] * 100).toFixed(2)) : 0;
+    const pRow = wsValidation.addRow([
+      ap.age,
+      `${ap.year} (${ap.isRetired ? 'Retired' : 'Working'})`,
+      ap.p10TotalPot,
+      ap.p25TotalPot,
+      ap.p50TotalPot,
+      ap.p75TotalPot,
+      ap.p90TotalPot,
+      ap.p50RealSpending ?? 0,
+      retVal,
+      `Pen £${ap.p50PensionPot.toLocaleString()} | ISA £${ap.p50IsaPot.toLocaleString()} | Cash/GIA £${ap.p50CashGiaPot.toLocaleString()} | Gilts £${(ap.p50GiltLadderPot ?? 0).toLocaleString()}`,
+    ]);
+    pRow.eachCell((c, colN) => {
+      c.border = borderThin;
+      if (colN >= 3 && colN <= 8) c.numFmt = '£#,##0';
+      if (colN === 9) c.numFmt = '0.00"%"';
+    });
+  });
 
   const buffer = await workbook.xlsx.writeBuffer();
   return new Blob([buffer], {

@@ -39,7 +39,7 @@ import {
 } from '../config/ukTaxRates';
 import { solveTaxOptimalAnnualDrawdown } from './taxOptimizerSolver';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
+import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge, getPrimaryTransitionWorkingFraction } from './simulationKernel';
 
 export { getPensionAccessAge, getLsaLimit };
 
@@ -670,6 +670,10 @@ function parseAnnuityTypeConfig(type?: string) {
     const calendarYear = baseCalendarYear + yearOffset;
     currentBandInflMult = getTaxBandInflationMultiplier(profile, calendarYear, inflationFactor, baseCalendarYear);
     const isRetired = age >= safeTargetRetirementAge;
+    const primaryTransitionWorkFrac = isRetired
+      ? getPrimaryTransitionWorkingFraction(profile, calendarYear, age, safeTargetRetirementAge)
+      : 0;
+    const primaryWorkScale = !isRetired ? 1 : primaryTransitionWorkFrac;
     const isPhasedPrimary = profile.crystallisationMode === 'phased_tranches';
     const isPhasedPartner = profile.partnerCrystallisationMode === 'phased_tranches';
 
@@ -686,22 +690,25 @@ function parseAnnuityTypeConfig(type?: string) {
       evalPrimaryPots: taxEvalPrimaryPots,
       evalPartnerPots: taxEvalPartnerPots,
     } = buildEscalatedTaxInputs(profile, cleanPots, partnerPots, yearOffset);
-    const primaryTaxThisYr = calculateUKTax(taxEvalProfile, taxEvalPrimaryPots, false, age);
+    const priTaxProfileForYr = primaryTransitionWorkFrac > 0
+      ? { ...taxEvalProfile, targetRetirementInputMode: 'age' as const, targetRetirementAge: age + 1 }
+      : taxEvalProfile;
+    const primaryTaxThisYr = calculateUKTax(priTaxProfileForYr, taxEvalPrimaryPots, false, age);
     const partnerAgeForYr = profile.isCouplePlanning ? partnerAge : undefined;
     const partnerTaxThisYr =
       profile.isCouplePlanning && !partnerDead && partnerAgeForYr !== undefined
         ? calculatePartnerUKTax(taxEvalProfile, taxEvalPartnerPots, partnerAgeForYr)
         : null;
 
-    let priIsaSubscribedThisYear = !isRetired
-      ? Math.min(isaLimit, primaryTaxThisYr.regularIsaContributionsAnnual ?? primaryTaxThisYr.totalIsaContributionsAnnual ?? 0)
+    let priIsaSubscribedThisYear = primaryWorkScale > 0
+      ? Math.min(isaLimit, (primaryTaxThisYr.regularIsaContributionsAnnual ?? primaryTaxThisYr.totalIsaContributionsAnnual ?? 0) * primaryWorkScale)
       : 0;
     let partIsaSubscribedThisYear =
       profile.isCouplePlanning && !partnerDead && partnerAge < partnerRetireAge && partnerTaxThisYr
         ? Math.min(isaLimit, partnerTaxThisYr.regularIsaContributionsAnnual ?? partnerTaxThisYr.totalIsaContributionsAnnual ?? 0)
         : 0;
-    let primaryLisaContribsThisYear = !isRetired
-      ? (primaryTaxThisYr.regularLisaContributionsAnnual ?? (primaryTaxThisYr.lisaGovernmentBonusAnnual * 4))
+    let primaryLisaContribsThisYear = primaryWorkScale > 0
+      ? (primaryTaxThisYr.regularLisaContributionsAnnual ?? (primaryTaxThisYr.lisaGovernmentBonusAnnual * 4)) * primaryWorkScale
       : 0;
     let partnerLisaContribsThisYear =
       profile.isCouplePlanning && !partnerDead && partnerAge < partnerRetireAge && partnerTaxThisYr
@@ -1053,6 +1060,8 @@ function parseAnnuityTypeConfig(type?: string) {
             primaryGiaPot += lumpSumReceived;
             primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot + primaryPremiumBondsPot;
           }
+        } else if (target === 'premium_bonds') {
+          depositPremiumBondsWithCap(lumpSumReceived, isPartnerTarget);
         } else {
           if (isPartnerTarget) {
             partnerCashSavingsPot += lumpSumReceived;
@@ -1243,8 +1252,8 @@ function parseAnnuityTypeConfig(type?: string) {
     }
 
     // Add annual regular monthly contributions for current year into pots prior to custom lump sums and transfers
-    const primaryPensionContribThisYr = !isRetired
-      ? (primaryTaxThisYr.regularPensionContributionsAnnual ?? primaryTaxThisYr.totalPensionContributionsAnnual)
+    const primaryPensionContribThisYr = primaryWorkScale > 0
+      ? (primaryTaxThisYr.regularPensionContributionsAnnual ?? primaryTaxThisYr.totalPensionContributionsAnnual) * primaryWorkScale
       : 0;
     const primaryTotalIsaContribs = primaryTaxThisYr.totalIsaContributionsAnnual || 0;
     const primaryRegSsIsaContrib = primaryTaxThisYr.regularSsIsaContributionsAnnual ?? 
@@ -1252,16 +1261,16 @@ function parseAnnuityTypeConfig(type?: string) {
     const primaryRegCashIsaContrib = primaryTaxThisYr.regularCashIsaContributionsAnnual ?? 0;
     const primaryRegLisaContrib = primaryTaxThisYr.regularLisaContributionsAnnual ?? 0;
     
-    const primarySsIsaContribThisYr = !isRetired ? primaryRegSsIsaContrib : 0;
-    const primaryCashIsaContribThisYr = !isRetired ? primaryRegCashIsaContrib : 0;
-    const primaryLisaContribThisYr = !isRetired ? (primaryRegLisaContrib + primaryTaxThisYr.lisaGovernmentBonusAnnual) : 0;
+    const primarySsIsaContribThisYr = primaryWorkScale > 0 ? primaryRegSsIsaContrib * primaryWorkScale : 0;
+    const primaryCashIsaContribThisYr = primaryWorkScale > 0 ? primaryRegCashIsaContrib * primaryWorkScale : 0;
+    const primaryLisaContribThisYr = primaryWorkScale > 0 ? (primaryRegLisaContrib + primaryTaxThisYr.lisaGovernmentBonusAnnual) * primaryWorkScale : 0;
     const primaryIsaContribThisYr = primarySsIsaContribThisYr + primaryCashIsaContribThisYr + primaryLisaContribThisYr;
-    const primaryCashGiaPotContribThisYr = !isRetired
-      ? (primaryTaxThisYr.regularCashGiaContributionsAnnual ?? primaryTaxThisYr.totalCashGiaContributionsAnnual)
+    const primaryCashGiaPotContribThisYr = primaryWorkScale > 0
+      ? (primaryTaxThisYr.regularCashGiaContributionsAnnual ?? primaryTaxThisYr.totalCashGiaContributionsAnnual ?? 0) * primaryWorkScale
       : 0;
     // Split contributions into separate GIA and Cash Savings pots
-    const primaryGiaContribThisYr = !isRetired ? (primaryTaxThisYr.regularGiaContributionsAnnual ?? 0) : 0;
-    const primaryCashSavingsContribThisYr = !isRetired ? (primaryTaxThisYr.regularCashSavingsContributionsAnnual ?? 0) : 0;
+    const primaryGiaContribThisYr = primaryWorkScale > 0 ? (primaryTaxThisYr.regularGiaContributionsAnnual ?? 0) * primaryWorkScale : 0;
+    const primaryCashSavingsContribThisYr = primaryWorkScale > 0 ? (primaryTaxThisYr.regularCashSavingsContributionsAnnual ?? 0) * primaryWorkScale : 0;
 
     let partnerPContribThisYr = 0;
     let partnerIContribThisYr = 0;
@@ -3394,8 +3403,42 @@ function parseAnnuityTypeConfig(type?: string) {
           : requiredNetIncomeTarget;
       }
 
-      // Remaining net income needed from investment pots to reach drawdownNetTarget
-      let remainingIncomeNeeded = Math.max(0, drawdownNetTarget - netInitialIncomeSecured);
+      // Split-Year Employment -> Retirement Transition (e.g. Jan–Jun employment + Jul–Dec retirement):
+      // Evaluated AFTER Guyton-Klinger so the lifetime GK anchor SWR remains undistorted by temporary H1 salary.
+      const transGrossPay = primaryTransitionWorkFrac > 0 ? (taxEvalProfile.grossAnnualSalary || 0) * primaryTransitionWorkFrac : 0;
+      const transTaxAndNi = primaryTransitionWorkFrac > 0
+        ? ((primaryTaxThisYr.totalIncomeTax || 0) + (primaryTaxThisYr.totalNationalInsurance || 0)) * primaryTransitionWorkFrac
+        : 0;
+      const transTrueAnnualTakeHome = Math.max(
+        0,
+        (primaryTaxThisYr.effectiveGrossIncomeAfterSacrifice ?? (taxEvalProfile.grossAnnualSalary || 0)) -
+          (primaryTaxThisYr.totalIncomeTax || 0) -
+          (primaryTaxThisYr.totalNationalInsurance || 0)
+      );
+      const transNetTakeHome = primaryTransitionWorkFrac > 0 ? transTrueAnnualTakeHome * primaryTransitionWorkFrac : 0;
+      const transPostTaxRegSaved = primaryTransitionWorkFrac > 0
+        ? primarySsIsaContribThisYr + primaryCashIsaContribThisYr + primaryRegLisaContrib * primaryTransitionWorkFrac + primaryGiaContribThisYr + primaryCashSavingsContribThisYr
+        : 0;
+      const transDisposableSalary = Math.max(0, transNetTakeHome - transPostTaxRegSaved);
+      const transLivingFundedBySalary = primaryTransitionWorkFrac > 0
+        ? Math.min(requiredNetIncomeTarget * primaryTransitionWorkFrac, transDisposableSalary)
+        : 0;
+      const transCashSurplus = primaryTransitionWorkFrac > 0
+        ? Math.max(0, transDisposableSalary - transLivingFundedBySalary)
+        : 0;
+      if (transCashSurplus > 0) {
+        const transCashGrowth = transCashSurplus * (effectiveCashSavingsRate * 0.5);
+        primaryCashSavingsPot += transCashSurplus + transCashGrowth;
+        primaryCashGiaPot = primaryGiaPot + primaryCashSavingsPot + primaryPremiumBondsPot;
+        cashSavingsPot = primaryCashSavingsPot + partnerCashSavingsPot;
+        cashGiaPot = giaPot + cashSavingsPot + premiumBondsPot;
+        estimatedPotGrowth += Math.round(transCashGrowth);
+      }
+
+      const effectiveDrawdownNetTarget = Math.max(0, drawdownNetTarget - transLivingFundedBySalary);
+
+      // Remaining net income needed from investment pots to reach effectiveDrawdownNetTarget
+      let remainingIncomeNeeded = Math.max(0, effectiveDrawdownNetTarget - netInitialIncomeSecured);
 
       let priActualUncrystDrawn = 0;
       let partActualUncrystDrawn = 0;
@@ -4362,7 +4405,8 @@ function parseAnnuityTypeConfig(type?: string) {
       const totalWithdrawal = pensionDrawdown + isaDrawdown + cashDrawdown;
       const primaryNetRetirementIncomeVal = Math.max(
         0,
-        primaryGuaranteedTotal +
+        transLivingFundedBySalary +
+          primaryGuaranteedTotal +
           primaryDbLumpSumSpentOrDebt +
           primaryGiltLadderIncomeThisYear +
           primaryPensionDrawdown +
@@ -4603,7 +4647,10 @@ function parseAnnuityTypeConfig(type?: string) {
 
         estimatedPotGrowth,
         estimatedInvestmentFees: decumFeesPaid,
-        annualContributionTotal: Math.round(partnerPContribThisYr + partnerIContribThisYr + partnerCContribThisYr),
+        annualContributionTotal: Math.round(
+          primaryPensionContribThisYr + primaryIsaContribThisYr + primaryGiaContribThisYr + primaryCashSavingsContribThisYr +
+          partnerPContribThisYr + partnerIContribThisYr + partnerCContribThisYr
+        ),
         lifeEventsIncome: Math.round(lifeEventsIncomeThisYear),
         lifeEventsExpense: Math.round(lifeEventsExpenseThisYear),
         primaryLifeEventsIncome: Math.round(primaryLifeEventsIncomeThisYear),
@@ -4656,6 +4703,17 @@ function parseAnnuityTypeConfig(type?: string) {
         potDepleted: totalPot <= 0,
         depletionAge,
         canAccessPension,
+        ...(primaryTransitionWorkFrac > 0
+          ? {
+              transitionWorkingFraction: Number(primaryTransitionWorkFrac.toFixed(4)),
+              transitionEmploymentGrossPay: Math.round(transGrossPay),
+              transitionEmploymentTaxAndNi: Math.round(transTaxAndNi),
+              transitionEmploymentNetPay: Math.round(transNetTakeHome),
+              transitionWorkingLivingSpend: Math.round(transLivingFundedBySalary),
+              transitionEmploymentCashSurplus: Math.round(transCashSurplus),
+              transitionPensionContributions: Math.round(primaryPensionContribThisYr),
+            }
+          : {}),
       });
     }
 

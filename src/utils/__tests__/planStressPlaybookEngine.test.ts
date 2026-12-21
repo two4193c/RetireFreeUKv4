@@ -9,6 +9,7 @@ import {
   buildActionPlaybook,
   computePlanStressPlaybookReport,
 } from '../planStressPlaybookEngine';
+import { buildModelValidationReport } from '../planAuditAssertions';
 import { generateFormulaExcelWorkbook } from '../excelFormulaExporter';
 import { InvestmentPots, UserProfile } from '../../types';
 
@@ -78,24 +79,27 @@ function makeCoupleProfile(): { profile: UserProfile; pots: InvestmentPots } {
 }
 
 describe('planStressPlaybookEngine', () => {
-  it('computes a 9-scenario sensitivity matrix with directionally consistent deltas', () => {
+  it('computes a 10-scenario sensitivity matrix (including Combined Stagflation) with directionally consistent deltas', () => {
     const { profile, pots } = makeCoupleProfile();
     const baseline = generateProjections(profile, pots);
     const { baselineFinalRealWealth, rows, byAge } = computeSensitivityMatrix(profile, pots, baseline);
 
     expect(baselineFinalRealWealth).toBeGreaterThan(0);
-    expect(rows.length).toBe(9);
+    expect(rows.length).toBe(10);
     expect(byAge.map((t) => t.age)).toEqual([100, 95, 90, 85, 80]);
-    expect(byAge.every((t) => t.rows.length === 9)).toBe(true);
+    expect(byAge.every((t) => t.rows.length === 10)).toBe(true);
     const byId = new Map(rows.map((r) => [r.id, r]));
 
     const lowerRet = byId.get('ret_minus_1')!;
     const deeperRet = byId.get('ret_minus_15')!;
     const higherInfl = byId.get('inf_plus_1')!;
+    const stagflation = byId.get('stagflation_combo')!;
     const higherSpend = byId.get('spend_plus_5k')!;
     const retireLater = byId.get('retire_1y_later')!;
 
     expect(lowerRet).toBeDefined();
+    expect(stagflation).toBeDefined();
+    expect(stagflation.deltaRealWealth).toBeLessThanOrEqual(lowerRet.deltaRealWealth);
     expect(deeperRet).toBeDefined();
     expect(lowerRet.deltaRealWealth).toBeLessThanOrEqual(0);
     expect(deeperRet.deltaRealWealth).toBeLessThanOrEqual(lowerRet.deltaRealWealth);
@@ -165,7 +169,7 @@ describe('planStressPlaybookEngine', () => {
     const { profile, pots } = makeCoupleProfile();
     const report = computePlanStressPlaybookReport(profile, pots);
 
-    expect(report.sensitivityRows.length).toBe(9);
+    expect(report.sensitivityRows.length).toBe(10);
     expect(report.survivorScenarios.length).toBe(3);
     expect(report.liquidityRunway.length).toBeGreaterThan(0);
     expect(report.playbookItems.length).toBeGreaterThan(0);
@@ -220,6 +224,7 @@ describe('planStressPlaybookEngine', () => {
       dateOfBirth: '1975-09-15',
       currentAge: 51,
       targetRetirementAge: 53,
+      targetRetirementInputMode: 'date',
       targetRetirementDate: '2029-04-06',
       oneOffContributions: [
         {
@@ -323,9 +328,10 @@ describe('planStressPlaybookEngine', () => {
 
     const report = computePlanStressPlaybookReport(gkPipProfile, lowCashPots);
     expect(report.evaluatedWithoutGuardrails).toBe(true);
-    expect(report.sensitivityRows.length).toBe(11);
+    expect(report.sensitivityRows.length).toBe(12);
 
     const byId = new Map(report.sensitivityRows.map((r) => [r.id, r]));
+    expect(byId.get('stagflation_combo')!.gkDeliveryPct).toBeDefined();
     // Negative State Pension shocks must never make final wealth higher than baseline
     expect(byId.get('sp_cut_25')!.deltaRealWealth).toBeLessThanOrEqual(0);
     expect(byId.get('sp_delay_2y')!.deltaRealWealth).toBeLessThanOrEqual(0);
@@ -334,5 +340,32 @@ describe('planStressPlaybookEngine', () => {
     expect(byId.get('fixed_inc_removed')!.deltaRealWealth).toBeLessThanOrEqual(0);
     // Low starting cash should trigger a quantified 3-year crash buffer top-up
     expect(report.recommendedBufferTopUp).toBeGreaterThan(0);
+  });
+
+  it('natively pro-rates mid-year dated transition employment/retirement and passes A1..A11 validation report', () => {
+    const { profile, pots } = makeCoupleProfile();
+    const midYearYear = new Date().getFullYear() + 1;
+    const midYrProfile: UserProfile = {
+      ...profile,
+      currentAge: 51,
+      targetRetirementAge: 51,
+      targetRetirementInputMode: 'date',
+      targetRetirementDate: `${midYearYear}-07-01`,
+      grossAnnualSalary: 116000,
+    };
+    const rows = generateProjections(midYrProfile, pots);
+    const transRow = rows.find((r) => r.year === midYearYear)!;
+    expect(transRow).toBeDefined();
+    expect(transRow.transitionWorkingFraction).toBeCloseTo(0.5, 3);
+    expect(transRow.transitionEmploymentNetPay).toBeGreaterThan(20000);
+    expect(transRow.transitionWorkingLivingSpend).toBeGreaterThan(10000);
+
+    const valReport = buildModelValidationReport(midYrProfile, pots, rows, 'Mid-Year Audit Plan');
+    expect(valReport.failedCount).toBe(0);
+    expect(valReport.assertions.find((a) => a.id === 'A8')?.status).toBe('PASS');
+    expect(valReport.assertions.find((a) => a.id === 'A9')?.status).toBe('PASS');
+    expect(valReport.assertions.find((a) => a.id === 'A10')?.status).toBe('PASS');
+    expect(valReport.assertions.find((a) => a.id === 'A11')?.status).toBe('PASS');
+    expect(valReport.assumptionHash).toMatch(/^RF4-[0-9A-F]{8}$/);
   });
 });

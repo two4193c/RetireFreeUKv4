@@ -65,6 +65,7 @@ const MacroSettingsCard = lazy(() => import('./components/MacroSettingsCard').th
 const AdvancedSettingsCard = lazy(() => import('./components/AdvancedSettingsCard').then((m) => ({ default: m.AdvancedSettingsCard })));
 const PlanInsightsCard = lazy(() => import('./components/PlanInsightsCard').then((m) => ({ default: m.PlanInsightsCard })));
 const PlanStressPlaybookCard = lazy(() => import('./components/PlanStressPlaybookCard').then((m) => ({ default: m.PlanStressPlaybookCard })));
+const PlanAuditDashboardCard = lazy(() => import('./components/PlanAuditDashboardCard').then((m) => ({ default: m.PlanAuditDashboardCard })));
 const DynamicOptimiserCard = lazy(() => import('./components/DynamicOptimiserCard').then((m) => ({ default: m.DynamicOptimiserCard })));
 const TrancheCrystallisationVisualiserCard = lazy(() => import('./components/TrancheCrystallisationVisualiserCard').then((m) => ({ default: m.TrancheCrystallisationVisualiserCard })));
 const RightSizingCard = lazy(() => import('./components/RightSizingCard').then((m) => ({ default: m.RightSizingCard })));
@@ -2141,6 +2142,13 @@ function App() {
                 </div>
                 <div id="card-stress-playbook" className="scroll-mt-24 transition-all duration-300">
                   <PlanStressPlaybookCard
+                    profile={profile}
+                    pots={pots}
+                    projections={projections}
+                  />
+                </div>
+                <div id="card-audit-validation" className="scroll-mt-24 transition-all duration-300">
+                  <PlanAuditDashboardCard
                     profile={profile}
                     pots={pots}
                     projections={projections}

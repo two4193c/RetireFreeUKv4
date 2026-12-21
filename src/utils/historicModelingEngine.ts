@@ -7,7 +7,7 @@ import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD
 import { HISTORIC_MARKET_DATA, getHistoricSequence, HistoricYearData } from '../data/historicMarketData';
 import { getPotFeePercent } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge } from './simulationKernel';
+import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge, getPrimaryTransitionWorkingFraction } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 
@@ -283,12 +283,20 @@ export function runHistoricModelingSimulation(
       let spentOrDebtThisYear = 0;
 
       // Precompute accumulation tax results for working person(s) (with optional salary & contribution escalation)
+      const histCalendarYr = new Date().getFullYear() + yr;
+      const primaryTransitionWorkFrac = isRetired
+        ? getPrimaryTransitionWorkingFraction(profile, histCalendarYr, age, effRetAge)
+        : 0;
+      const priHistWorkScale = !isRetired ? 1 : primaryTransitionWorkFrac;
       const {
         evalProfile: taxEvalProfile,
         evalPrimaryPots: taxEvalPrimaryPots,
         evalPartnerPots: taxEvalPartnerPots,
       } = buildEscalatedTaxInputs(profile, cleanPots, partnerPots, yr);
-      const primaryTaxThisYr = !isRetired ? calculateUKTax(taxEvalProfile, taxEvalPrimaryPots, false, age) : null;
+      const priHistTaxProfile = primaryTransitionWorkFrac > 0
+        ? { ...taxEvalProfile, targetRetirementInputMode: 'age' as const, targetRetirementAge: age + 1 }
+        : taxEvalProfile;
+      const primaryTaxThisYr = priHistWorkScale > 0 ? calculateUKTax(priHistTaxProfile, taxEvalPrimaryPots, false, age) : null;
       const partnerTaxThisYr = (profile.isCouplePlanning && !partnerDead && !isPartnerRetired)
         ? calculatePartnerUKTax(taxEvalProfile, taxEvalPartnerPots, partnerAge)
         : null;
@@ -296,13 +304,13 @@ export function runHistoricModelingSimulation(
       let primaryRegularIsaAnnual = 0;
       let primaryRegularLisaAnnual = 0;
       let primaryRegularLisaBonus = 0;
-      if (primaryTaxThisYr) {
-        primaryRegularIsaAnnual = primaryTaxThisYr.regularIsaContributionsAnnual ?? primaryTaxThisYr.totalIsaContributionsAnnual ?? 0;
-        const activeRegLisa = (cleanPots.lisaMonthlyContribution || 0) * 12
+      if (primaryTaxThisYr && priHistWorkScale > 0) {
+        primaryRegularIsaAnnual = (primaryTaxThisYr.regularIsaContributionsAnnual ?? primaryTaxThisYr.totalIsaContributionsAnnual ?? 0) * priHistWorkScale;
+        const activeRegLisa = ((cleanPots.lisaMonthlyContribution || 0) * 12
           + (profile.oneOffContributions || [])
             .filter((c) => c.enabled && c.frequency === 'regular_monthly' && (c.owner || 'primary') !== 'partner' && c.targetPot === 'lisa'
               && (c.startAge === undefined || age >= c.startAge) && (c.endAge === undefined || age <= c.endAge))
-            .reduce((s, c) => s + (c.grossAmount || 0) * 12, 0);
+            .reduce((s, c) => s + (c.grossAmount || 0) * 12, 0)) * priHistWorkScale;
         primaryRegularLisaAnnual = age < 50 ? Math.min(activeRegLisa, lisaLimit, primaryRegularIsaAnnual) : 0;
         primaryRegularLisaBonus = primaryRegularLisaAnnual * 0.25;
         primaryIsaSubscribedThisYear = Math.min(isaLimit, primaryRegularIsaAnnual);
@@ -1603,13 +1611,40 @@ export function runHistoricModelingSimulation(
             ? mortgageStep.annualPaymentOutflow
             : 0;
 
-        const requiredNetIncomeTarget = actualSpendingBase * incomeIncreaseFactor + lifeEventsExpenseThisYear + histMortgageService;
+        const fullRequiredNetIncomeTarget = actualSpendingBase * incomeIncreaseFactor + lifeEventsExpenseThisYear + histMortgageService;
         const isBracketStrategy = !profile.capBracketFillToSpending && (['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, age, false))
           || (profile.isCouplePlanning && ['tax_free_bracket', 'basic_rate_bracket', 'higher_rate_bracket'].includes(getDrawdownStrategyForAge(profile, partnerAge, true))));
         const effectiveReinvestExcess = isReinvestExcess || isBracketStrategy;
-        const drawdownNetTarget = effectiveReinvestExcess
+        const fullDrawdownNetTarget = effectiveReinvestExcess
           ? (maxDrawdownIncomeTarget * incomeIncreaseFactor + lifeEventsExpenseThisYear + histMortgageService)
-          : requiredNetIncomeTarget;
+          : fullRequiredNetIncomeTarget;
+
+        let transLivingFundedHist = 0;
+        if (primaryTransitionWorkFrac > 0 && primaryTaxThisYr) {
+          const priPenC = (primaryTaxThisYr.regularPensionContributionsAnnual ?? primaryTaxThisYr.totalPensionContributionsAnnual) * primaryTransitionWorkFrac;
+          const priCashIsaC = (primaryTaxThisYr.regularCashIsaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
+          const priSsIsaC = Math.max(0, primaryRegularIsaAnnual + primaryRegularLisaBonus - priCashIsaC);
+          const priCashGiaC = (primaryTaxThisYr.regularCashGiaContributionsAnnual ?? primaryTaxThisYr.totalCashGiaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
+          if (priPenC > 0) addProRata('pension', priPenC * (1 + pensionReturnRate / 2), false);
+          if (priSsIsaC > 0) addProRata('isa', priSsIsaC * (1 + isaReturnRate / 2), false, 'ss_isa');
+          if (priCashIsaC > 0) addProRata('isa', priCashIsaC * (1 + cashIsaReturnRate / 2), false, 'cash_isa');
+          if (priCashGiaC > 0) addProRata('cashGia', priCashGiaC * (1 + cashGiaReturnRate / 2), false);
+
+          const trueAnnTakeHome = Math.max(
+            0,
+            (primaryTaxThisYr.effectiveGrossIncomeAfterSacrifice ?? (taxEvalProfile.grossAnnualSalary || 0)) -
+              (primaryTaxThisYr.totalIncomeTax || 0) -
+              (primaryTaxThisYr.totalNationalInsurance || 0)
+          );
+          const h1Disp = Math.max(0, trueAnnTakeHome * primaryTransitionWorkFrac - (primaryRegularIsaAnnual + priCashGiaC));
+          transLivingFundedHist = Math.min(fullRequiredNetIncomeTarget * primaryTransitionWorkFrac, h1Disp);
+          const h1CashSurp = Math.max(0, h1Disp - transLivingFundedHist);
+          if (h1CashSurp > 0) {
+            addProRata('cashGia', h1CashSurp * (1 + cashGiaReturnRate / 2), false);
+          }
+        }
+        const requiredNetIncomeTarget = Math.max(0, fullRequiredNetIncomeTarget - transLivingFundedHist);
+        const drawdownNetTarget = Math.max(requiredNetIncomeTarget, fullDrawdownNetTarget - transLivingFundedHist);
 
         let remainingNeeded = Math.max(0, drawdownNetTarget - netGuaranteedIncome);
         const spendOffset = Math.min(spentOrDebtThisYear, remainingNeeded);

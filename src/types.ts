@@ -1037,6 +1037,15 @@ export interface YearProjection {
   potDepleted: boolean;
   depletionAge?: number;
   canAccessPension: boolean; // false if age < pensionAccessAge
+
+  // Split-Year Employment -> Retirement Transition Telemetry (populated when targetRetirementInputMode === 'date' has a mid-year date)
+  transitionWorkingFraction?: number;
+  transitionEmploymentGrossPay?: number;
+  transitionEmploymentTaxAndNi?: number;
+  transitionEmploymentNetPay?: number;
+  transitionWorkingLivingSpend?: number;
+  transitionEmploymentCashSurplus?: number;
+  transitionPensionContributions?: number;
 }
 
 export interface PlannerScenario {

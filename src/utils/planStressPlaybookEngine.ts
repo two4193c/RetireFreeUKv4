@@ -13,6 +13,8 @@ export interface SensitivityRow {
   firstShortfallAge: number | null;
   totalShortfallNominal: number;
   status: 'Resilient' | 'Watch' | 'At Risk';
+  gkAvgRealSpend?: number;
+  gkDeliveryPct?: number;
 }
 
 export interface SensitivityAgeTable {
@@ -249,6 +251,15 @@ export function computeSensitivityMatrix(
       },
     },
     {
+      id: 'stagflation_combo',
+      label: `Combined Stagflation (-1.0% Ret & +1.0% CPI)`,
+      category: 'Inflation',
+      mod: {
+        ...shiftProfileReturns(evalProfile, -1.0),
+        expectedInflationRate: curInf + 1.0,
+      },
+    },
+    {
       id: 'sp_cut_25',
       label: 'State Pension Cut by 25% (Policy Risk)',
       category: 'Policy',
@@ -340,12 +351,37 @@ export function computeSensitivityMatrix(
   const variantRuns = variants.map((v) => ({
     ...v,
     proj: generateProjections(v.mod, pots),
+    gkProj: evaluatedWithoutGuardrails
+      ? generateProjections({ ...v.mod, dynamicSpendingRules: { ...profile.dynamicSpendingRules!, enabled: true } }, pots)
+      : null,
   }));
+
+  const computeGkSpendMetrics = (vMod: UserProfile, gkRows: YearProjection[] | null, maxEvalAge?: number) => {
+    if (!gkRows || gkRows.length === 0) return { gkAvgRealSpend: undefined, gkDeliveryPct: undefined };
+    const inf = (vMod.expectedInflationRate ?? 2.5) / 100;
+    const baseAge = vMod.currentAge || 50;
+    const retSlices = gkRows.filter((r) => r.isRetired && (maxEvalAge === undefined || r.age <= maxEvalAge));
+    if (retSlices.length === 0) return { gkAvgRealSpend: undefined, gkDeliveryPct: undefined };
+    let sumRealSpend = 0;
+    let sumRealOrig = 0;
+    for (const r of retSlices) {
+      const def = Math.pow(1 + inf, Math.max(0, r.age - baseAge));
+      const actualNom = Math.min(r.targetRetirementIncome || 0, r.netLivingIncome ?? r.netRetirementIncome ?? 0);
+      const origNom = r.originalTargetRetirementIncome ?? r.targetRetirementIncome ?? actualNom;
+      sumRealSpend += actualNom / Math.max(0.01, def);
+      sumRealOrig += origNom / Math.max(0.01, def);
+    }
+    return {
+      gkAvgRealSpend: Math.round(sumRealSpend / retSlices.length),
+      gkDeliveryPct: sumRealOrig > 0 ? Number(((sumRealSpend / sumRealOrig) * 100).toFixed(1)) : 100,
+    };
+  };
 
   const buildRowsAtAge = (targetAge?: number): { baselineRealWealth: number; rows: SensitivityRow[] } => {
     const bStats = summarizeProjectionAtAge(profile, baseProj, targetAge);
     const rList: SensitivityRow[] = variantRuns.map((v) => {
       const st = summarizeProjectionAtAge(v.mod, v.proj, targetAge);
+      const gkMetrics = computeGkSpendMetrics(v.mod, v.gkProj, targetAge);
       const status: SensitivityRow['status'] =
         st.firstShortfallAge !== null
           ? 'At Risk'
@@ -361,6 +397,7 @@ export function computeSensitivityMatrix(
         firstShortfallAge: st.firstShortfallAge,
         totalShortfallNominal: st.totalShortfallNominal,
         status,
+        ...gkMetrics,
       };
     });
     return { baselineRealWealth: bStats.finalRealWealth, rows: rList };
