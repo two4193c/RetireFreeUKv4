@@ -7,7 +7,7 @@ import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD
 import { HISTORIC_MARKET_DATA, getHistoricSequence, HistoricYearData } from '../data/historicMarketData';
 import { getPotFeePercent } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge, getPrimaryTransitionWorkingFraction } from './simulationKernel';
+import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge, getPrimaryTransitionWorkingFraction, getPrimaryTransitionBiologicalAge } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 
@@ -296,7 +296,10 @@ export function runHistoricModelingSimulation(
       const priHistTaxProfile = primaryTransitionWorkFrac > 0
         ? { ...taxEvalProfile, targetRetirementInputMode: 'age' as const, targetRetirementAge: age + 1 }
         : taxEvalProfile;
-      const primaryTaxThisYr = priHistWorkScale > 0 ? calculateUKTax(priHistTaxProfile, taxEvalPrimaryPots, false, age) : null;
+      const priHistTaxEvalAge = primaryTransitionWorkFrac > 0
+        ? getPrimaryTransitionBiologicalAge(profile, age)
+        : age;
+      const primaryTaxThisYr = priHistWorkScale > 0 ? calculateUKTax(priHistTaxProfile, taxEvalPrimaryPots, false, priHistTaxEvalAge) : null;
       const partnerTaxThisYr = (profile.isCouplePlanning && !partnerDead && !isPartnerRetired)
         ? calculatePartnerUKTax(taxEvalProfile, taxEvalPartnerPots, partnerAge)
         : null;

@@ -1041,11 +1041,14 @@ export interface YearProjection {
   // Split-Year Employment -> Retirement Transition Telemetry (populated when targetRetirementInputMode === 'date' has a mid-year date)
   transitionWorkingFraction?: number;
   transitionEmploymentGrossPay?: number;
+  transitionSalarySacrifice?: number;
   transitionEmploymentTaxAndNi?: number;
   transitionEmploymentNetPay?: number;
   transitionWorkingLivingSpend?: number;
   transitionEmploymentCashSurplus?: number;
   transitionPensionContributions?: number;
+  // Transaction-level intra-year minimum Bank Cash Savings balance (measured post-withdrawal, pre-reinvestment)
+  intraYearMinCashSavingsPot?: number;
 }
 
 export interface PlannerScenario {

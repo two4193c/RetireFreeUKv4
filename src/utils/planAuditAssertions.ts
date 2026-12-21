@@ -278,7 +278,7 @@ export function runPlanAuditAssertions(
       const reqFloor = getProtectedCashBufferForAge(profile, r.age, infFactor);
       if (reqFloor <= 0) continue;
       checkedYrs++;
-      const cashSav = r.cashSavingsPot ?? 0;
+      const cashSav = Math.min(r.cashSavingsPot ?? 0, r.intraYearMinCashSavingsPot ?? (r.cashSavingsPot ?? 0));
       const broadCash = cashSav + (r.premiumBondsPot ?? 0) + (r.cashIsaPot ?? 0);
       const savDelta = cashSav - reqFloor;
       if (savDelta < minCashSavSurplus) minCashSavSurplus = savDelta;
@@ -292,7 +292,7 @@ export function runPlanAuditAssertions(
     }
     const status: AuditStatus = cashSavDeficitYrs === 0 ? 'PASS' : broadCashDeficitYrs === 0 ? 'WARN' : 'FAIL';
     const detail = cashSavDeficitYrs === 0
-      ? `Cash Savings >= CPI-indexed floor in all ${checkedYrs}/${checkedYrs} yrs (min headroom +£${Math.round(Math.max(0, minCashSavSurplus)).toLocaleString()}).`
+      ? `Bank Cash >= CPI floor post-withdrawal & year-end in all ${checkedYrs}/${checkedYrs} yrs (min headroom +£${Math.round(Math.max(0, minCashSavSurplus)).toLocaleString()}).`
       : broadCashDeficitYrs === 0
       ? `Cash Savings below floor in ${cashSavDeficitYrs}/${checkedYrs} yrs (max gap -£${worstCashSavDeficit.toLocaleString()}), covered by Cash ISA/PB.`
       : `Broad Cash below protected floor in ${broadCashDeficitYrs}/${checkedYrs} yrs (max Cash Savings gap -£${worstCashSavDeficit.toLocaleString()}).`;

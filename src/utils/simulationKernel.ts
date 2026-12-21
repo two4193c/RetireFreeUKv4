@@ -492,4 +492,27 @@ export function getPrimaryTransitionWorkingFraction(
   return frac > 0.001 && frac < 0.999 ? frac : 0;
 }
 
+/**
+ * Returns the primary earner's biological age during the working portion of a split transition year
+ * (e.g. DOB 1975-11-04 retiring 2027-07-01 -> Age 51 during Jan–Jun 2027, even though the calendar-year
+ * row is labelled Age 52). Ensures regular monthly workplace pension/savings with endAge: 51 continue
+ * through the actual H1 working months.
+ */
+export function getPrimaryTransitionBiologicalAge(profile: UserProfile, calendarRowAge: number): number {
+  if (
+    profile.targetRetirementInputMode !== 'date' ||
+    !profile.targetRetirementDate ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(profile.targetRetirementDate) ||
+    !profile.dateOfBirth ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(profile.dateOfBirth)
+  ) {
+    return calendarRowAge;
+  }
+  const [retY, retM, retD] = profile.targetRetirementDate.slice(0, 10).split('-').map(Number);
+  const [by, bm, bd] = profile.dateOfBirth.slice(0, 10).split('-').map(Number);
+  let compAge = retY - by;
+  if (retM < bm || (retM === bm && retD < bd)) compAge--;
+  return Math.max(18, Math.min(calendarRowAge, compAge));
+}
+
 

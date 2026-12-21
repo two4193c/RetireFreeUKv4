@@ -6,7 +6,7 @@ import { getTargetIncomeForAge, getActualSpendingTargetForAge, getProtectedCashB
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT, LISA_ANNUAL_LIMIT } from '../config/ukTaxRates';
 import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn, getPotAssetAllocation } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge, getPrimaryTransitionWorkingFraction } from './simulationKernel';
+import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge, getPrimaryTransitionWorkingFraction, getPrimaryTransitionBiologicalAge } from './simulationKernel';
 import { calculateGiltLadder } from './giltLadderEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 
@@ -807,8 +807,11 @@ function parseAnnuityTypeConfig(type?: string) {
       const priMcTaxProfile = primaryTransitionWorkFrac > 0
         ? { ...taxEvalProfile, targetRetirementInputMode: 'age' as const, targetRetirementAge: age + 1 }
         : taxEvalProfile;
+      const priMcTaxEvalAge = primaryTransitionWorkFrac > 0
+        ? getPrimaryTransitionBiologicalAge(profile, age)
+        : age;
       const primaryTaxThisYr = (!isRetired || primaryTransitionWorkFrac > 0)
-        ? calculateUKTax(priMcTaxProfile, taxEvalPrimaryPots, false, age)
+        ? calculateUKTax(priMcTaxProfile, taxEvalPrimaryPots, false, priMcTaxEvalAge)
         : null;
       const partnerTaxThisYr = isPartnerWorking ? calculatePartnerUKTax(taxEvalProfile, taxEvalPartnerPots, partnerAge) : null;
 

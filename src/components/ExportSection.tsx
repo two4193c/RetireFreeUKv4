@@ -117,9 +117,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         'UK Gilt Ladder Payout (Nominal £)',
         'Gross Pension Crystallised (Nominal £)',
         'Tax-Free PCLS Extracted (Nominal £)',
+        'Tax-Free UFPLS Cash (Nominal £)',
         'Taxable Pension Withdrawals (Nominal £)',
         'Pension Drawdown Total (Nominal £)',
         'Internal PCLS->ISA/Pot Transfers (Nominal £)',
+        'Actual External Portfolio Withdrawals (Nominal £)',
         'Total Tax Paid (Nominal £)',
         'Transition Employment Net Pay (Nominal £)',
         'Transition H1 Living Spend (Nominal £)',
@@ -169,9 +171,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           p.giltLadderIncomeReceived || 0,
           p.crystallisedThisYear || 0,
           p.pclsTaxFreeDrawnThisYear || 0,
+          Math.max(0, (p.pensionDrawdownTaxFree || 0) - (p.pclsTaxFreeDrawnThisYear || 0)),
           p.pensionDrawdownTaxable || 0,
           p.pensionDrawdown || 0,
           p.pclsReinvestedToPots || 0,
+          Math.max(0, (p.totalWithdrawalAmount || 0) - (p.pclsReinvestedToPots || 0)) + (p.giltLadderIncomeReceived || 0),
           p.totalTaxPaid || 0,
           p.transitionEmploymentNetPay || 0,
           transWorkSpend,
@@ -1020,7 +1024,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               exportTaxResult as any,
               {
                 ...mcBaseParams,
-                numSimulations: Math.min(2500, pdfMcRuns),
+                numSimulations: pdfMcRuns,
                 marketScenario: 'standard',
               }
             )
@@ -2513,6 +2517,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           ? ` (${primaryName} is Age ${partialTransition.ageAtRetirementDate} on ${partialTransition.retirementDateStr}; calendar-year ${partialTransition.transitionYear} is labelled Age ${partialTransition.calendarRowAge}${partialTransition.birthdayMonthDayStr ? ` as birthday falls on ${partialTransition.birthdayMonthDayStr}` : ''})`
           : ` (Age ${partialTransition.calendarRowAge})`;
         const effGross = transRowPdf?.transitionEmploymentGrossPay ?? partialTransition.grossSalaryWorkingPeriod;
+        const effSalSac = transRowPdf?.transitionSalarySacrifice ?? 0;
         const effTaxNi = transRowPdf?.transitionEmploymentTaxAndNi ?? partialTransition.taxAndNiWorkingPeriod;
         const effNetPay = transRowPdf?.transitionEmploymentNetPay ?? partialTransition.omittedNetSalaryEst;
         const effWorkSpend = transRowPdf?.transitionWorkingLivingSpend ?? partialTransition.workingPeriodLivingCostEst;
@@ -2520,7 +2525,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const effPenC = transRowPdf?.transitionPensionContributions ?? partialTransition.omittedPensionContribEst;
         const effRetSpend = Math.max(0, (transRowPdf?.targetRetirementIncome ?? partialTransition.fullYearSpendingCharged) - effWorkSpend);
         const ptText1 = `Date & Age Alignment: Retiring ${partialTransition.retirementDateStr}${ageAlignStr}. Calendar year ${partialTransition.transitionYear} is natively pro-rated in the engine into ${partialTransition.workingMonthsInYear} working month(s) and ${partialTransition.retiredMonthsInYear} retired month(s) — no approximate external buffer required.`;
-        const ptText2 = `Jan–Jun Working Period (${partialTransition.workingMonthsInYear}m): £${effGross.toLocaleString()} gross salary - £${effTaxNi.toLocaleString()} PAYE Tax/NI/sac. = £${effNetPay.toLocaleString()} net pay -> funds £${effWorkSpend.toLocaleString()} H1 living costs + banks +£${effCashSurp.toLocaleString()} into Bank Cash Savings (+£${effPenC.toLocaleString()} workplace/employer pension credited).`;
+        const sacLabel = effSalSac > 0 ? ` - £${effSalSac.toLocaleString()} salary sacrifice` : '';
+        const ptText2 = `Jan–Jun Working Period (${partialTransition.workingMonthsInYear}m): £${effGross.toLocaleString()} gross pay${sacLabel} - £${effTaxNi.toLocaleString()} PAYE Tax & NI = £${effNetPay.toLocaleString()} net pay -> funds £${effWorkSpend.toLocaleString()} H1 living costs + banks +£${effCashSurp.toLocaleString()} cash surplus (+£${effPenC.toLocaleString()} workplace pension credited).`;
         const ptText3 = `Jul–Dec Retired Period (${partialTransition.retiredMonthsInYear}m): £${effRetSpend.toLocaleString()} retired living expenditure funded via scheduled fixed income / gilt maturity / drawdown (Total ${partialTransition.transitionYear} living spend funded: £${(effWorkSpend + effRetSpend).toLocaleString()}, £0 shortfall).`;
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(6.3);
@@ -5554,7 +5560,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.text('ISA Pot', 115, p3Y + 5, { align: 'right' });
       doc.text('Total Pot', 143, p3Y + 5, { align: 'right' });
       doc.text('Annuity (£)', 167, p3Y + 5, { align: 'right' });
-      doc.text('Net Income', 193, p3Y + 5, { align: 'right' });
+      doc.text('Actual Spend', 193, p3Y + 5, { align: 'right' });
 
       p3Y += 7;
       doc.setFont('helvetica', 'normal');
@@ -5629,7 +5635,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const milestoneLivingNet = p.netLivingIncome !== undefined
           ? p.netLivingIncome
           : Math.max(0, (p.netRetirementIncome || 0) - (p.pclsReinvestedToPots || 0));
-        doc.text(`£${Math.round(milestoneLivingNet).toLocaleString()}`, 193, p3Y + 4, { align: 'right' });
+        const milestoneActualSpend = p.isRetired && (p.targetRetirementIncome || 0) > 0
+          ? Math.min(p.targetRetirementIncome || 0, milestoneLivingNet)
+          : milestoneLivingNet;
+        doc.text(`£${Math.round(milestoneActualSpend).toLocaleString()}`, 193, p3Y + 4, { align: 'right' });
         doc.setFont('helvetica', 'normal');
 
         p3Y += 6;

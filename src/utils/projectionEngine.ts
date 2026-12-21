@@ -39,7 +39,7 @@ import {
 } from '../config/ukTaxRates';
 import { solveTaxOptimalAnnualDrawdown } from './taxOptimizerSolver';
 import { computeMortgageSchedule } from './mortgageEngine';
-import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge, getPrimaryTransitionWorkingFraction } from './simulationKernel';
+import { buildEscalatedTaxInputs, evaluateGuytonKlingerStep, getReservedFutureCapitalForGk, hasMajorCapitalOutflowAtAge, getPrimaryTransitionWorkingFraction, getPrimaryTransitionBiologicalAge } from './simulationKernel';
 
 export { getPensionAccessAge, getLsaLimit };
 
@@ -693,7 +693,10 @@ function parseAnnuityTypeConfig(type?: string) {
     const priTaxProfileForYr = primaryTransitionWorkFrac > 0
       ? { ...taxEvalProfile, targetRetirementInputMode: 'age' as const, targetRetirementAge: age + 1 }
       : taxEvalProfile;
-    const primaryTaxThisYr = calculateUKTax(priTaxProfileForYr, taxEvalPrimaryPots, false, age);
+    const priTaxEvalAge = primaryTransitionWorkFrac > 0
+      ? getPrimaryTransitionBiologicalAge(profile, age)
+      : age;
+    const primaryTaxThisYr = calculateUKTax(priTaxProfileForYr, taxEvalPrimaryPots, false, priTaxEvalAge);
     const partnerAgeForYr = profile.isCouplePlanning ? partnerAge : undefined;
     const partnerTaxThisYr =
       profile.isCouplePlanning && !partnerDead && partnerAgeForYr !== undefined
@@ -3406,6 +3409,9 @@ function parseAnnuityTypeConfig(type?: string) {
       // Split-Year Employment -> Retirement Transition (e.g. Jan–Jun employment + Jul–Dec retirement):
       // Evaluated AFTER Guyton-Klinger so the lifetime GK anchor SWR remains undistorted by temporary H1 salary.
       const transGrossPay = primaryTransitionWorkFrac > 0 ? (taxEvalProfile.grossAnnualSalary || 0) * primaryTransitionWorkFrac : 0;
+      const transSalarySac = primaryTransitionWorkFrac > 0
+        ? Math.max(0, (taxEvalProfile.grossAnnualSalary || 0) - (primaryTaxThisYr.effectiveGrossIncomeAfterSacrifice ?? (taxEvalProfile.grossAnnualSalary || 0))) * primaryTransitionWorkFrac
+        : 0;
       const transTaxAndNi = primaryTransitionWorkFrac > 0
         ? ((primaryTaxThisYr.totalIncomeTax || 0) + (primaryTaxThisYr.totalNationalInsurance || 0)) * primaryTransitionWorkFrac
         : 0;
@@ -4455,6 +4461,9 @@ function parseAnnuityTypeConfig(type?: string) {
       const incomeShortfall = rawShortfall > 1 ? rawShortfall : 0;
       const incomeRequirementMet = incomeShortfall === 0;
 
+      // Transaction-level intra-year post-withdrawal minimum Bank Cash Savings (captured BEFORE any end-of-year excess reinvestment)
+      const intraYearMinCashSavingsVal = Math.round(primaryCashSavingsPot + (profile.isCouplePlanning && !partnerDead ? partnerCashSavingsPot : 0));
+
       const rawExcess = Math.max(0, Math.round(netLivingIncome) - targetRetirementIncomeNominal);
       const annualIncomeExcess = rawExcess > 1 ? rawExcess : 0;
       cumulativeExcessIncome += annualIncomeExcess;
@@ -4703,10 +4712,12 @@ function parseAnnuityTypeConfig(type?: string) {
         potDepleted: totalPot <= 0,
         depletionAge,
         canAccessPension,
+        intraYearMinCashSavingsPot: intraYearMinCashSavingsVal,
         ...(primaryTransitionWorkFrac > 0
           ? {
               transitionWorkingFraction: Number(primaryTransitionWorkFrac.toFixed(4)),
               transitionEmploymentGrossPay: Math.round(transGrossPay),
+              transitionSalarySacrifice: Math.round(transSalarySac),
               transitionEmploymentTaxAndNi: Math.round(transTaxAndNi),
               transitionEmploymentNetPay: Math.round(transNetTakeHome),
               transitionWorkingLivingSpend: Math.round(transLivingFundedBySalary),
