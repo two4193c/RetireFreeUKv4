@@ -9729,13 +9729,18 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       hY += histBoxH + 5;
 
-      // Chart 1: 75 Start Year Sequences Ending Wealth Distribution (Bar Visual)
+      // Chart 1: 75 Start Year Sequences Ending Wealth Distribution (Bar Visual — Flexible Plan)
+      const fmtHistAxisMoney = (v: number) => {
+        if (v >= 1_000_000) return `£${(v / 1_000_000).toFixed(1)}m`;
+        return `£${Math.round(v / 1000)}k`;
+      };
+
       doc.setFillColor(30, 41, 59);
       doc.rect(14, hY, 182, 6, 'F');
       doc.setTextColor(255, 255, 255);
-      doc.setFontSize(8);
+      doc.setFontSize(7.6);
       doc.setFont('helvetica', 'bold');
-      doc.text('Chart: Final Real Wealth Across 75 Historical Sequence Start Years (1950 - 2024)', 18, hY + 4.2);
+      doc.text('Chart: Final Real Wealth Across 75 Historical Sequence Start Years (1950 - 2024, Flexible Plan)', 18, hY + 4.2);
 
       hY += 6;
       const barBoxH = 65;
@@ -9744,59 +9749,97 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setDrawColor(226, 232, 240);
       doc.rect(14, hY, 182, barBoxH, 'D');
 
-      // Draw Bars
-      const maxRealVal = Math.max(...historicSim.runResults.map((r) => r.finalRealBalance), 1000000);
+      // Draw Bars (exact match to matrix Final Real Wealth & status colours)
+      const maxRealVal = Math.max(...historicSim.runResults.map((r) => r.finalRealBalance), 500000);
       const numHistoricRuns = historicSim.runResults.length || 75;
-      const barW = (182 - 20) / numHistoricRuns; // ~2.16mm per bar for 75 years (fits within 162mm printable area)
-      const barXStart = 24;
+      const barXStart = 26;
+      const barPlotW = 164;
+      const barW = barPlotW / numHistoricRuns;
       const barYBase = hY + barBoxH - 12;
-      const maxBarH = barBoxH - 22;
+      const maxBarH = barBoxH - 23;
 
-      // Gridlines
+      // Gridlines & right-aligned Y-axis labels (zero overlap with bar 0)
       doc.setDrawColor(241, 245, 249);
       doc.setLineWidth(0.3);
       [0, 0.25, 0.5, 0.75, 1.0].forEach((ratio) => {
         const gridY = barYBase - ratio * maxBarH;
-        doc.line(24, gridY, 186, gridY);
-        doc.setFontSize(5.5);
+        doc.line(barXStart, gridY, barXStart + barPlotW, gridY);
+        doc.setFontSize(5.4);
+        doc.setFont('helvetica', 'normal');
         doc.setTextColor(148, 163, 184);
-        doc.text(`£${Math.round((ratio * maxRealVal) / 1000)}k`, 15, gridY + 1.5);
+        doc.text(fmtHistAxisMoney(ratio * maxRealVal), barXStart - 1.5, gridY + 1.4, { align: 'right' });
       });
 
       historicSim.runResults.forEach((res, i) => {
         const x = barXStart + i * barW;
-        const bH = Math.max(1, (res.finalRealBalance / maxRealVal) * maxBarH);
+        const bH = res.finalRealBalance > 0 ? Math.max(0.8, (res.finalRealBalance / maxRealVal) * maxBarH) : 0;
         const bY = barYBase - bH;
 
-        if (res.isSuccess) {
-          doc.setFillColor(16, 185, 129); // emerald for success
-        } else {
-          doc.setFillColor(225, 29, 72); // rose for depleted
+        if (bH > 0) {
+          if (res.isSuccess) {
+            doc.setFillColor(16, 185, 129); // emerald: Sustained
+          } else if ((res.depletedAtAge !== null && res.depletedAtAge < primaryAccessAge) || res.minPotBalance > 1000) {
+            doc.setFillColor(217, 119, 6); // amber: Bridge Gap
+          } else {
+            doc.setFillColor(225, 29, 72); // rose: Depleted
+          }
+          doc.rect(x + 0.12, bY, Math.max(0.4, barW - 0.24), bH, 'F');
         }
-        doc.rect(x + 0.1, bY, Math.max(0.4, barW - 0.2), bH, 'F');
 
-        // Year labels on x-axis every 10 years (1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020, 2024)
-        if (i % 10 === 0 || i === numHistoricRuns - 1) {
-          doc.setFontSize(5.5);
+        // Year labels on x-axis every 10 years (skip 2020 so 2024 doesn't crowd it)
+        if ((i % 10 === 0 && i < numHistoricRuns - 6) || i === numHistoricRuns - 1) {
+          doc.setFontSize(5.4);
+          doc.setFont('helvetica', 'normal');
           doc.setTextColor(100, 116, 139);
-          doc.text(`${res.startYear}`, Math.max(22, Math.min(180, x - 2)), barYBase + 5);
+          doc.text(`${res.startYear}`, Math.max(barXStart, Math.min(barXStart + barPlotW - 5, x)), barYBase + 4.8);
         }
+      });
+
+      // Median P50 reference line across Chart 1
+      if (historicSim.medianFinalReal > 0 && historicSim.medianFinalReal <= maxRealVal) {
+        const medY = barYBase - (historicSim.medianFinalReal / maxRealVal) * maxBarH;
+        doc.setDrawColor(37, 99, 235);
+        doc.setLineWidth(0.45);
+        if (typeof (doc as unknown as { setLineDashPattern?: (p: number[], ph: number) => void }).setLineDashPattern === 'function') {
+          (doc as unknown as { setLineDashPattern: (p: number[], ph: number) => void }).setLineDashPattern([1.5, 1.2], 0);
+        }
+        doc.line(barXStart, medY, barXStart + barPlotW, medY);
+        if (typeof (doc as unknown as { setLineDashPattern?: (p: number[], ph: number) => void }).setLineDashPattern === 'function') {
+          (doc as unknown as { setLineDashPattern: (p: number[], ph: number) => void }).setLineDashPattern([], 0);
+        }
+        doc.setLineWidth(0.2);
+      }
+
+      // Legend at top-right of Chart 1
+      const c1HistLeg = [
+        { label: 'Sustained', color: [16, 185, 129] as [number, number, number], x: 96 },
+        { label: 'Bridge Gap', color: [217, 119, 6] as [number, number, number], x: 118 },
+        { label: 'Depleted', color: [225, 29, 72] as [number, number, number], x: 142 },
+        { label: `Median (${fmtHistAxisMoney(historicSim.medianFinalReal)})`, color: [37, 99, 235] as [number, number, number], x: 162 },
+      ];
+      doc.setFontSize(5.4);
+      doc.setFont('helvetica', 'bold');
+      c1HistLeg.forEach((lg) => {
+        doc.setFillColor(lg.color[0], lg.color[1], lg.color[2]);
+        doc.rect(lg.x, hY + 3.2, 2.2, 2.2, 'F');
+        doc.setTextColor(51, 65, 85);
+        doc.text(lg.label, lg.x + 3.0, hY + 5.0);
       });
 
       // Baseline
       doc.setDrawColor(100, 116, 139);
       doc.setLineWidth(0.5);
-      doc.line(24, barYBase, 190, barYBase);
+      doc.line(barXStart, barYBase, barXStart + barPlotW, barYBase);
 
       hY += barBoxH + 6;
 
-      // Chart 2: Trajectory Curves
+      // Chart 2: Trajectory Curves (using TRUE historical-inflation-adjusted real percentiles matching the matrix table!)
       doc.setFillColor(30, 41, 59);
       doc.rect(14, hY, 182, 6, 'F');
       doc.setTextColor(255, 255, 255);
-      doc.setFontSize(8);
+      doc.setFontSize(7.6);
       doc.setFont('helvetica', 'bold');
-      doc.text("Chart: Historical Percentile Wealth Trajectories (Today's £ Real Terms — P10 to P90)", 18, hY + 4.2);
+      doc.text("Chart: Historical Percentile Wealth Trajectories (Actual Historical CPI Real £ — P10 to P90)", 18, hY + 4.2);
 
       hY += 6;
       const trajBoxH = 65;
@@ -9805,39 +9848,36 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setDrawColor(226, 232, 240);
       doc.rect(14, hY, 182, trajBoxH, 'D');
 
-      const trajInfRate = (profile.expectedInflationRate ?? 2.5) / 100;
-      const trajData = (historicSim.aggregateTrajectory || []).map((d) => {
-        const def = Math.pow(1 + trajInfRate, Math.max(0, d.age - currentAge));
-        return {
-          ...d,
-          p10TotalPot: d.p10TotalPot / def,
-          p25TotalPot: d.p25TotalPot / def,
-          p50TotalPot: d.p50TotalPot / def,
-          p75TotalPot: d.p75TotalPot / def,
-          p90TotalPot: d.p90TotalPot / def,
-        };
-      });
+      const trajData = (historicSim.aggregateTrajectory || []).map((d) => ({
+        ...d,
+        p10Plot: d.p10RealPot ?? 0,
+        p25Plot: d.p25RealPot ?? Math.round(((d.p10RealPot ?? 0) + (d.p50RealPot ?? 0)) / 2),
+        p50Plot: d.p50RealPot ?? 0,
+        p75Plot: d.p75RealPot ?? Math.round(((d.p50RealPot ?? 0) + (d.p90RealPot ?? 0)) / 2),
+        p90Plot: d.p90RealPot ?? 0,
+      }));
       if (trajData && trajData.length > 0) {
-        const trajMaxVal = Math.max(...trajData.map((d) => d.p90TotalPot), 500000);
-        const trajXStart = 24;
-        const trajW = 182 - 28;
+        const trajMaxVal = Math.max(...trajData.map((d) => d.p90Plot), 500000);
+        const trajXStart = 26;
+        const trajW = 164;
         const trajYBase = hY + trajBoxH - 12;
-        const trajMaxH = trajBoxH - 22;
+        const trajMaxH = trajBoxH - 23;
 
-        // Gridlines
+        // Gridlines & right-aligned Y-axis labels
         doc.setDrawColor(241, 245, 249);
         doc.setLineWidth(0.3);
         [0, 0.25, 0.5, 0.75, 1.0].forEach((ratio) => {
           const gridY = trajYBase - ratio * trajMaxH;
-          doc.line(24, gridY, 190, gridY);
-          doc.setFontSize(5.5);
+          doc.line(trajXStart, gridY, trajXStart + trajW, gridY);
+          doc.setFontSize(5.4);
+          doc.setFont('helvetica', 'normal');
           doc.setTextColor(148, 163, 184);
-          doc.text(`£${Math.round((ratio * trajMaxVal) / 1000)}k`, 15, gridY + 1.5);
+          doc.text(fmtHistAxisMoney(ratio * trajMaxVal), trajXStart - 1.5, gridY + 1.4, { align: 'right' });
         });
 
-        const drawCurve = (key: 'p10TotalPot' | 'p25TotalPot' | 'p50TotalPot' | 'p75TotalPot' | 'p90TotalPot', color: [number, number, number]) => {
+        const drawCurve = (key: 'p10Plot' | 'p25Plot' | 'p50Plot' | 'p75Plot' | 'p90Plot', color: [number, number, number]) => {
           doc.setDrawColor(color[0], color[1], color[2]);
-          doc.setLineWidth(key === 'p50TotalPot' ? 1.2 : 0.7);
+          doc.setLineWidth(key === 'p50Plot' ? 1.2 : 0.7);
           for (let idx = 0; idx < trajData.length - 1; idx++) {
             const x1 = trajXStart + (idx / (trajData.length - 1)) * trajW;
             const y1 = trajYBase - (trajData[idx][key] / trajMaxVal) * trajMaxH;
@@ -9847,22 +9887,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           }
         };
 
-        drawCurve('p10TotalPot', [225, 29, 72]); // Rose
-        drawCurve('p25TotalPot', [217, 119, 6]); // Amber
-        drawCurve('p50TotalPot', [37, 99, 235]); // Blue
-        drawCurve('p75TotalPot', [13, 148, 136]); // Teal
-        drawCurve('p90TotalPot', [16, 185, 129]); // Emerald
+        drawCurve('p10Plot', [225, 29, 72]); // Rose
+        drawCurve('p25Plot', [217, 119, 6]); // Amber
+        drawCurve('p50Plot', [37, 99, 235]); // Blue
+        drawCurve('p75Plot', [13, 148, 136]); // Teal
+        drawCurve('p90Plot', [16, 185, 129]); // Emerald
 
         // X-axis age ticks
         for (let idx = 0; idx < trajData.length; idx += 5) {
           const x = trajXStart + (idx / (trajData.length - 1)) * trajW;
-          doc.setFontSize(5.5);
+          doc.setFontSize(5.4);
+          doc.setFont('helvetica', 'normal');
           doc.setTextColor(100, 116, 139);
-          doc.text(`Age ${trajData[idx].age}`, x - 3, trajYBase + 5);
+          doc.text(`Age ${trajData[idx].age}`, Math.max(trajXStart - 2, Math.min(trajXStart + trajW - 8, x - 3)), trajYBase + 4.8);
         }
 
-        // Legend with vector boxes instead of unicode symbols
-        doc.setFontSize(6.5);
+        // Legend with vector boxes
+        doc.setFontSize(5.8);
+        doc.setFont('helvetica', 'bold');
         const lgItems = [
           { label: 'P10', color: [225, 29, 72] as [number, number, number], x: 102 },
           { label: 'P25', color: [217, 119, 6] as [number, number, number], x: 117 },
@@ -9872,9 +9914,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         ];
         lgItems.forEach((lg) => {
           doc.setFillColor(lg.color[0], lg.color[1], lg.color[2]);
-          doc.rect(lg.x, hY + 6, 2.5, 2.5, 'F');
+          doc.rect(lg.x, hY + 3.2, 2.3, 2.3, 'F');
           doc.setTextColor(51, 65, 85);
-          doc.text(lg.label, lg.x + 3.5, hY + 8);
+          doc.text(lg.label, lg.x + 3.2, hY + 5.1);
         });
       }
 

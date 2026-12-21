@@ -82,7 +82,9 @@ export interface HistoricAggregateYear {
   p75TotalPot: number;
   p90TotalPot: number;
   p10RealPot: number;
+  p25RealPot?: number;
   p50RealPot: number;
+  p75RealPot?: number;
   p90RealPot: number;
 }
 
@@ -2234,7 +2236,9 @@ export function runHistoricModelingSimulation(
       p75TotalPot: Math.round(getPercentile(nominalPotsAtYr, 75)),
       p90TotalPot: Math.round(getPercentile(nominalPotsAtYr, 90)),
       p10RealPot: Math.round(getPercentile(realPotsAtYr, 10)),
+      p25RealPot: Math.round(getPercentile(realPotsAtYr, 25)),
       p50RealPot: Math.round(getPercentile(realPotsAtYr, 50)),
+      p75RealPot: Math.round(getPercentile(realPotsAtYr, 75)),
       p90RealPot: Math.round(getPercentile(realPotsAtYr, 90)),
     });
   }
