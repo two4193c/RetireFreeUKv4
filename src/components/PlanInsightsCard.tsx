@@ -299,9 +299,17 @@ export const PlanInsightsCard: React.FC<PlanInsightsCardProps> = ({
             <div className="text-base font-black text-slate-900 dark:text-white">
               {scorecard.guaranteedFloorCoveragePct}%
             </div>
-            <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 truncate">
-              £{scorecard.guaranteedFloorAmount.toLocaleString()}/yr State &amp; DB
+            <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300 leading-snug">
+              £{scorecard.guaranteedFloorAmount.toLocaleString()}/yr{' '}
+              <span className="font-semibold text-slate-500 dark:text-slate-400">
+                Statutory / Contractual Floor (State + DB + Annuity)
+              </span>
             </div>
+            {(scorecard.reviewableBenefitsAmount || 0) > 0 && (
+              <div className="inline-block mt-0.5 text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/60 leading-tight">
+                +£{scorecard.reviewableBenefitsAmount.toLocaleString()}/yr reviewable benefits (e.g. PIP — excluded from statutory floor)
+              </div>
+            )}
           </div>
 
           {/* Metric 4: Decumulation Effective Tax Rate */}

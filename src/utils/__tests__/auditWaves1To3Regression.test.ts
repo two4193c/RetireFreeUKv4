@@ -9,7 +9,9 @@ import { parseAndValidateImportJson } from '../importValidation';
 import { formatCsvCell, formatCsvRow } from '../csvUtils';
 import { generateFormulaExcelWorkbook } from '../excelFormulaExporter';
 import { computeCashFlowSankeyData } from '../sankeyEngine';
-import { calculateIhtAtAge } from '../ihtCalculator';
+import { calculateIhtAtAge, computeIhtStrategyTradeoffs } from '../ihtCalculator';
+import { computePlanInsights } from '../planInsightsEngine';
+import { evaluateGuytonKlingerStep } from '../simulationKernel';
 import type { UserProfile, InvestmentPots } from '../../types';
 
 describe('Engineering Audit Waves 1–3 Regression Suite', () => {
@@ -394,5 +396,139 @@ describe('Engineering Audit Waves 1–3 Regression Suite', () => {
     const res = calculateIhtAtAge(pBoundary, undefined, 85);
     expect(res.isCharityRateUnlocked).toBe(false);
     expect(res.applicableIhtRate).toBe(0.40);
+  });
+
+  it('Upgrade 1: IHT exposes RNRB taper status and 3-strategy trade-off comparison', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 55,
+      targetRetirementAge: 60,
+      lifeExpectancyAge: 90,
+      isCouplePlanning: true,
+      partnerCurrentAge: 55,
+      partnerTargetRetirementAge: 60,
+      ihtSettings: {
+        primaryResidenceValue: 400000,
+        annualPropertyGrowthPercent: 3,
+        otherTaxableAssets: 50000,
+        includePensionsInEstate: true,
+        passMainResidenceToDescendants: true,
+        annualGiftingStrategy: 6000,
+        annualGiftingEnabled: false,
+        nonPensionBeneficiary: 'descendants',
+      },
+    };
+    const highPotRow: any = {
+      age: 90,
+      pensionPot: 2200000,
+      isaPot: 600000,
+      cashGiaPot: 200000,
+      giltLadderPot: 0,
+      totalPot: 3000000,
+      remainingMortgageBalance: 0,
+    };
+    const taperedRes = calculateIhtAtAge(profile, highPotRow, 90);
+    expect(taperedRes.baseNrb).toBe(650000);
+    expect(taperedRes.baseRnrb).toBe(0);
+    expect(taperedRes.rnrbTaperLoss).toBe(350000);
+    expect(taperedRes.rnrbStatusLabel).toMatch(/Fully Tapered/i);
+
+    const noDescProfile: UserProfile = {
+      ...profile,
+      ihtSettings: { ...profile.ihtSettings!, passMainResidenceToDescendants: false },
+    };
+    const noDescRes = calculateIhtAtAge(noDescProfile, highPotRow, 90);
+    expect(noDescRes.rnrbStatusLabel).toMatch(/No Direct Descendants/i);
+
+    const rows = generateProjections(noDescProfile, DEFAULT_POTS);
+    const tradeoffs = computeIhtStrategyTradeoffs(noDescProfile, rows, 90);
+    expect(tradeoffs.length).toBe(3);
+    expect(tradeoffs[0].taxSavedVsBaseline).toBe(0);
+    expect(tradeoffs[1].taxSavedVsBaseline).toBeGreaterThanOrEqual(0);
+  });
+
+  it('Upgrade 2: PlanInsights excludes reviewable tax-free PIP from statutory guaranteedFloorAmount', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 52,
+      isCouplePlanning: true,
+      partnerCurrentAge: 50,
+      partnerTargetRetirementAge: 57,
+      includeStatePension: true,
+      statePensionAmountAnnual: 12548,
+      partnerIncludeStatePension: true,
+      partnerStatePensionAmountAnnual: 12548,
+      dbPensions: [
+        { id: 'db1', name: 'DB 1', owner: 'primary', startAge: 60, annualIncome: 5000, taxFreeLumpSum: 30000, inflationLinked: true, enabled: true },
+      ],
+      fixedIncomeStreams: [
+        { id: 'pip', name: 'PIP', owner: 'partner', type: 'tax_free', startAge: 50, endAge: 100, annualAmount: 6000, inflationLinked: false, enabled: true },
+      ],
+    };
+    const rows = generateProjections(profile, DEFAULT_POTS);
+    const tax = calculateUKTax(profile, DEFAULT_POTS);
+    const insights = computePlanInsights(profile, DEFAULT_POTS, rows, tax);
+
+    // Strictly statutory + DB = 12548 + 12548 + 5000 = £30,096 (NOT £36,096!)
+    expect(insights.scorecard.guaranteedFloorAmount).toBe(30096);
+    expect(insights.scorecard.reviewableBenefitsAmount).toBe(6000);
+  });
+
+  it('Upgrade 3: Safe-Floor SWR gate suppresses false-alarm cuts below 3.5% SWR and MC tracks below-target cut metrics', () => {
+    // Starting SWR 2.4%, current SWR 3.0% (> 2.4% * 1.2 = 2.88%, but safely below 3.5% floor)
+    const suppressed = evaluateGuytonKlingerStep({
+      currentMultiplier: 1,
+      initialNetWithdrawalRate: 0.024,
+      currentNetPortfolioWithdrawal: 30000,
+      currentPortfolioWealth: 1000000,
+      priorYearReturn: -0.05,
+      inflationRate: 0.025,
+      age: 55,
+      horizonEndAge: 100,
+      capitalPreservationThresholdPercent: 20,
+      capitalPreservationCutPercent: 10,
+      minSafeWithdrawalRateFloorPercent: 3.5,
+    });
+    expect(suppressed.didCut).toBe(false);
+
+    // Current SWR 3.8% (> both 2.88% and 3.5% safe floor) -> MUST cut
+    const triggered = evaluateGuytonKlingerStep({
+      currentMultiplier: 1,
+      initialNetWithdrawalRate: 0.024,
+      currentNetPortfolioWithdrawal: 38000,
+      currentPortfolioWealth: 1000000,
+      priorYearReturn: -0.05,
+      inflationRate: 0.025,
+      age: 55,
+      horizonEndAge: 100,
+      capitalPreservationThresholdPercent: 20,
+      capitalPreservationCutPercent: 10,
+      minSafeWithdrawalRateFloorPercent: 3.5,
+    });
+    expect(triggered.didCut).toBe(true);
+
+    const mcProfile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 55,
+      targetRetirementAge: 60,
+      lifeExpectancyAge: 90,
+      dynamicSpendingRules: {
+        enabled: true,
+        capitalPreservationThresholdPercent: 20,
+        capitalPreservationCutPercent: 10,
+        prosperityThresholdPercent: 20,
+        prosperityIncreasePercent: 10,
+        skipInflationOnNegativeReturn: true,
+        minSafeWithdrawalRateFloorPercent: 3.5,
+      },
+    };
+    const tax = calculateUKTax(mcProfile, DEFAULT_POTS);
+    const mc = runMonteCarloSimulation(mcProfile, DEFAULT_POTS, tax, { numSimulations: 100, maxAge: 90 });
+    expect(mc.dynamicSpendingSummary).toBeDefined();
+    expect(typeof mc.dynamicSpendingSummary!.avgLifetimeRealSpendingP10).toBe('number');
+    expect(typeof mc.dynamicSpendingSummary!.pctRunsWithBelowTargetCut).toBe('number');
+    expect(typeof mc.dynamicSpendingSummary!.pctRunsWithMaterialCut).toBe('number');
+    expect(mc.dynamicSpendingSummary!.pctRunsWithMaterialCut!).toBeLessThanOrEqual(mc.dynamicSpendingSummary!.pctRunsWithBelowTargetCut!);
   });
 });

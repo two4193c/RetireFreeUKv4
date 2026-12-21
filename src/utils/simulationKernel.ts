@@ -173,6 +173,12 @@ export interface GuytonKlingerStepInput {
   /** Remaining horizon years threshold for late-retirement cut suspension (default: 12). */
   lateRetirementSuspensionYears?: number;
   /**
+   * Optional absolute minimum SWR floor in percent (e.g. `3.5` for 3.5%) below which
+   * Capital Preservation cuts will not fire even if `currentNetRate > initialNetWithdrawalRate * (1 + threshold)`.
+   * Also raises the Inflation Freeze gate to `Math.max(initialNetWithdrawalRate, safeFloor * 0.85)`.
+   */
+  minSafeWithdrawalRateFloorPercent?: number;
+  /**
    * Optional minimum multiplier floor (e.g. `essentialFloor / baseSpendingTarget`).
    * Explicitly clamps `nextMultiplier` so it cannot ratchet down invisibly below the essential floor.
    */
@@ -217,6 +223,7 @@ export function evaluateGuytonKlingerStep(input: GuytonKlingerStepInput): Guyton
     phaseAwareGuardrails = true,
     suspendCutsInLateRetirement = true,
     lateRetirementSuspensionYears = 12,
+    minSafeWithdrawalRateFloorPercent,
     floorMultiplier,
     suppressProsperityRaise = false,
   } = input;
@@ -270,6 +277,18 @@ export function evaluateGuytonKlingerStep(input: GuytonKlingerStepInput): Guyton
   const prospThresh = 1 - Math.max(0, Math.min(99, prosperityThresholdPercent)) / 100;
   const prospInc = Math.max(0, Math.min(50, prosperityIncreasePercent)) / 100;
 
+  const safeFloorDecimal =
+    minSafeWithdrawalRateFloorPercent !== undefined &&
+    Number.isFinite(minSafeWithdrawalRateFloorPercent) &&
+    minSafeWithdrawalRateFloorPercent > 0
+      ? minSafeWithdrawalRateFloorPercent / 100
+      : 0;
+  const effectiveCutThresholdRate = Math.max(initialNetWithdrawalRate * presThresh, safeFloorDecimal);
+  const effectiveFreezeThresholdRate =
+    safeFloorDecimal > 0
+      ? Math.max(initialNetWithdrawalRate, safeFloorDecimal * 0.85)
+      : initialNetWithdrawalRate;
+
   const yearsRemaining = Math.max(0, horizonEndAge - age);
   const cutsSuspended = suspendCutsInLateRetirement && (yearsRemaining <= lateRetirementSuspensionYears || age >= 80);
 
@@ -283,7 +302,7 @@ export function evaluateGuytonKlingerStep(input: GuytonKlingerStepInput): Guyton
   if (
     skipInflationOnNegativeReturn &&
     priorYearReturn < 0 &&
-    currentNetRate > initialNetWithdrawalRate &&
+    currentNetRate > effectiveFreezeThresholdRate &&
     !cutsSuspended
   ) {
     nextMultiplier /= (1 + Math.max(-0.5, inflationRate));
@@ -291,7 +310,7 @@ export function evaluateGuytonKlingerStep(input: GuytonKlingerStepInput): Guyton
     event = 'freeze';
   }
 
-  if (!skipGuardrails && currentNetRate > initialNetWithdrawalRate * presThresh && !cutsSuspended) {
+  if (!skipGuardrails && currentNetRate > effectiveCutThresholdRate && !cutsSuspended) {
     nextMultiplier *= (1 - presCut);
     didCut = true;
     event = 'cut';

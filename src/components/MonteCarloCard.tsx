@@ -401,15 +401,27 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
     const goGoBase = goGoAges.reduce((s, a) => s + (a.baselineRealSpending || 0), 0);
     const goGoP50 = goGoAges.reduce((s, a) => s + (a.p50RealSpending || 0), 0);
     const goGoDeliveryPct = goGoBase > 0 ? Math.round((goGoP50 / goGoBase) * 1000) / 10 : deliveryPct;
+    const avgP10 = Math.round(gk.avgLifetimeRealSpendingP10 ?? gk.avgLifetimeRealSpendingP25);
+    const p10DeliveryPct = Math.round((avgP10 / gk.avgBaselineRealSpending) * 1000) / 10;
+    const pctRunsWithBelowTargetCut = gk.pctRunsWithBelowTargetCut ?? gk.pctRunsWithAnyCut;
+    const pctRunsWithMaterialCut = gk.pctRunsWithMaterialCut ?? 0;
     return {
       deliveryPct,
       goGoDeliveryPct,
       avgP50: Math.round(gk.avgLifetimeRealSpendingP50),
+      avgP10,
+      p10DeliveryPct,
       avgBase: Math.round(gk.avgBaselineRealSpending),
       pctRunsWithAnyCut: gk.pctRunsWithAnyCut,
+      pctRunsWithBelowTargetCut,
+      pctRunsWithMaterialCut,
       peakCutAge: gk.peakCutAge,
       peakCutRate: gk.peakCutRate,
-      needsWarning: deliveryPct < 90 || goGoDeliveryPct < 85 || gk.pctRunsWithAnyCut > 50,
+      needsWarning:
+        deliveryPct < 90 ||
+        goGoDeliveryPct < 85 ||
+        pctRunsWithBelowTargetCut > 50 ||
+        pctRunsWithMaterialCut > 25,
     };
   }, [mcResult, profile.dynamicSpendingRules?.enabled]);
 
@@ -746,15 +758,53 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
               ) : (
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
               )}
-              <div className="space-y-0.5">
+              <div className="space-y-2 w-full">
                 <div className="font-extrabold">
-                  Guardrail Spending Delivery Ratio: {gkDeliveryInfo.deliveryPct}% of Headline Plan
-                  {' '}(P50 Median £{gkDeliveryInfo.avgP50.toLocaleString()}/yr vs £{gkDeliveryInfo.avgBase.toLocaleString()}/yr Target · First-15yr Go-Go Delivery: {gkDeliveryInfo.goGoDeliveryPct}%)
+                  Guardrail Spending Delivery Ratio: {gkDeliveryInfo.deliveryPct}% of Original Real Target
+                  {' '}(First-15yr Go-Go Delivery: {gkDeliveryInfo.goGoDeliveryPct}%)
                   {fixedPlanResult ? ` · Full-Lifestyle Survival (No Cuts @ Age ${params.maxAge}): ${fixedPlanResult.successRate}%` : ''}
+                </div>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+                  <div className="rounded-xl bg-white/80 dark:bg-slate-900/60 border border-current/15 px-2.5 py-1.5">
+                    <div className="text-[10px] font-bold opacity-75">Median Lifetime Spend (P50)</div>
+                    <div className="font-black text-xs">
+                      £{gkDeliveryInfo.avgP50.toLocaleString()}/yr
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      vs £{gkDeliveryInfo.avgBase.toLocaleString()}/yr Original Target
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white/80 dark:bg-slate-900/60 border border-current/15 px-2.5 py-1.5">
+                    <div className="text-[10px] font-bold opacity-75">1-in-10 Downside Spend (P10)</div>
+                    <div className="font-black text-xs">
+                      £{gkDeliveryInfo.avgP10.toLocaleString()}/yr
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      {gkDeliveryInfo.p10DeliveryPct}% of Original Target
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white/80 dark:bg-slate-900/60 border border-current/15 px-2.5 py-1.5">
+                    <div className="text-[10px] font-bold opacity-75">Below Target / &gt;10% Cut</div>
+                    <div className="font-black text-xs">
+                      {gkDeliveryInfo.pctRunsWithBelowTargetCut}% Below Target · {gkDeliveryInfo.pctRunsWithMaterialCut}% &gt;10% Cut
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      Measured vs Original Real Target
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white/80 dark:bg-slate-900/60 border border-current/15 px-2.5 py-1.5">
+                    <div className="text-[10px] font-bold opacity-75">Any Guardrail Trim</div>
+                    <div className="font-black text-xs">
+                      {gkDeliveryInfo.pctRunsWithAnyCut}% of runs
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      Peak {gkDeliveryInfo.peakCutRate}% at Age {gkDeliveryInfo.peakCutAge}
+                    </div>
+                  </div>
                 </div>
                 {gkDeliveryInfo.needsWarning && (
                   <p className="text-[11px] opacity-90">
-                    High portfolio survival is partly achieved by Guyton-Klinger spending cuts ({gkDeliveryInfo.pctRunsWithAnyCut}% of runs trigger a cut; peak {gkDeliveryInfo.peakCutRate}% at Age {gkDeliveryInfo.peakCutAge}). Review your headline Go-Go target or widen the upper guardrail if you prefer fewer lifestyle reductions.
+                    High portfolio survival is partly achieved by Guyton-Klinger spending cuts ({gkDeliveryInfo.pctRunsWithBelowTargetCut}% of runs drop below Original Real Target; {gkDeliveryInfo.pctRunsWithMaterialCut}% see a &gt;10% cut; {gkDeliveryInfo.pctRunsWithAnyCut}% trigger any guardrail trim, peak {gkDeliveryInfo.peakCutRate}% at Age {gkDeliveryInfo.peakCutAge}). Review your headline Go-Go target or enable the Safe-Floor SWR Gate if you prefer fewer lifestyle reductions.
                   </p>
                 )}
               </div>

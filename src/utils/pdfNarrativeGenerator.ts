@@ -79,7 +79,11 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
   if (isPlanFeasible) {
     if (hasGkLifestyleCuts && mcResult && gkSum) {
       const simCount = mcResult.params?.numSimulations ?? mcResult.simulationsRun ?? 10000;
-      execNarrative = `On a deterministic (straight-line) basis, retiring at age ${retAge} with ${spendingPhrase} remains solvent through age ${maxAge}. However, under ${simCount.toLocaleString()} stochastic Monte Carlo paths, Guyton-Klinger guardrails preserve portfolio solvency in ${mcSuccessRate}% of runs by delivering a median ${gkDelPct}% of your headline spending target (${gkSum.pctRunsWithAnyCut.toFixed(0)}% of runs trigger cuts) — portfolio survival and full-lifestyle delivery are distinct outcomes.`;
+      const gkCutPhrase =
+        gkSum.pctRunsWithBelowTargetCut !== undefined
+          ? `${Math.round(gkSum.pctRunsWithBelowTargetCut)}% dip below target; ${Math.round(gkSum.pctRunsWithMaterialCut ?? 0)}% >10% cut`
+          : `${gkSum.pctRunsWithAnyCut.toFixed(0)}% of runs trigger cuts`;
+      execNarrative = `On a deterministic (straight-line) basis, retiring at age ${retAge} with ${spendingPhrase} remains solvent through age ${maxAge}. However, under ${simCount.toLocaleString()} stochastic Monte Carlo paths, Guyton-Klinger guardrails preserve portfolio solvency in ${mcSuccessRate}% of runs by delivering a median ${gkDelPct}% of your headline spending target (${gkCutPhrase}) — portfolio survival and full-lifestyle delivery are distinct outcomes.`;
     } else {
       execNarrative = `Your financial plan demonstrates strong long-term sustainability. Based on retiring at age ${retAge} with ${spendingPhrase}, your portfolio is projected to fund your retirement through age ${maxAge} without income shortfalls.`;
       if (mcResult) {

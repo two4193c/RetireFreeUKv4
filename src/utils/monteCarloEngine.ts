@@ -257,11 +257,17 @@ export interface FailureBreakdown {
 }
 
 export interface DynamicSpendingSummary {
+  /** Mean 10th-percentile real spending across retired years (1-in-10 downside lifestyle budget) */
+  avgLifetimeRealSpendingP10?: number;
   avgLifetimeRealSpendingP25: number;
   avgLifetimeRealSpendingP50: number;
   avgLifetimeRealSpendingP75: number;
   avgBaselineRealSpending: number;
   pctRunsWithAnyCut: number;
+  /** % of runs where real spending EVER drops < 99.5% of Original Real Target (excludes harmless trims of prior prosperity raises) */
+  pctRunsWithBelowTargetCut?: number;
+  /** % of runs where real spending EVER drops < 90% of Original Real Target (genuine >10% belt-tightening) */
+  pctRunsWithMaterialCut?: number;
   pctRunsWithAnyRaise: number;
   pctRunsWithFloorHit: number;
   avgCutsPerRun: number;
@@ -2191,6 +2197,7 @@ function parseAnnuityTypeConfig(type?: string) {
               skipInflationOnNegativeReturn: Boolean(rules.skipInflationOnNegativeReturn),
               suspendCutsInLateRetirement: Boolean(rules.suspendCutsInLateRetirement),
               lateRetirementSuspensionYears: 12,
+              minSafeWithdrawalRateFloorPercent: rules.minSafeWithdrawalRateFloorPercent,
               floorMultiplier,
               suppressProsperityRaise: hasMajorCapitalOutflowAtAge(profile, age) || !canAccessPension,
             });
@@ -3002,12 +3009,23 @@ function parseAnnuityTypeConfig(type?: string) {
         if (d >= 90.0) cnt90++;
       }
     }
+    let cntBelowTargetCut = 0;
+    let cntMaterialCut = 0;
+    if (simMaxCutPcts) {
+      for (let i = 0; i < numSimulations; i++) {
+        if (simMaxCutPcts[i] >= 0.5) cntBelowTargetCut++;
+        if (simMaxCutPcts[i] >= 10.0) cntMaterialCut++;
+      }
+    }
     dynamicSpendingSummary = {
+      avgLifetimeRealSpendingP10: Math.round(retPctRows.reduce((s, r) => s + (r.p10RealSpending ?? 0), 0) / nRet),
       avgLifetimeRealSpendingP25: Math.round(retPctRows.reduce((s, r) => s + (r.p25RealSpending ?? 0), 0) / nRet),
       avgLifetimeRealSpendingP50: Math.round(retPctRows.reduce((s, r) => s + (r.p50RealSpending ?? 0), 0) / nRet),
       avgLifetimeRealSpendingP75: Math.round(retPctRows.reduce((s, r) => s + (r.p75RealSpending ?? 0), 0) / nRet),
       avgBaselineRealSpending: Math.round(retPctRows.reduce((s, r) => s + (r.baselineRealSpending ?? 0), 0) / nRet),
       pctRunsWithAnyCut: Number(((runsWithAnyCut / numSimulations) * 100).toFixed(1)),
+      pctRunsWithBelowTargetCut: Number(((cntBelowTargetCut / numSimulations) * 100).toFixed(1)),
+      pctRunsWithMaterialCut: Number(((cntMaterialCut / numSimulations) * 100).toFixed(1)),
       pctRunsWithAnyRaise: Number(((runsWithAnyRaise / numSimulations) * 100).toFixed(1)),
       pctRunsWithFloorHit: Number(((runsWithFloorHit / numSimulations) * 100).toFixed(1)),
       avgCutsPerRun: Number((totalCutsAcrossAllRuns / numSimulations).toFixed(2)),

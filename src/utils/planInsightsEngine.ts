@@ -18,6 +18,8 @@ export interface PlanScorecard {
   swrStatus: 'conservative' | 'moderate' | 'elevated' | 'high';
   guaranteedFloorAmount: number;
   guaranteedFloorAtRet?: number;
+  reviewableBenefitsAmount: number;
+  reviewableBenefitsAtRet?: number;
   guaranteedFloorCoveragePct: number;
   floorStatus: 'robust' | 'adequate' | 'low';
   effectiveTaxRate: number;
@@ -240,23 +242,43 @@ export function computePlanInsights(
     })
     .reduce((sum, db) => sum + (db.annualIncome || 0), 0);
 
-  const fixedIncomeTotalAnnual = (profile.fixedIncomeStreams || [])
-    .filter((fi) => {
-      if (fi.enabled === false) return false;
-      if (fi.owner === 'partner' && !isCouple) return false;
-      if (fi.endAge !== undefined && fi.endAge < targetAge) return false;
-      return true;
-    })
+  const reviewableBenefitRegex = /\b(pip|dla|attendance allowance|disability|benefit)\b/i;
+  const activeFixedIncomeStreams = (profile.fixedIncomeStreams || []).filter((fi) => {
+    if (fi.enabled === false) return false;
+    if (fi.owner === 'partner' && !isCouple) return false;
+    if (fi.endAge !== undefined && fi.endAge < targetAge) return false;
+    return true;
+  });
+
+  const isReviewableBenefitStream = (fi: { type?: string; name?: string }) =>
+    fi.type === 'tax_free' || reviewableBenefitRegex.test(fi.name || '');
+
+  const reviewableBenefitsAmount = activeFixedIncomeStreams
+    .filter((fi) => isReviewableBenefitStream(fi))
     .reduce((sum, fi) => sum + (fi.annualAmount || 0), 0);
 
-  const guaranteedFloorAmount = statePensionTotalAnnual + dbPensionTotalAnnual + fixedIncomeTotalAnnual;
+  const contractualFixedIncomeAmount = activeFixedIncomeStreams
+    .filter((fi) => !isReviewableBenefitStream(fi))
+    .reduce((sum, fi) => sum + (fi.annualAmount || 0), 0);
+
+  const retInflFactor = Math.pow(1 + terminalInfRate, Math.max(0, (retProj?.age ?? targetAge) - currentAge));
+  const annuityAnnualAtRet = retProj
+    ? Math.round((retProj.annuityIncomeReceived || 0) / Math.max(1, retInflFactor))
+    : 0;
+
+  // Strictly statutory/contractual guaranteed floor (State Pension + DB + contractual fixed income + annuity) — excludes reviewable benefits like PIP
+  const guaranteedFloorAmount = Math.round(
+    statePensionTotalAnnual + dbPensionTotalAnnual + contractualFixedIncomeAmount + annuityAnnualAtRet
+  );
   const guaranteedFloorAtRet = retProj
     ? (retProj.statePensionReceived || 0) +
       (retProj.dbPensionIncomeReceived || 0) +
       (retProj.annuityIncomeReceived || 0) +
-      (retProj.taxableFixedIncomeReceived || 0) +
-      (retProj.taxFreeFixedIncomeReceived || 0)
-    : fixedIncomeTotalAnnual;
+      (retProj.taxableFixedIncomeReceived || 0)
+    : contractualFixedIncomeAmount;
+  const reviewableBenefitsAtRet = retProj
+    ? (retProj.taxFreeFixedIncomeReceived || 0)
+    : reviewableBenefitsAmount;
 
   const essentialSpending = Math.round(targetIncome * 0.7);
   const guaranteedFloorCoveragePct = essentialSpending > 0
@@ -315,6 +337,8 @@ export function computePlanInsights(
     swrStatus,
     guaranteedFloorAmount: Math.round(guaranteedFloorAmount),
     guaranteedFloorAtRet: Math.round(guaranteedFloorAtRet),
+    reviewableBenefitsAmount: Math.round(reviewableBenefitsAmount),
+    reviewableBenefitsAtRet: Math.round(reviewableBenefitsAtRet),
     guaranteedFloorCoveragePct,
     floorStatus,
     effectiveTaxRate: Number(effectiveTaxRate.toFixed(1)),
@@ -979,6 +1003,16 @@ export function computePlanInsights(
         const hasCashBufferAlready = runwayAtRetCheck >= 2.5;
 
         const meetsHeadlineAtMedian = gkDeliveryPct >= 99.5;
+        const gkBelowTargetCutPct = (gkSummary as any)?.pctRunsWithBelowTargetCut as number | undefined;
+        const gkMaterialCutPct = (gkSummary as any)?.pctRunsWithMaterialCut as number | undefined;
+        const meetsMedianCutObservation =
+          gkBelowTargetCutPct !== undefined
+            ? `${gkBelowTargetCutPct.toFixed(1)}% of stochastic runs dip below your baseline target (${(gkMaterialCutPct ?? 0).toFixed(1)}% experience a >10% cut; ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% trigger any guardrail trim including trims of prior prosperity raises)`
+            : `${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of stochastic runs still trigger interim guardrail spending cuts`;
+        const belowMedianCutObservation =
+          gkBelowTargetCutPct !== undefined
+            ? `${gkBelowTargetCutPct.toFixed(1)}% dip below target; ${(gkMaterialCutPct ?? 0).toFixed(1)}% >10% cut; ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% any trim`
+            : `${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs trigger cuts`;
         opportunities.push({
           id: 'maximized_spend_calibrated',
           category: 'Decumulation & SWR',
@@ -988,8 +1022,8 @@ export function computePlanInsights(
           impactLevel: 'High Impact',
           status: 'review_suggested',
           observation: meetsHeadlineAtMedian
-            ? `Although deterministic projections leave a surplus and median (P50) flexible spending reaches ${gkDeliveryPct}% of target via prosperity raises, ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of stochastic runs still trigger interim guardrail spending cuts.`
-            : `Although a straight-line deterministic projection leaves a terminal surplus, stochastic Monte Carlo Guyton-Klinger guardrails deliver a median ${gkDeliveryPct}% of your headline spending target (${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs trigger cuts).`,
+            ? `Although deterministic projections leave a surplus and median (P50) flexible spending reaches ${gkDeliveryPct}% of target via prosperity raises, ${meetsMedianCutObservation}.`
+            : `Although a straight-line deterministic projection leaves a terminal surplus, stochastic Monte Carlo Guyton-Klinger guardrails deliver a median ${gkDeliveryPct}% of your headline spending target (${belowMedianCutObservation}).`,
           actionableStep: hasCashBufferAlready
             ? `Avoid raising fixed baseline spending further; maintain your existing ${runwayAtRetCheck >= 25 ? '25+' : runwayAtRetCheck}-year cash/gilt crash buffer and smooth Go-Go spending peaks to reduce interim cut frequency.`
             : `Avoid raising fixed baseline spending further; focus on smoothing Go-Go spending peaks or building a 3-year cash/gilt crash buffer to reduce interim cut frequency.`,
@@ -1278,7 +1312,13 @@ export function computePlanInsights(
   if (isFullyFunded) {
     const realSuffix = profile.adjustForInflation !== false ? `, £${finalPotRealBalance.toLocaleString()} in Today's £` : '';
     if (execHasGkCuts && execGkSum) {
-      executiveSummary = `On a deterministic basis, your portfolio remains solvent through age ${horizonAge} with a projected terminal surplus of £${finalPotBalance.toLocaleString()} (Nominal £ at Age ${terminalAge}${realSuffix}). However, under stochastic markets Guyton-Klinger guardrails preserve portfolio solvency by delivering a median ${execGkDeliveryPct}% of your headline spending target (${execGkSum.pctRunsWithAnyCut.toFixed(0)}% of runs trigger cuts) — portfolio survival and full-lifestyle delivery are distinct outcomes.`;
+      const execBelowTargetPct = (execGkSum as any)?.pctRunsWithBelowTargetCut as number | undefined;
+      const execMaterialCutPct = (execGkSum as any)?.pctRunsWithMaterialCut as number | undefined;
+      const execCutPhrase =
+        execBelowTargetPct !== undefined
+          ? `${Math.round(execBelowTargetPct)}% dip below target; ${Math.round(execMaterialCutPct ?? 0)}% >10% cut`
+          : `${execGkSum.pctRunsWithAnyCut.toFixed(0)}% of runs trigger cuts`;
+      executiveSummary = `On a deterministic basis, your portfolio remains solvent through age ${horizonAge} with a projected terminal surplus of £${finalPotBalance.toLocaleString()} (Nominal £ at Age ${terminalAge}${realSuffix}). However, under stochastic markets Guyton-Klinger guardrails preserve portfolio solvency by delivering a median ${execGkDeliveryPct}% of your headline spending target (${execCutPhrase}) — portfolio survival and full-lifestyle delivery are distinct outcomes.`;
     } else {
       executiveSummary = `Your retirement plan is in a strong, sustainable position. Based on a target retirement age of ${targetAge} and a desired net income of £${targetIncome.toLocaleString()}/yr, your portfolio supports full expenditure through age ${horizonAge} with a projected terminal surplus of £${finalPotBalance.toLocaleString()} (Nominal £ at Age ${terminalAge}${realSuffix}). Your initial Safe Withdrawal Rate of ${initialSwr.toFixed(1)}% and guaranteed floor coverage of ${guaranteedFloorCoveragePct}% provide robust protection against market sequence risk.`;
     }

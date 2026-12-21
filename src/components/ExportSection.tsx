@@ -14,7 +14,7 @@ import { getEffectiveRetirementAge } from '../utils/dateAgeUtils';
 import { runPlanAuditAssertions, computePartialYearTransitionSummary, buildModelValidationReport, MODEL_ENGINE_VERSION, computePlanAssumptionHash } from '../utils/planAuditAssertions';
 import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
-import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint } from '../utils/ihtCalculator';
+import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint, computeIhtStrategyTradeoffs } from '../utils/ihtCalculator';
 import { computePlanInsights, computeCanonicalDecumulationTaxMetrics } from '../utils/planInsightsEngine';
 import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngine';
 import { parseAndValidateImportJson, MAX_IMPORT_FILE_BYTES } from '../utils/importValidation';
@@ -1083,10 +1083,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         coverGkSum && coverGkSum.avgBaselineRealSpending > 0
           ? Math.round((coverGkSum.avgLifetimeRealSpendingP50 / coverGkSum.avgBaselineRealSpending) * 1000) / 10
           : 100;
+      const coverBelowTargetCutPct = coverGkSum?.pctRunsWithBelowTargetCut;
+      const coverMaterialCutPct = coverGkSum?.pctRunsWithMaterialCut ?? 0;
       const hasGkCutCaveat = Boolean(
         profile.dynamicSpendingRules?.enabled &&
           coverGkSum &&
-          (coverGkDeliveryPct < 90 || coverGkSum.pctRunsWithAnyCut > 50)
+          (coverGkDeliveryPct < 90 ||
+            (coverBelowTargetCutPct ?? coverGkSum.pctRunsWithAnyCut) > 50 ||
+            coverMaterialCutPct > 25)
       );
       const hasHeadlineCaveats = hasLowVolCaveat || hasGkCutCaveat;
       const headlineCaveatParts: string[] = [];
@@ -1100,8 +1104,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         if (mcFixedSuccessRate !== null) noCutParts.push(`MC ${mcFixedSuccessRate.toFixed(1)}%`);
         if (histFixedSuccessRate !== null) noCutParts.push(`Hist ${histFixedSuccessRate.toFixed(1)}%`);
         const noCutSuffix = noCutParts.length > 0 ? ` | No-Cut Fixed: ${noCutParts.join(' / ')}` : '';
+        const coverCutPhrase =
+          coverBelowTargetCutPct !== undefined
+            ? `${Math.round(coverBelowTargetCutPct)}% below target, ${Math.round(coverMaterialCutPct)}% >10% cut`
+            : `${coverGkSum.pctRunsWithAnyCut.toFixed(0)}% cut`;
         headlineCaveatParts.push(
-          `GK delivers ${coverGkDeliveryPct}% spend (${coverGkSum.pctRunsWithAnyCut.toFixed(0)}% cut)${noCutSuffix}`
+          `GK delivers ${coverGkDeliveryPct}% spend (${coverCutPhrase})${noCutSuffix}`
         );
       }
       const headlineCaveatLine = headlineCaveatParts.join('  |  ');
@@ -1283,10 +1291,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(`Deterministic: Deficit | ${dualMcHeadlineStr}`, 22, covY + 53.5);
       }
       if (hasHeadlineCaveats) {
-        doc.setFontSize(6.7);
+        const covCaveatText = `Key Caveats: ${headlineCaveatLine}`;
+        doc.setFontSize(covCaveatText.length > 115 ? 5.9 : 6.7);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(180, 83, 9);
-        doc.text(`Key Caveats: ${headlineCaveatLine}`, 22, covY + 59.5);
+        doc.text(covCaveatText, 22, covY + 59.5);
       }
 
       covY += hasHeadlineCaveats ? 70 : 64;
@@ -1701,17 +1710,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           label: 'Guaranteed Floor',
           val: `${planInsights.scorecard.guaranteedFloorCoveragePct}%`,
           sub: (() => {
-            const hasBenefitStream = (profile.fixedIncomeStreams || []).some(
-              (fi) => fi.enabled !== false && /pip|benefit|disability/i.test(fi.name || '')
-            );
-            const retFloorCompact = planInsights.scorecard.guaranteedFloorAtRet
-              ? planInsights.scorecard.guaranteedFloorAtRet >= 1000
-                ? `£${Math.round(planInsights.scorecard.guaranteedFloorAtRet / 1000)}k`
-                : `£${planInsights.scorecard.guaranteedFloorAtRet.toLocaleString()}`
-              : '£0';
-            return hasBenefitStream
-              ? `£${planInsights.scorecard.guaranteedFloorAmount.toLocaleString()}/yr @ SPA (${retFloorCompact} @ ${targetAge}, *PIP)`
-              : `£${planInsights.scorecard.guaranteedFloorAmount.toLocaleString()}/yr @ SPA (${retFloorCompact} @ ${targetAge})`;
+            const statFloorAmt = Math.round(planInsights.scorecard.guaranteedFloorAmount || 0);
+            const revBenAmt = Math.round(planInsights.scorecard.reviewableBenefitsAmount || 0);
+            const revBenCompact = revBenAmt >= 1000
+              ? `£${Math.round(revBenAmt / 1000)}k`
+              : `£${revBenAmt.toLocaleString()}`;
+            return revBenAmt > 0
+              ? `£${statFloorAmt.toLocaleString()}/yr Statutory (+${revBenCompact} PIP*)`
+              : `£${statFloorAmt.toLocaleString()}/yr Statutory`;
           })(),
           color: [59, 130, 246],
         },
@@ -1767,8 +1773,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       if (mcNormalPrelim) {
         const dSum = mcNormalPrelim.dynamicSpendingSummary;
         const fixedSolvPct = mcFixedSuccessRate !== null ? mcFixedSuccessRate : (mcNormalPrelim.successRate ?? 100);
-        const unintPct = dSum ? Math.max(0, 100 - dSum.pctRunsWithAnyCut) : fixedSolvPct;
+        const belowTargetRate = dSum?.pctRunsWithBelowTargetCut;
+        const materialCutRate = dSum?.pctRunsWithMaterialCut ?? 0;
+        const unintPct = dSum
+          ? Math.max(0, 100 - (belowTargetRate ?? dSum.pctRunsWithAnyCut))
+          : fixedSolvPct;
         const medSpendReal = dSum ? Math.round(dSum.avgLifetimeRealSpendingP50) : Math.round(profile.targetRetirementIncomeAnnual || 0);
+        const p10SpendReal = dSum?.avgLifetimeRealSpendingP10 !== undefined && dSum.avgLifetimeRealSpendingP10 > 0
+          ? Math.round(dSum.avgLifetimeRealSpendingP10)
+          : null;
         const medDelivPct = dSum && dSum.avgBaselineRealSpending > 0
           ? ((dSum.avgLifetimeRealSpendingP50 / dSum.avgBaselineRealSpending) * 100).toFixed(1)
           : '100.0';
@@ -1801,19 +1814,31 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           {
             label: 'Full-Target Success',
             val: `${fixedSolvPct.toFixed(1)}% Fixed`,
-            sub: dSum ? `${unintPct.toFixed(1)}% zero-cut runs` : 'No spending cuts req.',
+            sub: dSum
+              ? belowTargetRate !== undefined
+                ? `${unintPct.toFixed(0)}% never <target`
+                : `${unintPct.toFixed(1)}% zero-cut runs`
+              : 'No spending cuts req.',
             color: fixedSolvPct >= 85 ? [16, 185, 129] : [180, 83, 9],
           },
           {
             label: 'Median Spend (P50)',
             val: `£${medSpendReal.toLocaleString()}/yr`,
-            sub: `${medDelivPct}% of target (Real)`,
+            sub: p10SpendReal !== null
+              ? `1-in-10 (P10) £${p10SpendReal.toLocaleString()}/yr`
+              : `${medDelivPct}% of target (Real)`,
             color: Number(medDelivPct) >= 95 ? [13, 148, 136] : [180, 83, 9],
           },
           {
             label: 'Worst Cut & Streak',
-            val: dSum && worstCutP90 > 0 ? `-${worstCutP90.toFixed(1)}% (P90)` : '0.0% Cut',
-            sub: dSum && avgCutStreak > 0 ? `Avg streak ${avgCutStreak.toFixed(1)} yrs` : 'Fixed spending plan',
+            val: dSum && worstCutP90 > 0
+              ? `-${worstCutP90.toFixed(1)}% P90 (${avgCutStreak.toFixed(1)}y)`
+              : '0.0% Cut',
+            sub: dSum && belowTargetRate !== undefined
+              ? `${Math.round(belowTargetRate)}% <target | ${Math.round(materialCutRate)}% >10% cut`
+              : dSum && avgCutStreak > 0
+              ? `Avg streak ${avgCutStreak.toFixed(1)} yrs`
+              : 'Fixed spending plan',
             color: worstCutP90 <= 15 ? [59, 130, 246] : [180, 83, 9],
           },
           {
@@ -4658,17 +4683,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const ihtScore = Math.min(100, Math.max(0, Math.round(100 - effIhtSharePct * 2.5)));
       const firstRetActualOutflow = Math.max(0, (optRetRows[0]?.totalWithdrawalAmount || 0) - (optRetRows[0]?.pclsReinvestedToPots || 0));
       const volScore = Math.min(100, Math.max(0, Math.round((3.5 / Math.max(firstRetActualOutflow / (optRetRows[0]?.totalPot || 1) * 100, 0.1)) * 70)));
-      const retDbFloor = (profile.dbPensions || [])
-        .filter((d) => d.enabled !== false && (profile.isCouplePlanning || d.owner !== 'partner'))
-        .reduce((sum, d) => sum + (d.annualIncome || 0), 0);
-      const retAnnuityFloor = optRetRows.length > 0
-        ? Math.max(...optRetRows.map((r) => r.annuityIncomeReceived || 0), 0)
-        : 0;
-      const guaranteedFloor =
-        (profile.includeStatePension !== false ? profile.statePensionAmountAnnual || 0 : 0) +
-        (profile.isCouplePlanning && profile.partnerIncludeStatePension !== false ? profile.partnerStatePensionAmountAnnual || 0 : 0) +
-        retDbFloor +
-        retAnnuityFloor;
+      const guaranteedFloor = planInsights.scorecard.guaranteedFloorAmount;
       const floorScore = Math.min(100, Math.max(0, Math.round((guaranteedFloor / Math.max(profile.targetRetirementIncomeAnnual || 30000, 1)) * 100)));
 
       const radarItems = [
@@ -4676,7 +4691,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { label: 'Longevity Safety', score: longevityScore, desc: `${pdfMcRuns.toLocaleString()}-sim Monte Carlo survival` },
         { label: 'IHT Preservation', score: ihtScore, desc: 'Estate value vs Nil-Rate Band' },
         { label: 'Volatility Resilience', score: volScore, desc: 'Safety margin vs 3.5% UK SWR' },
-        { label: 'Guaranteed Floor', score: floorScore, desc: 'State Pension & Annuity coverage' },
+        { label: 'Guaranteed Floor', score: floorScore, desc: 'Statutory State + DB + Annuity' },
       ];
 
       radarItems.forEach((ri, rIdx) => {
@@ -8028,23 +8043,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFillColor(241, 245, 249);
         doc.setDrawColor(203, 213, 225);
         doc.roundedRect(14, gkY, 182, 13, 2, 2, 'FD');
-        doc.setFontSize(7);
+        doc.setFontSize(6.1);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(30, 41, 59);
         const rawFloorVal = profile.essentialRetirementIncomeAnnual ?? Math.round((gkSummary.avgBaselineRealSpending || 0) * 0.65);
+        const safeFloorGateStr =
+          gkRules.minSafeWithdrawalRateFloorPercent !== undefined && gkRules.minSafeWithdrawalRateFloorPercent > 0
+            ? ` | Safe-Floor: >=${gkRules.minSafeWithdrawalRateFloorPercent}% SWR`
+            : '';
         doc.text(
-          `Active Rules: Upper Corridor +${gkRules.capitalPreservationThresholdPercent}% -> -${gkRules.capitalPreservationCutPercent}% Cut  |  Lower Corridor -${gkRules.prosperityThresholdPercent}% -> +${gkRules.prosperityIncreasePercent}% Raise  |  Skip CPI on Neg. Return: ${gkRules.skipInflationOnNegativeReturn ? 'ON' : 'OFF'}`,
+          `Active Rules: Upper +${gkRules.capitalPreservationThresholdPercent}% -> -${gkRules.capitalPreservationCutPercent}% Cut | Lower -${gkRules.prosperityThresholdPercent}% -> +${gkRules.prosperityIncreasePercent}% Raise | Skip CPI Neg. Yr: ${gkRules.skipInflationOnNegativeReturn ? 'ON' : 'OFF'}`,
           17,
           gkY + 5
         );
         doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.9);
         doc.setTextColor(71, 85, 105);
         doc.text(
-          `Essential Floor: £${Math.round(rawFloorVal).toLocaleString()}/yr  |  Phase-Aware Re-anchor: ${gkRules.phaseAwareGuardrails ? 'ON' : 'OFF'}  |  Late-Life Cut Suspension: ${gkRules.suspendCutsInLateRetirement ? 'ON' : 'OFF'}  |  Evaluated across ${pdfMcRuns.toLocaleString()} Standard MC runs`,
+          `Essential Floor: £${Math.round(rawFloorVal).toLocaleString()}/yr | Phase Re-anchor: ${gkRules.phaseAwareGuardrails ? 'ON' : 'OFF'} | Late Susp.: ${gkRules.suspendCutsInLateRetirement ? 'ON' : 'OFF'}${safeFloorGateStr} | ${pdfMcRuns.toLocaleString()} MC runs`,
           17,
           gkY + 10
         );
-        gkY += 16;
+        gkY += 15.5;
 
         // 4 Executive KPI Cards + Spending Delivery Ratio
         const gkDeliveryPct =
@@ -8056,8 +8076,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const goGoP50Sum = goGoSlice.reduce((s, r) => s + (r.p50RealSpending ?? 0), 0);
         const goGoDeliveryPct =
           goGoBaseSum > 0 ? Math.round((goGoP50Sum / goGoBaseSum) * 1000) / 10 : gkDeliveryPct;
+        const gkBelowTargetPct = gkSummary.pctRunsWithBelowTargetCut;
+        const gkMaterialCutPct = gkSummary.pctRunsWithMaterialCut ?? 0;
+        const gkP10SpendVal = gkSummary.avgLifetimeRealSpendingP10 ?? gkSummary.avgLifetimeRealSpendingP25;
         const gkNeedsLifestyleAlert =
-          gkDeliveryPct < 90 || goGoDeliveryPct < 85 || gkSummary.pctRunsWithAnyCut > 50;
+          gkDeliveryPct < 90 || goGoDeliveryPct < 85 || (gkBelowTargetPct ?? gkSummary.pctRunsWithAnyCut) > 50;
 
         const kpiW = 43.5;
         const kpiGap = 2.66;
@@ -8079,9 +8102,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             accent: [21, 128, 61],
           },
           {
-            title: 'CUT TRIGGER RISK',
-            value: `${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of Runs`,
-            sub: `Avg ${gkSummary.avgCutsPerRun} cuts | Peak Age ${gkSummary.peakCutAge} (${gkSummary.peakCutRate}%)`,
+            title: gkBelowTargetPct !== undefined ? 'BELOW-TARGET CUT RISK' : 'CUT TRIGGER RISK',
+            value: `${(gkBelowTargetPct ?? gkSummary.pctRunsWithAnyCut).toFixed(1)}% of Runs`,
+            sub: gkBelowTargetPct !== undefined
+              ? `>10% Cut: ${gkMaterialCutPct.toFixed(1)}% | Any Trim: ${gkSummary.pctRunsWithAnyCut.toFixed(0)}%`
+              : `Avg ${gkSummary.avgCutsPerRun} cuts | Peak Age ${gkSummary.peakCutAge} (${gkSummary.peakCutRate}%)`,
             bg: [255, 241, 242],
             border: [254, 205, 211],
             accent: [190, 18, 60],
@@ -8100,20 +8125,42 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const cx = 14 + idx * (kpiW + kpiGap);
           doc.setFillColor(c.bg[0], c.bg[1], c.bg[2]);
           doc.setDrawColor(c.border[0], c.border[1], c.border[2]);
-          doc.roundedRect(cx, gkY, kpiW, 20, 2, 2, 'FD');
-          doc.setFontSize(6);
+          doc.roundedRect(cx, gkY, kpiW, 19, 2, 2, 'FD');
+          doc.setFontSize(5.8);
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(71, 85, 105);
-          doc.text(c.title, cx + 3, gkY + 5);
-          doc.setFontSize(9.2);
+          doc.text(c.title, cx + 3, gkY + 4.8);
+          doc.setFontSize(9.0);
           doc.setTextColor(c.accent[0], c.accent[1], c.accent[2]);
-          doc.text(c.value, cx + 3, gkY + 12);
-          doc.setFontSize(5.8);
+          doc.text(c.value, cx + 3, gkY + 11.4);
+          doc.setFontSize(5.6);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(71, 85, 105);
-          doc.text(c.sub, cx + 3, gkY + 17.5);
+          doc.text(c.sub, cx + 3, gkY + 16.6);
         });
-        gkY += 23;
+        gkY += 21.5;
+
+        // True Cut Breakdown & Real Spend Percentiles Strip
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(14, gkY, 182, 9.8, 1.5, 1.5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.6);
+        doc.setTextColor(30, 41, 59);
+        doc.text(
+          `Any Trim (incl. from raises): ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% | Below Original Target (<100%): ${(gkBelowTargetPct ?? gkSummary.pctRunsWithAnyCut).toFixed(1)}% | Material Cut (>10%): ${gkMaterialCutPct.toFixed(1)}%`,
+          17,
+          gkY + 3.9
+        );
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.7);
+        doc.setTextColor(51, 65, 85);
+        doc.text(
+          `P50 / P25 / P10 Real Annual Spend: £${gkSummary.avgLifetimeRealSpendingP50.toLocaleString()} / £${gkSummary.avgLifetimeRealSpendingP25.toLocaleString()} / £${Math.round(gkP10SpendVal).toLocaleString()}/yr${safeFloorGateStr}`,
+          17,
+          gkY + 8.0
+        );
+        gkY += 12.0;
 
         if (gkNeedsLifestyleAlert || gkSummary.avgCutMagnitudePct !== undefined) {
           const noCutNote =
@@ -8124,23 +8171,27 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             gkSummary.avgCutMagnitudePct !== undefined
               ? ` Cut Magnitude, Underspend & Recovery: avg cut -${gkSummary.avgCutMagnitudePct.toFixed(1)}% (P90 worst yr: -${(gkSummary.p90WorstCutMagnitudePct ?? 0).toFixed(1)}%), avg streak ${(gkSummary.avgConsecutiveCutYears ?? 0).toFixed(1)} yrs (P90 max: ${gkSummary.p90ConsecutiveCutYears ?? 0} yrs), cumulative lifetime underspend P50 £${(gkSummary.p50CumulativeUnderspendReal ?? 0).toLocaleString()} / P90 £${(gkSummary.p90CumulativeUnderspendReal ?? 0).toLocaleString()} (Today's £), episode recovery avg ${(gkSummary.avgRecoveryYearsToTarget ?? 0).toFixed(1)} yrs (${(gkSummary.pctEpisodesRecovering ?? 100).toFixed(0)}% recovering to target). Delivery Prob: >=100% in ${(gkSummary.probMeeting100Pct ?? 0).toFixed(0)}% | >=95% in ${(gkSummary.probMeeting95Pct ?? 0).toFixed(0)}% | >=90% in ${(gkSummary.probMeeting90Pct ?? 0).toFixed(0)}%.`
               : '';
-          const alertText = `Spending Delivery & Cut Severity: Median (P50) real spending delivers ${gkDeliveryPct}% of your headline plan (First-15yr Go-Go Delivery: ${goGoDeliveryPct}%), with ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs triggering cuts (peak ${gkSummary.peakCutRate}% at Age ${gkSummary.peakCutAge}).${noCutNote}${depthDurNote}`;
+          const cutRateSummary =
+            gkBelowTargetPct !== undefined
+              ? `${gkBelowTargetPct.toFixed(1)}% of runs ever below original target (${gkMaterialCutPct.toFixed(1)}% >10% material cut; ${gkSummary.pctRunsWithAnyCut.toFixed(1)}% any guardrail trim; peak ${gkSummary.peakCutRate}% at Age ${gkSummary.peakCutAge})`
+              : `${gkSummary.pctRunsWithAnyCut.toFixed(1)}% of runs triggering cuts (peak ${gkSummary.peakCutRate}% at Age ${gkSummary.peakCutAge})`;
+          const alertText = `Spending Delivery & Cut Severity: Median (P50) real spending delivers ${gkDeliveryPct}% of your headline plan (First-15yr Go-Go Delivery: ${goGoDeliveryPct}%), with ${cutRateSummary}.${noCutNote}${depthDurNote}`;
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(6.1);
+          doc.setFontSize(6.0);
           const alertLines = doc.splitTextToSize(alertText, 174);
-          const alertH = alertLines.length * 3.3 + 4.5;
+          const alertH = alertLines.length * 3.15 + 4.0;
           doc.setFillColor(gkNeedsLifestyleAlert ? 254 : 240, gkNeedsLifestyleAlert ? 243 : 249, gkNeedsLifestyleAlert ? 199 : 255);
           doc.setDrawColor(gkNeedsLifestyleAlert ? 245 : 59, gkNeedsLifestyleAlert ? 158 : 130, gkNeedsLifestyleAlert ? 11 : 246);
           doc.roundedRect(14, gkY, 182, alertH, 2, 2, 'FD');
           doc.setTextColor(gkNeedsLifestyleAlert ? 146 : 30, gkNeedsLifestyleAlert ? 64 : 64, gkNeedsLifestyleAlert ? 14 : 175);
-          doc.text(alertLines, 17, gkY + 3.8);
-          gkY += alertH + 3;
+          doc.text(alertLines, 17, gkY + 3.6);
+          gkY += alertH + 2.5;
         } else {
           gkY += 1;
         }
 
         // Chart 1: Dynamic Spending Fan Band (P10 / P25 / P50 / P75 / P90 + Baseline + Essential Floor)
-        const c1H = 82;
+        const c1H = 77;
         doc.setFillColor(248, 250, 252);
         doc.setDrawColor(203, 213, 225);
         doc.roundedRect(14, gkY, 182, c1H, 2.5, 2.5, 'FD');
@@ -8148,12 +8199,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
-        doc.text("Chart 1: Real Annual Spending Corridor — P10 / P25 / P50 / P75 / P90 vs Baseline & Essential Floor (Today's £)", 18, gkY + 6.5);
+        doc.text("Chart 1: Real Annual Spending Corridor — P10 / P25 / P50 / P75 / P90 vs Baseline & Essential Floor (Today's £)", 18, gkY + 6.2);
 
         const c1X0 = 32;
         const c1W = 158;
-        const c1YBase = gkY + 66;
-        const c1HPlot = 50;
+        const c1YBase = gkY + 61;
+        const c1HPlot = 46;
         const maxSpendVal = Math.max(
           20000,
           ...gkRows.map((r) => Math.max(r.p90RealSpending ?? 0, r.p75RealSpending ?? 0, r.baselineRealSpending ?? 0))
@@ -8220,14 +8271,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         c1Legend.forEach((lg) => {
           doc.setFillColor(lg.color[0], lg.color[1], lg.color[2]);
-          doc.rect(lg.x, gkY + 75.5, 2.6, 2.6, 'F');
+          doc.rect(lg.x, gkY + 70.5, 2.6, 2.6, 'F');
           doc.setTextColor(51, 65, 85);
-          doc.text(lg.label, lg.x + 3.6, gkY + 77.7);
+          doc.text(lg.label, lg.x + 3.6, gkY + 72.7);
         });
-        gkY += c1H + 5;
+        gkY += c1H + 4;
 
         // Chart 2: Spending Rule Trigger Frequency by Age (% of Simulations)
-        const c2H = 78;
+        const c2H = 74;
+        if (gkY + c2H > 278) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Flexible Spending & Guyton-Klinger Guardrails (Cont.)', curPageNum);
+          gkY = 23;
+        }
         doc.setFillColor(248, 250, 252);
         doc.setDrawColor(203, 213, 225);
         doc.roundedRect(14, gkY, 182, c2H, 2.5, 2.5, 'FD');
@@ -8235,12 +8292,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
-        doc.text(`Chart 2: Annual Spending Rule Trigger Probability by Age (% of ${pdfMcRuns.toLocaleString()} Simulations)`, 18, gkY + 6.5);
+        doc.text(`Chart 2: Annual Spending Rule Trigger Probability by Age (% of ${pdfMcRuns.toLocaleString()} Simulations)`, 18, gkY + 6.2);
 
         const c2X0 = 32;
         const c2W = 158;
-        const c2YBase = gkY + 62;
-        const c2HPlot = 46;
+        const c2YBase = gkY + 58;
+        const c2HPlot = 42;
         const maxTrigPct = Math.max(
           20,
           ...gkRows.map((r) => Math.max(r.cutTriggerRate ?? 0, r.prosperityTriggerRate ?? 0, r.inflationSkipRate ?? 0))
@@ -8304,9 +8361,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFont('helvetica', 'bold');
         c2Legend.forEach((lg) => {
           doc.setFillColor(lg.color[0], lg.color[1], lg.color[2]);
-          doc.rect(lg.x, gkY + 71.5, 2.6, 2.6, 'F');
+          doc.rect(lg.x, gkY + 67.5, 2.6, 2.6, 'F');
           doc.setTextColor(51, 65, 85);
-          doc.text(lg.label, lg.x + 3.6, gkY + 73.7);
+          doc.text(lg.label, lg.x + 3.6, gkY + 69.7);
         });
 
         // Separate Individual Percentile Charts (P90, P75, P50, P25, P10) after Chart 2
@@ -9253,8 +9310,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       rwY += 3.5;
 
       // Essential Floor Crash Breakdown Sub-Table
+      const runwayRowDetails = stressPlaybook.liquidityRunway.map((row) => {
+        const projRow = (projections || []).find((p) => p.age === row.age);
+        const reviewablePipInc = Math.round(projRow?.taxFreeFixedIncomeReceived || 0);
+        const statutoryInc = projRow
+          ? Math.round(
+              (projRow.statePensionReceived || 0) +
+                (projRow.dbPensionIncomeReceived || 0) +
+                (projRow.annuityIncomeReceived || 0) +
+                (projRow.taxableFixedIncomeReceived || 0)
+            )
+          : Math.max(0, row.guaranteedIncome - reviewablePipInc);
+        const statOnlyCashNeed = Math.max(0, row.essentialTargetNominal - statutoryInc);
+        return { row, statutoryInc, reviewablePipInc, statOnlyCashNeed };
+      });
+      const hasReviewablePipInRunway = runwayRowDetails.some((d) => d.reviewablePipInc > 0);
+
       rwY += 6;
-      const essBlockH = 12 + stressPlaybook.liquidityRunway.length * 4.8;
+      const essBlockH = 12 + runwayRowDetails.length * 4.8 + (hasReviewablePipInRunway ? 8 : 0);
       if (rwY + essBlockH > 274) {
         doc.addPage();
         curPageNum++;
@@ -9263,39 +9336,69 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       }
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9.2);
-      doc.text(`Essential Floor Crash Breakdown (Base Essential Floor: £${stressPlaybook.essentialFloorReal.toLocaleString()}/yr Today's £, Net of Guaranteed Income)`, 14, rwY);
+      doc.setFontSize(9.0);
+      doc.text(
+        hasReviewablePipInRunway
+          ? `Essential Floor Crash Breakdown (Floor: £${stressPlaybook.essentialFloorReal.toLocaleString()}/yr Today's £; Statutory vs Reviewable PIP)`
+          : `Essential Floor Crash Breakdown (Base Essential Floor: £${stressPlaybook.essentialFloorReal.toLocaleString()}/yr Today's £, Net of Statutory Income)`,
+        14,
+        rwY
+      );
       rwY += 4.2;
 
       doc.setFillColor(30, 41, 59);
       doc.rect(14, rwY, 182, 5.6, 'F');
       doc.setTextColor(255, 255, 255);
-      doc.setFontSize(6.5);
       doc.setFont('helvetica', 'bold');
-      doc.text('Age (Year)', 16, rwY + 3.9);
-      doc.text('Total Liquid', 66, rwY + 3.9, { align: 'right' });
-      doc.text('Essential Floor', 100, rwY + 3.9, { align: 'right' });
-      doc.text('Guaranteed Inc.', 134, rwY + 3.9, { align: 'right' });
-      doc.text('Net Ess. Draw', 166, rwY + 3.9, { align: 'right' });
-      doc.text('Ess. Runway', 194, rwY + 3.9, { align: 'right' });
+      if (hasReviewablePipInRunway) {
+        doc.setFontSize(6.0);
+        doc.text('Age (Year)', 15.5, rwY + 3.9);
+        doc.text('Total Liquid', 59, rwY + 3.9, { align: 'right' });
+        doc.text('Essential Floor', 84, rwY + 3.9, { align: 'right' });
+        doc.text('Statutory Inc.', 109, rwY + 3.9, { align: 'right' });
+        doc.text('Reviewable (PIP)', 137, rwY + 3.9, { align: 'right' });
+        doc.text('Net Ess. Draw', 164, rwY + 3.9, { align: 'right' });
+        doc.text('Ess. Runway', 194.5, rwY + 3.9, { align: 'right' });
+      } else {
+        doc.setFontSize(6.5);
+        doc.text('Age (Year)', 16, rwY + 3.9);
+        doc.text('Total Liquid', 66, rwY + 3.9, { align: 'right' });
+        doc.text('Essential Floor', 100, rwY + 3.9, { align: 'right' });
+        doc.text('Statutory Inc.', 134, rwY + 3.9, { align: 'right' });
+        doc.text('Net Ess. Draw', 166, rwY + 3.9, { align: 'right' });
+        doc.text('Ess. Runway', 194, rwY + 3.9, { align: 'right' });
+      }
       rwY += 5.6;
 
-      doc.setFontSize(6.2);
-      stressPlaybook.liquidityRunway.forEach((row, idx) => {
+      doc.setFontSize(hasReviewablePipInRunway ? 5.9 : 6.2);
+      runwayRowDetails.forEach(({ row, statutoryInc, reviewablePipInc }, idx) => {
         if (idx % 2 === 1) {
           doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
           doc.rect(14, rwY, 182, 4.8, 'F');
         }
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(51, 65, 85);
-        doc.text(`Age ${row.age} (${row.year})`, 16, rwY + 3.4);
-        doc.setFont('helvetica', 'normal');
-        doc.text(`£${row.totalLowRiskLiquid.toLocaleString()}`, 66, rwY + 3.4, { align: 'right' });
-        doc.text(`£${row.essentialTargetNominal.toLocaleString()}`, 100, rwY + 3.4, { align: 'right' });
-        doc.setTextColor(22, 101, 52);
-        doc.text(`£${row.guaranteedIncome.toLocaleString()}`, 134, rwY + 3.4, { align: 'right' });
-        doc.setTextColor(51, 65, 85);
-        doc.text(`£${row.essentialCashNeed.toLocaleString()}`, 166, rwY + 3.4, { align: 'right' });
+        if (hasReviewablePipInRunway) {
+          doc.text(`Age ${row.age} (${row.year})`, 15.5, rwY + 3.4);
+          doc.setFont('helvetica', 'normal');
+          doc.text(`£${row.totalLowRiskLiquid.toLocaleString()}`, 59, rwY + 3.4, { align: 'right' });
+          doc.text(`£${row.essentialTargetNominal.toLocaleString()}`, 84, rwY + 3.4, { align: 'right' });
+          doc.setTextColor(22, 101, 52);
+          doc.text(`£${statutoryInc.toLocaleString()}`, 109, rwY + 3.4, { align: 'right' });
+          doc.setTextColor(180, 83, 9);
+          doc.text(`£${reviewablePipInc.toLocaleString()}`, 137, rwY + 3.4, { align: 'right' });
+          doc.setTextColor(51, 65, 85);
+          doc.text(`£${row.essentialCashNeed.toLocaleString()}`, 164, rwY + 3.4, { align: 'right' });
+        } else {
+          doc.text(`Age ${row.age} (${row.year})`, 16, rwY + 3.4);
+          doc.setFont('helvetica', 'normal');
+          doc.text(`£${row.totalLowRiskLiquid.toLocaleString()}`, 66, rwY + 3.4, { align: 'right' });
+          doc.text(`£${row.essentialTargetNominal.toLocaleString()}`, 100, rwY + 3.4, { align: 'right' });
+          doc.setTextColor(22, 101, 52);
+          doc.text(`£${statutoryInc.toLocaleString()}`, 134, rwY + 3.4, { align: 'right' });
+          doc.setTextColor(51, 65, 85);
+          doc.text(`£${row.essentialCashNeed.toLocaleString()}`, 166, rwY + 3.4, { align: 'right' });
+        }
 
         doc.setFont('helvetica', 'bold');
         if (row.essentialStatus === 'Strong') doc.setTextColor(22, 101, 52);
@@ -9304,9 +9407,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const essDetailLbl = row.essentialCoveredByGuaranteed
           ? 'Covered'
           : `${row.essentialRunwayYears >= 25 ? '25+' : row.essentialRunwayYears}y (${row.essentialStatus})`;
-        doc.text(essDetailLbl, 194, rwY + 3.4, { align: 'right' });
+        doc.text(essDetailLbl, hasReviewablePipInRunway ? 194.5 : 194, rwY + 3.4, { align: 'right' });
         rwY += 4.8;
       });
+      if (hasReviewablePipInRunway) {
+        const statOnlyCoveredCount = runwayRowDetails.filter((d) => d.statOnlyCashNeed <= 1).length;
+        const inclPipCoveredCount = runwayRowDetails.filter((d) => d.row.essentialCoveredByGuaranteed).length;
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(5.4);
+        doc.setTextColor(100, 116, 139);
+        const essFootLines: string[] = doc.splitTextToSize(
+          `* Statutory Inc. (State Pension + DB + Annuity + Contractual) is separated from Reviewable (PIP) benefits (subject to DWP reassessment). Essential floor covered strictly by Statutory-only income in ${statOnlyCoveredCount}/${runwayRowDetails.length} yrs vs Incl.-PIP coverage in ${inclPipCoveredCount}/${runwayRowDetails.length} yrs; Net Ess. Draw reflects combined inflows.`,
+          182
+        );
+        doc.text(essFootLines, 14, rwY + 2.8);
+        rwY += essFootLines.length * 2.8 + 1.2;
+      }
 
       // Automated Engineering Self-Audit Assertions & External Verification Report (PASS / WARN / FAIL / EXTERNAL — FIX-20..26)
       const auditAssertions = pdfValidationReport.assertions;
@@ -9534,43 +9650,57 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       // IHT Parameters Callout Box
       doc.setFillColor(248, 250, 252);
-      doc.roundedRect(14, mc3Y, 182, 25.5, 3, 3, 'F');
+      doc.roundedRect(14, mc3Y, 182, 29.5, 3, 3, 'F');
       doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(14, mc3Y, 182, 25.5, 3, 3, 'D');
+      doc.roundedRect(14, mc3Y, 182, 29.5, 3, 3, 'D');
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
+      doc.setFontSize(7.8);
       doc.setTextColor(51, 65, 85);
 
-      doc.text('Main Home Valuation:', 18, mc3Y + 6);
+      doc.text('Main Home Valuation:', 18, mc3Y + 5.8);
       doc.setFont('helvetica', 'normal');
-      doc.text(`£${(ihtSettings.primaryResidenceValue || 0).toLocaleString()} @ ${ihtSettings.annualPropertyGrowthPercent || 3.0}% p.a.`, 58, mc3Y + 6);
+      doc.text(`£${(ihtSettings.primaryResidenceValue || 0).toLocaleString()} @ ${ihtSettings.annualPropertyGrowthPercent || 3.0}% p.a.`, 58, mc3Y + 5.8);
 
       doc.setFont('helvetica', 'bold');
-      doc.text('April 2027 Budget Pension Rule:', 110, mc3Y + 6);
+      doc.text('Finance Act 2026 s.71:', 108, mc3Y + 5.8);
       doc.setFont('helvetica', 'normal');
-      doc.text(ihtSettings.includePensionsInEstate ? 'Pensions Included in Estate' : 'Pensions Exempt', 160, mc3Y + 6);
+      doc.text(
+        ihtSettings.includePensionsInEstate ? 'Pensions In Estate (6 Apr 2027)' : 'Pensions Exempt',
+        192,
+        mc3Y + 5.8,
+        { align: 'right' }
+      );
 
       doc.setFont('helvetica', 'bold');
-      doc.text('Other Physical Assets:', 18, mc3Y + 12);
+      doc.text('Other Physical Assets:', 18, mc3Y + 11.8);
       doc.setFont('helvetica', 'normal');
-      doc.text(`£${(ihtSettings.otherTaxableAssets || 0).toLocaleString()}`, 58, mc3Y + 12);
+      doc.text(`£${(ihtSettings.otherTaxableAssets || 0).toLocaleString()}`, 58, mc3Y + 11.8);
 
       doc.setFont('helvetica', 'bold');
-      doc.text('Base Allowances (NRB + RNRB):', 110, mc3Y + 12);
+      doc.text('Base Allowances (NRB + RNRB):', 108, mc3Y + 11.8);
       doc.setFont('helvetica', 'normal');
       const baseAllowances = ihtSettings.passMainResidenceToDescendants
         ? (profile.isCouplePlanning ? '£650k NRB + £350k RNRB*' : '£325k NRB + £175k RNRB*')
         : (profile.isCouplePlanning ? '£650k NRB (RNRB N/A)' : '£325k NRB (RNRB N/A)');
-      doc.text(baseAllowances, 192, mc3Y + 12, { align: 'right' });
+      doc.text(baseAllowances, 192, mc3Y + 11.8, { align: 'right' });
 
       doc.setFont('helvetica', 'bold');
-      doc.text('Property Upsize / Downsize:', 18, mc3Y + 18.5);
+      doc.text('Property Upsize / Downsize:', 18, mc3Y + 18.0);
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
-      doc.text(propAdjSummary.length > 92 ? propAdjSummary.substring(0, 89) + '...' : propAdjSummary, 58, mc3Y + 18.5);
+      doc.setFontSize(7.3);
+      doc.text(propAdjSummary.length > 92 ? propAdjSummary.substring(0, 89) + '...' : propAdjSummary, 58, mc3Y + 18.0);
 
-      mc3Y += 28.5;
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(6.6);
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        'Statutory Basis: Finance Act 2026 s.71 (unused pensions in estate from 6 Apr 2027; thresholds frozen through 2030/31).',
+        18,
+        mc3Y + 24.8
+      );
+
+      mc3Y += 32.5;
 
       // Milestone Estate Table Header (Ages 80, 90, 100)
       doc.setFillColor(30, 41, 59);
@@ -9605,6 +9735,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           pen: res.pensionWealth,
           grossEstate: res.grossEstateValuation,
           netGross: res.netTaxableEstateBeforeAllowances,
+          baseNrb: res.baseNrb,
+          baseRnrb: res.baseRnrb,
+          rnrbStatusLabel: res.rnrbStatusLabel,
           totAllow: res.totalAllowances,
           ihtTax: res.netIhtLiability,
           netPassed: res.netPassedToHeirs,
@@ -9617,6 +9750,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const iht80 = calcIhtForAge(80);
       const iht90 = calcIhtForAge(90);
       const iht100 = calcIhtForAge(100);
+
+      const formatRnrbCell = (val: number, statusLabel: string): string => {
+        if (val > 0) return `£${Math.round(val).toLocaleString()}`;
+        const concise = (statusLabel || '')
+          .replace(/^£0\s*/i, '')
+          .replace(/^N\/A\s*/i, '')
+          .replace(/No Direct Descendants/i, 'No Descendants')
+          .replace(/Fully Tapered/i, 'Tapered')
+          .replace(/Deferred \(Spousal Exemption\)/i, '(Spousal Defer.)')
+          .replace(/No Main Residence/i, 'No Home')
+          .trim();
+        if (!concise) return '£0';
+        const wrapped = concise.startsWith('(') ? concise : `(${concise})`;
+        return `£0 ${wrapped}`;
+      };
 
       const ihtInfRateDec = (profile.expectedInflationRate ?? 2.5) / 100;
       const deflateIht = (nomVal: number, milestoneAge: number) =>
@@ -9642,15 +9790,35 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const trueNet90 = Math.max(0, netEstateBeforePenTax90 - (showPost75PenTax ? post75PenTax90 : 0));
       const trueNet100 = Math.max(0, netEstateBeforePenTax100 - (showPost75PenTax ? post75PenTax100 : 0));
 
-      const ihtTableRows = [
+      const ihtTableRows: Array<{
+        label: string;
+        a80: number;
+        a90: number;
+        a100: number;
+        a80Text?: string;
+        a90Text?: string;
+        a100Text?: string;
+        isTax?: boolean;
+        isNet?: boolean;
+      }> = [
         { label: 'Primary Residence Valuation', a80: iht80.prop, a90: iht90.prop, a100: iht100.prop },
-        { label: 'Unused Pension Wealth (Post-April 2027)', a80: iht80.pen, a90: iht90.pen, a100: iht100.pen },
+        { label: 'Unused Pension Wealth (FA 2026 s.71)', a80: iht80.pen, a90: iht90.pen, a100: iht100.pen },
         { label: 'Non-Pension Financial Assets (ISA/Cash)', a80: iht80.nonPen, a90: iht90.nonPen, a100: iht100.nonPen },
         { label: 'Gross Estate Valuation (Incl. Other Assets)', a80: iht80.grossEstate, a90: iht90.grossEstate, a100: iht100.grossEstate },
         ...(iht80.cumGifting > 0 || iht90.cumGifting > 0 || iht100.cumGifting > 0
           ? [{ label: 'Less: Cumulative Annual Gifting (Exempted)', a80: -iht80.cumGifting, a90: -iht90.cumGifting, a100: -iht100.cumGifting }]
           : []),
         { label: iht80.isSpouse ? 'Taxable Estate (1st Death, Spousal)' : 'Net Taxable Estate Before Allowances', a80: iht80.netGross, a90: iht90.netGross, a100: iht100.netGross },
+        { label: 'Nil-Rate Band (NRB, Frozen to 2030/31)', a80: iht80.baseNrb, a90: iht90.baseNrb, a100: iht100.baseNrb },
+        {
+          label: 'Residence NRB (After £2m Taper)',
+          a80: iht80.baseRnrb,
+          a90: iht90.baseRnrb,
+          a100: iht100.baseRnrb,
+          a80Text: formatRnrbCell(iht80.baseRnrb, iht80.rnrbStatusLabel),
+          a90Text: formatRnrbCell(iht90.baseRnrb, iht90.rnrbStatusLabel),
+          a100Text: formatRnrbCell(iht100.baseRnrb, iht100.rnrbStatusLabel),
+        },
         { label: 'Total Available Allowances (NRB + RNRB)', a80: iht80.totAllow, a90: iht90.totAllow, a100: iht100.totAllow },
         ...(iht80.isSpouse
           ? [
@@ -9692,25 +9860,101 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const r = Math.round(n || 0);
           return r < 0 ? `-£${Math.abs(r).toLocaleString()}` : `£${r.toLocaleString()}`;
         };
+        const hasCustomStr = Boolean(row.a80Text || row.a90Text || row.a100Text);
+        doc.setFontSize(8);
         doc.text(row.label, 18, mc3Y + 3.8);
-        doc.text(fmtIhtGbp(row.a80), 115, mc3Y + 3.8, { align: 'right' });
-        doc.text(fmtIhtGbp(row.a90), 153, mc3Y + 3.8, { align: 'right' });
-        doc.text(fmtIhtGbp(row.a100), 192, mc3Y + 3.8, { align: 'right' });
+        doc.setFontSize(hasCustomStr ? 6.8 : 8);
+        doc.text(row.a80Text ?? fmtIhtGbp(row.a80), 115, mc3Y + 3.8, { align: 'right' });
+        doc.text(row.a90Text ?? fmtIhtGbp(row.a90), 153, mc3Y + 3.8, { align: 'right' });
+        doc.text(row.a100Text ?? fmtIhtGbp(row.a100), 192, mc3Y + 3.8, { align: 'right' });
+        doc.setFontSize(8);
 
         mc3Y += row.isNet || row.isTax ? 5.5 : 5;
       });
 
       if (iht80.isSpouse) {
-        mc3Y += 4;
+        mc3Y += 3.5;
         doc.setFont('helvetica', 'italic');
-        doc.setFontSize(7.2);
+        doc.setFontSize(7.0);
         doc.setTextColor(100, 116, 139);
         const spouseNoteLines = doc.splitTextToSize(
           `* Spousal exemption applies on 1st death (£0 IHT). Estimated 2nd-death 40% IHT (passing to descendants, Nominal £): £${Math.round(iht80.secondDeathIht).toLocaleString()} (Age 80) | £${Math.round(iht90.secondDeathIht).toLocaleString()} (Age 90) | £${Math.round(iht100.secondDeathIht).toLocaleString()} (Age 100). Today's £ equivalent: £${deflateIht(iht80.secondDeathIht, 80).toLocaleString()} | £${deflateIht(iht90.secondDeathIht, 90).toLocaleString()} | £${deflateIht(iht100.secondDeathIht, 100).toLocaleString()}.`,
           182
         );
+        if (mc3Y + spouseNoteLines.length * 3.6 > 276) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Inheritance Tax & Estate Planning (Continued)', curPageNum);
+          mc3Y = 23;
+        }
         doc.text(spouseNoteLines, 14, mc3Y);
-        mc3Y += spouseNoteLines.length * 3.8 + 2;
+        mc3Y += spouseNoteLines.length * 3.6 + 2;
+      }
+
+      // Post-April 2027 IHT Mitigation Trade-Off Matrix (2nd Death @ Horizon, Nominal £)
+      const ihtTradeoffs = computeIhtStrategyTradeoffs(profile, projections);
+      if (ihtTradeoffs.length > 0) {
+        mc3Y += 3.5;
+        const tradeoffEvalAge = Math.min(projections[projections.length - 1]?.age ?? horizonAge, horizonAge);
+        const tradeoffBlockH = 4.6 + 5.6 + ihtTradeoffs.length * 5.2 + 3.5;
+        if (mc3Y + tradeoffBlockH > 274) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Inheritance Tax & Estate Planning (Continued)', curPageNum);
+          mc3Y = 23;
+        }
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.4);
+        doc.text(
+          `Post-April 2027 IHT Mitigation Trade-Off Matrix (2nd Death @ Age ${tradeoffEvalAge}, Nominal £)`,
+          14,
+          mc3Y
+        );
+        mc3Y += 4.0;
+
+        doc.setFillColor(30, 41, 59);
+        doc.rect(14, mc3Y, 182, 5.6, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(6.2);
+        doc.setFont('helvetica', 'bold');
+        doc.text('Strategy', 16, mc3Y + 3.9);
+        doc.text('Gross Estate', 102, mc3Y + 3.9, { align: 'right' });
+        doc.text('40% IHT', 123, mc3Y + 3.9, { align: 'right' });
+        doc.text('Post-75 Pen. Tax', 148, mc3Y + 3.9, { align: 'right' });
+        doc.text('Total Death Tax', 172, mc3Y + 3.9, { align: 'right' });
+        doc.text('Tax Saved', 194, mc3Y + 3.9, { align: 'right' });
+        mc3Y += 5.6;
+
+        doc.setFontSize(6.1);
+        ihtTradeoffs.forEach((tr, tIdx) => {
+          if (tIdx % 2 === 1) {
+            doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+            doc.rect(14, mc3Y, 182, 5.2, 'F');
+          }
+          doc.setFont('helvetica', tr.id === 'baseline' ? 'bold' : 'normal');
+          doc.setTextColor(51, 65, 85);
+          const stratLbl = tr.strategy.length > 48 ? `${tr.strategy.slice(0, 45)}...` : tr.strategy;
+          doc.text(stratLbl, 16, mc3Y + 3.6);
+          doc.setFont('helvetica', 'normal');
+          doc.text(`£${Math.round(tr.grossEstate).toLocaleString()}`, 102, mc3Y + 3.6, { align: 'right' });
+          doc.text(`£${Math.round(tr.ihtLiability).toLocaleString()}`, 123, mc3Y + 3.6, { align: 'right' });
+          doc.text(`£${Math.round(tr.post75PensionTax).toLocaleString()}`, 148, mc3Y + 3.6, { align: 'right' });
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(tr.totalDeathTaxes > 0 ? 185 : 22, tr.totalDeathTaxes > 0 ? 28 : 101, tr.totalDeathTaxes > 0 ? 28 : 52);
+          doc.text(`£${Math.round(tr.totalDeathTaxes).toLocaleString()}`, 172, mc3Y + 3.6, { align: 'right' });
+
+          const savedAmt = Math.max(0, Math.round(tr.taxSavedVsBaseline || 0));
+          doc.setTextColor(savedAmt > 0 ? 22 : 100, savedAmt > 0 ? 101 : 116, savedAmt > 0 ? 52 : 139);
+          doc.text(
+            tr.id === 'baseline' ? 'Baseline' : savedAmt > 0 ? `+£${savedAmt.toLocaleString()}` : '£0',
+            194,
+            mc3Y + 3.6,
+            { align: 'right' }
+          );
+          mc3Y += 5.2;
+        });
+        mc3Y += 1.5;
       }
 
       const maxProjIht = Math.max(
@@ -9723,9 +9967,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const gkParadoxPrefix = profile.dynamicSpendingRules?.enabled
           ? 'Guardrail-vs-IHT Paradox & Post-Age 75 Double-Taxation: Your Guyton-Klinger guardrails may cut your 60s–70s lifestyle while still leaving a large estate to HMRC. '
           : 'IHT Mitigation Strategy & Post-Age 75 Double-Taxation: ';
-        const ihtTipText = `${gkParadoxPrefix}Under post-April 2027 rules, unused DC pensions fall inside the estate for 40% IHT, and if death occurs at Age 75+, beneficiaries also pay Income Tax (20%–45%) on withdrawals — a combined drag of 52%–67% (*table estimates 20% basic rate on post-IHT pension residual; 40%–45% higher-rate beneficiaries pay more). Consider accelerating drawdowns within ${profile.isCouplePlanning ? "both spouses'" : 'your'} 20% band during your 60s–70s for higher lifestyle spending or IHT-exempt gifts.`;
+        const ihtTipText = `${gkParadoxPrefix}Under Finance Act 2026 s.71 (unused pensions in estate from 6 Apr 2027; thresholds frozen through 2030/31), unused DC pensions fall inside the estate for 40% IHT, and if death occurs at Age 75+, beneficiaries also pay Income Tax (20%–45%) on withdrawals — a combined drag of 52%–67% (*table estimates 20% basic rate on post-IHT pension residual; 40%–45% higher-rate beneficiaries pay more). Consider accelerating drawdowns within ${profile.isCouplePlanning ? "both spouses'" : 'your'} 20% band during your 60s–70s for higher lifestyle spending or IHT-exempt gifts.`;
         const ihtTipLines = doc.splitTextToSize(ihtTipText, 174);
         const tipBoxH = ihtTipLines.length * 3.6 + 5;
+        if (mc3Y + tipBoxH > 276) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Inheritance Tax & Estate Planning (Continued)', curPageNum);
+          mc3Y = 23;
+        }
         doc.setFillColor(254, 243, 199);
         doc.roundedRect(14, mc3Y, 182, tipBoxH, 2, 2, 'F');
         doc.setDrawColor(245, 158, 11);

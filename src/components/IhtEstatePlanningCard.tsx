@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { UserProfile, InvestmentPots, YearProjection, PetGift } from '../types';
 import { DEFAULT_IHT_SETTINGS } from '../utils/defaultData';
-import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint } from '../utils/ihtCalculator';
+import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint, computeIhtStrategyTradeoffs } from '../utils/ihtCalculator';
 import {
   Building2,
   ShieldAlert,
@@ -131,6 +131,11 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
     [profile, projections]
   );
 
+  const strategyTradeoffs = useMemo(
+    () => computeIhtStrategyTradeoffs(profile, projections),
+    [profile, projections]
+  );
+
   // Calculate estate valuation & IHT liability at milestone ages (80, 90, 100) via shared ihtCalculator
   const calculateMilestoneIht = (targetAge: number) => {
     const proj =
@@ -161,13 +166,13 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
               </h3>
               {!isStudioMode && (
                 <span className="bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 text-[10px] font-black px-2 py-0.5 rounded-full border border-indigo-200 dark:border-indigo-800 uppercase tracking-wider">
-                  April 2027 Budget Rules & Non-Pension Death Benefits
+                  Finance Act 2026 s.71 (From 6 April 2027) &amp; Non-Pension Rules
                 </span>
               )}
             </div>
             {!isStudioMode && (
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Project gross estate valuation at Ages 80, 90 & 100, Nil Rate Bands, non-pension asset rules (ISAs, GIAs, Cash), Spousal APS, CGT uplift, and 40% IHT liabilities.
+                Project gross estate valuation at Ages 80, 90 &amp; 100 under Finance Act 2026 s.71 (unused pensions in estate from 6 April 2027; IHT thresholds frozen through 2030/31), Nil-Rate Bands, RNRB £2m taper, Spousal APS, CGT uplift, and 40% IHT liabilities.
               </p>
             )}
           </div>
@@ -366,6 +371,31 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
                     <td className="py-2.5 px-4 font-semibold">£{milestone100.grossNonPensionWealth.toLocaleString()}</td>
                   </tr>
                   <tr className="bg-slate-50/50 dark:bg-slate-800/30">
+                    <td className="py-2.5 px-4 font-bold text-slate-800 dark:text-slate-200">Nil-Rate Band (NRB)</td>
+                    <td className="py-2.5 px-4 font-semibold text-indigo-600 dark:text-indigo-400">£{milestone80.baseNrb.toLocaleString()}</td>
+                    <td className="py-2.5 px-4 font-semibold text-indigo-600 dark:text-indigo-400">£{milestone90.baseNrb.toLocaleString()}</td>
+                    <td className="py-2.5 px-4 font-semibold text-indigo-600 dark:text-indigo-400">£{milestone100.baseNrb.toLocaleString()}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-4 font-bold text-slate-800 dark:text-slate-200">Residence NRB (After £2m Taper)</td>
+                    {[milestone80, milestone90, milestone100].map((m) => (
+                      <td key={`rnrb-${m.age}`} className="py-2.5 px-4">
+                        <div className="font-semibold text-indigo-600 dark:text-indigo-400">
+                          £{m.baseRnrb.toLocaleString()}
+                        </div>
+                        <div
+                          className={`text-[10px] font-bold ${
+                            m.rnrbTaperLoss > 0
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {m.rnrbStatusLabel}
+                        </div>
+                      </td>
+                    ))}
+                  </tr>
+                  <tr className="bg-slate-50/50 dark:bg-slate-800/30">
                     <td className="py-2.5 px-4 font-bold text-slate-800 dark:text-slate-200">Total Available IHT Allowances (NRB + RNRB)</td>
                     <td className="py-2.5 px-4 font-bold text-indigo-600 dark:text-indigo-400">£{milestone80.totalAllowances.toLocaleString()}</td>
                     <td className="py-2.5 px-4 font-bold text-indigo-600 dark:text-indigo-400">£{milestone90.totalAllowances.toLocaleString()}</td>
@@ -385,6 +415,79 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
                   </tr>
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {/* Post-April 2027 IHT Strategy Trade-Off Table */}
+          {!isStudioMode && strategyTradeoffs.length > 0 && (
+            <div className="rounded-2xl border border-indigo-200/80 dark:border-indigo-900/60 bg-indigo-50/30 dark:bg-indigo-950/20 overflow-hidden">
+              <div className="px-4 py-3 border-b border-indigo-200/70 dark:border-indigo-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                <div className="flex items-center gap-2">
+                  <Scale className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <h4 className="font-extrabold text-slate-900 dark:text-white text-xs">
+                    Post-April 2027 IHT Strategy Trade-Off Comparison (Finance Act 2026 s.71)
+                  </h4>
+                </div>
+                <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                  2nd-Death Descendants Basis · Thresholds Frozen Through 2030/31
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 font-extrabold uppercase text-[10px] tracking-wider border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="py-2.5 px-4">Strategy</th>
+                      <th className="py-2.5 px-4 text-right">Gross Estate</th>
+                      <th className="py-2.5 px-4 text-right">Total Death Taxes</th>
+                      <th className="py-2.5 px-4 text-right">Net Estate to Heirs</th>
+                      <th className="py-2.5 px-4 text-right">Tax Saved vs Baseline</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900/80">
+                    {strategyTradeoffs.map((row) => (
+                      <tr
+                        key={row.id}
+                        className={
+                          row.id === 'baseline'
+                            ? 'bg-slate-50/60 dark:bg-slate-800/30'
+                            : 'hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 transition-colors'
+                        }
+                      >
+                        <td className="py-2.5 px-4 font-bold text-slate-800 dark:text-slate-100">
+                          {row.strategy}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-semibold text-slate-700 dark:text-slate-300">
+                          £{row.grossEstate.toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          <div className="font-bold text-rose-600 dark:text-rose-400">
+                            £{row.totalDeathTaxes.toLocaleString()}
+                          </div>
+                          {row.post75PensionTax > 0 && (
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              IHT £{row.ihtLiability.toLocaleString()} + Post-75 £{row.post75PensionTax.toLocaleString()}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-extrabold text-slate-900 dark:text-white">
+                          £{row.netEstateToHeirs.toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-extrabold">
+                          {row.id === 'baseline' ? (
+                            <span className="text-slate-400">—</span>
+                          ) : row.taxSavedVsBaseline > 0 ? (
+                            <span className="text-emerald-600 dark:text-emerald-400">
+                              +£{row.taxSavedVsBaseline.toLocaleString()}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500 dark:text-slate-400">£0</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
@@ -977,7 +1080,7 @@ export const IhtEstatePlanningCard: React.FC<IhtEstatePlanningCardProps> = ({
                     </li>
                     <li className="flex items-start gap-2 text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
                       <span>
-                        <em>April 2027 Budget Reform:</em> Pension pots become subject to 40% IHT in the estate, followed by marginal Income Tax if drawn post-75.
+                        <em>Finance Act 2026 s.71 (from 6 April 2027):</em> Unused pension pots enter the estate for 40% IHT (IHT thresholds frozen through 2030/31), followed by marginal Income Tax if drawn post-75.
                       </span>
                     </li>
                   </ul>

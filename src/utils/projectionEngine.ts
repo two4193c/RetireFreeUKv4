@@ -3504,6 +3504,7 @@ function parseAnnuityTypeConfig(type?: string) {
             skipInflationOnNegativeReturn: Boolean(rules.skipInflationOnNegativeReturn),
             suspendCutsInLateRetirement: Boolean(rules.suspendCutsInLateRetirement),
             lateRetirementSuspensionYears: 12,
+            minSafeWithdrawalRateFloorPercent: rules.minSafeWithdrawalRateFloorPercent,
             floorMultiplier,
             suppressProsperityRaise: hasMajorCapitalOutflowAtAge(profile, age) || phasedTaxFreeIncomeThisYear > 0 || !canAccessPension,
           });

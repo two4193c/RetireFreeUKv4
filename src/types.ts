@@ -397,6 +397,12 @@ export interface DynamicSpendingRules {
   skipInflationOnNegativeReturn: boolean;
   phaseAwareGuardrails?: boolean; // Anchors guardrails to planned spending phases to prevent false cuts on stepped lifestyle phases
   suspendCutsInLateRetirement?: boolean; // Jonathan Guyton's "Rule of 10-15 Years": suspends capital preservation cuts in final 10-12 years / age 80+
+  /**
+   * Optional absolute minimum SWR floor (e.g. `3.5`%) below which Guyton-Klinger
+   * Capital Preservation cuts will not fire even if `currentNetRate > initialRate * (1 + threshold)`
+   * — preventing false-alarm cuts when starting SWR is very low (e.g. 2.4%).
+   */
+  minSafeWithdrawalRateFloorPercent?: number;
   targetStartingWithdrawalRate?: number; // e.g. 5.2 (%)
   initialSpendingAmount?: number; // e.g. £52,000 (£/yr)
   swrBaselineSource?: 'plan' | 'calculator' | 'gk_optimal' | 'bengen' | 'conservative';

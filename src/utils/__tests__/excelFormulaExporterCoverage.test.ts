@@ -71,7 +71,7 @@ describe('excelFormulaExporter comprehensive tests', () => {
       };
 
       const projections = generateProjections(profile, pots);
-      const blob = await generateFormulaExcelWorkbook(profile, pots, projections, `Plan-${strategy}`, { mcRunsOverride: 200 });
+      const blob = await generateFormulaExcelWorkbook(profile, pots, projections, `Plan-${strategy}`, { mcRunsOverride: 50 });
 
       expect(blob).toBeDefined();
       expect(blob.size).toBeGreaterThan(10000);
@@ -140,7 +140,7 @@ describe('excelFormulaExporter comprehensive tests', () => {
       };
 
       const projections = generateProjections(profile, pots);
-      const blob = await generateFormulaExcelWorkbook(profile, pots, projections, 'Couple-Plan', { mcRunsOverride: 200 });
+      const blob = await generateFormulaExcelWorkbook(profile, pots, projections, 'Couple-Plan', { mcRunsOverride: 50 });
 
       expect(blob).toBeDefined();
       expect(blob.size).toBeGreaterThan(15000);

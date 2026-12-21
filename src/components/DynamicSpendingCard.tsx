@@ -465,8 +465,13 @@ export const DynamicSpendingCard: React.FC<DynamicSpendingCardProps> = ({
       ? (effectiveNetStartingSpend / startingWealth) * 100
       : effectiveInitialRate;
 
-  const effectiveUpperGuardrailRate =
+  const rawUpperGuardrailRate =
     Math.round(effectiveNetInitialRate * (1 + (rules.capitalPreservationThresholdPercent ?? 20) / 100) * 100) / 100;
+  const safeFloorGatePct =
+    rules.minSafeWithdrawalRateFloorPercent && rules.minSafeWithdrawalRateFloorPercent > 0
+      ? rules.minSafeWithdrawalRateFloorPercent
+      : 0;
+  const effectiveUpperGuardrailRate = Math.max(rawUpperGuardrailRate, safeFloorGatePct);
   const effectiveLowerGuardrailRate =
     Math.round(effectiveNetInitialRate * (1 - (rules.prosperityThresholdPercent ?? 20) / 100) * 100) / 100;
   const effectiveUpperTriggerPot =
@@ -1078,6 +1083,64 @@ export const DynamicSpendingCard: React.FC<DynamicSpendingCardProps> = ({
                 <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-slate-600 peer-checked:bg-emerald-500"></div>
               </label>
             </div>
+
+            {/* Upgrade 3: Safe-Floor SWR Gate (%) */}
+            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-teal-500 shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="font-bold text-slate-800 dark:text-slate-200 text-xs flex items-center gap-1.5 flex-wrap">
+                    <span>Safe-Floor SWR Gate (%)</span>
+                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                      False-Alarm Shield
+                    </span>
+                  </h4>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Prevents false-alarm Capital Preservation cuts while your net withdrawal rate remains safely below this floor (e.g. 3.5% UK SWR), even if your starting SWR is very low.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5 shrink-0 self-end sm:self-center">
+                {(rules.minSafeWithdrawalRateFloorPercent ?? 0) > 0 && (
+                  <div className="relative">
+                    <input
+                      type="number"
+                      aria-label="Safe-Floor SWR Gate (%)"
+                      min="0.5"
+                      max="6.0"
+                      step="0.1"
+                      value={rules.minSafeWithdrawalRateFloorPercent ?? 3.5}
+                      onChange={(e) => {
+                        const parsed = parseFloat(e.target.value);
+                        updateField('dynamicSpendingRules', {
+                          ...rules,
+                          minSafeWithdrawalRateFloorPercent: Number.isFinite(parsed)
+                            ? Math.max(0.5, Math.min(6.0, parsed))
+                            : 3.5,
+                        });
+                      }}
+                      className="w-20 bg-white dark:bg-slate-900 border border-teal-300 dark:border-teal-700 rounded-lg px-2 py-1 pr-6 text-xs font-extrabold text-teal-700 dark:text-teal-300 focus:ring-2 focus:ring-teal-500"
+                    />
+                    <span className="absolute right-2 top-1 text-xs font-bold text-slate-400">%</span>
+                  </div>
+                )}
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    aria-label="Enable Safe-Floor SWR Gate"
+                    className="sr-only peer"
+                    checked={(rules.minSafeWithdrawalRateFloorPercent ?? 0) > 0}
+                    onChange={(e) =>
+                      updateField('dynamicSpendingRules', {
+                        ...rules,
+                        minSafeWithdrawalRateFloorPercent: e.target.checked ? 3.5 : 0,
+                      })
+                    }
+                  />
+                  <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-slate-600 peer-checked:bg-teal-500"></div>
+                </label>
+              </div>
+            </div>
           </div>
 
           {/* Two-Stage Guyton-Klinger Rules Optimiser */}
@@ -1169,20 +1232,23 @@ export const DynamicSpendingCard: React.FC<DynamicSpendingCardProps> = ({
                             </span>
                           </div>
                           <div className="bg-slate-50 dark:bg-slate-800/70 rounded-lg px-2 py-1">
-                            <span className="text-slate-400 block">Median Spend (P50)</span>
-                            <span className="font-extrabold text-emerald-700 dark:text-emerald-400">
-                              £{item.summary.avgLifetimeRealSpendingP50.toLocaleString()}/yr
+                            <span className="text-slate-400 block">Real Spend (P10/P25/P50)</span>
+                            <span className="font-extrabold text-emerald-700 dark:text-emerald-400 block">
+                              P50 £{item.summary.avgLifetimeRealSpendingP50.toLocaleString()}/yr
+                            </span>
+                            <span className="text-[9px] font-semibold text-slate-500 dark:text-slate-400">
+                              P10 £{Math.round((item.summary.avgLifetimeRealSpendingP10 ?? item.summary.avgLifetimeRealSpendingP25) / 1000)}k · P25 £{Math.round(item.summary.avgLifetimeRealSpendingP25 / 1000)}k
                             </span>
                           </div>
                           <div className="bg-slate-50 dark:bg-slate-800/70 rounded-lg px-2 py-1">
-                            <span className="text-slate-400 block">P25 – P75 Band</span>
+                            <span className="text-slate-400 block">Below-Target / &gt;10% Cut</span>
+                            <span className="font-extrabold text-rose-600 dark:text-rose-400">
+                              {item.summary.pctRunsWithBelowTargetCut ?? item.summary.pctRunsWithAnyCut}% / {item.summary.pctRunsWithMaterialCut ?? 0}%
+                            </span>
+                          </div>
+                          <div className="bg-slate-50 dark:bg-slate-800/70 rounded-lg px-2 py-1">
+                            <span className="text-slate-400 block">Any Guardrail Trim</span>
                             <span className="font-bold text-slate-700 dark:text-slate-200">
-                              £{Math.round(item.summary.avgLifetimeRealSpendingP25 / 1000)}k–£{Math.round(item.summary.avgLifetimeRealSpendingP75 / 1000)}k
-                            </span>
-                          </div>
-                          <div className="bg-slate-50 dark:bg-slate-800/70 rounded-lg px-2 py-1">
-                            <span className="text-slate-400 block">Runs w/ Cut</span>
-                            <span className="font-bold text-rose-600 dark:text-rose-400">
                               {item.summary.pctRunsWithAnyCut}% ({item.summary.avgCutsPerRun}/run)
                             </span>
                           </div>
@@ -2770,6 +2836,67 @@ export const DynamicSpendingCard: React.FC<DynamicSpendingCardProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Stochastic Monte Carlo Guardrail Cut & Real Spending Telemetry */}
+            {monteCarloResult?.dynamicSpendingSummary && (
+              <div className="p-3.5 bg-white dark:bg-slate-800 rounded-xl border border-indigo-200/80 dark:border-indigo-800/60 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>Monte Carlo Guardrail Cut &amp; Real Spending Distribution</span>
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                    Measured vs Original Real Target (£{Math.round(monteCarloResult.dynamicSpendingSummary.avgBaselineRealSpending).toLocaleString()}/yr)
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                  <div className="p-2.5 rounded-lg bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50">
+                    <div className="text-[10px] font-bold uppercase text-rose-700 dark:text-rose-300">
+                      True Below-Target Cuts
+                    </div>
+                    <div className="text-sm font-black text-rose-700 dark:text-rose-300 mt-0.5">
+                      {monteCarloResult.dynamicSpendingSummary.pctRunsWithBelowTargetCut ?? monteCarloResult.dynamicSpendingSummary.pctRunsWithAnyCut}%
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Drops &lt;99.5% of Original Target
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/50">
+                    <div className="text-[10px] font-bold uppercase text-amber-700 dark:text-amber-300">
+                      Material &gt;10% Cuts
+                    </div>
+                    <div className="text-sm font-black text-amber-700 dark:text-amber-300 mt-0.5">
+                      {monteCarloResult.dynamicSpendingSummary.pctRunsWithMaterialCut ?? 0}%
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Drops &lt;90% of Original Target
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700">
+                    <div className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">
+                      Any Guardrail Trim
+                    </div>
+                    <div className="text-sm font-black text-slate-800 dark:text-slate-100 mt-0.5">
+                      {monteCarloResult.dynamicSpendingSummary.pctRunsWithAnyCut}%
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Incl. trims of prior raises ({monteCarloResult.dynamicSpendingSummary.avgCutsPerRun}/run)
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/50">
+                    <div className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                      P10 / P25 / P50 Real Spending
+                    </div>
+                    <div className="text-sm font-black text-emerald-700 dark:text-emerald-300 mt-0.5">
+                      £{Math.round(monteCarloResult.dynamicSpendingSummary.avgLifetimeRealSpendingP50).toLocaleString()}/yr
+                    </div>
+                    <div className="text-[10px] text-slate-600 dark:text-slate-300 font-semibold">
+                      P10 £{Math.round(monteCarloResult.dynamicSpendingSummary.avgLifetimeRealSpendingP10 ?? monteCarloResult.dynamicSpendingSummary.avgLifetimeRealSpendingP25).toLocaleString()} · P25 £{Math.round(monteCarloResult.dynamicSpendingSummary.avgLifetimeRealSpendingP25).toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Triggered Events Ledger Toggle & Details */}
             {triggeredEvents.length > 0 && (

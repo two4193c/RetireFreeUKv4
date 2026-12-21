@@ -22,6 +22,8 @@ export interface IhtMilestoneResult {
   netTaxableEstateBeforeAllowances: number;
   baseNrb: number;
   baseRnrb: number;
+  rnrbTaperLoss: number;
+  rnrbStatusLabel: string;
   totalAllowances: number;
   charityDeduction: number;
   isCharityRateUnlocked: boolean;
@@ -209,17 +211,37 @@ export function calculateIhtAtAge(
   const baseNrb = remainingNrbAfterPets;
 
   let baseRnrb = 0;
-  if (iht.passMainResidenceToDescendants && propertyValue > 0 && !isSpouseTransfer) {
+  let rnrbTaperLoss = 0;
+  let rnrbStatusLabel = 'Full RNRB';
+  if (!iht.passMainResidenceToDescendants) {
+    rnrbTaperLoss = 0;
+    rnrbStatusLabel = 'N/A (No Direct Descendants)';
+  } else if (isSpouseTransfer) {
+    rnrbTaperLoss = 0;
+    rnrbStatusLabel = 'Deferred (Spousal Exemption)';
+  } else {
     const statutoryRnrbMax = isCouple ? 350000 : 175000;
     const eligibleResidence = isMixedBeneficiary ? Math.round(propertyValue * 0.5) : propertyValue;
-    baseRnrb = Math.min(eligibleResidence, statutoryRnrbMax);
+    const unTaperedRnrb = propertyValue > 0 ? Math.min(eligibleResidence, statutoryRnrbMax) : 0;
+    baseRnrb = unTaperedRnrb;
 
     // HMRC Tapering Rule: RNRB tapers by £1 for every £2 gross estate exceeds £2,000,000
     const taperThreshold = 2000000;
-    if (grossEstateForTaper > taperThreshold) {
+    if (baseRnrb > 0 && grossEstateForTaper > taperThreshold) {
       const excess = grossEstateForTaper - taperThreshold;
       const reduction = Math.floor(excess / 2);
       baseRnrb = Math.max(0, baseRnrb - reduction);
+    }
+
+    rnrbTaperLoss = Math.max(0, unTaperedRnrb - baseRnrb);
+    if (baseRnrb === 0 && rnrbTaperLoss > 0) {
+      rnrbStatusLabel = isCouple ? '£0 (Fully Tapered >£2.7m)' : '£0 (Fully Tapered >£2.35m)';
+    } else if (rnrbTaperLoss > 0) {
+      rnrbStatusLabel = `Tapered (-£${Math.round(rnrbTaperLoss / 1000)}k)`;
+    } else if (propertyValue <= 0) {
+      rnrbStatusLabel = '£0 (No Main Residence)';
+    } else {
+      rnrbStatusLabel = 'Full RNRB';
     }
   }
 
@@ -285,6 +307,8 @@ export function calculateIhtAtAge(
     netTaxableEstateBeforeAllowances,
     baseNrb,
     baseRnrb,
+    rnrbTaperLoss,
+    rnrbStatusLabel,
     totalAllowances,
     charityDeduction,
     isCharityRateUnlocked,
@@ -448,4 +472,152 @@ export function calculateSpaSurplusSpendingCheckpoint(
     charityRateAlreadyUnlocked: finalRes.isCharityRateUnlocked,
     wasBasicBandCapped,
   };
+}
+
+export interface IhtStrategyTradeoffRow {
+  id: 'baseline' | 'annual_gifting' | 'post_spa_drawdown_pets';
+  strategy: string;
+  grossEstate: number;
+  totalAllowances: number;
+  ihtLiability: number;
+  post75PensionTax: number;
+  totalDeathTaxes: number;
+  netEstateToHeirs: number;
+  taxSavedVsBaseline: number;
+}
+
+function resolveProjectionEndAge(profile: UserProfile): number {
+  const raw =
+    Number(
+      profile.monteCarloParams?.maxAge ??
+        (profile.maximizedSpendConfig?.targetEndAge || profile.lifeExpectancyAge || 95)
+    ) || 95;
+  const minAge = (Number(profile.currentAge) || 0) + 1;
+  return Math.max(minAge, Math.min(100, Math.floor(raw)));
+}
+
+/**
+ * Evaluates 2nd-death (descendants) IHT & post-75 pension tax exposure at evalAge (defaulting to
+ * projection horizon end, e.g. Age 100) across 3 comparable strategies:
+ * 1. Baseline (Current Plan)
+ * 2. Annual Exempt Gifting (£6k/yr Couple / £3k/yr Single)
+ * 3. Post-SPA 20%-Band Drawdown / PETs (Ages SPA–85)
+ */
+export function computeIhtStrategyTradeoffs(
+  profile: UserProfile,
+  projections: YearProjection[],
+  evalAge?: number
+): IhtStrategyTradeoffRow[] {
+  if (!projections || projections.length === 0) return [];
+
+  const maxProjAge = projections[projections.length - 1]?.age ?? resolveProjectionEndAge(profile);
+  const resolvedEvalAge = Math.min(maxProjAge, evalAge ?? resolveProjectionEndAge(profile));
+  const pObj = projections.find((p) => p.age === resolvedEvalAge) || projections[projections.length - 1];
+  if (!pObj) return [];
+
+  const iht = profile.ihtSettings || DEFAULT_IHT_SETTINGS;
+  const isCouple = Boolean(profile.isCouplePlanning);
+  const secondDeathProfile: UserProfile = {
+    ...profile,
+    ihtSettings: {
+      ...iht,
+      nonPensionBeneficiary: 'descendants',
+    },
+  };
+
+  // 1. Baseline (Current Plan)
+  const baselineRes = calculateIhtAtAge(secondDeathProfile, pObj, resolvedEvalAge);
+  const baselineTotalDeathTaxes = baselineRes.netIhtLiability + baselineRes.post75BeneficiaryIncomeTax;
+
+  const baselineRow: IhtStrategyTradeoffRow = {
+    id: 'baseline',
+    strategy: 'Baseline (Current Plan)',
+    grossEstate: baselineRes.grossEstateValuation,
+    totalAllowances: baselineRes.totalAllowances,
+    ihtLiability: baselineRes.netIhtLiability,
+    post75PensionTax: baselineRes.post75BeneficiaryIncomeTax,
+    totalDeathTaxes: baselineTotalDeathTaxes,
+    netEstateToHeirs: baselineRes.netPassedToHeirsAfterPensionTax,
+    taxSavedVsBaseline: 0,
+  };
+
+  // 2. Annual Exempt Gifting (£6k/yr Couple / £3k/yr Single)
+  const exemptAnnual = isCouple ? 6000 : 3000;
+  const giftingProfile: UserProfile = {
+    ...secondDeathProfile,
+    ihtSettings: {
+      ...secondDeathProfile.ihtSettings!,
+      annualGiftingEnabled: true,
+      annualGiftingStrategy: exemptAnnual,
+    },
+  };
+  const giftingRes = calculateIhtAtAge(giftingProfile, pObj, resolvedEvalAge);
+  const giftingTotalDeathTaxes = giftingRes.netIhtLiability + giftingRes.post75BeneficiaryIncomeTax;
+  const giftingRow: IhtStrategyTradeoffRow = {
+    id: 'annual_gifting',
+    strategy: isCouple ? 'Annual Exempt Gifting (£6k/yr Couple)' : 'Annual Exempt Gifting (£3k/yr Single)',
+    grossEstate: Math.max(0, giftingRes.grossEstateValuation - giftingRes.cumulativeAnnualGifting),
+    totalAllowances: giftingRes.totalAllowances,
+    ihtLiability: giftingRes.netIhtLiability,
+    post75PensionTax: giftingRes.post75BeneficiaryIncomeTax,
+    totalDeathTaxes: giftingTotalDeathTaxes,
+    netEstateToHeirs: giftingRes.netPassedToHeirsAfterPensionTax,
+    taxSavedVsBaseline: baselineTotalDeathTaxes - giftingTotalDeathTaxes,
+  };
+
+  // 3. Post-SPA 20%-Band Drawdown / PETs (Ages SPA–85)
+  const spaCheckpoint = calculateSpaSurplusSpendingCheckpoint(profile, projections, resolvedEvalAge);
+  const defaultSpaAge = (profile.statePensionAge || 67) + (profile.statePensionDeferralYears || 0);
+  const windowLabel = spaCheckpoint
+    ? `Ages ${spaCheckpoint.spaStartAge}–${spaCheckpoint.windowEndAge}`
+    : `Ages ${defaultSpaAge}–${Math.min(85, resolvedEvalAge)}`;
+
+  let drawdownRes = baselineRes;
+  if (spaCheckpoint) {
+    const currentAge = profile.currentAge || 35;
+    const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
+    const deflator = Math.pow(1 + infRate, Math.max(0, resolvedEvalAge - currentAge));
+    const decumNomPct = getEffectiveDecumulationReturn(
+      profile.postRetirementReturn ?? profile.expectedInvestmentReturn ?? 6.0,
+      profile.assetAllocationSplit,
+      profile.investmentFees
+    );
+    const rawRealReturn = (1 + decumNomPct / 100) / Math.max(1e-6, 1 + infRate) - 1;
+    const rReal = Math.max(0.005, Math.min(0.06, rawRealReturn));
+    const postWindowYears = Math.max(0, spaCheckpoint.evalAge - spaCheckpoint.windowEndAge);
+    const fvFactor =
+      rReal > 0.0001
+        ? ((Math.pow(1 + rReal, spaCheckpoint.windowYears) - 1) / rReal) * Math.pow(1 + rReal, postWindowYears)
+        : spaCheckpoint.windowYears;
+    const drawnTerminalReal = Math.min(
+      spaCheckpoint.spendableIhtSurplusReal,
+      Math.round(spaCheckpoint.grossAnnualExtraReal * fvFactor)
+    );
+    const nominalReduction = Math.round(drawnTerminalReal * deflator);
+    const pensionPotNominal = Math.round(pObj.pensionPot || 0);
+    const pensionReductionNominal = Math.min(pensionPotNominal, Math.max(0, nominalReduction));
+
+    if (pensionReductionNominal > 0) {
+      const reducedProjectionRow: YearProjection = {
+        ...pObj,
+        pensionPot: Math.max(0, pensionPotNominal - pensionReductionNominal),
+      };
+      drawdownRes = calculateIhtAtAge(secondDeathProfile, reducedProjectionRow, resolvedEvalAge);
+    }
+  }
+
+  const drawdownTotalDeathTaxes = drawdownRes.netIhtLiability + drawdownRes.post75BeneficiaryIncomeTax;
+  const drawdownRow: IhtStrategyTradeoffRow = {
+    id: 'post_spa_drawdown_pets',
+    strategy: `Post-SPA 20%-Band Drawdown / PETs (${windowLabel})`,
+    grossEstate: drawdownRes.grossEstateValuation,
+    totalAllowances: drawdownRes.totalAllowances,
+    ihtLiability: drawdownRes.netIhtLiability,
+    post75PensionTax: drawdownRes.post75BeneficiaryIncomeTax,
+    totalDeathTaxes: drawdownTotalDeathTaxes,
+    netEstateToHeirs: drawdownRes.netPassedToHeirsAfterPensionTax,
+    taxSavedVsBaseline: Math.max(0, baselineTotalDeathTaxes - drawdownTotalDeathTaxes),
+  };
+
+  return [baselineRow, giftingRow, drawdownRow];
 }
