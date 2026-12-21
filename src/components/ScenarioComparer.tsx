@@ -3,6 +3,7 @@ import { PlannerScenario, UserProfile, YearProjection, InvestmentPots } from '..
 import { calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getProjectedPensionAtTakeAge } from '../utils/ukTaxEngine';
 import { generateProjections, getTargetIncomeForAge, getProjectionEndAge } from '../utils/projectionEngine';
 import { calculateIhtAtAge } from '../utils/ihtCalculator';
+import { formatCsvRow } from '../utils/csvUtils';
 import { DEFAULT_IHT_SETTINGS, DEFAULT_POTS, getPotTotals, sanitizePots, sanitizeProfile } from '../utils/defaultData';
 import {
   ResponsiveContainer,
@@ -606,17 +607,17 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
       penA: pA?.pensionPot || 0,
       isaA: pA?.isaPot || 0,
       cashA: pA?.cashGiaPot || 0,
-      incA: pA?.netRetirementIncome || 0,
+      incA: pA ? (pA.netLivingIncome ?? pA.netRetirementIncome ?? 0) : 0,
       potB,
       penB: pB?.pensionPot || 0,
       isaB: pB?.isaPot || 0,
       cashB: pB?.cashGiaPot || 0,
-      incB: pB?.netRetirementIncome || 0,
+      incB: pB ? (pB.netLivingIncome ?? pB.netRetirementIncome ?? 0) : 0,
       potC,
       penC: pC?.pensionPot || 0,
       isaC: pC?.isaPot || 0,
       cashC: pC?.cashGiaPot || 0,
-      incC: pC?.netRetirementIncome || 0,
+      incC: pC ? (pC.netLivingIncome ?? pC.netRetirementIncome ?? 0) : 0,
       diff,
     };
   });
@@ -636,7 +637,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
     ];
 
     const rows = milestoneComparison.map((m) =>
-      [
+      formatCsvRow([
         m.age,
         m.year,
         Math.round(m.potA),
@@ -644,9 +645,9 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
         Math.round(m.potB),
         Math.round(m.incB),
         ...(showScenarioC ? [Math.round(m.potC), Math.round(m.incC)] : [Math.round(m.diff)]),
-      ].join(',')
+      ])
     );
-    const csvStr = [headers.join(','), ...rows].join('\n');
+    const csvStr = [formatCsvRow(headers), ...rows].join('\n');
     const blob = new Blob(['\uFEFF' + csvStr], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

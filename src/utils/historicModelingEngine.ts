@@ -901,7 +901,6 @@ export function runHistoricModelingSimulation(
 
       // Upfront PCLS - Primary
       if (
-        isRetired &&
         isUpfrontPrimary &&
         !pclsTaken &&
         age >= lumpSumTakeAge &&
@@ -915,9 +914,9 @@ export function runHistoricModelingSimulation(
           .reduce((sum, db) => sum + db.taxFreeLumpSum, 0);
         const remainingLsa = Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn - pendingPrimaryDbLumpSum);
         const pclsAmount = Math.min(primaryUncrystallisedPot * lumpSumPercent, remainingLsa);
-        
-        primaryCrystallisedPot += (primaryUncrystallisedPot - pclsAmount);
-        primaryUncrystallisedPot = 0;
+        const grossCrystallised = Math.min(primaryUncrystallisedPot, pclsAmount * 4);
+        primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - grossCrystallised);
+        primaryCrystallisedPot += Math.max(0, grossCrystallised - pclsAmount);
         
         primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
         pensionPot = primaryPensionPot + partnerPensionPot;
@@ -932,7 +931,6 @@ export function runHistoricModelingSimulation(
         profile.isCouplePlanning &&
         isUpfrontPartner &&
         !partnerDead && !partnerPclsTaken &&
-        partnerAge >= partnerRetireAge &&
         partnerAge >= partnerLumpSumTakeAge &&
         partnerCanAccessPension &&
         partnerUncrystallisedPot > 0 &&
@@ -944,9 +942,9 @@ export function runHistoricModelingSimulation(
           .reduce((sum, db) => sum + db.taxFreeLumpSum, 0);
         const remainingLsa = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn - pendingPartnerDbLumpSum);
         const partnerPclsAmount = Math.min(partnerUncrystallisedPot * lumpSumPercent, remainingLsa);
-        
-        partnerCrystallisedPot += (partnerUncrystallisedPot - partnerPclsAmount);
-        partnerUncrystallisedPot = 0;
+        const grossCrystallised = Math.min(partnerUncrystallisedPot, partnerPclsAmount * 4);
+        partnerUncrystallisedPot = Math.max(0, partnerUncrystallisedPot - grossCrystallised);
+        partnerCrystallisedPot += Math.max(0, grossCrystallised - partnerPclsAmount);
         
         partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
         pensionPot = primaryPensionPot + partnerPensionPot;

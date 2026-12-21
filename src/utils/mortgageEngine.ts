@@ -1,4 +1,5 @@
 import { MortgageDebtConfig, UserProfile } from '../types';
+import { getEffectiveRetirementAge } from './dateAgeUtils';
 
 export interface AnnualMortgageStep {
   age: number;
@@ -63,7 +64,7 @@ export function computeMortgageSchedule(
   }
 
   const startAge = Math.max(18, profile.currentAge || 35);
-  const retireAge = Math.max(startAge, profile.targetRetirementAge || 60);
+  const retireAge = Math.max(startAge, getEffectiveRetirementAge(profile, false));
   const totalTermMonths = Math.max(
     1,
     Math.round((m.remainingTermYears ?? 20) * 12 + (m.remainingTermMonths ?? 0))

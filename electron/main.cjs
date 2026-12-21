@@ -74,14 +74,36 @@ Return ONLY a valid JSON object matching this TypeScript format:
   "nextSteps": ["Actionable step 1", "Actionable step 2"]
 }`;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      temperature: 0.2,
-    },
-  });
+  const GEMINI_TIMEOUT_MS = 30_000;
+  let timeoutHandle;
+  let response;
+  try {
+    response = await Promise.race([
+      ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.2,
+          abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+        },
+      }),
+      new Promise((_resolve, reject) => {
+        timeoutHandle = setTimeout(() => {
+          const err = new Error('Gemini API request timed out after 30 seconds. Please try again.');
+          err.code = 'ETIMEDOUT';
+          reject(err);
+        }, GEMINI_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (err) {
+    if (err && (err.code === 'ETIMEDOUT' || err.name === 'TimeoutError' || err.name === 'AbortError')) {
+      throw new Error('Gemini API request timed out after 30 seconds. Please try again.');
+    }
+    throw err;
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
 
   const rawText = (response.text || '{}')
     .replace(/^```(?:json)?\s*/i, '')

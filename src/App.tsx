@@ -9,6 +9,7 @@ import type { ManagePlansTab } from './components/ManagePlansModal';
 import { ResetPresetsModal } from './components/ResetPresetsModal';
 import { calculateUKTax } from './utils/ukTaxEngine';
 import { generateProjections, getProjectionEndAge } from './utils/projectionEngine';
+import { getEffectiveRetirementAge } from './utils/dateAgeUtils';
 import { solveMaximizedSpend, disableMaximizedSpend } from './utils/maximizedSpendSolver';
 import { runMonteCarloSimulation, MonteCarloResult } from './utils/monteCarloEngine';
 import { runMonteCarloAsync, warmSimulationWorker } from './utils/simulationWorkerClient';
@@ -1109,7 +1110,7 @@ function App() {
         maxAge: getProjectionEndAge(profile),
         marketScenario: profile.monteCarloParams?.marketScenario ?? 'standard',
         stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
-        crashStartAge: profile.monteCarloParams?.crashStartAge ?? profile.targetRetirementAge,
+        crashStartAge: profile.monteCarloParams?.crashStartAge ?? getEffectiveRetirementAge(profile, false),
         crashDurationYears: profile.monteCarloParams?.crashDurationYears ?? 2,
         crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
         useCashBuffer: profile.monteCarloParams?.useCashBuffer ?? false,
@@ -1155,7 +1156,7 @@ function App() {
         maxAge: getProjectionEndAge(profile),
         marketScenario: profile.monteCarloParams?.marketScenario ?? 'standard',
         stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
-        crashStartAge: profile.monteCarloParams?.crashStartAge ?? profile.targetRetirementAge,
+        crashStartAge: profile.monteCarloParams?.crashStartAge ?? getEffectiveRetirementAge(profile, false),
         crashDurationYears: profile.monteCarloParams?.crashDurationYears ?? 2,
         crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
         useCashBuffer: profile.monteCarloParams?.useCashBuffer ?? false,

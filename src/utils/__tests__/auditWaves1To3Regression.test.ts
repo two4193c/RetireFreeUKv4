@@ -8,6 +8,8 @@ import { computePlanAssumptionHash } from '../planAuditAssertions';
 import { parseAndValidateImportJson } from '../importValidation';
 import { formatCsvCell, formatCsvRow } from '../csvUtils';
 import { generateFormulaExcelWorkbook } from '../excelFormulaExporter';
+import { computeCashFlowSankeyData } from '../sankeyEngine';
+import { calculateIhtAtAge } from '../ihtCalculator';
 import type { UserProfile, InvestmentPots } from '../../types';
 
 describe('Engineering Audit Waves 1–3 Regression Suite', () => {
@@ -215,5 +217,182 @@ describe('Engineering Audit Waves 1–3 Regression Suite', () => {
     const wsVal = wb.getWorksheet('Monte Carlo & Validation')!;
     const headerNote = String(wsVal.getCell('A2').value || '');
     expect(headerNote).toContain('Runs: 100');
+  });
+
+  it('P1-1: withdrawing exclusively from tax-free Bank Cash while holding GIA incurs £0 CGT', () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 55,
+      targetRetirementAge: 55,
+      lifeExpectancyAge: 65,
+      isCouplePlanning: false,
+      drawdownStrategy: 'cash_first',
+      targetRetirementIncomeAnnual: 20000,
+      expectedInvestmentReturn: 0,
+      postRetirementReturn: 0,
+      expectedInflationRate: 0,
+      includeStatePension: false,
+      takeLumpSumAtStart: false,
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      workplacePensionBalance: 0,
+      sippBalance: 300000,
+      stocksAndSharesIsaBalance: 0,
+      cashIsaBalance: 0,
+      cashSavingsBalance: 60000,
+      giaBalance: 50000,
+    };
+
+    const rows = generateProjections(profile, pots);
+    // Run 3 years so GIA compounds with unrealized gain while Bank Cash covers spending
+    const yr1 = rows[0];
+    expect(yr1.cashDrawdown).toBe(20000);
+    // Bank Cash covered £20k completely; £0 GIA sold => £0 CGT and GIA remains untouched
+    expect(yr1.totalTaxPaid).toBe(0);
+    expect(yr1.giaPot).toBe(50000);
+  });
+
+  it('P1-2: split-year transition stacks H1 salary under H2 taxable pension and includes H1 PAYE in totalTaxPaid', () => {
+    const currentYear = new Date().getFullYear();
+    const transitionYear = currentYear + 1;
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 57,
+      targetRetirementAge: 58,
+      targetRetirementInputMode: 'date',
+      targetRetirementDate: `${transitionYear}-07-01`,
+      grossAnnualSalary: 100000, // H1 = £50k -> consumes full PA + nearly full Basic Rate
+      targetRetirementIncomeAnnual: 30000, // H2 living = £15k funded from taxable pension
+      expectedInvestmentReturn: 0,
+      postRetirementReturn: 0,
+      expectedInflationRate: 0,
+      drawdownStrategy: 'pension_first',
+      isCouplePlanning: false,
+      includeStatePension: false,
+      takeLumpSumAtStart: false,
+      crystallisationMode: 'upfront',
+    };
+    const pots: InvestmentPots = {
+      ...DEFAULT_POTS,
+      workplacePensionBalance: 0,
+      sippBalance: 500000,
+      stocksAndSharesIsaBalance: 0,
+      cashIsaBalance: 0,
+      cashSavingsBalance: 0,
+      giaBalance: 0,
+    };
+
+    const rows = generateProjections(profile, pots);
+    const transRow = rows.find((r) => r.year === transitionYear)!;
+    expect(transRow).toBeDefined();
+    // H1 PAYE+NI alone on £50k is >£9,000; H2 taxable pension stacked on top pays >=20%/40% marginal tax (NOT 0% PA again!)
+    expect(transRow.transitionEmploymentTaxAndNi).toBeGreaterThan(8000);
+    expect(transRow.taxOnWithdrawal).toBeGreaterThan(2000);
+    expect(transRow.totalTaxPaid).toBeGreaterThanOrEqual((transRow.transitionEmploymentTaxAndNi || 0) + transRow.taxOnWithdrawal - 5);
+  });
+
+  it('P2-1 / P2-2 / P3-1: Excel respects qualifyingYears, ignores disabled spendingPhases, and populates Fixed Income E26 result', async () => {
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 55,
+      targetRetirementAge: 60,
+      lifeExpectancyAge: 85,
+      includeStatePension: true,
+      qualifyingYears: 20,
+      statePensionAmountAnnual: undefined as any,
+      spendingPhases: {
+        enabled: false,
+        customRanges: [
+          { id: 'disabled1', name: 'Stale Phase', startAge: 60, endAge: 85, annualTargetIncome: 99000 },
+        ],
+      },
+      dbPensions: [
+        { id: 'db1', name: 'DB Scheme', owner: 'primary', startAge: 60, annualIncome: 8000, taxFreeLumpSum: 0, inflationLinked: true, enabled: true },
+      ],
+    };
+    const projections = generateProjections(profile, DEFAULT_POTS);
+    const blob = await generateFormulaExcelWorkbook(profile, DEFAULT_POTS, projections, 'ParityCheck', { mcRunsOverride: 100 });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await blob.arrayBuffer());
+
+    // P2-1: 20/35 qualifying years pro-rating (< £8,000, not full £12,548)
+    const wsInputs = wb.getWorksheet('Inputs & Setup')!;
+    const spVal = Number(wsInputs.getCell('B8').value);
+    expect(spVal).toBeGreaterThan(6000);
+    expect(spVal).toBeLessThan(8000);
+
+    // P2-2: Disabled customRanges must NOT appear in Income Requirements
+    const wsInc = wb.getWorksheet('Income Requirements')!;
+    let foundDisabledPhase = false;
+    wsInc.eachRow((row) => {
+      if (String(row.getCell(1).value || '').includes('Stale Phase')) foundDisabledPhase = true;
+    });
+    expect(foundDisabledPhase).toBe(false);
+
+    // P3-1: Fixed Income E26 cached total reflects £8,000 DB pension (not hardcoded 0)
+    const wsFixed = wb.getWorksheet('Fixed Income')!;
+    expect(Number(wsFixed.getCell('E26').result)).toBeGreaterThanOrEqual(8000);
+  });
+
+  it('P2-7: PDF Sankey includes split-year H1 living pay and links every accumulation node cleanly', () => {
+    const currentYear = new Date().getFullYear();
+    const transitionYear = currentYear + 1;
+    const profile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 52,
+      targetRetirementInputMode: 'date',
+      targetRetirementDate: `${transitionYear}-07-01`,
+      grossAnnualSalary: 100000,
+      targetRetirementIncomeAnnual: 36000,
+      isCouplePlanning: true,
+      partnerCurrentAge: 50,
+      partnerTargetRetirementAge: 57,
+      partnerGrossAnnualSalary: 0,
+      partnerPots: { ...DEFAULT_PARTNER_POTS, sippBalance: 100000, stocksAndSharesIsaBalance: 40000 },
+    };
+    const rows = generateProjections(profile, DEFAULT_POTS);
+
+    // Split-year decumulation Sankey must contain Pre-Retirement Pay (H1) node
+    const transSankey = computeCashFlowSankeyData(profile, DEFAULT_POTS, rows, 52, 'split');
+    expect(transSankey).not.toBeNull();
+    expect(transSankey!.nodes.some((n) => n.id.includes('transition_work_pay'))).toBe(true);
+
+    // Accumulation split Sankey must have no orphaned nodes (every node referenced by >= 1 link)
+    const accumSankey = computeCashFlowSankeyData(profile, DEFAULT_POTS, rows, 51, 'split');
+    expect(accumSankey).not.toBeNull();
+    const linkedIds = new Set<string>();
+    accumSankey!.links.forEach((l) => { linkedIds.add(l.sourceId); linkedIds.add(l.targetId); });
+    const orphans = accumSankey!.nodes.filter((n) => !linkedIds.has(n.id));
+    expect(orphans.map((o) => o.id)).toEqual([]);
+  });
+
+  it('P3-3: IHT 10% charity reduced-rate baseline deducts NRB only (IHTA 1984 Sch 1A)', () => {
+    // £600k net estate, single person: NRB=£325k, RNRB=£175k
+    // NRB-only Sch 1A baseline = £600k - £325k = £275k (10% threshold = £27,500)
+    // NRB+RNRB baseline would be £100k (10% threshold = £10,000)
+    // With 3% charity (£18,000): exceeds £10,000 (old buggy baseline) but below £27,500 (true Sch 1A baseline) -> MUST stay 40%!
+    const pBoundary: UserProfile = {
+      ...DEFAULT_PROFILE,
+      currentAge: 65,
+      targetRetirementAge: 65,
+      lifeExpectancyAge: 85,
+      isCouplePlanning: false,
+      ihtSettings: {
+        primaryResidenceValue: 600000,
+        annualPropertyGrowthPercent: 0,
+        otherTaxableAssets: 0,
+        includePensionsInEstate: true,
+        passMainResidenceToDescendants: true,
+        annualGiftingStrategy: 0,
+        annualGiftingEnabled: false,
+        nonPensionBeneficiary: 'descendants',
+        charityGiftingPercent: 3,
+      },
+    };
+    const res = calculateIhtAtAge(pBoundary, undefined, 85);
+    expect(res.isCharityRateUnlocked).toBe(false);
+    expect(res.applicableIhtRate).toBe(0.40);
   });
 });

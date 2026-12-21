@@ -461,7 +461,7 @@ export function buildLsaAudit(
   const priIsUfplsOnly = profile.crystallisationMode === 'ufpls' && !profile.takeLumpSumAtStart;
   const priAccessAge = getPensionAccessAge(profile);
   const priTakeAge = priIsUfplsOnly
-    ? Math.max(priAccessAge, profile.targetRetirementAge || priAccessAge)
+    ? Math.max(priAccessAge, getEffectiveRetirementAge(profile, false))
     : getLumpSumTakeAge(profile);
   const priTakeProj = projections.find((p) => p.age === priTakeAge);
   const priPensionAtTake = priTakeProj
@@ -526,7 +526,7 @@ export function buildLsaAudit(
   const partMode = profile.partnerCrystallisationMode || profile.crystallisationMode;
   const partIsUfplsOnly = partMode === 'ufpls' && !(profile.partnerTakeLumpSumAtStart ?? profile.takeLumpSumAtStart);
   const partAccessAge = getPartnerPensionAccessAge(profile);
-  const partRetAge = profile.partnerTargetRetirementAge || profile.targetRetirementAge || partAccessAge;
+  const partRetAge = getEffectiveRetirementAge(profile, true);
   const partTakeAge = partIsUfplsOnly
     ? Math.max(partAccessAge, partRetAge)
     : getPartnerLumpSumTakeAge(profile);
@@ -789,7 +789,7 @@ export function getProjectedPensionAtAccessAge(
 
   const returnAccumulation = (profile.expectedInvestmentReturn ?? 6.0) / 100;
 
-  const retireAge = profile.targetRetirementAge || pensionAccessAge;
+  const retireAge = getEffectiveRetirementAge(profile, false);
   for (let age = profile.currentAge; age < pensionAccessAge; age++) {
     // Existing pot earns full year return; ongoing monthly contributions only occur pre-retirement
     const contribThisYr = age < retireAge ? annualPensionContributionTotal : 0;
@@ -1739,7 +1739,7 @@ export function calculateUKTax(
   const lsaLimit = getLsaLimit(profile);
   const pensionAccessAge = getPensionAccessAge(profile);
   const isNmpaRestricted = pensionAccessAge === 57;
-  const isRetirementBeforeAccessAge = profile.targetRetirementAge < pensionAccessAge;
+  const isRetirementBeforeAccessAge = getEffectiveRetirementAge(profile, false) < pensionAccessAge;
 
   // HMRC PCLS Recycling Rule Check (Schedule 29 Finance Act 2004 & HMRC PTM133800)
   // Recycling only occurs if:

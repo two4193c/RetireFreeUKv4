@@ -172,7 +172,7 @@ describe('Audit Round 2 Bug Fixes (BUG-11 through BUG-17)', () => {
         fullStatePensionAmount: undefined,
       };
 
-      const blob = await generateFormulaExcelWorkbook(profile, DEFAULT_POTS, []);
+      const blob = await generateFormulaExcelWorkbook(profile, DEFAULT_POTS, [], undefined, { mcRunsOverride: 100 });
       expect(blob).toBeDefined();
       expect(blob.size).toBeGreaterThan(1000);
       expect(blob.type).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

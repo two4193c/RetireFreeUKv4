@@ -77,7 +77,7 @@ describe('CRIT-14: Excel Formula Exporter fixes', () => {
       stocksAndSharesIsaMonthlyContribution: 500, // £6,000/yr regular
     };
 
-    const blob = await generateFormulaExcelWorkbook(profile, pots, [], 'Audit2 Test');
+    const blob = await generateFormulaExcelWorkbook(profile, pots, [], 'Audit2 Test', { mcRunsOverride: 100 });
     const wb = await loadWorkbook(blob);
 
     // 1. Settings!$B$6 = paVal + basicRateThreshold = 15000 + 40000 = 55000

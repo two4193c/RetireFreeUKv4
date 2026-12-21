@@ -171,7 +171,7 @@ describe('Plan 55 Anomaly Regression Fixes', () => {
       stocksAndSharesIsaBalance: 100000,
     };
     const projs = generateProjections(profile, pots);
-    const blob = await generateFormulaExcelWorkbook(profile, pots, projs, 'Test Plan');
+    const blob = await generateFormulaExcelWorkbook(profile, pots, projs, 'Test Plan', { mcRunsOverride: 100 });
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await blob.arrayBuffer());
     const ws = wb.getWorksheet('Ledger')!;

@@ -2,6 +2,7 @@ import { UserProfile, YearProjection } from '../types';
 import { DEFAULT_IHT_SETTINGS } from './defaultData';
 import { getRemainingMortgageAtAge } from './mortgageEngine';
 import { getEffectiveDecumulationReturn } from './assetAllocation';
+import { getEffectiveRetirementAge } from './dateAgeUtils';
 
 export interface IhtMilestoneResult {
   age: number;
@@ -154,7 +155,7 @@ export function calculateIhtAtAge(
   const grossTaxableEstateBeforeGifting = taxablePropertyAndAssets + taxablePensionPortion;
 
   // Cumulative Annual Gifting Deduction (only applied when annual gifting is explicitly toggled on)
-  const retirementAge = profile.targetRetirementAge || 60;
+  const retirementAge = getEffectiveRetirementAge(profile, false);
   const giftingYears = Math.max(0, targetAge - retirementAge);
   const cumulativeAnnualGifting = iht.annualGiftingEnabled
     ? (iht.annualGiftingStrategy || 0) * giftingYears
@@ -224,10 +225,10 @@ export function calculateIhtAtAge(
 
   const totalAllowances = baseNrb + baseRnrb;
 
-  // Charitable Legacy 10% Rule -> 36% IHT Rate
+  // Charitable Legacy 10% Rule -> 36% IHT Rate (IHTA 1984 Sch 1A: baseline deducts NRB only, not RNRB)
   const charityPct = iht.charityGiftingPercent || 0;
   const charityDeduction = Math.round(netTaxableEstateBeforeAllowances * (charityPct / 100));
-  const baselineAmount = Math.max(0, netTaxableEstateBeforeAllowances - totalAllowances);
+  const baselineAmount = Math.max(0, netTaxableEstateBeforeAllowances - baseNrb);
   const isCharityRateUnlocked =
     charityPct >= 10 || (baselineAmount > 0 && charityDeduction >= baselineAmount * 0.10);
 
@@ -365,7 +366,7 @@ export function calculateSpaSurplusSpendingCheckpoint(
   if (spendableIhtSurplusReal < 30000) return null;
 
   const priSpa = (profile.statePensionAge || 67) + (profile.statePensionDeferralYears || 0);
-  const spaStartAge = Math.max(profile.targetRetirementAge || 60, priSpa);
+  const spaStartAge = Math.max(getEffectiveRetirementAge(profile, false), priSpa);
   const windowEndAge = Math.max(spaStartAge + 10, Math.min(85, evalAge));
   const windowYears = Math.max(10, windowEndAge - spaStartAge);
 

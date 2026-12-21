@@ -110,6 +110,40 @@ function calculateActualMortgageClearanceAge(profile: UserProfile): number {
   return profile.currentAge + (monthsPassed / 12);
 }
 
+export function computeCanonicalDecumulationTaxMetrics(
+  projections: YearProjection[],
+  isCouple: boolean,
+  horizonAge?: number
+): { totalGross: number; totalTax: number; effectiveTaxRate: number } {
+  const retRows = (projections || []).filter(
+    (p) => p.isRetired && (horizonAge === undefined || p.age <= horizonAge)
+  );
+  const totalGross = retRows.reduce((sum, p) => {
+    const hasMemberNetFields =
+      p.primaryNetRetirementIncome !== undefined || p.partnerNetRetirementIncome !== undefined;
+    if (hasMemberNetFields) {
+      const pGross = (p.primaryNetRetirementIncome ?? 0) + (p.primaryTaxPaid ?? 0);
+      const qGross = isCouple ? (p.partnerNetRetirementIncome ?? 0) + (p.partnerTaxPaid ?? 0) : 0;
+      return sum + pGross + qGross;
+    }
+    return (
+      sum +
+      (p.pensionDrawdown || 0) +
+      (p.statePensionReceived || 0) +
+      (p.dbPensionIncomeReceived || 0) +
+      (p.annuityIncomeReceived || 0) +
+      (p.giltLadderIncomeReceived || 0) +
+      (p.taxableFixedIncomeReceived || 0) +
+      (p.taxFreeFixedIncomeReceived || 0) +
+      (p.isaDrawdown || 0) +
+      (p.cashDrawdown || 0)
+    );
+  }, 0);
+  const totalTax = retRows.reduce((sum, p) => sum + (p.totalTaxPaid || p.taxOnWithdrawal || 0), 0);
+  const effectiveTaxRate = totalGross > 0 ? (totalTax / totalGross) * 100 : 0;
+  return { totalGross, totalTax, effectiveTaxRate };
+}
+
 export function computePlanInsights(
   profile: UserProfile,
   pots: InvestmentPots,
@@ -237,23 +271,11 @@ export function computePlanInsights(
   // ---------------------------------------------------------------------------
   // 4. Lifetime Effective Tax Rate in Decumulation
   // ---------------------------------------------------------------------------
-  const totalDecumGross = retiredProjections.reduce(
-    (sum, p) =>
-      sum +
-      (p.pensionDrawdown || 0) +
-      (p.statePensionReceived || 0) +
-      (p.dbPensionIncomeReceived || 0) +
-      (p.taxableFixedIncomeReceived || 0) +
-      (p.taxFreeFixedIncomeReceived || 0) +
-      (p.isaDrawdown || 0) +
-      (p.cashDrawdown || 0),
-    0
+  const { effectiveTaxRate } = computeCanonicalDecumulationTaxMetrics(
+    retiredProjections.length > 0 ? retiredProjections : projections,
+    isCouple,
+    horizonAge
   );
-  const totalDecumTax = retiredProjections.reduce(
-    (sum, p) => sum + (p.totalTaxPaid || p.taxOnWithdrawal || 0),
-    0
-  );
-  const effectiveTaxRate = totalDecumGross > 0 ? (totalDecumTax / totalDecumGross) * 100 : 0;
 
   let taxEfficiencyStatus: PlanScorecard['taxEfficiencyStatus'] = 'optimal';
   if (effectiveTaxRate > 15) taxEfficiencyStatus = 'high_drag';
@@ -776,11 +798,27 @@ export function computePlanInsights(
   const priDbNote = priMaxPcls.dbLumpSum > 0
     ? ` + £${Math.round(priMaxPcls.dbLumpSum).toLocaleString()} DB lump sum`
     : '';
+  const execPriCrystRows = (projections || []).filter((p) => (p.primaryCrystallisedThisYear || 0) > 10);
+  const hasExecPriCryst = priAudit.isPhased && execPriCrystRows.length > 0;
+  const latestPriDbLumpSumAge = (profile.dbPensions || [])
+    .filter((db) => db.enabled !== false && (db.owner || 'primary') !== 'partner' && (db.taxFreeLumpSum || 0) > 0)
+    .reduce((maxA, db) => Math.max(maxA, db.startAge || 0), 0);
+  const lastExecPriRow = execPriCrystRows[execPriCrystRows.length - 1];
+  const priLsaEvalAge = lastExecPriRow ? Math.max(lastExecPriRow.age, latestPriDbLumpSumAge) : 0;
+  const priLsaEvalRow = priLsaEvalAge > 0
+    ? ((projections || []).find((p) => p.age === priLsaEvalAge) ?? lastExecPriRow)
+    : lastExecPriRow;
+  const priHeadroomFallback = priAudit.isPhased
+    ? priAudit.remainingUnusedHeadroom
+    : Math.max(0, priMaxPcls.lsaLimit - priTotalRawTaxFree);
+  const execPriLsaHeadroom = hasExecPriCryst && priLsaEvalRow?.primaryLsaRemaining !== undefined
+    ? Math.max(0, Math.round(priLsaEvalRow.primaryLsaRemaining))
+    : Math.round(priHeadroomFallback);
 
   if (priMaxPcls.isCappedByLsa) {
     const priExcess = Math.max(0, priTotalRawTaxFree - priMaxPcls.lsaLimit);
     const priDcHeadroomNote = (priMaxPcls.dbLumpSum || 0) > 0
-      ? `DC LSA Cap: £${Math.round(priAudit.availableDcCap).toLocaleString()} (£${priMaxPcls.lsaLimit.toLocaleString()} - £${Math.round(priMaxPcls.dbLumpSum).toLocaleString()} DB)${priAudit.isPhased ? `, Remaining Unused after Phased Tranches: £${Math.round(priAudit.remainingUnusedHeadroom).toLocaleString()}` : ''}. `
+      ? `DC LSA Cap: £${Math.round(priAudit.availableDcCap).toLocaleString()} (£${priMaxPcls.lsaLimit.toLocaleString()} - £${Math.round(priMaxPcls.dbLumpSum).toLocaleString()} DB)${priAudit.isPhased ? `, Remaining Unused after Phased Tranches: £${execPriLsaHeadroom.toLocaleString()}` : ''}. `
       : '';
     opportunities.push({
       id: 'lsa_cap_monitoring_primary',
@@ -794,21 +832,13 @@ export function computePlanInsights(
         owner: 'Primary',
     });
   } else {
-    const priHeadroom = priAudit.isPhased
-      ? priAudit.remainingUnusedHeadroom
-      : Math.max(0, priMaxPcls.lsaLimit - priTotalRawTaxFree);
-    const execPriCrystRows = (projections || []).filter((p) => (p.primaryCrystallisedThisYear || 0) > 10);
-    const hasExecPriCryst = priAudit.isPhased && execPriCrystRows.length > 0;
+    const priHeadroom = priHeadroomFallback;
     const execPriDcPcls = hasExecPriCryst
       ? Math.min(
           Math.max(0, priMaxPcls.lsaLimit - (priMaxPcls.dbLumpSum || 0)),
           execPriCrystRows.reduce((s, p) => s + Math.round((p.primaryCrystallisedThisYear || 0) * ((profile.pclsLumpSumPercent ?? 25) / 100)), 0)
         )
       : Math.round(priAudit.scheduledDcPcls);
-    const lastExecPriRow = execPriCrystRows[execPriCrystRows.length - 1];
-    const execPriLsaHeadroom = hasExecPriCryst && lastExecPriRow?.primaryLsaRemaining !== undefined
-      ? Math.max(0, Math.round(lastExecPriRow.primaryLsaRemaining))
-      : Math.round(priHeadroom);
     const priPhasedReconcile = priAudit.isPhased
       ? ` (executed nominal phased tranches extract £${execPriDcPcls.toLocaleString()} DC PCLS, leaving £${execPriLsaHeadroom.toLocaleString()} individual LSA headroom)`
       : `, leaving £${Math.round(priHeadroom).toLocaleString()} of Lump Sum Allowance headroom`;

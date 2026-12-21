@@ -103,7 +103,7 @@ describe('Round 9 Bug Fixes Audit', () => {
         statePensionAmountAnnual: 0,
         fullStatePensionAmount: 11502,
       };
-      const blob = await generateFormulaExcelWorkbook(profileWithZeroSp, basePots, []);
+      const blob = await generateFormulaExcelWorkbook(profileWithZeroSp, basePots, [], undefined, { mcRunsOverride: 100 });
       expect(blob).toBeDefined();
 
       const arrayBuffer = await blob.arrayBuffer();
@@ -129,7 +129,7 @@ describe('Round 9 Bug Fixes Audit', () => {
         ...baseProfile,
         expectedInflationRate: 0,
       };
-      const blob = await generateFormulaExcelWorkbook(zeroInfProfile, basePots, []);
+      const blob = await generateFormulaExcelWorkbook(zeroInfProfile, basePots, [], undefined, { mcRunsOverride: 100 });
       const arrayBuffer = await blob.arrayBuffer();
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(arrayBuffer);

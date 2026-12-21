@@ -179,7 +179,7 @@ describe('planStressPlaybookEngine', () => {
   it('includes the Action Playbook worksheet in the generated Excel formula workbook', async () => {
     const { profile, pots } = makeCoupleProfile();
     const projections = generateProjections(profile, pots);
-    const blob = await generateFormulaExcelWorkbook(profile, pots, projections);
+    const blob = await generateFormulaExcelWorkbook(profile, pots, projections, undefined, { mcRunsOverride: 100 });
 
     const arrayBuffer = await blob.arrayBuffer();
     const wb = new ExcelJS.Workbook();

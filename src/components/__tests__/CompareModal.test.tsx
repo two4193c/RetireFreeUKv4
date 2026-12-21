@@ -10,7 +10,10 @@ describe('CompareModal', () => {
     {
       id: 'plan-1',
       name: 'Baseline Plan',
-      profile: DEFAULT_PROFILE,
+      profile: {
+        ...DEFAULT_PROFILE,
+        monteCarloParams: { ...(DEFAULT_PROFILE.monteCarloParams || {}), numSimulations: 200 },
+      },
       pots: DEFAULT_POTS,
       updatedAt: '2026-01-01',
     },
@@ -20,6 +23,7 @@ describe('CompareModal', () => {
       profile: {
         ...DEFAULT_PROFILE,
         targetRetirementAge: 55,
+        monteCarloParams: { ...(DEFAULT_PROFILE.monteCarloParams || {}), numSimulations: 200 },
       },
       pots: DEFAULT_POTS,
       updatedAt: '2026-01-02',

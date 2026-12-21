@@ -1169,8 +1169,8 @@ function parseAnnuityTypeConfig(type?: string) {
           .reduce((sum, db) => sum + db.taxFreeLumpSum, 0);
         const remainingLsa = Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn - pendingPrimaryDbLumpSum);
         const pclsAmount = Math.min(primaryUncrystallisedPot * lumpSumPercent, remainingLsa);
-        const grossCrystallised = primaryUncrystallisedPot;
-        primaryUncrystallisedPot = 0;
+        const grossCrystallised = Math.min(primaryUncrystallisedPot, pclsAmount * 4);
+        primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - grossCrystallised);
         primaryCrystallisedPot += Math.max(0, grossCrystallised - pclsAmount);
         syncPotTotals();
         const alloc = allocateLumpSumToPots(pclsAmount, profile.lumpSumTargetPot, profile.lumpSumSplits);
@@ -1195,8 +1195,8 @@ function parseAnnuityTypeConfig(type?: string) {
           .reduce((sum, db) => sum + db.taxFreeLumpSum, 0);
         const remainingLsa = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn - pendingPartnerDbLumpSum);
         const partnerPclsAmount = Math.min(partnerUncrystallisedPot * lumpSumPercent, remainingLsa);
-        const grossCrystallised = partnerUncrystallisedPot;
-        partnerUncrystallisedPot = 0;
+        const grossCrystallised = Math.min(partnerUncrystallisedPot, partnerPclsAmount * 4);
+        partnerUncrystallisedPot = Math.max(0, partnerUncrystallisedPot - grossCrystallised);
         partnerCrystallisedPot += Math.max(0, grossCrystallised - partnerPclsAmount);
         syncPotTotals();
         const alloc = allocateLumpSumToPots(partnerPclsAmount, profile.partnerLumpSumTargetPot || profile.lumpSumTargetPot, profile.partnerLumpSumSplits || profile.lumpSumSplits);

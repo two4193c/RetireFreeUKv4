@@ -145,9 +145,16 @@ export function generatePlanNarrative(ctx: NarrativeContext): GeneratedPlanNarra
       ? executedPrimaryCrystRows.reduce((sum, p) => sum + Math.round((p.primaryCrystallisedThisYear || 0) * ((profile.pclsLumpSumPercent ?? 25) / 100)), 0)
       : activePrimaryTranches.reduce((sum, t) => sum + Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100)), 0);
     const totalPclsTranches = Math.min(rawPclsTranches, maxDcLsaRemaining);
+    const latestPrimaryDbLumpSumAge = (profile.dbPensions || [])
+      .filter((db) => db.enabled !== false && (db.owner || 'primary') !== 'partner' && (db.taxFreeLumpSum || 0) > 0)
+      .reduce((maxA, db) => Math.max(maxA, db.startAge || 0), 0);
     const lastCrystRow = executedPrimaryCrystRows[executedPrimaryCrystRows.length - 1];
-    const remIndivLsa = lastCrystRow?.primaryLsaRemaining !== undefined
-      ? Math.max(0, Math.round(lastCrystRow.primaryLsaRemaining))
+    const lsaEvalAge = lastCrystRow ? Math.max(lastCrystRow.age, latestPrimaryDbLumpSumAge) : 0;
+    const lsaEvalRow = lsaEvalAge > 0
+      ? ((projections || []).find((p) => p.age === lsaEvalAge) ?? lastCrystRow)
+      : lastCrystRow;
+    const remIndivLsa = lsaEvalRow?.primaryLsaRemaining !== undefined
+      ? Math.max(0, Math.round(lsaEvalRow.primaryLsaRemaining))
       : Math.max(0, Math.round(primaryLsaLimit - totalPclsTranches - primaryDbLumpSum));
     const ages = activePrimaryTranches.map((t) => t.age).filter((a): a is number => typeof a === 'number');
     const ageRangeStr = ages.length > 0 ? `ages ${Math.min(...ages)}–${Math.max(...ages)}` : `retirement`;

@@ -14,6 +14,7 @@ describe('ScenarioComparer', () => {
         ...DEFAULT_PROFILE,
         targetRetirementAge: 65,
         targetRetirementIncomeAnnual: 30000,
+        monteCarloParams: { ...(DEFAULT_PROFILE.monteCarloParams || {}), numSimulations: 200 },
       },
       pots: {
         ...DEFAULT_POTS,
@@ -30,6 +31,7 @@ describe('ScenarioComparer', () => {
         ...DEFAULT_PROFILE,
         targetRetirementAge: 58,
         targetRetirementIncomeAnnual: 45000,
+        monteCarloParams: { ...(DEFAULT_PROFILE.monteCarloParams || {}), numSimulations: 200 },
       },
       pots: {
         ...DEFAULT_POTS,
@@ -46,6 +48,7 @@ describe('ScenarioComparer', () => {
         ...DEFAULT_PROFILE,
         targetRetirementAge: 60,
         targetRetirementIncomeAnnual: 35000,
+        monteCarloParams: { ...(DEFAULT_PROFILE.monteCarloParams || {}), numSimulations: 200 },
       },
       pots: {
         ...DEFAULT_POTS,

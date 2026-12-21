@@ -15,7 +15,7 @@ import { runPlanAuditAssertions, computePartialYearTransitionSummary, buildModel
 import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
 import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint } from '../utils/ihtCalculator';
-import { computePlanInsights } from '../utils/planInsightsEngine';
+import { computePlanInsights, computeCanonicalDecumulationTaxMetrics } from '../utils/planInsightsEngine';
 import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngine';
 import { parseAndValidateImportJson, MAX_IMPORT_FILE_BYTES } from '../utils/importValidation';
 import { formatCsvRow } from '../utils/csvUtils';
@@ -221,7 +221,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         ...(profile.monteCarloParams || {}),
         numSimulations: mcSimCount,
         marketScenario: 'standard',
-        maxAge: profile.lifeExpectancyAge || 100,
+        maxAge: getProjectionEndAge(profile),
       });
       const mcExcelFixed = profile.dynamicSpendingRules?.enabled
         ? await runMonteCarloAsync(
@@ -232,7 +232,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               ...(profile.monteCarloParams || {}),
               numSimulations: mcSimCount,
               marketScenario: 'standard',
-              maxAge: profile.lifeExpectancyAge || 100,
+              maxAge: getProjectionEndAge(profile),
             }
           )
         : mcExcelFlex;
@@ -2010,6 +2010,69 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const macroPostNet = getEffectiveDecumulationReturn(profile.postRetirementReturn ?? 4.5, profile.assetAllocationSplit, profile.investmentFees);
       const macroInf = Number(profile.expectedInflationRate || 0);
 
+      // Shared weighted TER & net return calculation so Section 2 (Page 6) and Section 8/8a (Page 8) reconcile 1:1
+      const feeConfig = profile.investmentFees || DEFAULT_INVESTMENT_FEES;
+      const isFeeEnabled = Boolean(feeConfig.enabled);
+      const isPerPotFees = Boolean(feeConfig.perPotFeesEnabled);
+      const globalPlatformFee = feeConfig.platformFeePercent ?? 0.25;
+      const globalFundFee = feeConfig.fundFeePercent ?? 0.40;
+      const globalAdvisorFee = feeConfig.advisorFeePercent ?? 0.00;
+      const globalTotalFee = globalPlatformFee + globalFundFee + globalAdvisorFee;
+
+      interface PdfPotFeeRow {
+        name: string;
+        owner: string;
+        balance: number;
+        platform: number;
+        fund: number;
+        advisor: number;
+        total: number;
+        dragPounds: number;
+      }
+
+      const feePots: PdfPotFeeRow[] = [];
+      const addFeePotRow = (
+        potName: string,
+        ownerName: string,
+        balance: number,
+        ownerKey: 'primary' | 'partner',
+        potKey: 'workplacePension' | 'sipp' | 'stocksAndSharesIsa' | 'cashIsa' | 'gia' | 'lisa' | 'cashSavings'
+      ) => {
+        if (balance <= 0) return;
+        const mappedPotKey = potKey === 'lisa' ? 'stocksAndSharesIsa' : potKey === 'cashSavings' ? 'cashIsa' : potKey;
+        const potOverride = (isPerPotFees && feeConfig[ownerKey === 'partner' ? 'partnerPots' : 'primaryPots']?.[mappedPotKey]);
+        const plat = potOverride?.platformFeePercent !== undefined ? potOverride.platformFeePercent : globalPlatformFee;
+        const fnd = potOverride?.fundFeePercent !== undefined ? potOverride.fundFeePercent : globalFundFee;
+        const adv = potOverride?.advisorFeePercent !== undefined ? potOverride.advisorFeePercent : globalAdvisorFee;
+        const tot = isFeeEnabled ? (plat + fnd + adv) : 0;
+        const drag = Math.round(balance * (tot / 100));
+        feePots.push({ name: potName, owner: ownerName, balance, platform: plat, fund: fnd, advisor: adv, total: tot, dragPounds: drag });
+      };
+
+      addFeePotRow('Workplace Pension', primaryName, pots?.workplacePensionBalance ?? profile.workplacePensionBalance ?? 0, 'primary', 'workplacePension');
+      addFeePotRow('SIPP (Personal Pension)', primaryName, pots?.sippBalance ?? profile.sippBalance ?? 0, 'primary', 'sipp');
+      addFeePotRow('Stocks & Shares ISA', primaryName, pots?.stocksAndSharesIsaBalance ?? profile.stocksAndSharesIsaBalance ?? 0, 'primary', 'stocksAndSharesIsa');
+      addFeePotRow('Lifetime ISA (LISA)', primaryName, pots?.lisaBalance ?? profile.lisaBalance ?? 0, 'primary', 'lisa');
+      addFeePotRow('Cash ISA', primaryName, pots?.cashIsaBalance ?? profile.cashIsaBalance ?? 0, 'primary', 'cashIsa');
+      addFeePotRow('GIA (General Inv.)', primaryName, pots?.giaBalance ?? profile.giaBalance ?? 0, 'primary', 'gia');
+      addFeePotRow('Cash Savings', primaryName, pots?.cashSavingsBalance ?? profile.cashSavingsBalance ?? 0, 'primary', 'cashSavings');
+
+      if (profile.isCouplePlanning) {
+        addFeePotRow('Workplace Pension', partnerName || 'Partner', profile.partnerPots?.workplacePensionBalance ?? profile.partnerWorkplacePensionBalance ?? 0, 'partner', 'workplacePension');
+        addFeePotRow('SIPP (Personal Pension)', partnerName || 'Partner', profile.partnerPots?.sippBalance ?? profile.partnerSippBalance ?? 0, 'partner', 'sipp');
+        addFeePotRow('Stocks & Shares ISA', partnerName || 'Partner', profile.partnerPots?.stocksAndSharesIsaBalance ?? profile.partnerIsaBalance ?? 0, 'partner', 'stocksAndSharesIsa');
+        addFeePotRow('Lifetime ISA (LISA)', partnerName || 'Partner', profile.partnerPots?.lisaBalance ?? 0, 'partner', 'lisa');
+        addFeePotRow('Cash ISA', partnerName || 'Partner', profile.partnerPots?.cashIsaBalance ?? profile.partnerCashIsaBalance ?? 0, 'partner', 'cashIsa');
+        addFeePotRow('GIA (General Inv.)', partnerName || 'Partner', profile.partnerPots?.giaBalance ?? profile.partnerGiaBalance ?? 0, 'partner', 'gia');
+        addFeePotRow('Cash Savings', partnerName || 'Partner', profile.partnerPots?.cashSavingsBalance ?? 0, 'partner', 'cashSavings');
+      }
+
+      const totalFeeInvestedPots = feePots.reduce((sum, p) => sum + p.balance, 0);
+      const totalAnnualFeeDragPounds = feePots.reduce((sum, p) => sum + p.dragPounds, 0);
+      const weightedAvgFeePercent = totalFeeInvestedPots > 0 ? (totalAnnualFeeDragPounds / totalFeeInvestedPots) * 100 : (isFeeEnabled ? globalTotalFee : 0);
+      const effMacroPreNet = isFeeEnabled && isPerPotFees ? (macroPre - weightedAvgFeePercent) : macroPreNet;
+      const effMacroPostNet = isFeeEnabled && isPerPotFees ? (macroPost - weightedAvgFeePercent) : macroPostNet;
+
       const priTripleLockStr = (profile.enableTripleLock !== false) ? 'Double Lock Enabled' : 'CPI / Fixed Indexing';
       const partTripleLockStr = (profile.partnerEnableTripleLock !== false) ? 'Double Lock Enabled' : 'CPI / Fixed Indexing';
 
@@ -2097,8 +2160,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         rightCardRows = [
           { label: 'Planning Horizon', value: `Age ${horizonAge}` },
           { label: 'CPI Inflation Rate', value: `${macroInf.toFixed(2)}% p.a.` },
-          { label: 'Pre-Retirement Return', value: `${macroPre.toFixed(2)}% gross (${macroPreNet.toFixed(2)}% net)` },
-          { label: 'Post-Retirement Return', value: `${macroPost.toFixed(2)}% gross (${macroPostNet.toFixed(2)}% net)` },
+          { label: 'Pre-Retirement Return', value: `${macroPre.toFixed(2)}% gross (${effMacroPreNet.toFixed(2)}% net)` },
+          { label: 'Post-Retirement Return', value: `${macroPost.toFixed(2)}% gross (${effMacroPostNet.toFixed(2)}% net)` },
           {
             label: 'Tax Jurisdiction',
             value: profile.taxRegion === 'scotland' ? 'Scotland' : 'Rest of UK (rUK)',
@@ -2128,7 +2191,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(6.6);
       doc.setTextColor(100, 116, 139);
       doc.text(
-        `Horizon: Age ${horizonAge}  |  CPI: ${macroInf.toFixed(1)}%  |  Net Growth: ${macroPreNet.toFixed(2)}% / ${macroPostNet.toFixed(2)}%`,
+        `Horizon: Age ${horizonAge}  |  CPI: ${macroInf.toFixed(1)}%  |  Net Growth: ${effMacroPreNet.toFixed(2)}% / ${effMacroPostNet.toFixed(2)}%`,
         192.5,
         y + 7.2,
         { align: 'right' }
@@ -2882,8 +2945,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(71, 85, 105);
+        const execPriCrystRows6a = (projections || []).filter((p) => (p.primaryCrystallisedThisYear || 0) > 10);
+        const latestPriDbLumpAge6a = (profile.dbPensions || [])
+          .filter((db) => db.enabled !== false && (db.owner || 'primary') !== 'partner' && (db.taxFreeLumpSum || 0) > 0)
+          .reduce((maxA, db) => Math.max(maxA, db.startAge || 0), 0);
+        const lastPriCryst6a = execPriCrystRows6a[execPriCrystRows6a.length - 1];
+        const priLsaEvalAge6a = lastPriCryst6a ? Math.max(lastPriCryst6a.age, latestPriDbLumpAge6a) : 0;
+        const priLsaEvalRow6a = priLsaEvalAge6a > 0
+          ? ((projections || []).find((p) => p.age === priLsaEvalAge6a) ?? lastPriCryst6a)
+          : lastPriCryst6a;
+        const priUnusedLsaHeadroom6a =
+          lsaAuditPdf.primary.isPhased && priLsaEvalRow6a?.primaryLsaRemaining !== undefined
+            ? Math.max(0, Math.round(priLsaEvalRow6a.primaryLsaRemaining))
+            : lsaAuditPdf.primary.remainingUnusedHeadroom;
         const priUnusedSuffix = lsaAuditPdf.primary.isPhased
-          ? ` | Unused: £${(lsaAuditPdf.primary.remainingUnusedHeadroom / 1000).toFixed(1)}k`
+          ? ` | Unused: £${(priUnusedLsaHeadroom6a / 1000).toFixed(1)}k`
           : '';
         const priLsaCapText = priHasDbLump
           ? `• DC LSA Cap: £${(primaryMaxPcls.remainingLsaForDc / 1000).toFixed(1)}k (£${(primaryMaxPcls.lsaLimit / 1000).toFixed(1)}k - £${Math.round(primaryMaxPcls.dbLumpSum / 1000)}k DB)${priUnusedSuffix}`
@@ -3006,68 +3082,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // SECTION 7: PROJECTED INVESTMENT POT ASSETS BREAKDOWN AT STATE PENSION ACCESS AGE
       p2Y = drawAssetBreakdownTable(7, `Projected Investment Pot Assets Breakdown at State Pension Access Age (Age ${primarySpaAge})`, statePensionYear, p2Y);
 
-      // SECTION 8 & 8a FEE CALCULATION (shared weighted TER so Section 8 & 8a reconcile)
-      const feeConfig = profile.investmentFees || DEFAULT_INVESTMENT_FEES;
-      const isFeeEnabled = Boolean(feeConfig.enabled);
-      const isPerPotFees = Boolean(feeConfig.perPotFeesEnabled);
-      const globalPlatformFee = feeConfig.platformFeePercent ?? 0.25;
-      const globalFundFee = feeConfig.fundFeePercent ?? 0.40;
-      const globalAdvisorFee = feeConfig.advisorFeePercent ?? 0.00;
-      const globalTotalFee = globalPlatformFee + globalFundFee + globalAdvisorFee;
-
-      interface PdfPotFeeRow {
-        name: string;
-        owner: string;
-        balance: number;
-        platform: number;
-        fund: number;
-        advisor: number;
-        total: number;
-        dragPounds: number;
-      }
-
-      const feePots: PdfPotFeeRow[] = [];
-      const addFeePotRow = (
-        potName: string,
-        ownerName: string,
-        balance: number,
-        ownerKey: 'primary' | 'partner',
-        potKey: 'workplacePension' | 'sipp' | 'stocksAndSharesIsa' | 'cashIsa' | 'gia' | 'lisa' | 'cashSavings'
-      ) => {
-        if (balance <= 0) return;
-        const mappedPotKey = potKey === 'lisa' ? 'stocksAndSharesIsa' : potKey === 'cashSavings' ? 'cashIsa' : potKey;
-        const potOverride = (isPerPotFees && feeConfig[ownerKey === 'partner' ? 'partnerPots' : 'primaryPots']?.[mappedPotKey]);
-        const plat = potOverride?.platformFeePercent !== undefined ? potOverride.platformFeePercent : globalPlatformFee;
-        const fnd = potOverride?.fundFeePercent !== undefined ? potOverride.fundFeePercent : globalFundFee;
-        const adv = potOverride?.advisorFeePercent !== undefined ? potOverride.advisorFeePercent : globalAdvisorFee;
-        const tot = isFeeEnabled ? (plat + fnd + adv) : 0;
-        const drag = Math.round(balance * (tot / 100));
-        feePots.push({ name: potName, owner: ownerName, balance, platform: plat, fund: fnd, advisor: adv, total: tot, dragPounds: drag });
-      };
-
-      addFeePotRow('Workplace Pension', primaryName, pots?.workplacePensionBalance ?? profile.workplacePensionBalance ?? 0, 'primary', 'workplacePension');
-      addFeePotRow('SIPP (Personal Pension)', primaryName, pots?.sippBalance ?? profile.sippBalance ?? 0, 'primary', 'sipp');
-      addFeePotRow('Stocks & Shares ISA', primaryName, pots?.stocksAndSharesIsaBalance ?? profile.stocksAndSharesIsaBalance ?? 0, 'primary', 'stocksAndSharesIsa');
-      addFeePotRow('Lifetime ISA (LISA)', primaryName, pots?.lisaBalance ?? profile.lisaBalance ?? 0, 'primary', 'lisa');
-      addFeePotRow('Cash ISA', primaryName, pots?.cashIsaBalance ?? profile.cashIsaBalance ?? 0, 'primary', 'cashIsa');
-      addFeePotRow('GIA (General Inv.)', primaryName, pots?.giaBalance ?? profile.giaBalance ?? 0, 'primary', 'gia');
-      addFeePotRow('Cash Savings', primaryName, pots?.cashSavingsBalance ?? profile.cashSavingsBalance ?? 0, 'primary', 'cashSavings');
-
-      if (profile.isCouplePlanning) {
-        addFeePotRow('Workplace Pension', partnerName || 'Partner', profile.partnerPots?.workplacePensionBalance ?? profile.partnerWorkplacePensionBalance ?? 0, 'partner', 'workplacePension');
-        addFeePotRow('SIPP (Personal Pension)', partnerName || 'Partner', profile.partnerPots?.sippBalance ?? profile.partnerSippBalance ?? 0, 'partner', 'sipp');
-        addFeePotRow('Stocks & Shares ISA', partnerName || 'Partner', profile.partnerPots?.stocksAndSharesIsaBalance ?? profile.partnerIsaBalance ?? 0, 'partner', 'stocksAndSharesIsa');
-        addFeePotRow('Lifetime ISA (LISA)', partnerName || 'Partner', profile.partnerPots?.lisaBalance ?? 0, 'partner', 'lisa');
-        addFeePotRow('Cash ISA', partnerName || 'Partner', profile.partnerPots?.cashIsaBalance ?? profile.partnerCashIsaBalance ?? 0, 'partner', 'cashIsa');
-        addFeePotRow('GIA (General Inv.)', partnerName || 'Partner', profile.partnerPots?.giaBalance ?? profile.partnerGiaBalance ?? 0, 'partner', 'gia');
-        addFeePotRow('Cash Savings', partnerName || 'Partner', profile.partnerPots?.cashSavingsBalance ?? 0, 'partner', 'cashSavings');
-      }
-
-      const totalFeeInvestedPots = feePots.reduce((sum, p) => sum + p.balance, 0);
-      const totalAnnualFeeDragPounds = feePots.reduce((sum, p) => sum + p.dragPounds, 0);
-      const weightedAvgFeePercent = totalFeeInvestedPots > 0 ? (totalAnnualFeeDragPounds / totalFeeInvestedPots) * 100 : (isFeeEnabled ? globalTotalFee : 0);
-
-      // SECTION 8: INVESTMENT RETURNS & MACROECONOMIC GROWTH ASSUMPTIONS
+      // SECTION 8: INVESTMENT RETURNS & MACROECONOMIC GROWTH ASSUMPTIONS (uses weighted TER & net returns computed above for Section 2 & 8a parity)
       p2Y += 10;
       if (p2Y > 195) {
         doc.addPage();
@@ -3076,8 +3091,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         p2Y = 24;
       }
 
-      const effMacroPreNet = isFeeEnabled && isPerPotFees ? (macroPre - weightedAvgFeePercent) : macroPreNet;
-      const effMacroPostNet = isFeeEnabled && isPerPotFees ? (macroPost - weightedAvgFeePercent) : macroPostNet;
       // Exact Fisher real return conversion: ((1 + nominal_net) / (1 + inflation)) - 1
       const realPre = (((1 + effMacroPreNet / 100) / (1 + macroInf / 100) - 1) * 100).toFixed(2);
       const realPost = (((1 + effMacroPostNet / 100) / (1 + macroInf / 100) - 1) * 100).toFixed(2);
@@ -4028,11 +4041,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const uncrystPot = lastExecutedTrProj
             ? Math.max(0, Math.round(isPartner ? (lastExecutedTrProj.partnerUncrystallisedPot ?? 0) : (lastExecutedTrProj.primaryUncrystallisedPot ?? 0)))
             : Math.max(0, basePensionPot - totalGross);
-          const memberDbLumpSum = (profile.dbPensions || [])
-            .filter((db) => db.enabled !== false && (isPartner ? db.owner === 'partner' : (db.owner || 'primary') !== 'partner'))
-            .reduce((sum, db) => sum + (db.taxFreeLumpSum || 0), 0);
-          const remLsa = lastExecutedTrProj && (isPartner ? lastExecutedTrProj.partnerLsaRemaining : lastExecutedTrProj.primaryLsaRemaining) !== undefined
-            ? Math.max(0, Math.round((isPartner ? lastExecutedTrProj.partnerLsaRemaining : lastExecutedTrProj.primaryLsaRemaining) || 0))
+          const memberDbPensions = (profile.dbPensions || []).filter(
+            (db) => db.enabled !== false && (isPartner ? db.owner === 'partner' : (db.owner || 'primary') !== 'partner')
+          );
+          const memberDbLumpSum = memberDbPensions.reduce((sum, db) => sum + (db.taxFreeLumpSum || 0), 0);
+          const latestMemberDbLumpSumAge = memberDbPensions
+            .filter((db) => (db.taxFreeLumpSum || 0) > 0)
+            .reduce((maxA, db) => Math.max(maxA, db.startAge || 0), 0);
+          const memberAgeDeltaSec10 = isPartner ? ((profile.partnerCurrentAge ?? currentAge) - currentAge) : 0;
+          const lastTrancheMemberAge = lastExecutedTrProj
+            ? (lastExecutedTrProj.age + memberAgeDeltaSec10)
+            : 0;
+          const postTrancheAndDbAge = Math.max(lastTrancheMemberAge, latestMemberDbLumpSumAge);
+          const postTrancheAndDbProj = postTrancheAndDbAge > 0
+            ? ((projections || []).find((p) => (p.age + memberAgeDeltaSec10) === postTrancheAndDbAge) ?? lastExecutedTrProj)
+            : lastExecutedTrProj;
+          const remLsa = postTrancheAndDbProj && (isPartner ? postTrancheAndDbProj.partnerLsaRemaining : postTrancheAndDbProj.primaryLsaRemaining) !== undefined
+            ? Math.max(0, Math.round((isPartner ? postTrancheAndDbProj.partnerLsaRemaining : postTrancheAndDbProj.primaryLsaRemaining) || 0))
             : Math.max(0, lsaLimitVal - totalPcls - memberDbLumpSum);
 
           doc.setFillColor(248, 250, 252);
@@ -4515,14 +4540,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       renderPageHeader('Dynamic Optimiser — Multi-Variable Tax Cockpit', curPageNum);
       p3Y = 24;
 
-      const optRetRows = (projections || []).filter((p) => p.isRetired);
-      const optTotalGross = optRetRows.reduce((s, r) => {
-        const pTotal = (r.primaryNetRetirementIncome ?? 0) + (r.primaryTaxPaid ?? 0);
-        const qTotal = profile.isCouplePlanning ? ((r.partnerNetRetirementIncome ?? 0) + (r.partnerTaxPaid ?? 0)) : 0;
-        return s + pTotal + qTotal;
-      }, 0);
-      const optTotalTax = optRetRows.reduce((s, r) => s + (r.totalTaxPaid || 0), 0);
-      const optAvgRate = optTotalGross > 0 ? (optTotalTax / optTotalGross) * 100 : 0;
+      const optRetRows = (projections || []).filter((p) => p.isRetired && p.age <= horizonAge);
+      const canonicalOptTaxMetrics = computeCanonicalDecumulationTaxMetrics(
+        projections || [],
+        Boolean(profile.isCouplePlanning),
+        horizonAge
+      );
+      const optTotalGross = canonicalOptTaxMetrics.totalGross;
+      const optTotalTax = canonicalOptTaxMetrics.totalTax;
+      const optAvgRate = canonicalOptTaxMetrics.effectiveTaxRate;
       let optPaYears = 0;
       const baseCalYrOpt = new Date().getFullYear();
       optRetRows.forEach(r => {
@@ -6171,14 +6197,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.setFillColor(5, 150, 105);
         doc.rect(18, gBoxY, 174, 5, 'F');
         doc.setTextColor(255, 255, 255);
-        doc.setFontSize(6.8);
+        doc.setFontSize(6.5);
         doc.setFont('helvetica', 'bold');
-        doc.text('Maturity Age (Year)', 21, gBoxY + 3.5);
-        doc.text('Gilt Issue & Coupon', 58, gBoxY + 3.5);
-        doc.text('Benchmark Price', 104, gBoxY + 3.5);
-        doc.text('Upfront Cost (£)', 128, gBoxY + 3.5);
-        doc.text('Nominal Payout (£)', 150, gBoxY + 3.5);
-        doc.text('Tax-Free Gain (£)', 172, gBoxY + 3.5);
+        doc.text('Maturity Age (Year)', 20, gBoxY + 3.5);
+        doc.text('Gilt Issue & Coupon', 55, gBoxY + 3.5);
+        doc.text('Benchmark Price', 101, gBoxY + 3.5);
+        doc.text('Upfront Cost (£)', 126, gBoxY + 3.5);
+        doc.text('Nominal (£)', 151, gBoxY + 3.5);
+        doc.text('Tax-Free Gain (£)', 171, gBoxY + 3.5);
 
         gBoxY += 5;
         doc.setFont('helvetica', 'normal');
@@ -6190,17 +6216,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             doc.setFillColor(240, 253, 244);
             doc.rect(18, gBoxY, 174, 5.2, 'F');
           }
-          doc.text(`Age ${rung.age} (${rung.year})`, 21, gBoxY + 3.6);
+          doc.text(`Age ${rung.age} (${rung.year})`, 20, gBoxY + 3.6);
           const gName = rung.giltName.length > 24 ? rung.giltName.substring(0, 22) + '..' : rung.giltName;
-          doc.text(gName, 58, gBoxY + 3.6);
-          doc.text(`£${rung.cleanPrice.toFixed(2)} / £100`, 104, gBoxY + 3.6);
-          doc.text(`£${Math.round(rung.purchaseCost).toLocaleString()}`, 128, gBoxY + 3.6);
+          doc.text(gName, 55, gBoxY + 3.6);
+          doc.text(`£${rung.cleanPrice.toFixed(2)} / £100`, 101, gBoxY + 3.6);
+          doc.text(`£${Math.round(rung.purchaseCost).toLocaleString()}`, 126, gBoxY + 3.6);
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(5, 150, 105);
-          doc.text(`£${Math.round(rung.totalNetPayout).toLocaleString()}`, 150, gBoxY + 3.6);
+          doc.text(`£${Math.round(rung.totalNetPayout).toLocaleString()}`, 151, gBoxY + 3.6);
           doc.setTextColor(126, 34, 206);
           const rungGain = rung.taxFreeCapitalGain ?? rung.taxFreeGain ?? 0;
-          doc.text(`+£${Math.round(rungGain).toLocaleString()}`, 172, gBoxY + 3.6);
+          doc.text(`+£${Math.round(rungGain).toLocaleString()}`, 171, gBoxY + 3.6);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(51, 65, 85);
           gBoxY += 5.2;
@@ -11768,6 +11794,23 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         }
 
         // 13. Custom Decumulation Events
+        const formatTimelinePotName = (rawPot?: string): string => {
+          const potMap: Record<string, string> = {
+            cash_savings: 'Cash Savings',
+            stocks_and_shares_isa: 'S&S ISA',
+            cash_isa: 'Cash ISA',
+            premium_bonds: 'Premium Bonds',
+            gia: 'GIA',
+            sipp: 'SIPP',
+            workplace_pension: 'Workplace Pension',
+            lisa: 'LISA',
+            general: 'General',
+          };
+          if (!rawPot) return 'General';
+          const key = rawPot.toLowerCase();
+          if (potMap[key]) return potMap[key];
+          return rawPot.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+        };
         (profile.decumulationLifeEvents || []).filter(e => e.enabled).forEach(ev => {
           const isPart = ev.owner === 'partner';
           const partOff = isPart ? ((profile.partnerCurrentAge || curAge) - curAge) : 0;
@@ -11775,6 +11818,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           const partLabelPrefix = profile.partnerName || 'Partner';
           const evNameClean = (ev.name || 'Life Event').trim();
           const alreadyPrefixed = isPart && evNameClean.toLowerCase().startsWith(partLabelPrefix.toLowerCase());
+          const friendlyPot = formatTimelinePotName(ev.targetPot);
           pdfMilestones.push({
             label: isPart && !alreadyPrefixed ? `${partLabelPrefix}: ${evNameClean}` : evNameClean,
             shortLabel: evNameClean.length > 14 ? evNameClean.substring(0, 12) + '..' : evNameClean,
@@ -11783,7 +11827,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             year: baseYear + (pAgeAtEv - curAge),
             color: ev.type === 'income' ? [16, 185, 129] : [236, 72, 153],
             category: 'Life Event',
-            impact: `${ev.type === 'income' ? '+' : '-'}£${Math.round(ev.amount).toLocaleString()} (${ev.targetPot || 'General'} pot)`,
+            impact: `${ev.type === 'income' ? '+' : '-'}£${Math.round(ev.amount).toLocaleString()} (${friendlyPot} pot)`,
             owner: isPart ? partLabelPrefix : (profile.name || 'Primary'),
             level: 1,
           });
@@ -12007,10 +12051,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFontSize(5.7);
           doc.setFont('helvetica', 'bold');
           const labelLines = doc.splitTextToSize(m.label || '', 46);
-          doc.setFontSize(5);
+          doc.setFontSize(5.8);
           doc.setFont('helvetica', 'normal');
           const impactLines = doc.splitTextToSize(m.impact || '', 48);
-          const rowH = Math.max(5.5, Math.max(labelLines.length, impactLines.length) * 2.9 + 2.2);
+          const rowH = Math.max(5.6, Math.max(labelLines.length, impactLines.length) * 3.1 + 2.2);
 
           if (tmY + rowH > 274) {
             doc.addPage();
@@ -12043,7 +12087,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.setFont('helvetica', 'normal');
           doc.text(m.owner, 122, tmY + 3.8);
 
-          doc.setFontSize(5);
+          doc.setFontSize(5.8);
           doc.setTextColor(15, 118, 110);
           doc.text(impactLines, 145, tmY + 3.6);
 

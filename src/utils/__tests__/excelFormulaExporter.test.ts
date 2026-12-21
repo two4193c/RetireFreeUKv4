@@ -7,7 +7,7 @@ import { UserProfile, InvestmentPots } from '../../types';
 
 async function buildWorkbook(profile: UserProfile, pots: InvestmentPots, name = 'Test Plan') {
   const projections = generateProjections(profile, pots);
-  const blob = await generateFormulaExcelWorkbook(profile, pots, projections, name);
+  const blob = await generateFormulaExcelWorkbook(profile, pots, projections, name, { mcRunsOverride: 100 });
   const ab = await blob.arrayBuffer();
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(ab);
