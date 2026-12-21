@@ -801,11 +801,19 @@ function parseAnnuityTypeConfig(type?: string) {
             partnerUncrystallisedPot -= fromUncryst;
             deducted = fromCryst + fromUncryst;
           } else {
-            const fromCryst = Math.min(primaryCrystallisedPot, amount);
-            primaryCrystallisedPot -= fromCryst;
-            const fromUncryst = Math.min(primaryUncrystallisedPot, amount - fromCryst);
-            primaryUncrystallisedPot -= fromUncryst;
-            deducted = fromCryst + fromUncryst;
+            if (profile.preferUfplsFromUncrystallised && age >= pensionAccessAge) {
+              const fromUncryst = Math.min(primaryUncrystallisedPot, amount);
+              primaryUncrystallisedPot -= fromUncryst;
+              const fromCryst = Math.min(primaryCrystallisedPot, amount - fromUncryst);
+              primaryCrystallisedPot -= fromCryst;
+              deducted = fromUncryst + fromCryst;
+            } else {
+              const fromCryst = Math.min(primaryCrystallisedPot, amount);
+              primaryCrystallisedPot -= fromCryst;
+              const fromUncryst = Math.min(primaryUncrystallisedPot, amount - fromCryst);
+              primaryUncrystallisedPot -= fromUncryst;
+              deducted = fromCryst + fromUncryst;
+            }
           }
         } else if (potType === 'isa') {
           if (isPartner) {
@@ -2275,8 +2283,10 @@ function parseAnnuityTypeConfig(type?: string) {
           const isPrimary = owner === 'primary';
           const crystPot = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
           const uncrystPot = isPrimary ? primaryUncrystallisedPot : partnerUncrystallisedPot;
-          const fromCryst = Math.min(crystPot, grossDraw);
-          const fromUncryst = Math.min(uncrystPot, Math.max(0, grossDraw - fromCryst));
+          const usePriUfplsFirst = isPrimary && Boolean(profile.preferUfplsFromUncrystallised) && age >= pensionAccessAge;
+          const fromUncryst = usePriUfplsFirst
+            ? Math.min(uncrystPot, grossDraw)
+            : Math.min(uncrystPot, Math.max(0, grossDraw - Math.min(crystPot, grossDraw)));
           const remLsa = Math.max(0, (isPrimary ? maxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
           const taxFree = Math.min(fromUncryst * 0.25, remLsa);
           const taxableDrawdown = grossDraw - taxFree;
@@ -2314,8 +2324,10 @@ function parseAnnuityTypeConfig(type?: string) {
 
           const crystPotBefore = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
           const uncrystPotBefore = isPrimary ? primaryUncrystallisedPot : partnerUncrystallisedPot;
-          const fromCryst = Math.min(crystPotBefore, draw);
-          const fromUncryst = Math.min(uncrystPotBefore, Math.max(0, draw - fromCryst));
+          const usePriUfplsFirst = isPrimary && Boolean(profile.preferUfplsFromUncrystallised) && age >= pensionAccessAge;
+          const fromUncryst = usePriUfplsFirst
+            ? Math.min(uncrystPotBefore, draw)
+            : Math.min(uncrystPotBefore, Math.max(0, draw - Math.min(crystPotBefore, draw)));
 
           const netDraw = approximateNetFromGrossForOwner(draw, owner);
           executeDeduct('pension', draw, owner);

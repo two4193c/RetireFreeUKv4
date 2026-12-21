@@ -528,6 +528,7 @@ export interface UserProfile {
   takeLumpSumAtStart: boolean; // Take tax-free lump sum upfront or drip feed via UFPLS
   crystallisationMode?: CrystallisationMode; // 'upfront' | 'ufpls' | 'phased_tranches'
   crystallisationTranches?: CrystallisationTranche[]; // Custom age-based partial crystallisation tranches
+  preferUfplsFromUncrystallised?: boolean; // When true, ongoing pension drawdown uses uncrystallised UFPLS (25% tax-free) before crystallised pot
   lumpSumTiming?: 'access_age' | 'custom'; // Age timing option: age private pension is accessed vs custom
   lumpSumCustomAge?: number;
   lsaProtectionType: LsaProtectionType;

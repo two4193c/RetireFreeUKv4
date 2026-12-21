@@ -3443,18 +3443,34 @@ function parseAnnuityTypeConfig(type?: string) {
         if (potType === 'pension') {
           if (owner === 'primary') {
             let remaining = amount;
-            if (primaryCrystallisedPot > 0) {
-              const d = Math.min(primaryCrystallisedPot, remaining);
-              primaryCrystallisedPot -= d;
-              remaining -= d;
-              priActualDraw += d;
-            }
-            if (remaining > 0 && hasPriAcc && primaryUncrystallisedPot > 0) {
-              const d = Math.min(primaryUncrystallisedPot, remaining);
-              primaryUncrystallisedPot -= d;
-              remaining -= d;
-              priActualUncrystDrawn += d;
-              priActualDraw += d;
+            if (profile.preferUfplsFromUncrystallised && hasPriAcc) {
+              if (primaryUncrystallisedPot > 0) {
+                const d = Math.min(primaryUncrystallisedPot, remaining);
+                primaryUncrystallisedPot -= d;
+                remaining -= d;
+                priActualUncrystDrawn += d;
+                priActualDraw += d;
+              }
+              if (remaining > 0 && primaryCrystallisedPot > 0) {
+                const d = Math.min(primaryCrystallisedPot, remaining);
+                primaryCrystallisedPot -= d;
+                remaining -= d;
+                priActualDraw += d;
+              }
+            } else {
+              if (primaryCrystallisedPot > 0) {
+                const d = Math.min(primaryCrystallisedPot, remaining);
+                primaryCrystallisedPot -= d;
+                remaining -= d;
+                priActualDraw += d;
+              }
+              if (remaining > 0 && hasPriAcc && primaryUncrystallisedPot > 0) {
+                const d = Math.min(primaryUncrystallisedPot, remaining);
+                primaryUncrystallisedPot -= d;
+                remaining -= d;
+                priActualUncrystDrawn += d;
+                priActualDraw += d;
+              }
             }
             primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot;
             const drawn = amount - remaining;
@@ -3621,8 +3637,11 @@ function parseAnnuityTypeConfig(type?: string) {
       const approximateNetFromGrossForOwner = (grossDraw: number, owner: 'primary' | 'partner'): number => {
         let taxFree = 0;
         if (owner === 'primary') {
-          const crystDrawn = Math.min(primaryCrystallisedPot, grossDraw);
-          const uncrystDrawn = hasPriAcc ? Math.min(primaryUncrystallisedPot, Math.max(0, grossDraw - crystDrawn)) : 0;
+          const uncrystDrawn = hasPriAcc
+            ? profile.preferUfplsFromUncrystallised
+              ? Math.min(primaryUncrystallisedPot, grossDraw)
+              : Math.min(primaryUncrystallisedPot, Math.max(0, grossDraw - Math.min(primaryCrystallisedPot, grossDraw)))
+            : 0;
           taxFree = Math.min(uncrystDrawn * 0.25, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn));
         } else {
           const crystDrawn = Math.min(partnerCrystallisedPot, grossDraw);
@@ -3664,7 +3683,11 @@ function parseAnnuityTypeConfig(type?: string) {
         const netDraw = approximateNetFromGrossForOwner(draw, owner);
 
         const uncrystDrawn = isPrimary
-          ? (hasPriAcc ? Math.min(primaryUncrystallisedPot, Math.max(0, draw - primaryCrystallisedPot)) : 0)
+          ? (hasPriAcc
+              ? (profile.preferUfplsFromUncrystallised
+                  ? Math.min(primaryUncrystallisedPot, draw)
+                  : Math.min(primaryUncrystallisedPot, Math.max(0, draw - primaryCrystallisedPot)))
+              : 0)
           : (hasPartAcc ? Math.min(partnerUncrystallisedPot, Math.max(0, draw - partnerCrystallisedPot)) : 0);
         const taxFreeThisDraw = isPrimary
           ? Math.min(uncrystDrawn * 0.25, Math.max(0, primaryMaxLsa - primaryCumulativeTaxFreeDrawn))
@@ -3830,7 +3853,13 @@ function parseAnnuityTypeConfig(type?: string) {
             return cryst + (maxUncrystTaxableWithPcls / 0.75) + targetUncrystTaxable;
           };
 
-          const maxGrossForBracket = canDrawPension ? getGrossForTaxableTarget(room, crystPot, ownerHasNmpa ? remLsa : 0) : 0;
+          const maxGrossForBracket = canDrawPension
+            ? getGrossForTaxableTarget(
+                room,
+                isPrimary && profile.preferUfplsFromUncrystallised && primaryUncrystallisedPot > 0 ? 0 : crystPot,
+                ownerHasNmpa ? remLsa : 0
+              )
+            : 0;
           let targetGross = Math.min(pPot, maxGrossForBracket);
           if (targetGross > 0) {
             const maxNet = approximateNetFromGrossForOwner(targetGross, owner);

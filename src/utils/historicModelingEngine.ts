@@ -337,8 +337,13 @@ export function runHistoricModelingSimulation(
             const priRatio = priAvail / totalAvail;
             const primaryDraw = amount * priRatio;
             const partnerDraw = amount * (1 - priRatio);
-            const priCrystDrawn = Math.min(primaryCrystallisedPot, primaryDraw);
-            const priUncrystDrawn = Math.min(primaryUncrystallisedPot, Math.max(0, primaryDraw - priCrystDrawn));
+            const usePriUfplsFirst = Boolean(profile.preferUfplsFromUncrystallised) && canAccessPension;
+            const priUncrystDrawn = usePriUfplsFirst
+              ? Math.min(primaryUncrystallisedPot, primaryDraw)
+              : Math.min(primaryUncrystallisedPot, Math.max(0, primaryDraw - Math.min(primaryCrystallisedPot, primaryDraw)));
+            const priCrystDrawn = usePriUfplsFirst
+              ? Math.min(primaryCrystallisedPot, Math.max(0, primaryDraw - priUncrystDrawn))
+              : Math.min(primaryCrystallisedPot, primaryDraw);
             primaryCrystallisedPot -= priCrystDrawn;
             primaryUncrystallisedPot -= priUncrystDrawn;
             primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot;
@@ -377,8 +382,13 @@ export function runHistoricModelingSimulation(
       const deductExplicit = (potType: 'pension' | 'isa' | 'cashGia', amount: number, owner: 'primary' | 'partner') => {
         if (potType === 'pension') {
           if (owner === 'primary') {
-            const priCrystDrawn = Math.min(primaryCrystallisedPot, amount);
-            const priUncrystDrawn = Math.min(primaryUncrystallisedPot, Math.max(0, amount - priCrystDrawn));
+            const usePriUfplsFirst = Boolean(profile.preferUfplsFromUncrystallised) && canAccessPension;
+            const priUncrystDrawn = usePriUfplsFirst
+              ? Math.min(primaryUncrystallisedPot, amount)
+              : Math.min(primaryUncrystallisedPot, Math.max(0, amount - Math.min(primaryCrystallisedPot, amount)));
+            const priCrystDrawn = usePriUfplsFirst
+              ? Math.min(primaryCrystallisedPot, Math.max(0, amount - priUncrystDrawn))
+              : Math.min(primaryCrystallisedPot, amount);
             primaryCrystallisedPot -= priCrystDrawn;
             primaryUncrystallisedPot -= priUncrystDrawn;
             primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot;
@@ -1613,8 +1623,9 @@ export function runHistoricModelingSimulation(
 
           if (owner === 'primary') {
             if (primaryCumulativeTaxFreeDrawn < maxLsa) {
-              const crystDrawn = Math.min(primaryCrystallisedPot, grossDraw);
-              const uncrystDrawn = Math.min(primaryUncrystallisedPot, Math.max(0, grossDraw - crystDrawn));
+              const uncrystDrawn = profile.preferUfplsFromUncrystallised && canAccessPension
+                ? Math.min(primaryUncrystallisedPot, grossDraw)
+                : Math.min(primaryUncrystallisedPot, Math.max(0, grossDraw - Math.min(primaryCrystallisedPot, grossDraw)));
               taxFree = Math.min(uncrystDrawn * 0.25, Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn));
             }
           } else {
