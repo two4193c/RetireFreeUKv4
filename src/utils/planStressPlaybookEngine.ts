@@ -34,6 +34,13 @@ export interface SurvivorScenarioResult {
   lifetimeTaxDeltaNominal: number;
   lostGuaranteedIncomeAnnual: number;
   summaryNote: string;
+  pensionTaxRuleLabel?: string;
+  peakMarginalRatePct?: number;
+  lifetimeTaxDeltaReal?: number;
+  lostIncomeBreakdown?: string;
+  isSolvent85?: boolean;
+  firstShortfallAge85?: number | null;
+  finalRealWealth85?: number;
 }
 
 export interface LiquidityRunwayRow {
@@ -378,6 +385,63 @@ export function computeSensitivityMatrix(
   return { baselineFinalRealWealth: terminalSummary.baselineRealWealth, evaluatedWithoutGuardrails, rows: terminalSummary.rows, byAge };
 }
 
+function scaleSpendingFromAge(profile: UserProfile, fromAge: number, factor: number, horizonAge: number): UserProfile {
+  const sp = profile.spendingPhases;
+  const baseInc = profile.targetRetirementIncomeAnnual || 30000;
+  const curAge = profile.currentAge || 50;
+  const startRet = getEffectiveRetirementAge(profile, false);
+
+  // Build age-by-age custom ranges that keep 100% before `fromAge` and apply `factor` from `fromAge` onward
+  const ranges: Array<{ id: string; name: string; startAge: number; endAge: number; annualTargetIncome: number }> = [];
+  const getOrigTarget = (a: number): number => {
+    if (sp?.enabled && sp.customRanges && sp.customRanges.length > 0) {
+      const hit = sp.customRanges.find((r) => a >= r.startAge && a <= (r.endAge ?? horizonAge));
+      if (hit) return hit.annualTargetIncome || baseInc;
+    }
+    if (sp?.enabled) {
+      const goEnd = sp.goGoEndAge ?? 72;
+      const slowEnd = sp.slowGoEndAge ?? 82;
+      if (a <= goEnd) return sp.goGoIncomeAnnual || baseInc;
+      if (a <= slowEnd) return sp.slowGoIncomeAnnual || baseInc;
+      return sp.noGoIncomeAnnual || baseInc;
+    }
+    return baseInc;
+  };
+
+  let segStart = Math.min(curAge, startRet);
+  let segVal = Math.round(getOrigTarget(segStart) * (segStart >= fromAge ? factor : 1));
+  for (let a = segStart + 1; a <= horizonAge; a++) {
+    const val = Math.round(getOrigTarget(a) * (a >= fromAge ? factor : 1));
+    if (val !== segVal) {
+      ranges.push({
+        id: `surv_rng_${segStart}_${a - 1}`,
+        name: segStart >= fromAge ? `Survivor (${Math.round(factor * 100)}%)` : 'Couple (100%)',
+        startAge: segStart,
+        endAge: a - 1,
+        annualTargetIncome: segVal,
+      });
+      segStart = a;
+      segVal = val;
+    }
+  }
+  ranges.push({
+    id: `surv_rng_${segStart}_${horizonAge}`,
+    name: segStart >= fromAge ? `Survivor (${Math.round(factor * 100)}%)` : 'Couple (100%)',
+    startAge: segStart,
+    endAge: horizonAge,
+    annualTargetIncome: segVal,
+  });
+
+  return {
+    ...profile,
+    spendingPhases: {
+      ...(sp || {}),
+      enabled: true,
+      customRanges: ranges,
+    },
+  };
+}
+
 export function computeSurvivorStressTests(
   profile: UserProfile,
   pots: InvestmentPots,
@@ -393,52 +457,270 @@ export function computeSurvivorStressTests(
   const partnerCurrentAge = profile.partnerCurrentAge ?? currentAge;
   const ageDelta = partnerCurrentAge - currentAge;
   const horizonAge = getProjectionEndAge(profile);
+  const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
+  const targetRetAge = getEffectiveRetirementAge(profile, false);
+  const priNmpa = getPensionAccessAge(profile);
+
+  const baseTotalTaxReal = Math.round(
+    baseProj
+      .filter((r) => r.isRetired)
+      .reduce((s, r) => s + (r.totalTaxPaid || 0) / Math.pow(1 + infRate, Math.max(0, r.age - currentAge)), 0)
+  );
 
   const primarySp = profile.includeStatePension !== false ? (profile.statePensionAmountAnnual ?? STATE_PENSION_FULL_ANNUAL) : 0;
   const partnerSp = profile.partnerIncludeStatePension !== false ? (profile.partnerStatePensionAmountAnnual ?? STATE_PENSION_FULL_ANNUAL) : 0;
   const primaryDbAnnual = (profile.dbPensions || [])
     .filter((d) => d.enabled !== false && (d.owner || 'primary') !== 'partner')
     .reduce((s, d) => s + (d.annualIncome || 0), 0);
+  const partnerDbAnnual = (profile.dbPensions || [])
+    .filter((d) => d.enabled !== false && d.owner === 'partner')
+    .reduce((s, d) => s + (d.annualIncome || 0), 0);
+  const primaryFixedAnnual = (profile.fixedIncomeStreams || [])
+    .filter((f) => f.enabled !== false && (f.owner || 'primary') !== 'partner')
+    .reduce((s, f) => s + (f.annualAmount || 0), 0);
+  const partnerFixedAnnual = (profile.fixedIncomeStreams || [])
+    .filter((f) => f.enabled !== false && f.owner === 'partner')
+    .reduce((s, f) => s + (f.annualAmount || 0), 0);
 
-  const testCases: Array<{ id: string; label: string; deceasedOwner: 'primary' | 'partner'; deathAgePrimary: number; retention: number }> = [
+  const calcPeakMarginalRate = (rows: YearProjection[], baseAgeForInf: number): number => {
+    let peak = 0;
+    for (const r of rows) {
+      if (!r.isRetired) continue;
+      const taxPaid = r.totalTaxPaid || 0;
+      if (taxPaid <= 1) continue;
+      const def = Math.pow(1 + infRate, Math.max(0, r.age - baseAgeForInf));
+      const taxableEst =
+        (r.statePensionReceived || 0) +
+        (r.dbPensionIncomeReceived || 0) +
+        (r.annuityIncomeReceived || 0) +
+        (r.taxableFixedIncomeReceived || 0) +
+        Math.max(0, (r.pensionDrawdown || 0) - (r.pclsTaxFreeDrawnThisYear || 0));
+      if (taxableEst > 125140 * def) peak = Math.max(peak, 45);
+      else if (taxableEst > 50270 * def) peak = Math.max(peak, 40);
+      else peak = Math.max(peak, 20);
+    }
+    return peak;
+  };
+
+  const testCases: Array<{ id: string; label: string; deceasedOwner: 'primary' | 'partner'; deathAgePrimary: number; retention: number }> = [];
+
+  // Early-retirement / Pre-NMPA bridge death test when retiring before pension access
+  if (targetRetAge < priNmpa && targetRetAge + 2 < priNmpa) {
+    const bridgeDeathAge = Math.max(currentAge + 2, Math.min(priNmpa - 1, targetRetAge + 2));
+    testCases.push({
+      id: 'pri_dies_bridge',
+      label: `${primaryName} Passes Early @ Age ${bridgeDeathAge} (Bridge / Pre-75)`,
+      deceasedOwner: 'primary',
+      deathAgePrimary: bridgeDeathAge,
+      retention: 0.75,
+    });
+  }
+
+  testCases.push(
     {
       id: 'pri_dies_65',
-      label: `${primaryName} Passes at Age 65 (${partnerName} Age ${65 + ageDelta})`,
+      label: `${primaryName} Passes @ Age 65 (${partnerName} Age ${65 + ageDelta}, Pre-75)`,
       deceasedOwner: 'primary',
       deathAgePrimary: Math.max(currentAge + 2, 65),
       retention: 0.75,
     },
     {
       id: 'pri_dies_75',
-      label: `${primaryName} Passes at Age 75 (${partnerName} Age ${75 + ageDelta})`,
+      label: `${primaryName} Passes @ Age 75 (${partnerName} Age ${75 + ageDelta}, Post-75)`,
       deceasedOwner: 'primary',
       deathAgePrimary: Math.max(currentAge + 2, 75),
       retention: 0.75,
     },
     {
       id: 'part_dies_70',
-      label: `${partnerName} Passes at Age ${70 + ageDelta} (${primaryName} Age 70)`,
+      label: `${partnerName} Passes @ Age ${70 + ageDelta} (${primaryName} Age 70, Pre-75)`,
       deceasedOwner: 'partner',
       deathAgePrimary: Math.max(currentAge + 2, 70),
       retention: 0.75,
-    },
-  ];
+    }
+  );
+
+  const runPartnerPasses = (deathAgePrimary: number, retention: number) => {
+    const partnerDeathAge = deathAgePrimary + ageDelta;
+    // Scale spending ONLY from deathAgePrimary onward (100% couple spending preserved before death!)
+    const scaled = scaleSpendingFromAge(
+      {
+        ...profile,
+        partnerLifeExpectancyAge: partnerDeathAge,
+      },
+      deathAgePrimary,
+      retention,
+      horizonAge
+    );
+    const proj = generateProjections(scaled, pots);
+    const st = summarizeProjection(scaled, proj);
+    const postDeathRows = proj.filter((r) => r.age >= deathAgePrimary);
+    const totalTaxReal = Math.round(
+      proj
+        .filter((r) => r.isRetired)
+        .reduce((s, r) => s + (r.totalTaxPaid || 0) / Math.pow(1 + infRate, Math.max(0, r.age - currentAge)), 0)
+    );
+    return {
+      st,
+      totalTaxReal,
+      peakMarginalRatePct: calcPeakMarginalRate(postDeathRows, currentAge),
+    };
+  };
+
+  const runPrimaryPasses = (deathAgePrimary: number, retention: number) => {
+    const snapAtDeath = baseProj.find((r) => r.age === deathAgePrimary) || baseProj[baseProj.length - 1];
+    const survivorAgeAtDeath = deathAgePrimary + ageDelta;
+    const isPre75Death = deathAgePrimary < 75;
+    // Deflate nominal pots at death back to Today's £ so pots, spending, State Pension & UK tax bands share the exact same base year!
+    const inflAtDeath = Math.pow(1 + infRate, Math.max(0, deathAgePrimary - currentAge));
+    const toRealAtDeath = (nomVal: number | undefined) => Math.max(0, (nomVal || 0) / Math.max(0.01, inflAtDeath));
+
+    const priPenReal = toRealAtDeath(snapAtDeath?.primaryPensionPot ?? (snapAtDeath?.pensionPot || 0));
+    const partPenReal = toRealAtDeath(snapAtDeath?.partnerPensionPot ?? 0);
+
+    // HMRC Age-75 Rule:
+    // - Death BEFORE Age 75: Deceased's DC pension passes into Beneficiary Flexi-Access Drawdown (0% income tax for survivor's lifetime!)
+    // - Death AT/AFTER Age 75: Deceased's DC pension is 100% taxable at survivor's marginal income-tax rate (no second 25% PCLS!)
+    const survivorOwnPensionReal = isPre75Death ? partPenReal : partPenReal + priPenReal;
+    const inheritedTaxFreePensionReal = isPre75Death ? priPenReal : 0;
+
+    // Shift spending phases to survivor's age axis and scale to retention %
+    const spOrig = profile.spendingPhases;
+    const shiftedSpendingPhases = spOrig?.enabled
+      ? {
+          ...spOrig,
+          goGoEndAge: (spOrig.goGoEndAge ?? 72) + ageDelta,
+          slowGoEndAge: (spOrig.slowGoEndAge ?? 82) + ageDelta,
+          customRanges: spOrig.customRanges?.map((r) => ({
+            ...r,
+            startAge: r.startAge + ageDelta,
+            endAge: r.endAge !== undefined ? r.endAge + ageDelta : undefined,
+          })),
+        }
+      : spOrig;
+
+    const survivorProfileBase: UserProfile = scaleSpendingTargets(
+      {
+        ...profile,
+        name: partnerName,
+        currentAge: survivorAgeAtDeath,
+        targetRetirementAge: survivorAgeAtDeath,
+        targetRetirementInputMode: 'age',
+        targetRetirementDate: undefined,
+        lifeExpectancyAge: Math.max(survivorAgeAtDeath + 5, profile.partnerLifeExpectancyAge || profile.lifeExpectancyAge || 100),
+        pensionAccessAge: getPartnerPensionAccessAge(profile),
+        statePensionAge: profile.partnerStatePensionAge || 67,
+        includeStatePension: profile.partnerIncludeStatePension !== false,
+        statePensionAmountAnnual: partnerSp,
+        grossAnnualSalary: 0,
+        isCouplePlanning: false,
+        partnerPots: undefined,
+        spendingPhases: shiftedSpendingPhases,
+        // Prevent accidental second 25% PCLS on post-75 inherited pension; cap LSA to partner's own remaining entitlement
+        crystallisationMode: 'ufpls',
+        takeLumpSumAtStart: false,
+        crystallisationTranches: [],
+        preferUfplsFromUncrystallised: false,
+        lsaProtectionType: 'custom',
+        customLsaAllowance: isPre75Death
+          ? Math.max(0, Math.round(snapAtDeath?.partnerLsaRemaining ?? 268275))
+          : Math.min(Math.round(partPenReal * 0.25), Math.max(0, Math.round(snapAtDeath?.partnerLsaRemaining ?? 268275))),
+        // 50% DB survivor pension retained for surviving spouse
+        dbPensions: (profile.dbPensions || [])
+          .filter((d) => d.enabled !== false)
+          .map((d) => ({
+            ...d,
+            owner: 'primary' as const,
+            startAge: Math.max(survivorAgeAtDeath, (d.owner === 'partner' ? d.startAge : d.startAge + ageDelta)),
+            annualIncome: (d.owner || 'primary') !== 'partner' ? Math.round((d.annualIncome || 0) * 0.5) : d.annualIncome,
+            taxFreeLumpSum: 0,
+          })),
+        fixedIncomeStreams: (profile.fixedIncomeStreams || [])
+          .filter((f) => f.enabled !== false && f.owner === 'partner')
+          .map((f) => ({ ...f, owner: 'primary' as const })),
+        oneOffContributions: [],
+        potTransfers: [],
+        decumulationLifeEvents: (profile.decumulationLifeEvents || [])
+          .filter((e) => e.enabled !== false && e.age > deathAgePrimary)
+          .map((e) => ({ ...e, owner: 'primary' as const, age: e.age + ageDelta })),
+        giltLadderConfig: undefined,
+        partnerGiltLadderConfig: undefined,
+        drawdownPhases: undefined,
+        drawdownStrategy: 'tax_optimizer',
+      },
+      retention
+    );
+
+    const survivorPots: InvestmentPots = {
+      workplacePensionBalance: 0,
+      workplacePensionMonthlyEmployee: 0,
+      workplacePensionMonthlyEmployeeType: 'percent',
+      employerMatchPercentage: 0,
+      sippBalance: survivorOwnPensionReal,
+      sippMonthlyContribution: 0,
+      // Pre-75 inherited DC pension behaves identically to a 0%-tax wrapper (Beneficiary FAD); ISA passes via tax-free APS
+      stocksAndSharesIsaBalance: toRealAtDeath(snapAtDeath?.stocksAndSharesIsaPot ?? snapAtDeath?.isaPot ?? 0) + inheritedTaxFreePensionReal,
+      stocksAndSharesIsaMonthlyContribution: 0,
+      cashIsaBalance: toRealAtDeath(snapAtDeath?.cashIsaPot),
+      cashIsaMonthlyContribution: 0,
+      lisaBalance: toRealAtDeath(snapAtDeath?.lisaPot),
+      lisaMonthlyContribution: 0,
+      giaBalance: toRealAtDeath(snapAtDeath?.giaPot),
+      giaMonthlyContribution: 0,
+      cashSavingsBalance: toRealAtDeath(snapAtDeath?.cashSavingsPot) + toRealAtDeath(snapAtDeath?.giltLadderPot),
+      cashSavingsMonthlyContribution: 0,
+      premiumBondsBalance: Math.min(50000, toRealAtDeath(snapAtDeath?.premiumBondsPot)),
+      premiumBondsMonthlyContribution: 0,
+    };
+    if (toRealAtDeath(snapAtDeath?.premiumBondsPot) > 50000) {
+      survivorPots.cashSavingsBalance += toRealAtDeath(snapAtDeath?.premiumBondsPot) - 50000;
+    }
+
+    const survProj = generateProjections(survivorProfileBase, survivorPots);
+    const survLast = survProj[survProj.length - 1];
+    const inflPostDeath = Math.pow(1 + infRate, Math.max(0, (survLast?.age ?? 100) - survivorAgeAtDeath));
+    const survFinalReal = Math.round((survLast?.totalPot || 0) / Math.max(0.01, inflPostDeath));
+    const survShortfalls = survProj.filter((r) => r.isRetired && (r.incomeShortfall || 0) > 1);
+    const firstShortfallAge = survShortfalls.length > 0 ? survShortfalls[0].age : null;
+
+    // Combine pre-death couple tax + post-death survivor tax (both in Today's £ real and Nominal £)
+    const preDeathTaxNom = baseProj.filter((r) => r.isRetired && r.age < deathAgePrimary).reduce((s, r) => s + (r.totalTaxPaid || 0), 0);
+    const preDeathTaxReal = baseProj
+      .filter((r) => r.isRetired && r.age < deathAgePrimary)
+      .reduce((s, r) => s + (r.totalTaxPaid || 0) / Math.pow(1 + infRate, Math.max(0, r.age - currentAge)), 0);
+    const postDeathTaxReal = survProj
+      .filter((r) => r.isRetired)
+      .reduce((s, r) => s + (r.totalTaxPaid || 0) / Math.pow(1 + infRate, Math.max(0, r.age - survivorAgeAtDeath)), 0);
+    const postDeathTaxNom = survProj
+      .filter((r) => r.isRetired)
+      .reduce((s, r) => s + (r.totalTaxPaid || 0) * inflAtDeath, 0);
+
+    return {
+      isSolvent: firstShortfallAge === null,
+      firstShortfallAge,
+      finalRealWealth: survFinalReal,
+      totalTaxNominal: Math.round(preDeathTaxNom + postDeathTaxNom),
+      totalTaxReal: Math.round(preDeathTaxReal + postDeathTaxReal),
+      peakMarginalRatePct: calcPeakMarginalRate(survProj, survivorAgeAtDeath),
+      endAge: survLast?.age ?? 100,
+    };
+  };
 
   return testCases
     .filter((tc) => tc.deathAgePrimary < horizonAge)
     .map((tc) => {
       if (tc.deceasedOwner === 'partner') {
-        // Partner passes: projectionEngine natively models partnerLifeExpectancyAge mortality inheritance!
+        const res75 = runPartnerPasses(tc.deathAgePrimary, tc.retention);
+        const res85 = runPartnerPasses(tc.deathAgePrimary, 0.85);
         const partnerDeathAge = tc.deathAgePrimary + ageDelta;
-        const scaled = scaleSpendingTargets(
-          {
-            ...profile,
-            partnerLifeExpectancyAge: partnerDeathAge,
-          },
-          tc.retention
-        );
-        const proj = generateProjections(scaled, pots);
-        const st = summarizeProjection(scaled, proj);
+        const isPre75 = partnerDeathAge < 75;
+        const lostParts: string[] = [];
+        if (partnerSp > 0) lostParts.push(`SP £${Math.round(partnerSp).toLocaleString()}`);
+        if (partnerDbAnnual > 0) lostParts.push(`50% DB £${Math.round(partnerDbAnnual * 0.5).toLocaleString()}`);
+        if (partnerFixedAnnual > 0) lostParts.push(`Fixed/PIP £${Math.round(partnerFixedAnnual).toLocaleString()}`);
+        const lostTotal = Math.round(partnerSp + partnerDbAnnual * 0.5 + partnerFixedAnnual);
+        const taxDeltaReal = res75.totalTaxReal - baseTotalTaxReal;
+
         return {
           id: tc.id,
           label: tc.label,
@@ -446,94 +728,34 @@ export function computeSurvivorStressTests(
           deathAgePrimary: tc.deathAgePrimary,
           survivorName: primaryName,
           expenseRetentionPercent: Math.round(tc.retention * 100),
-          isSolvent: st.firstShortfallAge === null,
-          firstShortfallAge: st.firstShortfallAge,
-          finalRealWealth: st.finalRealWealth,
-          lifetimeTaxDeltaNominal: st.totalTaxNominal - baseStats.totalTaxNominal,
-          lostGuaranteedIncomeAnnual: Math.round(partnerSp),
+          isSolvent: res75.st.firstShortfallAge === null,
+          firstShortfallAge: res75.st.firstShortfallAge,
+          finalRealWealth: res75.st.finalRealWealth,
+          lifetimeTaxDeltaNominal: res75.st.totalTaxNominal - baseStats.totalTaxNominal,
+          lifetimeTaxDeltaReal: taxDeltaReal,
+          lostGuaranteedIncomeAnnual: lostTotal,
+          lostIncomeBreakdown: lostParts.join(' + ') || '£0',
+          pensionTaxRuleLabel: isPre75 ? 'Pre-75 (0% Tax FAD)' : 'Post-75 (Marginal Tax)',
+          peakMarginalRatePct: res75.peakMarginalRatePct,
+          isSolvent85: res85.st.firstShortfallAge === null,
+          firstShortfallAge85: res85.st.firstShortfallAge,
+          finalRealWealth85: res85.st.finalRealWealth,
           summaryNote:
-            st.firstShortfallAge === null
-              ? `${primaryName} remains 100% solvent to Age ${horizonAge} on single Personal Allowance (£${Math.round(partnerSp).toLocaleString()}/yr SP lost).`
-              : `Shortfall begins at Age ${st.firstShortfallAge} after losing ${partnerName}'s State Pension & Personal Allowance.`,
+            res75.st.firstShortfallAge === null
+              ? `${primaryName} stays solvent to Age ${horizonAge} (${res85.st.firstShortfallAge === null ? `also solvent @ 85%: £${res85.st.finalRealWealth.toLocaleString()} real` : `85% spend shortfalls @ Age ${res85.st.firstShortfallAge}`}; peak ${res75.peakMarginalRatePct}% tax, loses ${lostParts.join(' + ')}/yr).`
+              : `Shortfall begins at Age ${res75.st.firstShortfallAge} after losing ${lostParts.join(' + ')}/yr & 1 Personal Allowance.`,
         };
       }
 
-      // Primary passes: model surviving Partner continuing alone from deathAgePrimary onward
-      // Combine household pots at deathAgePrimary into a single-person profile for surviving Partner
-      const snapAtDeath = baseProj.find((r) => r.age === tc.deathAgePrimary) || baseProj[baseProj.length - 1];
-      const survivorAgeAtDeath = tc.deathAgePrimary + ageDelta;
-      const survivorProfileBase: UserProfile = scaleSpendingTargets(
-        {
-          ...profile,
-          name: partnerName,
-          currentAge: survivorAgeAtDeath,
-          targetRetirementAge: survivorAgeAtDeath,
-          lifeExpectancyAge: Math.max(survivorAgeAtDeath + 5, profile.partnerLifeExpectancyAge || profile.lifeExpectancyAge || 100),
-          pensionAccessAge: getPartnerPensionAccessAge(profile),
-          statePensionAge: profile.partnerStatePensionAge || 67,
-          includeStatePension: profile.partnerIncludeStatePension !== false,
-          statePensionAmountAnnual: partnerSp,
-          grossAnnualSalary: 0,
-          isCouplePlanning: false,
-          partnerPots: undefined,
-          // 50% DB survivor pension retained for surviving spouse
-          dbPensions: (profile.dbPensions || [])
-            .filter((d) => d.enabled !== false)
-            .map((d) => ({
-              ...d,
-              owner: 'primary' as const,
-              startAge: Math.max(survivorAgeAtDeath, d.startAge + ageDelta),
-              annualIncome: (d.owner || 'primary') !== 'partner' ? Math.round((d.annualIncome || 0) * 0.5) : d.annualIncome,
-              taxFreeLumpSum: 0,
-            })),
-          fixedIncomeStreams: (profile.fixedIncomeStreams || [])
-            .filter((f) => f.enabled !== false && f.owner === 'partner')
-            .map((f) => ({ ...f, owner: 'primary' as const })),
-          oneOffContributions: [],
-          potTransfers: [],
-          crystallisationTranches: [],
-          decumulationLifeEvents: (profile.decumulationLifeEvents || [])
-            .filter((e) => e.enabled !== false && e.age > tc.deathAgePrimary)
-            .map((e) => ({ ...e, owner: 'primary' as const, age: e.age + ageDelta })),
-          drawdownPhases: undefined,
-          drawdownStrategy: 'tax_optimizer',
-        },
-        tc.retention
-      );
-      const survivorPots: InvestmentPots = {
-        workplacePensionBalance: 0,
-        workplacePensionMonthlyEmployee: 0,
-        workplacePensionMonthlyEmployeeType: 'percent',
-        employerMatchPercentage: 0,
-        sippBalance: snapAtDeath?.pensionPot || 0,
-        sippMonthlyContribution: 0,
-        stocksAndSharesIsaBalance: (snapAtDeath?.stocksAndSharesIsaPot ?? snapAtDeath?.isaPot ?? 0),
-        stocksAndSharesIsaMonthlyContribution: 0,
-        cashIsaBalance: snapAtDeath?.cashIsaPot || 0,
-        cashIsaMonthlyContribution: 0,
-        lisaBalance: snapAtDeath?.lisaPot || 0,
-        lisaMonthlyContribution: 0,
-        giaBalance: snapAtDeath?.giaPot || 0,
-        giaMonthlyContribution: 0,
-        cashSavingsBalance: snapAtDeath?.cashSavingsPot || 0,
-        cashSavingsMonthlyContribution: 0,
-        premiumBondsBalance: Math.min(50000, snapAtDeath?.premiumBondsPot || 0),
-        premiumBondsMonthlyContribution: 0,
-      };
-      if ((snapAtDeath?.premiumBondsPot || 0) > 50000) {
-        survivorPots.cashSavingsBalance += (snapAtDeath?.premiumBondsPot || 0) - 50000;
-      }
-
-      const survProj = generateProjections(survivorProfileBase, survivorPots);
-      const survLast = survProj[survProj.length - 1];
-      const inflTotal = Math.pow(
-        1 + (profile.expectedInflationRate ?? 2.5) / 100,
-        Math.max(0, (survLast?.age ?? 100) - partnerCurrentAge)
-      );
-      const survFinalReal = Math.round((survLast?.totalPot || 0) / Math.max(0.01, inflTotal));
-      const survShortfalls = survProj.filter((r) => r.isRetired && (r.incomeShortfall || 0) > 1);
-      const firstShortfallAge = survShortfalls.length > 0 ? survShortfalls[0].age : null;
-      const lostIncome = Math.round(primarySp + primaryDbAnnual * 0.5);
+      const res75 = runPrimaryPasses(tc.deathAgePrimary, tc.retention);
+      const res85 = runPrimaryPasses(tc.deathAgePrimary, 0.85);
+      const isPre75 = tc.deathAgePrimary < 75;
+      const lostParts: string[] = [];
+      if (primarySp > 0) lostParts.push(`SP £${Math.round(primarySp).toLocaleString()}`);
+      if (primaryDbAnnual > 0) lostParts.push(`50% DB £${Math.round(primaryDbAnnual * 0.5).toLocaleString()}`);
+      if (primaryFixedAnnual > 0) lostParts.push(`Fixed £${Math.round(primaryFixedAnnual).toLocaleString()}`);
+      const lostTotal = Math.round(primarySp + primaryDbAnnual * 0.5 + primaryFixedAnnual);
+      const taxDeltaReal = res75.totalTaxReal - baseTotalTaxReal;
 
       return {
         id: tc.id,
@@ -542,15 +764,21 @@ export function computeSurvivorStressTests(
         deathAgePrimary: tc.deathAgePrimary,
         survivorName: partnerName,
         expenseRetentionPercent: Math.round(tc.retention * 100),
-        isSolvent: firstShortfallAge === null,
-        firstShortfallAge,
-        finalRealWealth: survFinalReal,
-        lifetimeTaxDeltaNominal: 0,
-        lostGuaranteedIncomeAnnual: lostIncome,
-        summaryNote:
-          firstShortfallAge === null
-            ? `${partnerName} remains 100% solvent to Age ${survLast?.age ?? 100} on 1 Personal Allowance (loses £${lostIncome.toLocaleString()}/yr SP + 50% DB).`
-            : `${partnerName} faces a shortfall at Age ${firstShortfallAge} under the Widow's Tax Trap (1 PA + £${lostIncome.toLocaleString()}/yr lost income).`,
+        isSolvent: res75.isSolvent,
+        firstShortfallAge: res75.firstShortfallAge,
+        finalRealWealth: res75.finalRealWealth,
+        lifetimeTaxDeltaNominal: res75.totalTaxNominal - baseStats.totalTaxNominal,
+        lifetimeTaxDeltaReal: taxDeltaReal,
+        lostGuaranteedIncomeAnnual: lostTotal,
+        lostIncomeBreakdown: lostParts.join(' + ') || '£0',
+        pensionTaxRuleLabel: isPre75 ? 'Pre-75 (0% Tax FAD)' : 'Post-75 (Marginal Tax)',
+        peakMarginalRatePct: res75.peakMarginalRatePct,
+        isSolvent85: res85.isSolvent,
+        firstShortfallAge85: res85.firstShortfallAge,
+        finalRealWealth85: res85.finalRealWealth,
+        summaryNote: res75.isSolvent
+          ? `${partnerName} stays solvent to Age ${res75.endAge} (${res85.isSolvent ? `also solvent @ 85%: £${res85.finalRealWealth.toLocaleString()} real` : `85% spend shortfalls @ Age ${res85.firstShortfallAge}`}; ${isPre75 ? 'Pre-75 0% tax inherited DC' : `Post-75 taxable DC, peak ${res75.peakMarginalRatePct}% rate`}).`
+          : `${partnerName} faces a shortfall at Age ${res75.firstShortfallAge} (loses ${lostParts.join(' + ')}/yr & 1 Personal Allowance).`,
       };
     });
 }

@@ -233,44 +233,68 @@ export const PlanStressPlaybookCard: React.FC<PlanStressPlaybookCardProps> = ({
       {activeTab === 'survivor' && profile.isCouplePlanning && (
         <div className="space-y-3">
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Models early first-death scenarios assuming the surviving spouse retains <strong>75%</strong> of household spending, loses <strong>1 × State Pension</strong> &amp; <strong>1 × £12,570 Personal Allowance</strong> (the "Widow's Tax Trap"), and retains <strong>50%</strong> of the deceased's DB pension.
+            Models <strong>100% couple spending until first death</strong>, then tests both <strong>75%</strong> and <strong>85%</strong> survivor spending on a single <strong>£12,570 Personal Allowance</strong>, losing deceased State Pension, 50% DB pension &amp; deceased fixed income/PIP, while applying the UK HMRC <strong>Age-75 pension death-benefit rule</strong> (Pre-75 inherited DC = 0% income tax FAD; Post-75 = taxable at marginal rate).
           </p>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {report.survivorScenarios.map((sc) => (
               <div
                 key={sc.id}
                 className={`p-4 rounded-2xl border space-y-2 ${
-                  sc.isSolvent
+                  sc.isSolvent && (sc.isSolvent85 ?? true)
                     ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
+                    : sc.isSolvent
+                    ? 'bg-amber-50/50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800/70'
                     : 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/70'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-slate-900 dark:text-white">{sc.label}</span>
+                  <div>
+                    <span className="text-xs font-extrabold text-slate-900 dark:text-white block">{sc.label}</span>
+                    {sc.pensionTaxRuleLabel && (
+                      <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                        {sc.pensionTaxRuleLabel} · Peak Marginal Tax: {sc.peakMarginalRatePct ?? 20}%
+                      </span>
+                    )}
+                  </div>
                   <span
                     className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
-                      sc.isSolvent
+                      sc.isSolvent && (sc.isSolvent85 ?? true)
                         ? 'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300'
+                        : sc.isSolvent
+                        ? 'bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300'
                         : 'bg-rose-100 dark:bg-rose-900 text-rose-700 dark:text-rose-300'
                     }`}
                   >
-                    {sc.isSolvent ? 'Solvent' : `Shortfall @ ${sc.firstShortfallAge}`}
+                    {sc.isSolvent && (sc.isSolvent85 ?? true)
+                      ? 'Resilient (75% & 85%)'
+                      : sc.isSolvent
+                      ? `Watch (85% @ ${sc.firstShortfallAge85})`
+                      : `Shortfall @ ${sc.firstShortfallAge}`}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2 text-[11px] pt-1">
+                <div className="grid grid-cols-3 gap-2 text-[11px] pt-1">
                   <div className="bg-white/80 dark:bg-slate-900/70 rounded-xl p-2">
-                    <span className="text-slate-400 block text-[10px]">Survivor Final Real</span>
+                    <span className="text-slate-400 block text-[10px]">Final Real (75%)</span>
                     <span className="font-extrabold text-slate-900 dark:text-white">£{sc.finalRealWealth.toLocaleString()}</span>
                   </div>
                   <div className="bg-white/80 dark:bg-slate-900/70 rounded-xl p-2">
-                    <span className="text-slate-400 block text-[10px]">Lost Guaranteed Inc.</span>
-                    <span className="font-extrabold text-rose-600 dark:text-rose-400">-£{sc.lostGuaranteedIncomeAnnual.toLocaleString()}/yr</span>
+                    <span className="text-slate-400 block text-[10px]">Final Real (85%)</span>
+                    <span className="font-extrabold text-slate-900 dark:text-white">
+                      {sc.isSolvent85 ?? true ? `£${(sc.finalRealWealth85 ?? sc.finalRealWealth).toLocaleString()}` : `Short @ ${sc.firstShortfallAge85}`}
+                    </span>
+                  </div>
+                  <div className="bg-white/80 dark:bg-slate-900/70 rounded-xl p-2">
+                    <span className="text-slate-400 block text-[10px]">Lost Income/yr</span>
+                    <span className="font-extrabold text-rose-600 dark:text-rose-400">-£{sc.lostGuaranteedIncomeAnnual.toLocaleString()}</span>
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">{sc.summaryNote}</p>
               </div>
             ))}
           </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2.5 border border-slate-200/70 dark:border-slate-700/60">
+            <strong>UK Spousal Transfer &amp; IHT Note:</strong> Inter-spousal transfers are 100% IHT-exempt on first death, and ISA balances pass tax-free via Additional Permitted Subscription (APS). Unused Nil-Rate Band transfers to the survivor (£650,000 combined NRB; £350,000 RNRB applies only where a main residence passes to direct descendants).
+          </p>
         </div>
       )}
 

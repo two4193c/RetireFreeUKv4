@@ -2543,7 +2543,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(profile.isCouplePlanning ? `£${Math.round(totPart).toLocaleString()}` : '—', 154, tableY + 3.8, { align: 'right' });
         doc.text(`£${Math.round((snapshot.totalPot || 0) * snapScale).toLocaleString()}`, 192, tableY + 3.8, { align: 'right' });
 
-        return tableY + 11;
+        let endTableY = tableY + 11;
+        if (sectionNum === 5 && Math.round(giltPri + giltPart) > 0 && profile.giltLadderConfig?.enabled) {
+          const gConfS5 = profile.giltLadderConfig;
+          const gPurAgeS5 = gConfS5.purchaseAge ?? gConfS5.startAge ?? targetAge;
+          const gSumS5 = calculateGiltLadder(gConfS5, profile, sanitizePots(pots, DEFAULT_POTS));
+          const maturedCountS5 = gSumS5.rungs.filter((_r, idx) => (gPurAgeS5 + idx + 1) <= snapshot.age).length;
+          const remCountS5 = Math.max(0, gSumS5.rungs.length - maturedCountS5);
+          const s5BasisTag = profile.adjustForInflation !== false ? "Today's £ Real" : 'Nominal £';
+          const upfCostS5 = Math.round(gSumS5.totalUpfrontCost || 0);
+          const totPayS5 = Math.round(gSumS5.totalPayoutDelivered ?? gSumS5.totalGuaranteedPayout ?? 0);
+          const giltNoteS5 = `Gilt Ladder Reconciliation: £${Math.round(giltPri + giltPart).toLocaleString()} (${s5BasisTag}) reflects ${remCountS5} unmatured rung(s) remaining at end of Age ${snapshot.age}${maturedCountS5 > 0 ? ` after ${maturedCountS5} rung(s) matured to fund early spending` : ''} (Sec. 11 purchase cost: £${upfCostS5.toLocaleString()} @ Age ${gPurAgeS5}; total payout: £${totPayS5.toLocaleString()}). Sec. 15c liquid runway combines Cash + Cash ISA + Unmatured Gilts.`;
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(6.2);
+          doc.setTextColor(100, 116, 139);
+          const giltNoteLines: string[] = doc.splitTextToSize(giltNoteS5, 182);
+          doc.text(giltNoteLines, 14, tableY + 8.5);
+          endTableY = tableY + 8.5 + giltNoteLines.length * 3.0 + 3.5;
+        }
+
+        return endTableY;
       };
 
       // SECTION 5: PROJECTED INVESTMENT POT ASSETS BREAKDOWN AT TARGET RETIREMENT AGE
@@ -5632,6 +5651,194 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         }
       }
 
+      // SECTION 11a: UNIFIED FIXED-INCOME, DB PENSION & BENEFIT SCHEDULE
+      const unifiedIncomeRows: Array<{
+        name: string;
+        classification: 'Statutory (Gov.)' | 'Contractual DB' | 'Reviewable Benefit' | 'Fixed Income';
+        owner: string;
+        ages: string;
+        annualToday: number;
+        lumpSum: number;
+        taxIndex: string;
+        isReviewable: boolean;
+      }> = [];
+
+      if (profile.includeStatePension !== false) {
+        const priSpDef = profile.statePensionDeferralYears || 0;
+        const priSpEffAge = (profile.statePensionAge || 67) + priSpDef;
+        const priSpAmt = Math.round(
+          (profile.statePensionAmountAnnual ?? profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL) *
+            (1 + priSpDef * 0.058)
+        );
+        if (priSpAmt > 0) {
+          unifiedIncomeRows.push({
+            name: 'UK State Pension (Primary)',
+            classification: 'Statutory (Gov.)',
+            owner: primaryName,
+            ages: `${priSpEffAge}–Life`,
+            annualToday: priSpAmt,
+            lumpSum: 0,
+            taxIndex: `Taxable / ${profile.enableTripleLock !== false ? 'Double Lock' : 'CPI'}`,
+            isReviewable: false,
+          });
+        }
+      }
+      if (profile.isCouplePlanning && profile.partnerIncludeStatePension !== false) {
+        const partSpDef = profile.partnerStatePensionDeferralYears || 0;
+        const partSpEffAge = (profile.partnerStatePensionAge || 67) + partSpDef;
+        const partSpAmt = Math.round(
+          (profile.partnerStatePensionAmountAnnual ?? profile.partnerFullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL) *
+            (1 + partSpDef * 0.058)
+        );
+        if (partSpAmt > 0) {
+          unifiedIncomeRows.push({
+            name: 'UK State Pension (Partner)',
+            classification: 'Statutory (Gov.)',
+            owner: partnerName,
+            ages: `${partSpEffAge}–Life`,
+            annualToday: partSpAmt,
+            lumpSum: 0,
+            taxIndex: `Taxable / ${profile.partnerEnableTripleLock !== false ? 'Double Lock' : 'CPI'}`,
+            isReviewable: false,
+          });
+        }
+      }
+      for (const db of (profile.dbPensions || []).filter((d) => d.enabled && ((d.annualIncome || 0) > 0 || (d.taxFreeLumpSum || 0) > 0))) {
+        const isPartDb = db.owner === 'partner';
+        unifiedIncomeRows.push({
+          name: db.name || 'Defined Benefit Pension',
+          classification: 'Contractual DB',
+          owner: isPartDb ? partnerName : primaryName,
+          ages: `${db.startAge}–${db.endAge ? db.endAge : 'Life'}`,
+          annualToday: Math.round(db.annualIncome || 0),
+          lumpSum: Math.round(db.taxFreeLumpSum || 0),
+          taxIndex: `Taxable / ${db.inflationLinked !== false ? 'CPI' : 'Fixed'}`,
+          isReviewable: false,
+        });
+      }
+      for (const fi of (profile.fixedIncomeStreams || []).filter((f) => f.enabled !== false && (f.annualAmount || 0) > 0)) {
+        const isPartFi = fi.owner === 'partner';
+        const isBenefitFi = /pip|benefit|disability|dla|attendance/i.test(fi.name || '');
+        unifiedIncomeRows.push({
+          name: fi.name || 'Fixed Income Stream',
+          classification: isBenefitFi ? 'Reviewable Benefit' : 'Fixed Income',
+          owner: isPartFi ? partnerName : primaryName,
+          ages: `${fi.startAge}–${fi.endAge ? fi.endAge : 'Life'}`,
+          annualToday: Math.round(fi.annualAmount || 0),
+          lumpSum: 0,
+          taxIndex: `${fi.taxable === false ? 'Tax-Free' : 'Taxable'} / ${fi.inflationLinked !== false ? 'CPI' : 'Fixed'}`,
+          isReviewable: isBenefitFi,
+        });
+      }
+
+      if (unifiedIncomeRows.length > 0) {
+        const hasReviewableBenefit = unifiedIncomeRows.some((r) => r.isReviewable);
+        const unifiedBlockH = 12 + 6 + unifiedIncomeRows.length * 5.2 + 12 + (hasReviewableBenefit ? 5 : 0);
+        if (p3Y + unifiedBlockH > 276) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Sec. 11a — Unified Fixed-Income & Benefit Schedule', curPageNum);
+          p3Y = 23;
+        }
+
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.2);
+        doc.text("11a. Unified Fixed-Income, DB Pension & Benefit Schedule (Today's £)", 14, p3Y + 3);
+        p3Y += 5.5;
+
+        // Header Bar
+        doc.setFillColor(30, 41, 59);
+        doc.rect(14, p3Y, 182, 5.8, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(6.2);
+        doc.setFont('helvetica', 'bold');
+        doc.text('Income Stream', 15.5, p3Y + 3.9);
+        doc.text('Classification', 66, p3Y + 3.9);
+        doc.text('Owner', 96, p3Y + 3.9);
+        doc.text('Ages', 117, p3Y + 3.9);
+        doc.text('Annual (£)', 146, p3Y + 3.9, { align: 'right' });
+        doc.text('Lump Sum', 164, p3Y + 3.9, { align: 'right' });
+        doc.text('Tax / Indexing', 194.5, p3Y + 3.9, { align: 'right' });
+        p3Y += 5.8;
+
+        doc.setFontSize(6.1);
+        unifiedIncomeRows.forEach((row, idx) => {
+          if (idx % 2 === 1) {
+            doc.setFillColor(slateLight[0], slateLight[1], slateLight[2]);
+            doc.rect(14, p3Y, 182, 5.2, 'F');
+          }
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(30, 41, 59);
+          const cleanNm = row.name.length > 30 ? `${row.name.slice(0, 28)}...` : row.name;
+          doc.text(cleanNm, 15.5, p3Y + 3.6);
+
+          doc.setFont('helvetica', 'bold');
+          if (row.isReviewable) {
+            doc.setTextColor(180, 83, 9);
+          } else if (row.classification === 'Contractual DB') {
+            doc.setTextColor(37, 99, 235);
+          } else {
+            doc.setTextColor(15, 118, 110);
+          }
+          doc.text(row.classification, 66, p3Y + 3.6);
+
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(51, 65, 85);
+          const cleanOwn = row.owner.length > 12 ? `${row.owner.slice(0, 10)}..` : row.owner;
+          doc.text(cleanOwn, 96, p3Y + 3.6);
+          doc.text(row.ages, 117, p3Y + 3.6);
+
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(30, 41, 59);
+          doc.text(`£${row.annualToday.toLocaleString()}/yr`, 146, p3Y + 3.6, { align: 'right' });
+
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(row.lumpSum > 0 ? 15 : 148, row.lumpSum > 0 ? 118 : 163, row.lumpSum > 0 ? 110 : 184);
+          doc.text(row.lumpSum > 0 ? `£${row.lumpSum.toLocaleString()}` : '—', 164, p3Y + 3.6, { align: 'right' });
+
+          doc.setTextColor(71, 85, 105);
+          doc.text(row.taxIndex, 194.5, p3Y + 3.6, { align: 'right' });
+          p3Y += 5.2;
+        });
+
+        const guaranteedSum = unifiedIncomeRows.filter((r) => !r.isReviewable).reduce((s, r) => s + r.annualToday, 0);
+        const reviewableSum = unifiedIncomeRows.filter((r) => r.isReviewable).reduce((s, r) => s + r.annualToday, 0);
+        const lumpSumTot = unifiedIncomeRows.reduce((s, r) => s + r.lumpSum, 0);
+
+        doc.setFillColor(241, 245, 249);
+        doc.rect(14, p3Y, 182, 6.0, 'F');
+        doc.setDrawColor(203, 213, 225);
+        doc.rect(14, p3Y, 182, 6.0, 'D');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.2);
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.text(
+          `Legally Guaranteed (State + DB): £${guaranteedSum.toLocaleString()}/yr${reviewableSum > 0 ? `  |  Reviewable Benefits: £${reviewableSum.toLocaleString()}/yr` : ''}  |  Combined: £${(guaranteedSum + reviewableSum).toLocaleString()}/yr`,
+          16,
+          p3Y + 4.1
+        );
+        if (lumpSumTot > 0) {
+          doc.setTextColor(15, 118, 110);
+          doc.text(`DB Cash: £${lumpSumTot.toLocaleString()}`, 194.5, p3Y + 4.1, { align: 'right' });
+        }
+        p3Y += 7.5;
+
+        if (hasReviewableBenefit) {
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(6.1);
+          doc.setTextColor(146, 64, 14);
+          const pipNoteLines: string[] = doc.splitTextToSize(
+            'Benefit Certainty Note: UK PIP is health/eligibility-assessed (not means-tested) and subject to periodic DWP review. It is separated above from statutory/contractual pensions; see Section 15b for Zero-PIP stress results.',
+            182
+          );
+          doc.text(pipNoteLines, 14, p3Y + 1.5);
+          p3Y += pipNoteLines.length * 3.1 + 3;
+        } else {
+          p3Y += 2;
+        }
+      }
+
       // UK GILT LADDER DETAILS SUMMARY CALLOUT BOX & TABLE (IF GILT LADDER PURCHASED)
       if (profile.giltLadderConfig?.enabled) {
         const gConf = profile.giltLadderConfig;
@@ -8380,51 +8587,149 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       // Survivor / First-Death Stress Test (Couple Mode)
       if (stressPlaybook.survivorScenarios.length > 0) {
-        const survivorBlockH = 14 + stressPlaybook.survivorScenarios.length * 19;
+        const survivorBlockH = 26 + stressPlaybook.survivorScenarios.length * 10.5 + 16;
         if (spY + survivorBlockH > 274) {
           doc.addPage();
           curPageNum++;
           renderPageHeader('Survivor / First-Death Resilience Test', curPageNum);
           spY = 23;
         } else {
-          spY += 4;
+          spY += 5;
         }
         doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10);
         doc.text('Survivor / First-Death Stress Test ("The Widow\'s Tax Trap")', 14, spY);
-        spY += 4.5;
+        spY += 4.3;
         doc.setFont('helvetica', 'italic');
-        doc.setFontSize(7);
+        doc.setFontSize(6.6);
         doc.setTextColor(100, 116, 139);
-        doc.text('Assumes surviving spouse retains 75% of household spending, loses 1 x State Pension & 1 x £12,570 Personal Allowance, and retains 50% of deceased\'s DB pension.', 14, spY);
-        spY += 5;
+        const survSubLines: string[] = doc.splitTextToSize(
+          'Models 100% couple spending until death age, then tests 75% & 85% survivor spending on a single £12,570 Personal Allowance, losing deceased State Pension, 50% DB pension & deceased fixed income/PIP. Applies UK HMRC Age-75 rule (Pre-75 inherited DC = 0% income tax FAD; Post-75 = taxable at marginal rate).',
+          182
+        );
+        doc.text(survSubLines, 14, spY);
+        spY += survSubLines.length * 3.1 + 2;
 
-        stressPlaybook.survivorScenarios.forEach((sc) => {
-          const isOk = sc.isSolvent;
-          doc.setFillColor(isOk ? 240 : 254, isOk ? 253 : 242, isOk ? 244 : 242);
-          doc.setDrawColor(isOk ? 187 : 254, isOk ? 247 : 205, isOk ? 208 : 211);
-          doc.roundedRect(14, spY, 182, 16, 2, 2, 'FD');
+        // Structured Survivor Table Header
+        doc.setFillColor(30, 41, 59);
+        doc.rect(14, spY, 182, 6.2, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(6.0);
+        doc.setFont('helvetica', 'bold');
+        doc.text('First-Death Scenario & HMRC Rule', 15.5, spY + 4.1);
+        doc.text('Lost Income / yr', 92, spY + 4.1, { align: 'right' });
+        doc.text('Tax Impact', 117, spY + 4.1, { align: 'right' });
+        doc.text('Real @ 75% Spend', 145, spY + 4.1, { align: 'right' });
+        doc.text('Real @ 85% Spend', 172, spY + 4.1, { align: 'right' });
+        doc.text('Verdict', 194.5, spY + 4.1, { align: 'right' });
+        spY += 6.2;
+
+        stressPlaybook.survivorScenarios.forEach((sc, idx) => {
+          const isOk75 = sc.isSolvent;
+          const isOk85 = sc.isSolvent85 ?? sc.isSolvent;
+          const rowH = 9.5;
+          if (idx % 2 === 1) {
+            doc.setFillColor(248, 250, 252);
+            doc.rect(14, spY, 182, rowH, 'F');
+          }
+          doc.setDrawColor(226, 232, 240);
+          doc.line(14, spY + rowH, 196, spY + rowH);
 
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(8);
+          doc.setFontSize(6.4);
           doc.setTextColor(30, 41, 59);
-          doc.text(sc.label, 17, spY + 5.5);
+          const cleanLabel = sc.label.length > 42 ? `${sc.label.slice(0, 40)}..` : sc.label;
+          doc.text(cleanLabel, 15.5, spY + 3.8);
 
-          doc.setTextColor(isOk ? 22 : 190, isOk ? 101 : 18, isOk ? 52 : 60);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.7);
+          doc.setTextColor(100, 116, 139);
           doc.text(
-            isOk ? `SOLVENT (Final Real: £${sc.finalRealWealth.toLocaleString()})` : `SHORTFALL AT AGE ${sc.firstShortfallAge}`,
-            193,
-            spY + 5.5,
+            `${sc.pensionTaxRuleLabel || 'UK HMRC Rule'}  |  Survivor: ${sc.survivorName}`,
+            15.5,
+            spY + 7.6
+          );
+
+          // Lost Income / yr
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.3);
+          doc.setTextColor(190, 18, 60);
+          doc.text(`-£${sc.lostGuaranteedIncomeAnnual.toLocaleString()}`, 92, spY + 3.8, { align: 'right' });
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.3);
+          doc.setTextColor(100, 116, 139);
+          const lostSub = (sc.lostIncomeBreakdown || '').length > 22
+            ? `${(sc.lostIncomeBreakdown || '').slice(0, 20)}..`
+            : (sc.lostIncomeBreakdown || '');
+          doc.text(lostSub, 92, spY + 7.6, { align: 'right' });
+
+          // Tax Impact (Peak marginal rate + real delta vs couple)
+          const peakR = sc.peakMarginalRatePct ?? 20;
+          const tDelta = sc.lifetimeTaxDeltaReal ?? 0;
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.3);
+          doc.setTextColor(peakR >= 40 ? 190 : 51, peakR >= 40 ? 18 : 65, peakR >= 40 ? 60 : 85);
+          doc.text(`Peak ${peakR}%`, 117, spY + 3.8, { align: 'right' });
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.5);
+          doc.setTextColor(tDelta > 5000 ? 180 : 15, tDelta > 5000 ? 83 : 118, tDelta > 5000 ? 9 : 110);
+          doc.text(`${tDelta >= 0 ? '+' : '-'}£${Math.abs(Math.round(tDelta)).toLocaleString()} real`, 117, spY + 7.6, { align: 'right' });
+
+          // Final Real @ 75% Spend
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.4);
+          doc.setTextColor(isOk75 ? 21 : 190, isOk75 ? 128 : 18, isOk75 ? 61 : 60);
+          doc.text(
+            isOk75 ? `£${sc.finalRealWealth.toLocaleString()}` : `Short @ ${sc.firstShortfallAge}`,
+            145,
+            spY + 5.6,
             { align: 'right' }
           );
 
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(7);
-          doc.setTextColor(51, 65, 85);
-          doc.text(sc.summaryNote, 17, spY + 11.5);
-          spY += 19;
+          // Final Real @ 85% Spend
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.4);
+          doc.setTextColor(isOk85 ? 21 : 180, isOk85 ? 128 : 83, isOk85 ? 61 : 9);
+          doc.text(
+            isOk85
+              ? `£${(sc.finalRealWealth85 ?? sc.finalRealWealth).toLocaleString()}`
+              : `Short @ ${sc.firstShortfallAge85}`,
+            172,
+            spY + 5.6,
+            { align: 'right' }
+          );
+
+          // Verdict
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.2);
+          if (isOk75 && isOk85) {
+            doc.setTextColor(21, 128, 61);
+            doc.text('RESILIENT', 194.5, spY + 5.6, { align: 'right' });
+          } else if (isOk75) {
+            doc.setTextColor(180, 83, 9);
+            doc.text('WATCH (85%)', 194.5, spY + 5.6, { align: 'right' });
+          } else {
+            doc.setTextColor(190, 18, 60);
+            doc.text('AT RISK', 194.5, spY + 5.6, { align: 'right' });
+          }
+          spY += rowH;
         });
+
+        // UK Spouse Transfer (ISA APS) & Second-Death IHT Callout
+        spY += 3;
+        const spouseNoteStr =
+          'UK Spousal Transfer & Estate Rules: Inter-spousal transfers are 100% IHT-exempt on first death, and ISA balances pass tax-free via Additional Permitted Subscription (APS). Unused Nil-Rate Band transfers to the survivor (£650,000 combined NRB on second death; £350,000 combined RNRB applies only where a main residence passes to direct descendants).';
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.0);
+        const spouseNoteLines: string[] = doc.splitTextToSize(spouseNoteStr, 176);
+        const spouseBoxH = spouseNoteLines.length * 3.0 + 4.5;
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(14, spY, 182, spouseBoxH, 2, 2, 'FD');
+        doc.setTextColor(71, 85, 105);
+        doc.text(spouseNoteLines, 17, spY + 3.6);
+        spY += spouseBoxH + 3;
       }
 
       // =========================================================================

@@ -168,7 +168,12 @@ describe('Comprehensive 15-Persona App & Output Audit Suite', () => {
           (hasActiveFixedIncome ? 2 : 0);
         expect(stressReport.sensitivityRows.length).toBe(expectedSensitivityCount);
         expect(stressReport.sensitivityByAge.length).toBe(5);
-        expect(stressReport.survivorScenarios.length).toBe(profile.isCouplePlanning ? 3 : 0);
+        const expectedSurvivorCount = !profile.isCouplePlanning
+          ? 0
+          : (profile.targetRetirementAge < getPensionAccessAge(profile) && profile.targetRetirementAge + 2 < getPensionAccessAge(profile))
+          ? 4
+          : 3;
+        expect(stressReport.survivorScenarios.length).toBe(expectedSurvivorCount);
         expect(stressReport.playbookItems.every((i) => /^\d{4}\/\d{2}$/.test(i.ukTaxYear))).toBe(true);
         // Insolvent (£0 pot + shortfall) rows must never be graded Strong
         for (const rw of stressReport.liquidityRunway) {
