@@ -307,6 +307,18 @@ export interface DynamicSpendingSummary {
   avgRecoveryYearsToTarget?: number;
   /** % of below-target episodes that recover back to >=99.5% of baseline target before horizon end */
   pctEpisodesRecovering?: number;
+  /** Mutually exclusive Spending-Reduction Severity Histogram buckets (% of all simulations, summing to 100%) */
+  severityNoMaterialCutPct?: number;    // < 0.5% max reduction
+  severityMildCutPct?: number;          // 0.5% to < 5.0%
+  severityModerateCutPct?: number;      // 5.0% to < 10.0%
+  severitySignificantCutPct?: number;   // 10.0% to < 20.0%
+  severitySevereCutPct?: number;        // >= 20.0%
+  /** Median longest consecutive years below target (among runs that dipped below target) */
+  medianCutDurationYears?: number;
+  /** Maximum longest consecutive period below target observed across all simulations */
+  maxConsecutiveCutYears?: number;
+  /** Mean cumulative real lifetime spending shortfall vs baseline target across all simulations (£ Today's money) */
+  avgCumulativeUnderspendReal?: number;
 }
 
 export interface MonteCarloReproducibilityMeta {
@@ -3292,9 +3304,15 @@ function parseAnnuityTypeConfig(type?: string) {
     });
     const maxCutSorted = simMaxCutPcts ? Array.from(simMaxCutPcts).sort((a, b) => a - b) : [];
     const maxStreakSorted = simMaxBelowStreaks ? Array.from(simMaxBelowStreaks).sort((a, b) => a - b) : [];
-    const cutRunsStreaks = simMaxBelowStreaks ? Array.from(simMaxBelowStreaks).filter((s) => s > 0) : [];
+    const cutRunsStreaks = simMaxBelowStreaks ? Array.from(simMaxBelowStreaks).filter((s) => s > 0).sort((a, b) => a - b) : [];
     const avgConsecutiveCutYears = cutRunsStreaks.length > 0
       ? Number((cutRunsStreaks.reduce((a, b) => a + b, 0) / cutRunsStreaks.length).toFixed(1))
+      : 0;
+    const medianCutDurationYears = cutRunsStreaks.length > 0
+      ? Math.round(getPercentile(cutRunsStreaks, 50))
+      : 0;
+    const maxConsecutiveCutYears = maxStreakSorted.length > 0
+      ? Math.round(maxStreakSorted[maxStreakSorted.length - 1])
       : 0;
     const avgCutMagnitudePct = totalBelowTargetYears > 0
       ? Number((totalBelowTargetCutPctSum / totalBelowTargetYears).toFixed(1))
@@ -3318,12 +3336,26 @@ function parseAnnuityTypeConfig(type?: string) {
     }
     let cntBelowTargetCut = 0;
     let cntMaterialCut = 0;
+    let sevNone = 0;
+    let sevMild = 0;
+    let sevModerate = 0;
+    let sevSignificant = 0;
+    let sevSevere = 0;
     if (simMaxCutPcts) {
       for (let i = 0; i < numSimulations; i++) {
-        if (simMaxCutPcts[i] >= 0.5) cntBelowTargetCut++;
-        if (simMaxCutPcts[i] >= 10.0) cntMaterialCut++;
+        const mc = simMaxCutPcts[i];
+        if (mc >= 0.5) cntBelowTargetCut++;
+        if (mc >= 10.0) cntMaterialCut++;
+        if (mc < 0.5) sevNone++;
+        else if (mc < 5.0) sevMild++;
+        else if (mc < 10.0) sevModerate++;
+        else if (mc < 20.0) sevSignificant++;
+        else sevSevere++;
       }
     }
+    const avgCumulativeUnderspendReal = simCumUnderspendReals && numSimulations > 0
+      ? Math.round(Array.from(simCumUnderspendReals).reduce((a, b) => a + b, 0) / numSimulations)
+      : 0;
     dynamicSpendingSummary = {
       avgLifetimeRealSpendingP10: Math.round(retPctRows.reduce((s, r) => s + (r.p10RealSpending ?? 0), 0) / nRet),
       avgLifetimeRealSpendingP25: Math.round(retPctRows.reduce((s, r) => s + (r.p25RealSpending ?? 0), 0) / nRet),
@@ -3360,6 +3392,14 @@ function parseAnnuityTypeConfig(type?: string) {
       pctEpisodesRecovering: totalBelowEpisodes > 0
         ? Number(((totalRecoveredEpisodes / totalBelowEpisodes) * 100).toFixed(1))
         : 100,
+      severityNoMaterialCutPct: Number(((sevNone / numSimulations) * 100).toFixed(1)),
+      severityMildCutPct: Number(((sevMild / numSimulations) * 100).toFixed(1)),
+      severityModerateCutPct: Number(((sevModerate / numSimulations) * 100).toFixed(1)),
+      severitySignificantCutPct: Number(((sevSignificant / numSimulations) * 100).toFixed(1)),
+      severitySevereCutPct: Number(((sevSevere / numSimulations) * 100).toFixed(1)),
+      medianCutDurationYears,
+      maxConsecutiveCutYears,
+      avgCumulativeUnderspendReal,
     };
   }
 

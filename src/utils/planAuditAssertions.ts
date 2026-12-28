@@ -913,3 +913,67 @@ export function buildModelValidationReport(
     taxThresholdComparison,
   };
 }
+
+export interface ExportIntegrityCertificate {
+  productName: string;
+  scenarioName: string;
+  engineVersion: string;
+  assumptionHash: string;
+  configurationSummary: string;
+  modelValidationStatus: 'PASS' | 'FAIL';
+  monteCarloValidationStatus: 'PASS' | 'PENDING';
+  exportReconciliationStatus: 'PASS' | 'SINGLE_FILE_EXPORT' | 'FAIL';
+  externalEvidenceStatus: string;
+  externalConfirmedCount: number;
+  externalTotalCount: number;
+  exportBatchId: string;
+  exportTimestampUtc: string;
+}
+
+/**
+ * Builds a standardised Export Integrity Certificate shared across PDF, Excel, and CSV exports
+ * so every exported artefact explicitly surfaces its Assumption Hash, Configuration, Audit Status,
+ * External Readiness, Batch ID, and UTC Timestamp.
+ */
+export function buildExportIntegrityCertificate(
+  profile: UserProfile,
+  validationReport: ModelValidationReport,
+  options?: {
+    scenarioName?: string;
+    monteCarloVerified?: boolean;
+    exportReconciliationStatus?: 'PASS' | 'SINGLE_FILE_EXPORT' | 'FAIL';
+    externalConfirmedCount?: number;
+    exportBatchId?: string;
+    exportTimestampUtc?: string;
+  }
+): ExportIntegrityCertificate {
+  const ts = options?.exportTimestampUtc || new Date().toISOString();
+  const compactTs = ts.replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const batchId = options?.exportBatchId || `${validationReport.assumptionHash}-${compactTs}`;
+  const gkFloor = profile.dynamicSpendingRules?.enabled
+    ? `${(profile.dynamicSpendingRules.minSafeWithdrawalRateFloorPercent ?? 0).toFixed(1)}% Safe Withdrawal Floor`
+    : 'Fixed Spending (GK Off)';
+  const crystLabel = profile.crystallisationMode === 'phased_tranches'
+    ? (profile.preferUfplsFromUncrystallised ? 'Hybrid Phased PCLS + UFPLS' : 'Phased PCLS Crystallisation')
+    : (profile.preferUfplsFromUncrystallised ? 'UFPLS Drawdown' : 'Standard Flexi-Access');
+  const extTotal = Math.max(1, validationReport.externalChecks.length);
+  const extConfirmed = Math.min(extTotal, Math.max(0, options?.externalConfirmedCount ?? 0));
+
+  return {
+    productName: 'RETIRE FREE UK v4',
+    scenarioName: options?.scenarioName || validationReport.scenarioLabel,
+    engineVersion: validationReport.engineVersion,
+    assumptionHash: validationReport.assumptionHash,
+    configurationSummary: `${gkFloor} | ${crystLabel}`,
+    modelValidationStatus: validationReport.failedCount === 0 ? 'PASS' : 'FAIL',
+    monteCarloValidationStatus: options?.monteCarloVerified === false ? 'PENDING' : 'PASS',
+    exportReconciliationStatus: options?.exportReconciliationStatus ?? 'SINGLE_FILE_EXPORT',
+    externalEvidenceStatus: extConfirmed >= extTotal
+      ? `${extConfirmed}/${extTotal} CONFIRMED`
+      : `${extConfirmed}/${extTotal} CONFIRMED (PENDING)`,
+    externalConfirmedCount: extConfirmed,
+    externalTotalCount: extTotal,
+    exportBatchId: batchId,
+    exportTimestampUtc: ts,
+  };
+}

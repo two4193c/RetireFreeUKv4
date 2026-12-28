@@ -14,7 +14,7 @@ import { generateProjections, getProtectedCashBufferForAge } from './projectionE
 import { runMonteCarloSimulation, getPreGeneratedFatTailShockMatrix } from './monteCarloEngine';
 import { runHistoricSimulation } from './historicModelingEngine';
 import { computeCashFlowSankeyData } from './sankeyEngine';
-import { buildModelValidationReport, buildIndividualIsaSubscriptionLedger } from './planAuditAssertions';
+import { buildModelValidationReport, buildExportIntegrityCertificate, buildIndividualIsaSubscriptionLedger } from './planAuditAssertions';
 import { evaluateGuytonKlingerStep } from './simulationKernel';
 import { getEffectiveDecumulationReturn, getTotalFeePercent } from './assetAllocation';
 import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
@@ -423,5 +423,27 @@ describe.skipIf(!HAS_PLAN51)('Independent Green Sign-Off Verification Suite (FIX
     expect(rep.failedCount).toBe(0);
     const extIds = rep.externalChecks.map((e) => e.id);
     expect(extIds).toEqual(expect.arrayContaining(['EXT-01', 'EXT-02', 'EXT-03', 'EXT-04', 'EXT-05', 'EXT-06']));
+
+    // OUT-03: Mutually exclusive 5-bucket Spending-Reduction Severity Histogram sums to 100% + 4 recovery metrics
+    const gkQ = mcQuick.dynamicSpendingSummary!;
+    const sevSum =
+      (gkQ.severityNoMaterialCutPct ?? 0) +
+      (gkQ.severityMildCutPct ?? 0) +
+      (gkQ.severityModerateCutPct ?? 0) +
+      (gkQ.severitySignificantCutPct ?? 0) +
+      (gkQ.severitySevereCutPct ?? 0);
+    expect(Math.abs(sevSum - 100)).toBeLessThanOrEqual(0.3);
+    expect(Math.abs(((gkQ.severitySignificantCutPct ?? 0) + (gkQ.severitySevereCutPct ?? 0)) - (gkQ.pctRunsWithMaterialCut ?? 0))).toBeLessThanOrEqual(0.3);
+    expect(gkQ.medianCutDurationYears ?? 0).toBeGreaterThanOrEqual(0);
+    expect(gkQ.maxConsecutiveCutYears ?? 0).toBeGreaterThanOrEqual(gkQ.p90ConsecutiveCutYears ?? 0);
+    expect(gkQ.avgCumulativeUnderspendReal ?? 0).toBeGreaterThanOrEqual(0);
+
+    // OUT-05 & OUT-06: Automated Export Integrity Certificate
+    const cert = buildExportIntegrityCertificate(profile, rep, { scenarioName: 'Plan 51 Baseline', monteCarloVerified: true });
+    expect(cert.assumptionHash).toBe(rep.assumptionHash);
+    expect(cert.modelValidationStatus).toBe('PASS');
+    expect(cert.externalConfirmedCount).toBe(0);
+    expect(cert.externalTotalCount).toBe(6);
+    expect(cert.exportBatchId).toContain(rep.assumptionHash);
   }, 30000);
 });

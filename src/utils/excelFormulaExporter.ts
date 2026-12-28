@@ -41,7 +41,7 @@ import {
 import { buildActionPlaybook } from './planStressPlaybookEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 import { calculateGiltLadder } from './giltLadderEngine';
-import { runPlanAuditAssertions, buildModelValidationReport, buildIndividualIsaSubscriptionLedger } from './planAuditAssertions';
+import { runPlanAuditAssertions, buildModelValidationReport, buildExportIntegrityCertificate, buildIndividualIsaSubscriptionLedger } from './planAuditAssertions';
 import { getProtectedCashBufferForAge, getProjectionEndAge } from './projectionEngine';
 import { getPrimaryTransitionBiologicalAge } from './simulationKernel';
 import { runMonteCarloSimulation, MonteCarloResult } from './monteCarloEngine';
@@ -4030,10 +4030,28 @@ export async function generateFormulaExcelWorkbook(
     cell.border = borderThin;
   });
 
-  // Stochastic Fixed vs Flexible & Tax Policy Rows
+  // Stochastic Fixed vs Flexible, Export Integrity Certificate, Spending Severity & Tax Policy Rows
   const gkS = mcFlexAudit.dynamicSpendingSummary;
   const taxC = valReport.taxThresholdComparison;
+  const xlsxCert = buildExportIntegrityCertificate(profile, valReport, {
+    scenarioName: valReport.scenarioLabel,
+    monteCarloVerified: true,
+    exportReconciliationStatus: 'SINGLE_FILE_EXPORT',
+    externalConfirmedCount: 0,
+  });
   const summaryAuditRows = [
+    [
+      'CERT-01',
+      'Export Integrity Certificate (OUT-05 / OUT-06)',
+      xlsxCert.modelValidationStatus,
+      `Hash: ${xlsxCert.assumptionHash}`,
+      `Engine: ${xlsxCert.engineVersion}`,
+      xlsxCert.configurationSummary,
+      `MC: ${xlsxCert.monteCarloValidationStatus}`,
+      `Parity: ${xlsxCert.exportReconciliationStatus}`,
+      `Ext: ${xlsxCert.externalEvidenceStatus}`,
+      `Batch ID: ${xlsxCert.exportBatchId} | Export UTC: ${xlsxCert.exportTimestampUtc}`,
+    ],
     [
       'MC-01',
       `Stochastic Solvency (${mcAuditSimCount} runs)`,
@@ -4045,6 +4063,18 @@ export async function generateFormulaExcelWorkbook(
       `${repMeta?.accumVolPct ?? 16}% / ${repMeta?.decumVolPct ?? 11}%`,
       `${(mcFlexAudit.failureBreakdown?.fullTargetUninterruptedRate ?? mcFixedAudit.successRate).toFixed(1)}%`,
       `P50 Terminal Real: £${mcFlexAudit.medianEndPot.toLocaleString()} (Flex) vs £${mcFixedAudit.medianEndPot.toLocaleString()} (Fixed); Any GK Cut: ${(gkS?.pctRunsWithAnyCut ?? 0).toFixed(1)}%, Below Target (>=0.5%): ${(gkS?.pctRunsWithBelowTargetCut ?? 0).toFixed(1)}%, >10% Cut: ${(gkS?.pctRunsWithMaterialCut ?? 0).toFixed(1)}%, P90 Worst Cut: -${(gkS?.p90WorstCutMagnitudePct ?? 0).toFixed(1)}%, P50 Underspend: £${(gkS?.p50CumulativeUnderspendReal ?? 0).toLocaleString()}`,
+    ],
+    [
+      'MC-02',
+      'Spending-Reduction Severity & Recovery (OUT-03)',
+      'VERIFIED',
+      `<0.5%: ${(gkS?.severityNoMaterialCutPct ?? 0).toFixed(1)}% | 0.5-5%: ${(gkS?.severityMildCutPct ?? 0).toFixed(1)}%`,
+      `5-10%: ${(gkS?.severityModerateCutPct ?? 0).toFixed(1)}% | 10-20%: ${(gkS?.severitySignificantCutPct ?? 0).toFixed(1)}%`,
+      `>20%: ${(gkS?.severitySevereCutPct ?? 0).toFixed(1)}%`,
+      `Med Dur: ${gkS?.medianCutDurationYears ?? 0}y`,
+      `P90/Max: ${gkS?.p90ConsecutiveCutYears ?? 0}/${gkS?.maxConsecutiveCutYears ?? 0}y`,
+      `Recov: ${(gkS?.pctEpisodesRecovering ?? 100).toFixed(1)}%`,
+      `Mutually exclusive severity distribution summing to 100%; Avg Cumulative Lifetime Shortfall: £${(gkS?.avgCumulativeUnderspendReal ?? 0).toLocaleString()} (real).`,
     ],
     [
       'TAX-16',

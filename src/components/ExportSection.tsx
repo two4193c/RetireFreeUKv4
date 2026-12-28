@@ -11,7 +11,7 @@ import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerC
 import { getRecommendedAllocationVolatility } from '../utils/monteCarloEngine';
 import { getTargetIncomeForAge, generateProjections, getProjectionEndAge, getProtectedCashBufferForAge } from '../utils/projectionEngine';
 import { getEffectiveRetirementAge } from '../utils/dateAgeUtils';
-import { runPlanAuditAssertions, computePartialYearTransitionSummary, buildModelValidationReport, MODEL_ENGINE_VERSION, computePlanAssumptionHash } from '../utils/planAuditAssertions';
+import { runPlanAuditAssertions, computePartialYearTransitionSummary, buildModelValidationReport, buildExportIntegrityCertificate, MODEL_ENGINE_VERSION, computePlanAssumptionHash } from '../utils/planAuditAssertions';
 import { HISTORIC_MARKET_DATA } from '../data/historicMarketData';
 import { generatePlanNarrative } from '../utils/pdfNarrativeGenerator';
 import { calculateIhtAtAge, calculateSpaSurplusSpendingCheckpoint, computeIhtStrategyTradeoffs } from '../utils/ihtCalculator';
@@ -90,10 +90,21 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
     try {
       const csvInfRate = (profile.expectedInflationRate ?? 2.5) / 100;
       const csvBaseAge = profile.currentAge || 50;
-      const csvAssumptionHash = computePlanAssumptionHash(profile, pots, fileNameSlug);
+      const csvValReport = buildModelValidationReport(profile, pots, projections || [], profile.name || 'Active Plan');
+      const csvCert = buildExportIntegrityCertificate(profile, csvValReport, {
+        scenarioName: profile.name || 'Active Plan',
+        monteCarloVerified: true,
+        exportReconciliationStatus: 'SINGLE_FILE_EXPORT',
+        externalConfirmedCount: 0,
+      });
+      const csvAssumptionHash = csvCert.assumptionHash;
       const headers = [
         'Model Version',
         'Assumption Hash',
+        'Export Batch ID',
+        'Export Timestamp (UTC)',
+        'Model Validation Status',
+        'External Checks Status',
         'Year',
         'Age',
         'Phase',
@@ -137,6 +148,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         'Bank Cash Withdrawals / Outflows (Nominal £)',
         'Intra-Year Min Bank Cash (Nominal £)',
         'Min Intra-Year Reserve Headroom (Nominal £)',
+        'Total Portfolio (Real £)',
+        'Gross Pension Withdrawal Rate (%)',
+        'Net Consumption Funding Rate (%)',
       ];
 
       const rows = (projections || []).map((p, pIdx) => {
@@ -160,9 +174,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const actualConsumption = p.isRetired
           ? Math.min(p.targetRetirementIncome || 0, totalNetInflowsExclPcls)
           : 0;
+        const openingTotalPotCsv = pIdx > 0 ? (projections[pIdx - 1].totalPot || 0) : (p.totalPot || 0);
+        const grossPensionWrCsv = openingTotalPotCsv > 0 && p.isRetired
+          ? Number(((( (p.pensionDrawdown || 0) + (p.pclsReinvestedToPots || 0) ) / openingTotalPotCsv) * 100).toFixed(2))
+          : 0;
+        const guaranteedCsv = (p.statePensionReceived || 0) + (p.dbPensionIncomeReceived || 0) + (p.annuityIncomeReceived || 0) + (p.fixedIncomeReceived || 0);
+        const netConsumpFundCsv = openingTotalPotCsv > 0 && p.isRetired
+          ? Number(((Math.max(0, actualConsumption - guaranteedCsv) / openingTotalPotCsv) * 100).toFixed(2))
+          : 0;
+        const totalPotRealCsv = Math.round((p.totalPot || 0) / infMult);
         return [
           MODEL_ENGINE_VERSION,
           csvAssumptionHash,
+          csvCert.exportBatchId,
+          csvCert.exportTimestampUtc,
+          csvCert.modelValidationStatus,
+          csvCert.externalEvidenceStatus,
           p.year,
           p.age,
           p.isRetired ? 'Retirement (Decumulation)' : 'Working (Accumulation)',
@@ -206,6 +233,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           cashWdrNom,
           intraMinBankCashNom,
           intraMinHeadroomNom,
+          totalPotRealCsv,
+          grossPensionWrCsv,
+          netConsumpFundCsv,
         ];
       });
 
@@ -1624,6 +1654,109 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.text(`4. Cumulative Lifetime Deficit: Total aggregate capital shortfall across the retirement horizon equals £${(totalCumShortfall || 0).toLocaleString()}.`, 18, y + 43);
 
         y += boxH + 6;
+      }
+
+      // SECTION 1a-DASH: EXECUTIVE RETIREMENT DECISION DASHBOARD & AUTOMATED EXPORT INTEGRITY CERTIFICATE (OUT-01, OUT-02, OUT-05, OUT-06)
+      {
+        const earlyValReport = buildModelValidationReport(profile, pots, projections || [], profile.name || 'Active Plan');
+        const execCert = buildExportIntegrityCertificate(profile, earlyValReport, {
+          scenarioName: profile.name || 'Active Plan',
+          monteCarloVerified: Boolean(mcNormalPrelim),
+          exportReconciliationStatus: 'SINGLE_FILE_EXPORT',
+          externalConfirmedCount: 0,
+        });
+        const gkDash = mcNormalPrelim?.dynamicSpendingSummary;
+        const fbDash = mcNormalPrelim?.failureBreakdown;
+        const dashH = 56;
+        if (y + dashH > 272) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Executive Retirement Decision Dashboard', curPageNum);
+          y = 24;
+        }
+        // Left Card (106mm): Structured Retirement Decision Dashboard
+        const leftW = 106;
+        const rightX = 14 + leftW + 4;
+        const rightW = 182 - leftW - 4;
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(14, y, leftW, dashH, 2.5, 2.5, 'F');
+        doc.setDrawColor(148, 163, 184);
+        doc.roundedRect(14, y, leftW, dashH, 2.5, 2.5, 'D');
+        doc.setFillColor(30, 41, 59);
+        doc.roundedRect(14, y, leftW, 7, 2.5, 2.5, 'F');
+        doc.rect(14, y + 4, leftW, 3, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.text('EXECUTIVE RETIREMENT DECISION DASHBOARD (OUT-01 / OUT-02)', 17, y + 4.8);
+
+        const retDateLabel = profile.retirementDate || `Age ${targetAge}`;
+        const dashRows: Array<[string, string, [number, number, number]]> = [
+          ['Retirement Date / Age', `${retDateLabel} (Age ${targetAge})`, [30, 41, 59]],
+          ['Fixed-Spending Survival (Standard)', mcFixedSuccessRate !== null ? `${mcFixedSuccessRate.toFixed(1)}%` : `${mcNormalSuccessRate.toFixed(1)}%`, (mcFixedSuccessRate ?? mcNormalSuccessRate) >= 90 ? [21, 128, 61] : [180, 83, 9]],
+          ['Fixed-Spending Survival (-2% Returns)', mcFixedStressedSuccessRate !== null ? `${mcFixedStressedSuccessRate.toFixed(1)}%` : 'N/A', (mcFixedStressedSuccessRate ?? 0) >= 85 ? [21, 128, 61] : [180, 83, 9]],
+          ['Flexible-Spending Survival (GK)', `${mcNormalSuccessRate.toFixed(1)}%`, mcNormalSuccessRate >= 95 ? [21, 128, 61] : [180, 83, 9]],
+          ['Full-Target Spending Reliability (0 cuts/dips)', fbDash ? `${fbDash.fullTargetUninterruptedRate.toFixed(1)}%` : 'N/A', [13, 148, 136]],
+          ['Prob. of Falling Below Target (>=0.5%)', gkDash?.pctRunsWithBelowTargetCut !== undefined ? `${gkDash.pctRunsWithBelowTargetCut.toFixed(1)}%` : 'N/A', [180, 83, 9]],
+          ['Prob. of >10% Spending Reduction', gkDash?.pctRunsWithMaterialCut !== undefined ? `${gkDash.pctRunsWithMaterialCut.toFixed(1)}%` : 'N/A', [185, 28, 28]],
+          ['Median Annual Real Spending (P50)', `£${(gkDash?.avgLifetimeRealSpendingP50 ?? Math.round(profile.targetRetirementIncomeAnnual || 0)).toLocaleString()}/yr`, [30, 64, 175]],
+          ['External Documentary Checks', execCert.externalEvidenceStatus, [180, 83, 9]],
+        ];
+        dashRows.forEach(([lbl, val, col], idx) => {
+          const ry = y + 11.4 + idx * 4.8;
+          if (idx % 2 === 1) {
+            doc.setFillColor(248, 250, 252);
+            doc.rect(14.5, ry - 3.3, leftW - 1, 4.6, 'F');
+          }
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.2);
+          doc.setTextColor(51, 65, 85);
+          doc.text(lbl, 17, ry);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(col[0], col[1], col[2]);
+          doc.text(val, 14 + leftW - 3, ry, { align: 'right' });
+        });
+
+        // Right Card (72mm): Automated Export Integrity Certificate (OUT-05, OUT-06)
+        doc.setFillColor(248, 250, 252);
+        doc.roundedRect(rightX, y, rightW, dashH, 2.5, 2.5, 'F');
+        doc.setDrawColor(79, 70, 229);
+        doc.roundedRect(rightX, y, rightW, dashH, 2.5, 2.5, 'D');
+        doc.setFillColor(79, 70, 229);
+        doc.roundedRect(rightX, y, rightW, 7, 2.5, 2.5, 'F');
+        doc.rect(rightX, y + 4, rightW, 3, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.8);
+        doc.text('EXPORT INTEGRITY CERTIFICATE', rightX + 3, y + 4.8);
+
+        const certLines: Array<[string, string]> = [
+          ['Engine:', execCert.engineVersion],
+          ['Scenario:', execCert.scenarioName.slice(0, 24)],
+          ['Assumption Hash:', execCert.assumptionHash],
+          ['Config:', execCert.configurationSummary.slice(0, 28)],
+          ['Model Validation:', execCert.modelValidationStatus],
+          ['MC Validation:', execCert.monteCarloValidationStatus],
+          ['Export Parity:', execCert.exportReconciliationStatus],
+          ['External Evidence:', execCert.externalEvidenceStatus],
+          ['Batch ID:', execCert.exportBatchId.slice(0, 24)],
+          ['Export UTC:', execCert.exportTimestampUtc.replace('T', ' ').slice(0, 19) + 'Z'],
+        ];
+        certLines.forEach(([k, v], idx) => {
+          const cy = y + 11.2 + idx * 4.35;
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(5.7);
+          doc.setTextColor(71, 85, 105);
+          doc.text(k, rightX + 2.5, cy);
+          doc.setFont('helvetica', k === 'Assumption Hash:' || k === 'Model Validation:' ? 'bold' : 'normal');
+          if (v === 'PASS') doc.setTextColor(21, 128, 61);
+          else if (v === 'FAIL') doc.setTextColor(185, 28, 28);
+          else if (k === 'Assumption Hash:') doc.setTextColor(79, 70, 229);
+          else doc.setTextColor(30, 41, 59);
+          doc.text(v, rightX + rightW - 2.5, cy, { align: 'right' });
+        });
+
+        y += dashH + 4.5;
       }
 
       // SECTION 1b: AUTOMATED STRATEGIC NARRATIVE ANALYSIS
@@ -5258,6 +5391,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const effectiveSwr = startingPortfolio > 0
           ? Math.min(30, Math.max(0, (recurringDrawdown / startingPortfolio) * 100))
           : 0;
+        // OUT-08: Separate Gross Pension Withdrawal Rate (incl. internal PCLS->ISA transfers) & Net Consumption Funding Rate
+        const grossPensionOutflow = (p.pensionDrawdown || 0) + (p.pclsReinvestedToPots || 0);
+        const grossPensionWrPct = startingPortfolio > 0
+          ? Math.min(30, Math.max(0, (grossPensionOutflow / startingPortfolio) * 100))
+          : 0;
+        const guaranteedAndOtherInc = (p.statePensionReceived || 0) + (p.dbPensionIncomeReceived || 0) + (p.annuityIncomeReceived || 0) + (p.fixedIncomeReceived || 0);
+        const netConsumptionFundedByPortfolio = Math.max(0, Math.min(p.targetRetirementIncome || 0, p.netLivingIncome ?? p.netRetirementIncome ?? 0) - guaranteedAndOtherInc);
+        const netConsumptionFundingPct = startingPortfolio > 0
+          ? Math.min(30, Math.max(0, (netConsumptionFundedByPortfolio / startingPortfolio) * 100))
+          : 0;
         // Measure annual Nominal & Real portfolio wealth change directly from the authoritative year-on-year ledger (W_t / W_{t-1} - 1)
         // so positive/negative year counts and consecutive real-decline streaks reconcile 1:1 with the exported CSV/Excel balances.
         const fullIdx = (projections || []).findIndex((row) => row.age === p.age);
@@ -5271,6 +5414,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           age: p.age,
           year: p.year,
           effectiveSwr: Number(effectiveSwr.toFixed(2)),
+          grossPensionWrPct: Number(grossPensionWrPct.toFixed(2)),
+          netConsumptionFundingPct: Number(netConsumptionFundingPct.toFixed(2)),
           netWealthChangePct: Number(netWealthChangePct.toFixed(2)),
           rawNomChangePct: rawLedgerNomPct,
           rawRealChangePct: rawLedgerRealPct,
@@ -5509,6 +5654,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.line(x1, y1, x2, y2);
         }
 
+        // Draw Gross Pension Withdrawal Rate % (Amber dashed, incl. internal PCLS->ISA transfers) — OUT-08
+        doc.setDrawColor(217, 119, 6);
+        doc.setLineWidth(0.5);
+        for (let i = 0; i < swrChartData.length - 1; i++) {
+          const x1 = getAgeX(swrChartData[i].age);
+          const y1 = getSwrY(swrChartData[i].grossPensionWrPct);
+          const x2 = getAgeX(swrChartData[i + 1].age);
+          const y2 = getSwrY(swrChartData[i + 1].grossPensionWrPct);
+          doc.line(x1, y1, (x1 + x2) / 2, (y1 + y2) / 2);
+        }
+
+        // Draw Net Consumption Funding Rate % (Slate-Violet thin line, excl. transfers & tax) — OUT-08
+        doc.setDrawColor(124, 58, 237);
+        doc.setLineWidth(0.45);
+        for (let i = 0; i < swrChartData.length - 1; i++) {
+          const x1 = getAgeX(swrChartData[i].age);
+          const y1 = getSwrY(swrChartData[i].netConsumptionFundingPct);
+          const x2 = getAgeX(swrChartData[i + 1].age);
+          const y2 = getSwrY(swrChartData[i + 1].netConsumptionFundingPct);
+          doc.line(x1, y1, x2, y2);
+        }
+
         // Draw Data Markers
         swrChartData.forEach((pt) => {
           const px = getAgeX(pt.age);
@@ -5532,33 +5699,130 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         }
       }
 
-      // Legend Strip
-      const legY = swrBoxY + 60;
-      doc.setFontSize(6);
+      // Legend Strip (OUT-08: 3 Distinct Withdrawal Series + Net Portfolio Change)
+      const legY = swrBoxY + 58.5;
+      doc.setFontSize(5.6);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(71, 85, 105);
 
       doc.setFillColor(99, 102, 241);
-      doc.rect(17, legY, 5, 1.4, 'F');
-      doc.text('Effective SWR %', 23.5, legY + 1.4);
+      doc.rect(17, legY, 4, 1.3, 'F');
+      doc.text('Economic SWR', 22, legY + 1.3);
+
+      doc.setFillColor(217, 119, 6);
+      doc.rect(46, legY, 4, 1.3, 'F');
+      doc.text('Gross Pension WR', 51, legY + 1.3);
+
+      doc.setFillColor(124, 58, 237);
+      doc.rect(81, legY, 4, 1.3, 'F');
+      doc.text('Net Consump. Fund %', 86, legY + 1.3);
 
       doc.setFillColor(13, 148, 136);
-      doc.rect(50, legY, 5, 1.4, 'F');
-      doc.text('Net Portfolio Change After Spending %', 56.5, legY + 1.4);
-
-      doc.setFillColor(99, 102, 241);
-      doc.rect(116, legY, 4.5, 0.9, 'F');
-      doc.text('2.8% FIRE', 122, legY + 1.4);
+      doc.rect(121, legY, 4, 1.3, 'F');
+      doc.text('Net Portf. Chg', 126, legY + 1.3);
 
       doc.setFillColor(16, 185, 129);
-      doc.rect(141, legY, 4.5, 0.9, 'F');
-      doc.text('3.5% Safe', 147, legY + 1.4);
+      doc.rect(152, legY, 3.5, 0.9, 'F');
+      doc.text('3.5% Safe', 156.5, legY + 1.3);
 
       doc.setFillColor(244, 63, 94);
-      doc.rect(166, legY, 4.5, 0.9, 'F');
-      doc.text('5% Danger', 172, legY + 1.4);
+      doc.rect(173, legY, 3.5, 0.9, 'F');
+      doc.text('5% Risk', 177.5, legY + 1.3);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(5.1);
+      doc.setTextColor(100, 116, 139);
+      doc.text('Economic SWR = external portfolio outflows (excl. PCLS->ISA) / opening pot; Gross Pension WR = all pension outflows incl. transfers; Net Consump. = portfolio-funded spend excl. tax/transfers.', 17, legY + 5.2);
 
       p3Y += swrBoxH + 3.5;
+
+      // OUT-10: Compact Annual Tax-Efficiency Dashboard (Milestone Retirement Years)
+      {
+        const taxDashRows = (projections || [])
+          .filter((r) => r.isRetired)
+          .filter((r, idx) =>
+            idx < 5 || (r.primaryCrystallisedThisYear || 0) > 0 || r.age === (profile.statePensionAge || 67) || (r.age >= 70 && r.age % 5 === 0)
+          )
+          .slice(0, 14);
+        if (taxDashRows.length > 0) {
+          const rowH = 4.6;
+          const hdrH = 5.6;
+          const tblH = hdrH + taxDashRows.length * rowH;
+          if (p3Y + 8 + tblH > 272) {
+            doc.addPage();
+            curPageNum++;
+            renderPageHeader('Annual Tax-Efficiency Dashboard (OUT-10)', curPageNum);
+            p3Y = 24;
+          }
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(8.2);
+          doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+          doc.text('Annual Tax-Efficiency Dashboard — Withdrawals, Allowances & Effective Rate (Nominal £)', 14, p3Y + 3);
+          p3Y += 5.5;
+
+          const cols = [
+            { label: 'Age (Yr)', x: 14, w: 21, align: 'left' as const },
+            { label: 'Taxable Pen.', x: 35, w: 24, align: 'right' as const },
+            { label: 'PCLS (TF)', x: 59, w: 22, align: 'right' as const },
+            { label: 'UFPLS (TF)', x: 81, w: 22, align: 'right' as const },
+            { label: 'Income Tax', x: 103, w: 23, align: 'right' as const },
+            { label: 'ISA Subs', x: 126, w: 22, align: 'right' as const },
+            { label: 'Rem. LSA', x: 148, w: 25, align: 'right' as const },
+            { label: 'Eff. Tax', x: 173, w: 23, align: 'right' as const },
+          ];
+          doc.setFillColor(30, 41, 59);
+          doc.rect(14, p3Y, 182, hdrH, 'F');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.0);
+          doc.setTextColor(255, 255, 255);
+          cols.forEach((c) => {
+            const tx = c.align === 'right' ? c.x + c.w - 1.5 : c.x + 1.5;
+            doc.text(c.label, tx, p3Y + 3.9, { align: c.align });
+          });
+          p3Y += hdrH;
+
+          taxDashRows.forEach((r, idx) => {
+            const pclsTf = Math.round((r.pclsReinvestedToPots || 0) + (r.dbTaxFreeLumpSumReceived || 0));
+            const ufplsTf = Math.round(r.ufplsTaxFreePortion || 0);
+            const taxPen = Math.round(r.taxablePensionDrawdown ?? Math.max(0, (r.pensionDrawdown || 0) - ufplsTf));
+            const incTax = Math.round(r.totalTaxPaid || 0);
+            const isaSubs = Math.round(r.pclsReinvestedToPots || 0);
+            const remLsa = Math.round(r.primaryLsaRemaining ?? 0);
+            const grossLiving = Math.max(1, (r.netLivingIncome ?? r.netRetirementIncome ?? 0) + incTax);
+            const effRate = ((incTax / grossLiving) * 100).toFixed(1);
+            if (idx % 2 === 1) {
+              doc.setFillColor(248, 250, 252);
+              doc.rect(14, p3Y, 182, rowH, 'F');
+            }
+            doc.setDrawColor(226, 232, 240);
+            doc.setLineWidth(0.2);
+            doc.line(14, p3Y + rowH, 196, p3Y + rowH);
+            const vals = [
+              `${r.age} (${r.year})`,
+              `£${taxPen.toLocaleString()}`,
+              `£${pclsTf.toLocaleString()}`,
+              `£${ufplsTf.toLocaleString()}`,
+              `£${incTax.toLocaleString()}`,
+              `£${isaSubs.toLocaleString()}`,
+              `£${remLsa.toLocaleString()}`,
+              `${effRate}%`,
+            ];
+            vals.forEach((v, cIdx) => {
+              const c = cols[cIdx];
+              const tx = c.align === 'right' ? c.x + c.w - 1.5 : c.x + 1.5;
+              doc.setFont('helvetica', cIdx === 0 || cIdx === 7 ? 'bold' : 'normal');
+              doc.setFontSize(5.9);
+              doc.setTextColor(30, 41, 59);
+              doc.text(v, tx, p3Y + 3.2, { align: c.align });
+            });
+            p3Y += rowH;
+          });
+          doc.setDrawColor(148, 163, 184);
+          doc.setLineWidth(0.3);
+          doc.rect(14, p3Y - tblH, 182, tblH, 'D');
+          p3Y += 5;
+        }
+      }
 
       // Net Wealth Change Dashboard (4 KPI Tiles)
       if (p3Y > 248) {
@@ -8191,6 +8455,86 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.text(fc.sub, fx, mc3Y + 19.2);
         });
         mc3Y += 23.5;
+      }
+
+      // OUT-03: Spending-Reduction Severity Histogram (5 Mutually Exclusive Buckets) & 4-Metric Spending Recovery Panel
+      const gkSev = mcNormalPrelim?.dynamicSpendingSummary;
+      if (gkSev && gkSev.severityNoMaterialCutPct !== undefined) {
+        const sevBoxH = 44;
+        if (mc3Y + sevBoxH > 272) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Monte Carlo Spending-Reduction Severity & Recovery', curPageNum);
+          mc3Y = 24;
+        }
+        doc.setFillColor(248, 250, 252);
+        doc.roundedRect(14, mc3Y, 182, sevBoxH, 2.5, 2.5, 'F');
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(14, mc3Y, 182, sevBoxH, 2.5, 2.5, 'D');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.4);
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.text('Spending-Reduction Severity Distribution (Mutually Exclusive, 100% of Paths) & Recovery Analysis (OUT-03)', 17, mc3Y + 5);
+
+        const buckets: Array<{ label: string; pct: number; color: [number, number, number] }> = [
+          { label: 'No Material Cut (<0.5%)', pct: gkSev.severityNoMaterialCutPct ?? 0, color: [16, 185, 129] },
+          { label: 'Mild (0.5% - 5%)', pct: gkSev.severityMildCutPct ?? 0, color: [14, 165, 233] },
+          { label: 'Moderate (5% - 10%)', pct: gkSev.severityModerateCutPct ?? 0, color: [245, 158, 11] },
+          { label: 'Significant (10% - 20%)', pct: gkSev.severitySignificantCutPct ?? 0, color: [249, 115, 22] },
+          { label: 'Severe (>20% Cut)', pct: gkSev.severitySevereCutPct ?? 0, color: [225, 29, 72] },
+        ];
+        const barAreaW = 104;
+        const barMaxW = 54;
+        buckets.forEach((b, idx) => {
+          const by = mc3Y + 9.2 + idx * 5.2;
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.9);
+          doc.setTextColor(51, 65, 85);
+          doc.text(b.label, 17, by + 2.5);
+          doc.setFillColor(226, 232, 240);
+          doc.roundedRect(52, by, barMaxW, 3.4, 0.8, 0.8, 'F');
+          const fillW = Math.max(0.8, (Math.min(100, b.pct) / 100) * barMaxW);
+          doc.setFillColor(b.color[0], b.color[1], b.color[2]);
+          doc.roundedRect(52, by, fillW, 3.4, 0.8, 0.8, 'F');
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(b.color[0], b.color[1], b.color[2]);
+          doc.text(`${b.pct.toFixed(1)}%`, 52 + barMaxW + 2, by + 2.5);
+        });
+
+        // Right Panel: 4-Metric Spending Recovery Analysis
+        const recX = 14 + barAreaW + 6;
+        const recW = 182 - barAreaW - 9;
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(recX, mc3Y + 8, recW, 27.5, 1.8, 1.8, 'F');
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(recX, mc3Y + 8, recW, 27.5, 1.8, 1.8, 'D');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.2);
+        doc.setTextColor(30, 41, 59);
+        doc.text('Spending Recovery Metrics', recX + 3, mc3Y + 12.2);
+
+        const recItems: Array<[string, string]> = [
+          ['Median Cut Duration:', `${gkSev.medianCutDurationYears ?? 0} yrs`],
+          ['Longest Streak (P90 / Max):', `${gkSev.p90ConsecutiveCutYears ?? 0} / ${gkSev.maxConsecutiveCutYears ?? 0} yrs`],
+          ['Prob. Recovering to Full:', `${(gkSev.pctEpisodesRecovering ?? 100).toFixed(1)}%`],
+          ['Avg Lifetime Shortfall:', `£${(gkSev.avgCumulativeUnderspendReal ?? 0).toLocaleString()} (real)`],
+        ];
+        recItems.forEach(([k, v], idx) => {
+          const ry = mc3Y + 16.8 + idx * 4.6;
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(5.8);
+          doc.setTextColor(71, 85, 105);
+          doc.text(k, recX + 3, ry);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(30, 41, 59);
+          doc.text(v, recX + recW - 3, ry, { align: 'right' });
+        });
+
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(5.3);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Note: Buckets classify each simulation by its worst single-year real spending reduction below the original CPI-indexed target (mutually exclusive, summing to 100%).', 17, mc3Y + 41);
+        mc3Y += sevBoxH + 3.5;
       }
 
       // Stochastic Reproducibility & Seed Specification Block (FIX-02)
