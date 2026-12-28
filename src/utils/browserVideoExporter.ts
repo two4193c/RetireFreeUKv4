@@ -34,13 +34,24 @@ export interface VideoExportResult {
   voiceChaptersCount: number;
 }
 
-const IMAGE_URLS: Record<DocumentaryImageKey, string> = {
-  sunrise: '/documentary/sunrise.jpg',
-  bridge: '/documentary/bridge.jpg',
-  vault: '/documentary/vault.jpg',
-  storm: '/documentary/storm.jpg',
-  horizon: '/documentary/horizon.jpg',
+const IMAGE_FILES: Record<DocumentaryImageKey, string> = {
+  sunrise: 'documentary/sunrise.jpg',
+  bridge: 'documentary/bridge.jpg',
+  vault: 'documentary/vault.jpg',
+  storm: 'documentary/storm.jpg',
+  horizon: 'documentary/horizon.jpg',
 };
+
+function resolveDocumentaryImageUrl(relPath: string): string {
+  try {
+    if (typeof document !== 'undefined' && document.baseURI) {
+      return new URL(relPath, document.baseURI).href;
+    }
+  } catch {
+    // ignore
+  }
+  return `./${relPath}`;
+}
 
 const PAL = {
   bg: '#0B1120',
@@ -95,11 +106,11 @@ function selectSupportedMimeType(): { mimeType: string; extension: 'mp4' | 'webm
 }
 
 async function preloadImages(): Promise<Partial<Record<DocumentaryImageKey, HTMLImageElement>>> {
-  const entries = Object.entries(IMAGE_URLS) as Array<[DocumentaryImageKey, string]>;
+  const entries = Object.entries(IMAGE_FILES) as Array<[DocumentaryImageKey, string]>;
   const loaded: Partial<Record<DocumentaryImageKey, HTMLImageElement>> = {};
   await Promise.all(
     entries.map(
-      ([key, url]) =>
+      ([key, relPath]) =>
         new Promise<void>((resolve) => {
           const img = new Image();
           img.crossOrigin = 'anonymous';
@@ -108,7 +119,7 @@ async function preloadImages(): Promise<Partial<Record<DocumentaryImageKey, HTML
             resolve();
           };
           img.onerror = () => resolve(); // Graceful fallback to editorial gradient
-          img.src = url;
+          img.src = resolveDocumentaryImageUrl(relPath);
         })
     )
   );
@@ -337,7 +348,8 @@ function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
 
   const t = plan.telemetry;
   const endBridgeAge = Math.max(t.retirementAge + 5, t.pensionAccessAge);
-  const rows = t.projections.filter((r) => r.age >= t.retirementAge && r.age <= endBridgeAge).slice(0, 7);
+  let rows = t.projections.filter((r) => r.age >= t.retirementAge && r.age <= endBridgeAge).slice(0, 7);
+  if (rows.length === 0) rows = t.projections.slice(0, 7);
   drawRoundedRect(ctx, 72, 185, 1228, 760, 20, PAL.card, PAL.border, 2);
 
   const left = 160;
@@ -463,7 +475,13 @@ function drawSwrFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
 
   const proj = plan.telemetry.projections;
   const ret = proj.filter((r) => r.isRetired);
-  if (ret.length < 2) return;
+  if (ret.length < 2) {
+    drawRoundedRect(ctx, 72, 185, 1776, 760, 20, PAL.card, PAL.border, 2);
+    ctx.font = 'bold 30px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText('Insufficient retirement projection years to plot withdrawal trajectory.', 460, 560);
+    return;
+  }
   const pts = ret.map((r) => {
     const idx = proj.indexOf(r);
     const openPot = idx > 0 ? proj[idx - 1].totalPot : r.totalPot;
@@ -688,7 +706,13 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
 
   const pcts = plan.telemetry.mcAgePercentiles;
   const proj = plan.telemetry.projections;
-  if (pcts.length < 2) return;
+  if (pcts.length < 2) {
+    drawRoundedRect(ctx, 72, 185, 1776, 760, 20, PAL.card, PAL.border, 2);
+    ctx.font = 'bold 30px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText('Monte Carlo percentile trajectory unavailable for this scenario.', 500, 560);
+    return;
+  }
 
   drawRoundedRect(ctx, 72, 185, 1776, 760, 20, PAL.card, PAL.border, 2);
   const left = 185;
@@ -830,11 +854,15 @@ async function synthesizeViaBrowserWasmTts(
         percent: Math.min(28, 18 + Math.round(((i + 1) / Math.max(1, chapters.length)) * 10)),
       });
       try {
-        // Strip symbols that can confuse phonemisers while preserving natural British phrasing
+        // Clean text for Piper espeak-ng phonemiser so symbols in custom plan names never fail synthesis
         const cleanText = chapters[i].narrationText
           .replace(/£/g, ' pounds ')
-          .replace(/→/g, ' to ')
+          .replace(/->|→/g, ' to ')
           .replace(/%/g, ' percent ')
+          .replace(/&/g, ' and ')
+          .replace(/\+/g, ' plus ')
+          .replace(/[—–]/g, ', ')
+          .replace(/[[\]()]/g, ' ')
           .replace(/\s+/g, ' ')
           .trim();
         const wavBlob = await tts.predict({ text: cleanText, voiceId });
@@ -1061,12 +1089,8 @@ export async function exportDocumentaryVideoInBrowser(
     recorder.onerror = () => reject(new Error('MediaRecorder encoding failed.'));
   });
 
-  recorder.start(250);
-  const startTimeMs = performance.now();
-  const totalMs = totalDurationSec * 1000;
   let lastSpokenChapterId = '';
   const hasRecordedVoice = voiceBuffers.some((b) => b !== null);
-
   const getChapterAtElapsed = (elapsedSec: number) => {
     let acc = 0;
     for (let i = 0; i < syncedChapters.length; i++) {
@@ -1079,71 +1103,99 @@ export async function exportDocumentaryVideoInBrowser(
     return { index: 0, chapter: syncedChapters[0], localProg: 0 };
   };
 
+  const renderAt = (elapsedSec: number) => {
+    const globalProg = clamp01(elapsedSec / Math.max(0.1, totalDurationSec));
+    const { index, chapter, localProg } = getChapterAtElapsed(elapsedSec);
+
+    if (!hasRecordedVoice && speakLivePreview && typeof window !== 'undefined' && 'speechSynthesis' in window && chapter.id !== lastSpokenChapterId) {
+      lastSpokenChapterId = chapter.id;
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(chapter.narrationText);
+        utt.lang = 'en-GB';
+        utt.rate = 0.96;
+        const gbVoice = window.speechSynthesis.getVoices().find((v) => v.lang.startsWith('en-GB'));
+        if (gbVoice) utt.voice = gbVoice;
+        window.speechSynthesis.speak(utt);
+      } catch {
+        // ignore TTS errors
+      }
+    }
+
+    ctx.save();
+    ctx.scale(scaleFactor, scaleFactor);
+    try {
+      if (chapter.kind === 'scene' || chapter.kind === 'scene_closing') {
+        drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg);
+      } else if (chapter.kind === 'chart_dashboard') {
+        drawDashboardFrame(ctx, chapter, plan, localProg, globalProg);
+      } else if (chapter.kind === 'chart_bridge') {
+        drawBridgeFrame(ctx, chapter, plan, localProg, globalProg);
+      } else if (chapter.kind === 'chart_swr') {
+        drawSwrFrame(ctx, chapter, plan, localProg, globalProg);
+      } else if (chapter.kind === 'chart_severity') {
+        drawSeverityFrame(ctx, chapter, plan, localProg, globalProg);
+      } else if (chapter.kind === 'chart_historic') {
+        drawHistoricFrame(ctx, chapter, plan, localProg, globalProg);
+      } else if (chapter.kind === 'chart_fan') {
+        drawFanFrame(ctx, chapter, plan, localProg, globalProg);
+      }
+      if (includeSubtitles) {
+        drawSubtitles(ctx, chapter, localProg);
+      }
+    } catch (frameErr) {
+      console.warn('Documentary frame draw fallback:', frameErr);
+      drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg);
+    }
+    ctx.restore();
+
+    onProgress?.({
+      chapterIndex: index + 1,
+      totalChapters: syncedChapters.length,
+      chapterTitle: chapter.title,
+      percent: Math.round(globalProg * 100),
+    });
+  };
+
+  // Paint frame 0 before starting MediaRecorder so the stream starts with a valid keyframe
+  renderAt(0);
+  recorder.start(250);
+  const startTimeMs = performance.now();
+  const totalMs = totalDurationSec * 1000;
+
+  let intervalId: ReturnType<typeof setInterval> | null = null;
   try {
     await new Promise<void>((resolve, reject) => {
+      let done = false;
       const tick = () => {
+        if (done) return;
         if (signal?.aborted) {
+          done = true;
           reject(new DOMException('Video export cancelled by user.', 'AbortError'));
           return;
         }
         const elapsedMs = performance.now() - startTimeMs;
-        const elapsedSec = elapsedMs / 1000;
-        const globalProg = clamp01(elapsedMs / Math.max(1, totalMs));
-        const { index, chapter, localProg } = getChapterAtElapsed(elapsedSec);
-
-        if (!hasRecordedVoice && speakLivePreview && typeof window !== 'undefined' && 'speechSynthesis' in window && chapter.id !== lastSpokenChapterId) {
-          lastSpokenChapterId = chapter.id;
-          try {
-            window.speechSynthesis.cancel();
-            const utt = new SpeechSynthesisUtterance(chapter.narrationText);
-            utt.lang = 'en-GB';
-            utt.rate = 0.96;
-            const gbVoice = window.speechSynthesis.getVoices().find((v) => v.lang.startsWith('en-GB'));
-            if (gbVoice) utt.voice = gbVoice;
-            window.speechSynthesis.speak(utt);
-          } catch {
-            // ignore TTS errors
-          }
-        }
-
-        ctx.save();
-        ctx.scale(scaleFactor, scaleFactor);
-        if (chapter.kind === 'scene' || chapter.kind === 'scene_closing') {
-          drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg);
-        } else if (chapter.kind === 'chart_dashboard') {
-          drawDashboardFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_bridge') {
-          drawBridgeFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_swr') {
-          drawSwrFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_severity') {
-          drawSeverityFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_historic') {
-          drawHistoricFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_fan') {
-          drawFanFrame(ctx, chapter, plan, localProg, globalProg);
-        }
-        if (includeSubtitles) {
-          drawSubtitles(ctx, chapter, localProg);
-        }
-        ctx.restore();
-
-        onProgress?.({
-          chapterIndex: index + 1,
-          totalChapters: plan.chapters.length,
-          chapterTitle: chapter.title,
-          percent: Math.round(globalProg * 100),
-        });
-
+        renderAt(elapsedMs / 1000);
         if (elapsedMs >= totalMs) {
+          done = true;
           resolve();
-          return;
         }
-        requestAnimationFrame(tick);
       };
-      requestAnimationFrame(tick);
+      // Use setInterval (24fps) instead of rAF alone so backgrounded tabs still emit frames and finish cleanly
+      intervalId = setInterval(tick, 42);
     });
+    // Flush final frame + trailing audio tail cleanly before stopping MediaRecorder
+    renderAt(totalDurationSec);
+    if (recorder.state === 'recording') {
+      try {
+        recorder.requestData();
+      } catch {
+        // ignore
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
   } finally {
+    if (intervalId !== null) clearInterval(intervalId);
     if (recorder.state !== 'inactive') recorder.stop();
     audioTrackObj?.stop();
     if (speakLivePreview && typeof window !== 'undefined' && 'speechSynthesis' in window) {
