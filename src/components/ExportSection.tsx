@@ -4,7 +4,7 @@ import { UserProfile, InvestmentPots, YearProjection, UKTaxResult, PlannerScenar
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, DEFAULT_MORTGAGE, DEFAULT_INVESTMENT_FEES, DEFAULT_SINGLE_POT_FEE, sanitizePots } from '../utils/defaultData';
 import { calculateGiltLadder } from '../utils/giltLadderEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
-import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X } from 'lucide-react';
+import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X, Film, Square } from 'lucide-react';
 import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getTaxBandInflationMultiplier, buildLsaAudit, getLsdbaLimit, getPartnerLsdbaLimit } from '../utils/ukTaxEngine';
 import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '../utils/assetAllocation';
 import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
@@ -57,6 +57,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const lastAutoExportNonceRef = useRef(0);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [isExportingVideo, setIsExportingVideo] = useState(false);
+  const [videoMode, setVideoMode] = useState<'executive' | 'full'>('executive');
+  const [videoSubtitles, setVideoSubtitles] = useState(true);
+  const [videoAmbientScore, setVideoAmbientScore] = useState(true);
+  const [videoProgress, setVideoProgress] = useState<{ chapterIndex: number; totalChapters: number; chapterTitle: string; percent: number } | null>(null);
+  const videoAbortRef = useRef<AbortController | null>(null);
   const [exportSuccessMsg, setExportSuccessMsg] = useState<string | null>(null);
   const [exportErrorMsg, setExportErrorMsg] = useState<string | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,8 +76,90 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   useEffect(() => {
     return () => {
       if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+      if (videoAbortRef.current) videoAbortRef.current.abort();
     };
   }, []);
+
+  const handleCancelVideoExport = () => {
+    if (videoAbortRef.current) {
+      videoAbortRef.current.abort();
+      videoAbortRef.current = null;
+    }
+  };
+
+  const handleExportDocumentaryVideo = async () => {
+    if (isExportingVideo) return;
+    setIsExportingVideo(true);
+    setVideoProgress({ chapterIndex: 0, totalChapters: videoMode === 'executive' ? 7 : 11, chapterTitle: 'Running stochastic & historic telemetry…', percent: 2 });
+    const controller = new AbortController();
+    videoAbortRef.current = controller;
+    try {
+      const [{ buildDocumentaryPlan }, { exportDocumentaryVideoInBrowser }] = await Promise.all([
+        import('../utils/documentaryScriptEngine'),
+        import('../utils/browserVideoExporter'),
+      ]);
+      const vidTax = taxResult || calculateUKTax(profile, pots);
+      const vidProj = projections && projections.length > 0 ? projections : generateProjections(profile, pots, vidTax);
+      const horizonAgeVid = getProjectionEndAge(profile);
+      const mcRunsVid = Math.min(10000, Math.max(1000, Number(profile.monteCarloParams?.numSimulations) || 10000));
+      const fixedProfVid: UserProfile = {
+        ...profile,
+        dynamicSpendingRules: profile.dynamicSpendingRules
+          ? { ...profile.dynamicSpendingRules, enabled: false }
+          : undefined,
+      };
+      const [mcFlexVid, mcFixVid, mcFixLowVid, histFlexVid, histFixVid] = await Promise.all([
+        runMonteCarloAsync(profile, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'standard', maxAge: horizonAgeVid }),
+        runMonteCarloAsync(fixedProfVid, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'standard', maxAge: horizonAgeVid }),
+        runMonteCarloAsync(fixedProfVid, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'stressed', maxAge: horizonAgeVid }),
+        runHistoricAsync(profile, pots, vidTax, horizonAgeVid),
+        runHistoricAsync(fixedProfVid, pots, vidTax, horizonAgeVid),
+      ]);
+      if (controller.signal.aborted) return;
+
+      const valReportVid = buildModelValidationReport(profile, pots, vidProj, effectivePlanName);
+      const docPlan = buildDocumentaryPlan({
+        profile,
+        pots,
+        projections: vidProj,
+        mcFlex: mcFlexVid,
+        mcFixed: mcFixVid,
+        mcFixedLow: mcFixLowVid,
+        historicFlex: histFlexVid,
+        historicFixed: histFixVid,
+        validationReport: valReportVid,
+        mode: videoMode,
+      });
+
+      const result = await exportDocumentaryVideoInBrowser(docPlan, {
+        resolution: '720p',
+        includeSubtitles: videoSubtitles,
+        includeAmbientScore: videoAmbientScore,
+        signal: controller.signal,
+        onProgress: (info) => setVideoProgress(info),
+      });
+
+      const url = URL.createObjectURL(result.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${appName.replace(/\s+/g, '_')}_${fileNameSlug}_Documentary_${videoMode}.${result.extension}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setExportSuccessMsg(`Documentary video (.${result.extension}, ${Math.round(result.durationSec)}s) exported!`);
+      setTimeout(() => setExportSuccessMsg(null), 5000);
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        console.error('Video Export Error:', err);
+        showExportError(err instanceof Error ? err.message : 'Unable to export documentary video in this browser.');
+      }
+    } finally {
+      setIsExportingVideo(false);
+      setVideoProgress(null);
+      videoAbortRef.current = null;
+    }
+  };
 
   const effectivePlanName = (planName && planName.trim()) ? planName.trim() : (profile.name && profile.name.trim()) ? profile.name.trim() : 'Retirement_Plan';
   const fileNameSlug = effectivePlanName.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -13373,6 +13461,110 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Dynamic In-Browser Cinematic Documentary Video Export (Option 2) */}
+        <div className="bg-slate-900 text-slate-100 p-5 rounded-2xl border border-amber-500/40 shadow-lg space-y-3.5 relative overflow-hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center shrink-0">
+                <Film className="w-5 h-5 text-amber-400" />
+              </div>
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="font-extrabold text-sm text-white">Cinematic Plan Documentary (In-Browser Video)</h4>
+                  <span className="bg-amber-500 text-slate-950 font-black text-[9px] px-2 py-0.5 rounded-full uppercase tracking-wider">
+                    100% Local · Dynamic Script
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-300 leading-relaxed max-w-2xl">
+                  Renders a bespoke video documentary directly in your browser with dynamically scripted captions from your active plan, illustrated Ken Burns scenes, independently animated charts, and ambient stereo score.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {isExportingVideo ? (
+                <button
+                  type="button"
+                  onClick={handleCancelVideoExport}
+                  className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-all cursor-pointer"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  <span>Cancel</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleExportDocumentaryVideo}
+                  className="flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-md active:scale-95 cursor-pointer whitespace-nowrap"
+                >
+                  <Film className="w-4 h-4" />
+                  <span>Export Documentary Video</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-slate-300">
+            <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+              <button
+                type="button"
+                disabled={isExportingVideo}
+                onClick={() => setVideoMode('executive')}
+                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'executive' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+              >
+                Executive Brief (~90s)
+              </button>
+              <button
+                type="button"
+                disabled={isExportingVideo}
+                onClick={() => setVideoMode('full')}
+                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'full' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+              >
+                Full Documentary (~3m)
+              </button>
+            </div>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={videoSubtitles}
+                disabled={isExportingVideo}
+                onChange={(e) => setVideoSubtitles(e.target.checked)}
+                className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+              />
+              <span>Dynamic Subtitles</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={videoAmbientScore}
+                disabled={isExportingVideo}
+                onChange={(e) => setVideoAmbientScore(e.target.checked)}
+                className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+              />
+              <span>Ambient Stereo Score</span>
+            </label>
+          </div>
+
+          {isExportingVideo && videoProgress && (
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-amber-300">
+                  {videoProgress.chapterIndex > 0
+                    ? `Chapter ${videoProgress.chapterIndex}/${videoProgress.totalChapters}: ${videoProgress.chapterTitle}`
+                    : videoProgress.chapterTitle}
+                </span>
+                <span className="font-mono font-bold text-white">{videoProgress.percent}%</span>
+              </div>
+              <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-amber-500 transition-all duration-200"
+                  style={{ width: `${Math.max(3, videoProgress.percent)}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -13591,6 +13783,107 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             </label>
           </div>
         </div>
+      </div>
+
+      {/* Dynamic In-Browser Cinematic Documentary Video Export (Option 2) */}
+      <div className="bg-slate-900 text-slate-100 p-5 rounded-2xl border border-amber-500/40 shadow-lg space-y-3.5 relative overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center shrink-0">
+              <Film className="w-5 h-5 text-amber-400" />
+            </div>
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h4 className="font-extrabold text-sm text-white">Cinematic Plan Documentary (In-Browser Video)</h4>
+                <span className="bg-amber-500 text-slate-950 font-black text-[9px] px-2 py-0.5 rounded-full uppercase tracking-wider">
+                  100% Local · Dynamic Script
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed max-w-2xl">
+                Renders a bespoke video documentary directly in your browser with dynamically scripted captions from your active plan, illustrated Ken Burns scenes, independently animated charts, and ambient stereo score.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {isExportingVideo ? (
+              <button
+                type="button"
+                onClick={handleCancelVideoExport}
+                className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-all cursor-pointer"
+              >
+                <Square className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleExportDocumentaryVideo}
+                className="flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-md active:scale-95 cursor-pointer whitespace-nowrap"
+              >
+                <Film className="w-4 h-4" />
+                <span>Export Documentary Video</span>
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-slate-300">
+          <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => setVideoMode('executive')}
+              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'executive' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+            >
+              Executive Brief (~90s)
+            </button>
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => setVideoMode('full')}
+              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'full' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+            >
+              Full Documentary (~3m)
+            </button>
+          </div>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={videoSubtitles}
+              disabled={isExportingVideo}
+              onChange={(e) => setVideoSubtitles(e.target.checked)}
+              className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+            />
+            <span>Dynamic Subtitles</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={videoAmbientScore}
+              disabled={isExportingVideo}
+              onChange={(e) => setVideoAmbientScore(e.target.checked)}
+              className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+            />
+            <span>Ambient Stereo Score</span>
+          </label>
+        </div>
+        {isExportingVideo && videoProgress && (
+          <div className="space-y-1.5 pt-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-amber-300">
+                {videoProgress.chapterIndex > 0
+                  ? `Chapter ${videoProgress.chapterIndex}/${videoProgress.totalChapters}: ${videoProgress.chapterTitle}`
+                  : videoProgress.chapterTitle}
+              </span>
+              <span className="font-mono font-bold text-white">{videoProgress.percent}%</span>
+            </div>
+            <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-amber-500 transition-all duration-200"
+                style={{ width: `${Math.max(3, videoProgress.percent)}%` }}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
