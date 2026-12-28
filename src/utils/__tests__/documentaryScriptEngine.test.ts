@@ -56,8 +56,13 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.mode).toBe('full');
     expect(plan.chapters.length).toBe(11);
     expect(plan.telemetry.householdLabel).toBe('Richard & Natasha');
+    expect(plan.telemetry.effectiveRetirementTaxRatePct).toBeGreaterThanOrEqual(0);
+    expect(plan.telemetry.minFullRunwayYears).toBeGreaterThanOrEqual(0);
+    expect(plan.telemetry.realGrowingYears + plan.telemetry.realDecliningYears).toBeGreaterThan(0);
     expect(plan.chapters.some((c) => c.kind === 'chart_historic')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'scene_closing')).toBe(true);
+    expect(plan.chapters.find((c) => c.kind === 'chart_bridge')?.narrationText).toContain('runway');
+    expect(plan.chapters.find((c) => c.kind === 'chart_swr')?.narrationText).toContain('effective household tax rate');
     expect(plan.totalDurationSec).toBeGreaterThan(120);
   });
 });
