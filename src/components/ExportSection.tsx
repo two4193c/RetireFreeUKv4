@@ -132,13 +132,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         'Shortfall Deficit (Nominal £)',
         'Reinvested Surplus (Nominal £)',
         'Cumulative Reinvested Surplus (Nominal £)',
+        'Opening Bank Cash Savings (Nominal £)',
+        'Bank Cash Deposits / Inflows (Nominal £)',
+        'Bank Cash Withdrawals / Outflows (Nominal £)',
+        'Intra-Year Min Bank Cash (Nominal £)',
+        'Min Intra-Year Reserve Headroom (Nominal £)',
       ];
 
-      const rows = (projections || []).map((p) => {
+      const rows = (projections || []).map((p, pIdx) => {
         const infMult = Math.pow(1 + csvInfRate, Math.max(0, p.age - csvBaseAge));
         const reqReserveNom = p.isRetired ? Math.round(getProtectedCashBufferForAge(profile, p.age, infMult)) : 0;
         const bankCashNom = Math.round(p.cashSavingsPot || 0);
         const strictReserveHeadroomNom = p.isRetired && reqReserveNom > 0 ? bankCashNom - reqReserveNom : bankCashNom;
+        const openingBankCashNom = Math.round(
+          p.openingCashSavingsPot ??
+            (pIdx > 0
+              ? (projections[pIdx - 1].cashSavingsPot || 0)
+              : (pots.cashSavingsBalance || 0) + (profile.isCouplePlanning ? (profile.partnerPots?.cashSavingsBalance || 0) : 0))
+        );
+        const cashWdrNom = Math.round(p.cashSavingsWithdrawalsThisYear ?? (p.cashDrawdown || 0));
+        const cashDepNom = Math.round(p.cashSavingsDepositsThisYear ?? Math.max(0, bankCashNom - openingBankCashNom + cashWdrNom));
+        const intraMinBankCashNom = Math.round(p.intraYearMinCashSavingsPot ?? bankCashNom);
+        const intraMinHeadroomNom = p.isRetired && reqReserveNom > 0 ? intraMinBankCashNom - reqReserveNom : intraMinBankCashNom;
         const totalNetInflowsExclPcls = p.netLivingIncome ?? p.netRetirementIncome ?? 0;
         const transWorkSpend = p.transitionWorkingLivingSpend || 0;
         const retInflowsExclPcls = Math.max(0, totalNetInflowsExclPcls - transWorkSpend);
@@ -186,6 +201,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           p.incomeShortfall || 0,
           p.annualIncomeExcess || 0,
           p.cumulativeExcessIncome || 0,
+          openingBankCashNom,
+          cashDepNom,
+          cashWdrNom,
+          intraMinBankCashNom,
+          intraMinHeadroomNom,
         ];
       });
 
@@ -1004,7 +1024,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         crashYearDropsPercent: profile.monteCarloParams?.crashYearDropsPercent ?? [30, 15],
         stressedReturnDropPercent: profile.monteCarloParams?.stressedReturnDropPercent ?? 2.0,
       };
-      const [mcNormalPrelim, mcStressed, mcCrash, historicSim, mcFixedPlan, historicFixedSim] = await Promise.all([
+      const [mcNormalPrelim, mcStressed, mcCrash, historicSim, mcFixedPlan, historicFixedSim, mcFixedStressedPlan] = await Promise.all([
         runMonteCarloAsync(profile, pots, exportTaxResult as any, {
           ...mcBaseParams,
           marketScenario: 'standard',
@@ -1038,10 +1058,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               horizonAge
             )
           : Promise.resolve(null),
+        profile.dynamicSpendingRules?.enabled
+          ? runMonteCarloAsync(
+              { ...profile, dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false } },
+              pots,
+              exportTaxResult as any,
+              {
+                ...mcBaseParams,
+                numSimulations: pdfMcRuns,
+                marketScenario: 'stressed',
+              }
+            )
+          : Promise.resolve(null),
       ]);
       const mcNormalSuccessRate = mcNormalPrelim?.successRate ?? mcNormalPrelim?.successRateTargetAge ?? 0;
       const mcFixedSuccessRate = mcFixedPlan
         ? (mcFixedPlan.successRate ?? mcFixedPlan.successRateTargetAge ?? 0)
+        : null;
+      const mcFixedStressedSuccessRate = mcFixedStressedPlan
+        ? (mcFixedStressedPlan.successRate ?? mcFixedStressedPlan.successRateTargetAge ?? 0)
         : null;
       const classifyHistoricRuns = (sim: typeof historicSim | null) => {
         const runs = sim?.runResults || [];
@@ -1050,6 +1085,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           (r.depletedAtAge !== null && r.depletedAtAge < primaryAccessAge) || r.minPotBalance > 1000;
         const bridgeGaps = failed.filter(isBridgeGapRun);
         const postNmpaDepletions = failed.filter((r) => !isBridgeGapRun(r));
+        const lastHistCalYr = HISTORIC_MARKET_DATA[HISTORIC_MARKET_DATA.length - 1]?.year ?? 2024;
+        const observedRuns = runs.filter((r) => r.startYear + Math.max(1, r.trajectory.length) - 1 <= lastHistCalYr);
+        const wrappedRuns = runs.filter((r) => r.startYear + Math.max(1, r.trajectory.length) - 1 > lastHistCalYr);
+        const observedSuccessRate =
+          observedRuns.length > 0
+            ? Number(((observedRuns.filter((r) => r.isSuccess).length / observedRuns.length) * 100).toFixed(1))
+            : null;
         return {
           total: runs.length || 75,
           passed: runs.length - failed.length,
@@ -1059,6 +1101,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           bridgeGapRuns: bridgeGaps,
           postNmpaDepleteRuns: postNmpaDepletions,
           failedRuns: failed,
+          observedCount: observedRuns.length,
+          wrappedCount: wrappedRuns.length,
+          observedSuccessRate,
         };
       };
       const histStats = classifyHistoricRuns(historicSim);
@@ -1278,17 +1323,22 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
       const uninterruptedPctCover = mcNormalPrelim?.failureBreakdown?.fullTargetUninterruptedRate;
+      const fixedStressedStr = mcFixedStressedSuccessRate !== null ? ` / -2% Return: ${mcFixedStressedSuccessRate.toFixed(1)}%` : '';
       const dualMcHeadlineStr =
         mcFixedSuccessRate !== null
-          ? `Flex (GK): ${mcNormalSuccessRate.toFixed(1)}% | Fixed (No-Cut): ${mcFixedSuccessRate.toFixed(1)}%${uninterruptedPctCover !== undefined ? ` | Uninterrupted: ${uninterruptedPctCover.toFixed(1)}%` : ''}`
+          ? `Fixed (No-Cut): ${mcFixedSuccessRate.toFixed(1)}%${fixedStressedStr}${uninterruptedPctCover !== undefined ? ` | Uninterrupted: ${uninterruptedPctCover.toFixed(1)}%` : ''} | Flex (GK): ${mcNormalSuccessRate.toFixed(1)}%`
           : `Survival Range: ${decisionGradeRangeStr} (Std MC: ${mcNormalSuccessRate.toFixed(1)}%)`;
       if (isPlanFeasible) {
         doc.setTextColor(hasHeadlineCaveats ? 180 : 22, hasHeadlineCaveats ? 83 : 101, hasHeadlineCaveats ? 9 : 52);
         const covStatusLabel = hasHeadlineCaveats ? 'On Track (With Caveats)' : 'On Track';
-        doc.text(`Deterministic: ${covStatusLabel} | ${dualMcHeadlineStr}`, 22, covY + 53.5);
+        const covHeadlineFull = `Deterministic: ${covStatusLabel} | ${dualMcHeadlineStr}`;
+        doc.setFontSize(covHeadlineFull.length > 96 ? 6.6 : 7.6);
+        doc.text(covHeadlineFull, 22, covY + 53.5);
       } else {
         doc.setTextColor(225, 29, 72);
-        doc.text(`Deterministic: Deficit | ${dualMcHeadlineStr}`, 22, covY + 53.5);
+        const covHeadlineFull = `Deterministic: Deficit | ${dualMcHeadlineStr}`;
+        doc.setFontSize(covHeadlineFull.length > 96 ? 6.6 : 7.6);
+        doc.text(covHeadlineFull, 22, covY + 53.5);
       }
       if (hasHeadlineCaveats) {
         const covCaveatText = `Key Caveats: ${headlineCaveatLine}`;
@@ -1456,16 +1506,28 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // SECTION 1: SUMMARY & PLAN FEASIBILITY STATUS
       if (isPlanFeasible) {
         const mortgageNote = !hasActiveMortgageForPdf ? ' | Debt: £0' : '';
+        const obsHistLabel =
+          histStats.observedCount > 0 && histStats.observedSuccessRate !== null
+            ? `Observed (${histStats.observedCount} Complete Yrs): Flex ${histStats.observedSuccessRate.toFixed(1)}%${histFixedStats?.observedSuccessRate != null ? ` / Fixed ${histFixedStats.observedSuccessRate.toFixed(1)}%` : ''}`
+            : '';
         const histExecLabel =
           histFixedSuccessRate !== null
-            ? `Historic (75 Yrs): Flex ${histSuccessRate.toFixed(1)}% / Fixed ${histFixedSuccessRate.toFixed(1)}%`
+            ? `Historic (All 75 Yrs, ${histStats.wrappedCount} Wrapped): Flex ${histSuccessRate.toFixed(1)}% / Fixed ${histFixedSuccessRate.toFixed(1)}%`
             : `Historic (75 Yrs): ${histSuccessRate.toFixed(1)}%`;
-        const s1MetricsLine = `Standard MC (${pdfMcRuns} Runs): ${mcNormalSuccessRate.toFixed(1)}% | Stressed (-2%): ${mcStressedSuccessRate.toFixed(1)}% | Early Crash (-30%): ${mcCrashSuccessRate.toFixed(1)}% | ${histExecLabel}${mortgageNote}`;
+        const fixedNoCutLine =
+          mcFixedSuccessRate !== null
+            ? `Fixed No-Cut MC (${pdfMcRuns} Runs): Std ${mcFixedSuccessRate.toFixed(1)}%${mcFixedStressedSuccessRate !== null ? ` / Lower-Return (-2%) ${mcFixedStressedSuccessRate.toFixed(1)}%` : ''} | Uninterrupted Lifestyle: ${(uninterruptedPctCover ?? 0).toFixed(1)}% | Flex (GK) Solvency: ${mcNormalSuccessRate.toFixed(1)}% (Stressed -2%: ${mcStressedSuccessRate.toFixed(1)}%, Crash -30%: ${mcCrashSuccessRate.toFixed(1)}%)`
+            : `Standard MC (${pdfMcRuns} Runs): ${mcNormalSuccessRate.toFixed(1)}% | Stressed (-2%): ${mcStressedSuccessRate.toFixed(1)}% | Early Crash (-30%): ${mcCrashSuccessRate.toFixed(1)}%`;
+        const s1MetricsLine = `${fixedNoCutLine} | ${obsHistLabel ? `${obsHistLabel} | ` : ''}${histExecLabel}${mortgageNote}`;
         const histFixedNotePart =
           histFixedSuccessRate !== null && histFixedStats
             ? ` Non-Flexible (Fixed) Historic: ${histFixedSuccessRate.toFixed(1)}% (${histFixedStats.failedCount}/${histFixedStats.total} fail: ${histFixedStats.bridgeGapCount} bridge, ${histFixedStats.postNmpaDepleteCount} post-NMPA).`
             : '';
-        const s1NoteStr = `Note: Practical survival range ${decisionGradeRangeStr}. Historic Flex: ${histDepletedCount}/${histStats.total} fail (${histStats.bridgeGapCount} bridge, ${histStats.postNmpaDepleteCount} post-NMPA).${histFixedNotePart}`;
+        const confidenceDistinctionNote =
+          mcFixedSuccessRate !== null
+            ? ` Retirement Confidence Note: ${mcNormalSuccessRate.toFixed(0)}% flexible solvency avoids depletion ONLY by cutting spending in ${(coverGkSum?.pctRunsWithAnyCut ?? 0).toFixed(1)}% of paths — it is NOT a 100% probability of maintaining your full intended lifestyle.`
+            : '';
+        const s1NoteStr = `Note: Practical survival range ${decisionGradeRangeStr}. Historic Flex: ${histDepletedCount}/${histStats.total} fail (${histStats.bridgeGapCount} bridge, ${histStats.postNmpaDepleteCount} post-NMPA).${histFixedNotePart}${confidenceDistinctionNote}`;
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.0);
         const s1MetricLines: string[] = doc.splitTextToSize(s1MetricsLine, 174);
@@ -11596,7 +11658,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         doc.addPage();
         curPageNum++;
         recordTocPage('s21');
-        const sankeyBasisShort = profile.adjustForInflation !== false ? 'Real' : 'Nom.';
+        const sankeyBasisShort = 'Nominal £ — CSV Reconciled';
         renderPageHeader(
           totalSankeyPages > 1
             ? `Appendix ${hasActiveMortgageForPdf ? 5 : 4} — Cash Flow Sankey (${sankeyBasisShort}, ${mIdx + 1}/${totalSankeyPages})`
@@ -11637,9 +11699,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         skY += 22;
 
-        // Compute Sankey Data and Layout
+        // Compute Sankey Data and Layout in Nominal £ so every figure reconciles 1-to-1 with the Annual CSV & Excel Ledger
+        const sankeyNominalProfile: UserProfile = { ...profile, adjustForInflation: false };
         const sankeyData = computeCashFlowSankeyData(
-          profile,
+          sankeyNominalProfile,
           pots,
           projections,
           mItem.age,
@@ -11932,26 +11995,45 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
         skY += sankeyBoxH + 4;
 
-        // Key Milestone Footnote & Insights Bar
-        doc.setFillColor(248, 250, 252);
-        doc.roundedRect(14, skY, 182, 14, 2, 2, 'F');
-        doc.setDrawColor(226, 232, 240);
-        doc.roundedRect(14, skY, 182, 14, 2, 2, 'D');
-
-        doc.setFontSize(6.5);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
-        doc.text('Key Cash Flow Observations for this Milestone:', 18, skY + 4.5);
+        // Key Milestone Annual Ledger Reconciliation & Classification Bar
+        const skRowProj = projections.find((pr) => pr.age === mItem.age);
+        const skEmpNet = Math.round(skRowProj?.transitionEmploymentNetPay || 0);
+        const skCons = skRowProj?.isRetired
+          ? Math.round(Math.min(skRowProj.targetRetirementIncome || 0, skRowProj.netLivingIncome ?? skRowProj.netRetirementIncome ?? 0))
+          : Math.round(sankeyData?.totalNetIncome || 0);
+        const skTaxNom = Math.round(skRowProj?.totalTaxPaid ?? sankeyData?.totalTaxes ?? 0);
+        const skPclsReinv = Math.round(skRowProj?.pclsReinvestedToPots || 0);
+        const skGiltCap = Math.round(skRowProj?.giltLadderIncomeReceived || 0);
+        const skPipBen = Math.round(skRowProj?.taxFreeFixedIncomeReceived || 0);
+        const reconLine1 = sankeyData?.isRetired
+          ? `Ledger Reconciliation (Nominal £): Gross Inflows £${Math.round(sankeyData.totalGross).toLocaleString()} - UK Taxes £${skTaxNom.toLocaleString()} = Net £${Math.round(sankeyData.totalNetIncome).toLocaleString()} | Actual Consumption £${skCons.toLocaleString()}${skEmpNet > 0 ? ` | H1 Emp. Net Pay £${skEmpNet.toLocaleString()}` : ''}${skPclsReinv > 0 ? ` | Internal PCLS->ISA £${skPclsReinv.toLocaleString()}` : ''}`
+          : `Ledger Reconciliation (Nominal £): Gross Inflows £${Math.round(sankeyData?.totalGross || 0).toLocaleString()} - UK Taxes £${skTaxNom.toLocaleString()} = Net Take-Home & Savings £${Math.round(sankeyData?.totalNetIncome || 0).toLocaleString()} (exact match to Annual CSV Ledger).`;
+        const reconLine2 = sankeyData?.isRetired
+          ? `Classification Note: Guaranteed Floor (£${Math.round(sankeyData.metrics.guaranteedFloor || 0).toLocaleString()}) covers State + DB + Annuity ONLY. Gilt Maturities (£${skGiltCap.toLocaleString()}) are Return of Invested Capital; Tax-Free Benefits/PIP (£${skPipBen.toLocaleString()}) are Reviewable.`
+          : `Classification Note: Separates earned employment income, PAYE Income Tax & National Insurance, employer/employee pension contributions, and ISA/GIA savings.`;
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6);
+        doc.setFontSize(5.9);
+        const reconWrapped1: string[] = doc.splitTextToSize(reconLine1, 174);
+        const reconWrapped2: string[] = doc.splitTextToSize(reconLine2, 174);
+        const reconBoxH = 6.5 + (reconWrapped1.length + reconWrapped2.length) * 3.0 + 2.5;
+
+        doc.setFillColor(248, 250, 252);
+        doc.roundedRect(14, skY, 182, reconBoxH, 2, 2, 'F');
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(14, skY, 182, reconBoxH, 2, 2, 'D');
+
+        doc.setFontSize(6.4);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
+        doc.text('Annual CSV Ledger Reconciliation & Cash-Flow Classification (Nominal £):', 18, skY + 4.3);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.9);
+        doc.setTextColor(71, 85, 105);
+        doc.text(reconWrapped1, 18, skY + 8.0);
         doc.setTextColor(100, 116, 139);
-
-        const obsText = sankeyData?.isRetired
-          ? `• Inflows are sourced from flexi-access pots, annuities, and DWP State Pension. Net available living income covers essential & lifestyle spending.`
-          : `• Active salary income is optimized via statutory UK Income Tax & National Insurance allowances, workplace pension relief, and tax-sheltered ISA/GIA contributions.`;
-
-        doc.text(obsText, 18, skY + 9);
+        doc.text(reconWrapped2, 18, skY + 8.0 + reconWrapped1.length * 3.0 + 0.8);
       });
 
       // =========================================================================

@@ -8,6 +8,179 @@ export const MODEL_ENGINE_VERSION = 'v4.12.0-audit';
 
 export type AuditStatus = 'PASS' | 'WARN' | 'FAIL';
 
+export interface IndividualIsaLedgerRow {
+  taxYear: string;
+  member: 'Primary' | 'Partner';
+  regularMonthlyIsa: number;
+  oneOffIsa: number;
+  potTransfersIn: number;
+  pclsToIsa: number;
+  lisaSubTotal: number;
+  totalIsaSubscribed: number;
+  isaCap: number;
+  lisaCap: number;
+  remainingIsaAllowance: number;
+  status: 'PASS' | 'FAIL';
+}
+
+/**
+ * Builds an auditable UK tax-year Individual ISA & LISA Subscription Ledger
+ * aggregating ALL subscription sources (regular monthly pots, one-off contributions,
+ * non-ISA pot transfers, and PCLS -> ISA tranches) per person per UK tax year.
+ */
+export function buildIndividualIsaSubscriptionLedger(
+  profile: UserProfile,
+  pots: InvestmentPots,
+  projections: YearProjection[]
+): IndividualIsaLedgerRow[] {
+  const rows = projections || [];
+  const currentAge = profile.currentAge || 50;
+  const partnerCurrentAge = profile.partnerCurrentAge ?? currentAge;
+  const targetAge = getEffectiveRetirementAge(profile, false);
+  const isaCap = profile.customTaxBands?.enabled
+    ? (profile.customTaxBands.isaAnnualAllowance ?? ISA_ANNUAL_LIMIT)
+    : ISA_ANNUAL_LIMIT;
+  const lisaCap = profile.customTaxBands?.enabled
+    ? (profile.customTaxBands.lisaAnnualAllowance ?? LISA_ANNUAL_LIMIT)
+    : LISA_ANNUAL_LIMIT;
+
+  type Acc = {
+    taxYear: string;
+    member: 'Primary' | 'Partner';
+    regularMonthlyIsa: number;
+    oneOffIsa: number;
+    potTransfersIn: number;
+    pclsToIsa: number;
+    lisaSubTotal: number;
+  };
+  const map = new Map<string, Acc>();
+  const getAcc = (taxYear: string, member: 'Primary' | 'Partner'): Acc => {
+    const k = `${taxYear}|${member}`;
+    let a = map.get(k);
+    if (!a) {
+      a = { taxYear, member, regularMonthlyIsa: 0, oneOffIsa: 0, potTransfersIn: 0, pclsToIsa: 0, lisaSubTotal: 0 };
+      map.set(k, a);
+    }
+    return a;
+  };
+
+  const baseYr = rows[0]?.year ?? new Date().getFullYear();
+
+  // 1. Regular monthly ISA / LISA contributions from pots
+  const priMonthlyIsa = ((pots.stocksAndSharesIsaMonthlyContribution || 0) + (pots.cashIsaMonthlyContribution || 0)) * 12;
+  const priMonthlyLisa = (pots.lisaMonthlyContribution || 0) * 12;
+  if (priMonthlyIsa > 0 || priMonthlyLisa > 0) {
+    for (let a = currentAge; a < targetAge; a++) {
+      const y = baseYr + Math.max(0, a - currentAge);
+      const ty = `${y}/${String(y + 1).slice(-2)}`;
+      const acc = getAcc(ty, 'Primary');
+      acc.regularMonthlyIsa += priMonthlyIsa;
+      if (priMonthlyLisa > 0 && a < 50) {
+        acc.regularMonthlyIsa += priMonthlyLisa;
+        acc.lisaSubTotal += priMonthlyLisa;
+      }
+    }
+  }
+  if (profile.isCouplePlanning && profile.partnerPots) {
+    const pp = profile.partnerPots;
+    const partRetAge = getEffectiveRetirementAge(profile, true);
+    const partMonthlyIsa = ((pp.stocksAndSharesIsaMonthlyContribution || 0) + (pp.cashIsaMonthlyContribution || 0)) * 12;
+    const partMonthlyLisa = (pp.lisaMonthlyContribution || 0) * 12;
+    if (partMonthlyIsa > 0 || partMonthlyLisa > 0) {
+      for (let a = partnerCurrentAge; a < partRetAge; a++) {
+        const y = baseYr + Math.max(0, a - partnerCurrentAge);
+        const ty = `${y}/${String(y + 1).slice(-2)}`;
+        const acc = getAcc(ty, 'Partner');
+        acc.regularMonthlyIsa += partMonthlyIsa;
+        if (partMonthlyLisa > 0 && a < 50) {
+          acc.regularMonthlyIsa += partMonthlyLisa;
+          acc.lisaSubTotal += partMonthlyLisa;
+        }
+      }
+    }
+  }
+
+  // 2. Scheduled regular_monthly & one_off contributions
+  for (const c of (profile.oneOffContributions || []).filter((x) => x.enabled !== false)) {
+    if (!['stocks_and_shares_isa', 'cash_isa', 'lisa'].includes(c.targetPot)) continue;
+    const member: 'Primary' | 'Partner' = c.owner === 'partner' ? 'Partner' : 'Primary';
+    const isLisa = c.targetPot === 'lisa';
+    if (c.frequency === 'regular_monthly') {
+      const oCur = member === 'Partner' ? partnerCurrentAge : currentAge;
+      const oRet = getEffectiveRetirementAge(profile, member === 'Partner');
+      const sAge = c.startAge ?? oCur;
+      const eAge = Math.min(c.endAge ?? (oRet - 1), oRet - 1);
+      for (let a = sAge; a <= eAge; a++) {
+        const y = baseYr + Math.max(0, a - oCur);
+        const acc = getAcc(`${y}/${String(y + 1).slice(-2)}`, member);
+        const ann = (c.grossAmount || 0) * 12;
+        acc.regularMonthlyIsa += ann;
+        if (isLisa) acc.lisaSubTotal += ann;
+      }
+    } else if (c.date && /^\d{4}-\d{2}-\d{2}/.test(c.date)) {
+      const [y, m, d] = c.date.slice(0, 10).split('-').map(Number);
+      const tyStart = (m < 4 || (m === 4 && d < 6)) ? y - 1 : y;
+      const acc = getAcc(`${tyStart}/${String(tyStart + 1).slice(-2)}`, member);
+      acc.oneOffIsa += c.grossAmount || 0;
+      if (isLisa) acc.lisaSubTotal += c.grossAmount || 0;
+    }
+  }
+
+  // 3. Non-ISA Pot Transfers into ISA
+  for (const t of (profile.potTransfers || []).filter((x) => x.enabled !== false)) {
+    if (!['stocks_and_shares_isa', 'cash_isa', 'lisa'].includes(t.destinationPot)) continue;
+    if (['stocks_and_shares_isa', 'cash_isa', 'lisa'].includes(t.sourcePot)) continue;
+    if (t.transferDate && /^\d{4}-\d{2}-\d{2}/.test(t.transferDate)) {
+      const [y, m, d] = t.transferDate.slice(0, 10).split('-').map(Number);
+      const tyStart = (m < 4 || (m === 4 && d < 6)) ? y - 1 : y;
+      const member: 'Primary' | 'Partner' = (t.destinationOwner || t.owner) === 'partner' ? 'Partner' : 'Primary';
+      const acc = getAcc(`${tyStart}/${String(tyStart + 1).slice(-2)}`, member);
+      acc.potTransfersIn += t.amount || 0;
+      if (t.destinationPot === 'lisa') acc.lisaSubTotal += t.amount || 0;
+    }
+  }
+
+  // 4. Crystallisation Tranche PCLS -> ISA
+  for (const tr of (profile.crystallisationTranches || []).filter((x) => x.enabled !== false)) {
+    const r = rows.find((p) => p.age === tr.age);
+    const actPcls = Math.round((r?.primaryCrystallisedThisYear ?? 0) * ((tr.pclsPercent ?? 25) / 100));
+    if (actPcls <= 0) continue;
+    const y = baseYr + Math.max(0, tr.age - currentAge);
+    const ty = `${y}/${String(y + 1).slice(-2)}`;
+    let rem = actPcls;
+    for (const s of tr.splits || []) {
+      const amt = Math.min(rem, s.mode === 'percentage' ? Math.round((s.value / 100) * actPcls) : s.value);
+      rem -= amt;
+      if (amt <= 0) continue;
+      if (s.pot === 'stocks_and_shares_isa' || s.pot === 'cash_isa') getAcc(ty, 'Primary').pclsToIsa += amt;
+      if (s.pot === 'partner_stocks_and_shares_isa' || s.pot === 'partner_cash_isa') getAcc(ty, 'Partner').pclsToIsa += amt;
+    }
+  }
+
+  return Array.from(map.values())
+    .map((a) => {
+      const totalIsaSubscribed = Math.round(a.regularMonthlyIsa + a.oneOffIsa + a.potTransfersIn + a.pclsToIsa);
+      const lisaSubTotal = Math.round(a.lisaSubTotal);
+      const status: 'PASS' | 'FAIL' = totalIsaSubscribed <= isaCap + 1 && lisaSubTotal <= lisaCap + 1 ? 'PASS' : 'FAIL';
+      return {
+        taxYear: a.taxYear,
+        member: a.member,
+        regularMonthlyIsa: Math.round(a.regularMonthlyIsa),
+        oneOffIsa: Math.round(a.oneOffIsa),
+        potTransfersIn: Math.round(a.potTransfersIn),
+        pclsToIsa: Math.round(a.pclsToIsa),
+        lisaSubTotal,
+        totalIsaSubscribed,
+        isaCap,
+        lisaCap,
+        remainingIsaAllowance: Math.max(0, isaCap - totalIsaSubscribed),
+        status,
+      };
+    })
+    .filter((r) => r.totalIsaSubscribed > 0)
+    .sort((a, b) => a.taxYear.localeCompare(b.taxYear) || a.member.localeCompare(b.member));
+}
+
 export interface PlanAuditAssertion {
   id: string;
   check: string;

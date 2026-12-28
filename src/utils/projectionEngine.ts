@@ -757,6 +757,9 @@ function parseAnnuityTypeConfig(type?: string) {
       profile.isCouplePlanning && !partnerDead && partnerAge < partnerRetireAge && partnerTaxThisYr
         ? (partnerTaxThisYr.regularLisaContributionsAnnual ?? (partnerTaxThisYr.lisaGovernmentBonusAnnual * 4))
         : 0;
+    const openingCashSavingsPotThisYear = Math.round(
+      primaryCashSavingsPot + (profile.isCouplePlanning && !partnerDead ? partnerCashSavingsPot : 0)
+    );
     let priRetiredSippNetUsedThisYear = 0;
     let partRetiredSippNetUsedThisYear = 0;
 
@@ -5535,6 +5538,9 @@ function parseAnnuityTypeConfig(type?: string) {
         depletionAge,
         canAccessPension,
         intraYearMinCashSavingsPot: intraYearMinCashSavingsVal,
+        openingCashSavingsPot: openingCashSavingsPotThisYear,
+        cashSavingsWithdrawalsThisYear: Math.round(cashDrawdown),
+        cashSavingsDepositsThisYear: Math.round(Math.max(0, Math.round(cashSavingsPot) - openingCashSavingsPotThisYear + Math.round(cashDrawdown))),
         ...(primaryTransitionWorkFrac > 0
           ? {
               transitionWorkingFraction: Number(primaryTransitionWorkFrac.toFixed(4)),

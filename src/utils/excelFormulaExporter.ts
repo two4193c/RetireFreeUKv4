@@ -41,7 +41,7 @@ import {
 import { buildActionPlaybook } from './planStressPlaybookEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 import { calculateGiltLadder } from './giltLadderEngine';
-import { runPlanAuditAssertions, buildModelValidationReport } from './planAuditAssertions';
+import { runPlanAuditAssertions, buildModelValidationReport, buildIndividualIsaSubscriptionLedger } from './planAuditAssertions';
 import { getProtectedCashBufferForAge, getProjectionEndAge } from './projectionEngine';
 import { getPrimaryTransitionBiologicalAge } from './simulationKernel';
 import { runMonteCarloSimulation, MonteCarloResult } from './monteCarloEngine';
@@ -3784,19 +3784,24 @@ export async function generateFormulaExcelWorkbook(
     { width: 20 }, // M: Strict Bank Cash Headroom (£)
     { width: 22 }, // N: Zero-Vol Reserve Tier (Cash+CISA+PB) (£)
     { width: 16 }, // O: Strict Reserve Audit
+    { width: 18 }, // P: Opening Bank Cash (£)
+    { width: 18 }, // Q: Cash Deposits / Inflows (£)
+    { width: 18 }, // R: Cash Withdrawals (£)
+    { width: 20 }, // S: Intra-Year Min Bank Cash (£)
+    { width: 20 }, // T: Min Intra-Year Headroom (£)
   ];
 
-  wsReserve.mergeCells('A1:O1');
+  wsReserve.mergeCells('A1:T1');
   const resTitle = wsReserve.getCell('A1');
-  resTitle.value = 'GRANULAR WRAPPER SEGREGATION & PROTECTED CASH RESERVE AUDIT LEDGER (NOMINAL £)';
+  resTitle.value = 'GRANULAR WRAPPER SEGREGATION, INTRA-YEAR BANK CASH RESERVE & ISA SUBSCRIPTION AUDIT (NOMINAL £)';
   resTitle.fill = darkSlateFill;
   resTitle.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
   resTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
   wsReserve.getRow(1).height = 28;
 
-  wsReserve.mergeCells('A2:O2');
+  wsReserve.mergeCells('A2:T2');
   const resSub = wsReserve.getCell('A2');
-  resSub.value = 'Segregates Bank Cash Savings, Cash ISA, NS&I Premium Bonds, GIA Equity, and Unmatured Gilts. Strict Headroom tests Bank Cash Savings alone (excluding fluctuating GIA equities and gilt market value).';
+  resSub.value = 'Segregates Bank Cash Savings, Cash ISA, NS&I Premium Bonds, GIA Equity, and Unmatured Gilts. Columns P–T prove intra-year reserve enforcement (Opening + Deposits - Withdrawals = Closing; Intra-Year Min >= Required Reserve).';
   resSub.font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF475569' } };
   wsReserve.getRow(2).height = 18;
 
@@ -3817,6 +3822,11 @@ export async function generateFormulaExcelWorkbook(
     'Strict Bank Cash Headroom (£)',
     'Zero-Vol Cash Tier (£)',
     'Strict Reserve Status',
+    'Opening Bank Cash (£)',
+    'Cash Deposits / Inflows (£)',
+    'Cash Withdrawals (£)',
+    'Intra-Year Min Bank Cash (£)',
+    'Min Intra-Year Headroom (£)',
   ]);
   resHdr.height = 24;
   resHdr.eachCell((cell) => {
@@ -3828,7 +3838,7 @@ export async function generateFormulaExcelWorkbook(
 
   const resInfRate = (profile.expectedInflationRate ?? 2.5) / 100;
   const resBaseAge = profile.currentAge || 50;
-  projections.forEach((p) => {
+  projections.forEach((p, pIdx) => {
     const ssPlusLisa = Math.round((p.stocksAndSharesIsaPot || 0) + (p.lisaPot || 0));
     const cIsa = Math.round(p.cashIsaPot || 0);
     const bankCash = Math.round(p.cashSavingsPot || 0);
@@ -3841,7 +3851,12 @@ export async function generateFormulaExcelWorkbook(
     const reqRes = p.isRetired ? Math.round(getProtectedCashBufferForAge(profile, p.age, infMult)) : 0;
     const strictHeadroom = bankCash - reqRes;
     const zeroVolTier = bankCash + cIsa + pbVal;
-    const statusRes = reqRes <= 0 ? 'N/A' : strictHeadroom >= -1 ? 'PASS' : 'BREACH';
+    const openingBankCash = Math.round(p.openingCashSavingsPot ?? (pIdx > 0 ? (projections[pIdx - 1].cashSavingsPot || 0) : ((pots.cashSavingsBalance || 0) + (profile.isCouplePlanning ? (profile.partnerPots?.cashSavingsBalance || 0) : 0))));
+    const cashWdr = Math.round(p.cashSavingsWithdrawalsThisYear ?? (p.cashDrawdown || 0));
+    const cashDep = Math.round(p.cashSavingsDepositsThisYear ?? Math.max(0, bankCash - openingBankCash + cashWdr));
+    const intraMinCash = Math.round(p.intraYearMinCashSavingsPot ?? bankCash);
+    const intraHeadroom = intraMinCash - reqRes;
+    const statusRes = reqRes <= 0 ? 'N/A' : intraHeadroom >= -1 ? 'PASS' : 'BREACH';
 
     const rRow = wsReserve.addRow([
       p.year,
@@ -3859,16 +3874,22 @@ export async function generateFormulaExcelWorkbook(
       0,
       0,
       '',
+      openingBankCash,
+      cashDep,
+      cashWdr,
+      intraMinCash,
+      0,
     ]);
     const rNum = rRow.number;
     rRow.getCell(11).value = { formula: `SUM(D${rNum}:J${rNum})`, result: totVal };
     rRow.getCell(13).value = { formula: `G${rNum}-L${rNum}`, result: strictHeadroom };
     rRow.getCell(14).value = { formula: `G${rNum}+F${rNum}+H${rNum}`, result: zeroVolTier };
-    rRow.getCell(15).value = { formula: `IF(L${rNum}<=0,"N/A",IF(M${rNum}>=-1,"PASS","BREACH"))`, result: statusRes };
+    rRow.getCell(15).value = { formula: `IF(L${rNum}<=0,"N/A",IF(T${rNum}>=-1,"PASS","BREACH"))`, result: statusRes };
+    rRow.getCell(20).value = { formula: `S${rNum}-L${rNum}`, result: intraHeadroom };
 
     rRow.eachCell((cell, colNum) => {
       cell.border = borderThin;
-      if (colNum >= 4 && colNum <= 14) {
+      if ((colNum >= 4 && colNum <= 14) || (colNum >= 16 && colNum <= 20)) {
         cell.numFmt = '£#,##0';
       } else if (colNum <= 2) {
         cell.numFmt = '0';
@@ -3876,6 +3897,57 @@ export async function generateFormulaExcelWorkbook(
       } else {
         cell.alignment = { horizontal: 'center' };
       }
+    });
+  });
+
+  // Append Complete Individual ISA & LISA Subscription Ledger by UK Tax Year (independently auditable)
+  const isaLedgerRows = buildIndividualIsaSubscriptionLedger(profile, pots, projections);
+  wsReserve.addRow([]);
+  const isaSecTitle = wsReserve.addRow(['INDIVIDUAL ISA & LISA SUBSCRIPTION LEDGER BY UK TAX YEAR (ALL SOURCES COMBINED — HMRC £20,000 / £4,000 CAPS)']);
+  wsReserve.mergeCells(`A${isaSecTitle.number}:J${isaSecTitle.number}`);
+  isaSecTitle.height = 24;
+  isaSecTitle.getCell(1).fill = darkSlateFill;
+  isaSecTitle.getCell(1).font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+  const isaHdr = wsReserve.addRow([
+    'UK Tax Year',
+    'Member',
+    'Regular Monthly ISA (£)',
+    'One-Off ISA (£)',
+    'Pot Transfers In (£)',
+    'PCLS -> ISA (£)',
+    'Total ISA Subscribed (£)',
+    'LISA Sub-Total (£)',
+    'Remaining ISA Cap (£)',
+    'HMRC Cap Status',
+  ]);
+  isaHdr.height = 22;
+  isaHdr.eachCell((c) => {
+    c.fill = sectionHeaderFill;
+    c.font = fontSectionHeader;
+    c.border = borderThin;
+    c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  });
+  isaLedgerRows.forEach((lr) => {
+    const row = wsReserve.addRow([
+      lr.taxYear,
+      lr.member,
+      lr.regularMonthlyIsa,
+      lr.oneOffIsa,
+      lr.potTransfersIn,
+      lr.pclsToIsa,
+      0,
+      lr.lisaSubTotal,
+      0,
+      '',
+    ]);
+    const rn = row.number;
+    row.getCell(7).value = { formula: `SUM(C${rn}:F${rn})`, result: lr.totalIsaSubscribed };
+    row.getCell(9).value = { formula: `MAX(0,${lr.isaCap}-G${rn})`, result: lr.remainingIsaAllowance };
+    row.getCell(10).value = { formula: `IF(AND(G${rn}<=${lr.isaCap}+1,H${rn}<=${lr.lisaCap}+1),"PASS","FAIL")`, result: lr.status };
+    row.eachCell((cell, colNum) => {
+      cell.border = borderThin;
+      if (colNum >= 3 && colNum <= 9) cell.numFmt = '£#,##0';
+      if (colNum <= 2 || colNum === 10) cell.alignment = { horizontal: 'center' };
     });
   });
 

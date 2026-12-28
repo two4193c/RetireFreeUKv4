@@ -4,7 +4,8 @@ import { DEFAULT_PROFILE, DEFAULT_POTS, ZERO_POTS, sanitizeProfile } from './def
 import { getPartnerPensionAccessAge, calculateUKTax } from './ukTaxEngine';
 import { generateProjections } from './projectionEngine';
 import { calculateIhtAtAge } from './ihtCalculator';
-import { runPlanAuditAssertions } from './planAuditAssertions';
+import { runPlanAuditAssertions, buildIndividualIsaSubscriptionLedger } from './planAuditAssertions';
+import { computeCashFlowSankeyData } from './sankeyEngine';
 import { generateFormulaExcelWorkbook } from './excelFormulaExporter';
 import type { UserProfile, InvestmentPots } from '../types';
 
@@ -263,5 +264,69 @@ describe('Post-a5417c4 Engineering Review Regression Suite', () => {
 
     const wsVal = wb.getWorksheet('Monte Carlo & Validation')!;
     expect(String(wsVal.getCell('A2').value)).toContain('Static export-time stochastic & audit snapshot');
+
+    // Intrayear Bank Cash Reserve Bridge (Cols P-T) & ISA Subscription Ledger on Reserve & Wrapper Audit
+    const wsRes = wb.getWorksheet('Reserve & Wrapper Audit')!;
+    expect(String(wsRes.getCell('P4').value)).toContain('Opening Bank Cash');
+    expect(String(wsRes.getCell('S4').value)).toContain('Intra-Year Min Bank Cash');
+    expect(String(wsRes.getCell('T4').value)).toContain('Min Intra-Year Headroom');
+  });
+
+  it('Sankey reconciliation: excludes Gilt Maturity from guaranteedFloor, separates Reviewable Benefit (PIP), and reconciles split-year 2027 employment pay', () => {
+    const profile: UserProfile = sanitizeProfile({
+      ...DEFAULT_PROFILE,
+      currentAge: 51,
+      targetRetirementAge: 52,
+      targetRetirementInputMode: 'date',
+      targetRetirementDate: `${new Date().getFullYear() + 1}-07-01`,
+      grossAnnualSalary: 100000,
+      targetRetirementIncomeAnnual: 36000,
+      adjustForInflation: false,
+      fixedIncomeStreams: [
+        { id: 'pip1', name: 'PIP', owner: 'primary', type: 'tax_free', annualAmount: 6000, startAge: 52, inflationLinked: false, enabled: true },
+      ],
+      giltLadderConfig: {
+        enabled: true,
+        owner: 'primary',
+        purchaseAge: 51,
+        startAge: 52,
+        endAge: 54,
+        durationYears: 3,
+        targetAnnualIncome: 20000,
+        fundingSource: 'isa',
+        strategyMode: 'low_coupon_cgt',
+        inflationLinked: false,
+      },
+    });
+    const pots: InvestmentPots = { ...DEFAULT_POTS, stocksAndSharesIsaBalance: 150000, cashSavingsBalance: 40000 };
+    const proj = generateProjections(profile, pots);
+    const sankey = computeCashFlowSankeyData(profile, pots, proj, 52, 'combined')!;
+    expect(sankey).not.toBeNull();
+    // Gilt Maturity is Return of Invested Capital — must NOT be inside guaranteedFloor!
+    expect(sankey.metrics.guaranteedFloor).toBe(0);
+    const giltNode = sankey.nodes.find((n) => n.id === 'gilt_ladder_income');
+    expect(giltNode?.sublabel).toContain('Return of Invested Capital');
+    // Tax-free PIP must be separated into Reviewable Benefits node
+    const pipNode = sankey.nodes.find((n) => n.id === 'fixed_other_taxfree');
+    expect(pipNode?.label).toContain('Reviewable');
+    // Split-year employment income reconciles totalGross - totalTaxes = totalNetIncome
+    expect(Math.abs(sankey.totalGross - sankey.totalTaxes - sankey.totalNetIncome)).toBeLessThanOrEqual(2);
+  });
+
+  it('buildIndividualIsaSubscriptionLedger aggregates regular, one-off, transfer & PCLS subscriptions by UK tax year', () => {
+    const profile: UserProfile = sanitizeProfile({
+      ...DEFAULT_PROFILE,
+      currentAge: 50,
+      targetRetirementAge: 52,
+      lifeExpectancyAge: 60,
+    });
+    const pots: InvestmentPots = { ...ZERO_POTS, stocksAndSharesIsaMonthlyContribution: 1000 }; // £12k/yr
+    const proj = generateProjections(profile, pots);
+    const ledger = buildIndividualIsaSubscriptionLedger(profile, pots, proj);
+    expect(ledger.length).toBeGreaterThan(0);
+    expect(ledger[0].regularMonthlyIsa).toBe(12000);
+    expect(ledger[0].totalIsaSubscribed).toBe(12000);
+    expect(ledger[0].remainingIsaAllowance).toBe(8000);
+    expect(ledger[0].status).toBe('PASS');
   });
 });

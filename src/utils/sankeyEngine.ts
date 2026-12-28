@@ -834,7 +834,13 @@ export function computeCashFlowSankeyData(
     const priCashDrawdown = (p.primaryCashDrawdown ?? (isCouple ? ((p.cashDrawdown || 0) * 0.5) : (p.cashDrawdown || 0))) * scale;
     const priLifeEventsInc = (p.primaryLifeEventsIncome ?? (isCouple ? ((p.lifeEventsIncome || 0) * 0.5) : (p.lifeEventsIncome || 0))) * scale;
     const priDownsizeInc = (p.propertyDownsizeEquityReleased ? (isCouple ? p.propertyDownsizeEquityReleased * 0.5 : p.propertyDownsizeEquityReleased) : 0) * scale;
-    const priTransitionWorkSpend = (p.transitionWorkingLivingSpend || 0) * scale;
+    const hasSplitYearEmp = Boolean(p.transitionWorkingFraction && p.transitionWorkingFraction > 0 && (p.transitionEmploymentGrossPay || 0) > 0);
+    const priTransitionEmpPay = hasSplitYearEmp
+      ? Math.max(0, (p.transitionEmploymentGrossPay || 0) - (p.transitionSalarySacrifice || 0)) * scale
+      : (p.transitionWorkingLivingSpend || 0) * scale;
+    const priTransitionH1Savings = hasSplitYearEmp
+      ? Math.max(0, (p.transitionEmploymentNetPay || 0) - (p.transitionWorkingLivingSpend || 0)) * scale
+      : 0;
     const priTaxPaid = (p.primaryTaxPaid ?? (isCouple ? ((p.totalTaxPaid || 0) * 0.5) : (p.totalTaxPaid || 0))) * scale;
 
     const priGrossTotal =
@@ -846,7 +852,7 @@ export function computeCashFlowSankeyData(
       priTaxFreeFixed +
       priLifeEventsInc +
       priDownsizeInc +
-      priTransitionWorkSpend +
+      priTransitionEmpPay +
       priPensionDrawdownTotal +
       priIsaDrawdown +
       priCashDrawdown;
@@ -996,7 +1002,7 @@ export function computeCashFlowSankeyData(
 
       // PCLS routed to cash/ISA that is immediately consumed by same-year life events capital outflow is not net reinvested
       const netPclsReinvested = Math.max(0, (priPclsReinvested + partPclsReinvested) - lifeEventsExpense);
-      const annualExcess = ((p.annualIncomeExcess || 0) + (p.propertyDownsizeEquityReleased || 0)) * scale + netPclsReinvested;
+      const annualExcess = ((p.annualIncomeExcess || 0) + (p.propertyDownsizeEquityReleased || 0)) * scale + netPclsReinvested + priTransitionH1Savings;
       const reinvestSurplus = Math.min(remainingAfterLifeEvents, annualExcess);
       const priReinvest = totalSpendable > 0 ? (priSpendable / totalSpendable) * reinvestSurplus : 0;
       const partReinvest = totalSpendable > 0 ? (partSpendable / totalSpendable) * reinvestSurplus : 0;
@@ -1057,22 +1063,33 @@ export function computeCashFlowSankeyData(
       if (priGiltLadder > 0) {
         nodes.push({
           id: 'pri_gilt_ladder',
-          label: `${primaryName} Gilt Ladder`,
-          sublabel: 'Maturing Gilts & Net Coupons',
+          label: `${primaryName} Gilt Ladder Maturity`,
+          sublabel: 'Return of Invested Capital (Gilt Maturity)',
           amount: priGiltLadder,
           color: '#059669',
           category: 'source',
           column: 0,
         });
       }
-      if (priTaxableFixed + priTaxFreeFixed > 0) {
-        const hasNonIndexedPri = (profile.fixedIncomeStreams || []).some((f) => f.enabled !== false && (f.owner || 'primary') !== 'partner' && !f.inflationLinked);
+      if (priTaxableFixed > 0) {
         nodes.push({
-          id: 'pri_fixed',
-          label: `${primaryName} Fixed Income`,
-          sublabel: hasNonIndexedPri && scale < 0.999 ? '0% CPI (Real Today\'s £)' : 'Other Fixed Incomes',
-          amount: priTaxableFixed + priTaxFreeFixed,
+          id: 'pri_fixed_taxable',
+          label: `${primaryName} Taxable Fixed Income`,
+          sublabel: 'Contractual / Rental / Other Taxable',
+          amount: priTaxableFixed,
           color: '#0d9488',
+          category: 'source',
+          column: 0,
+        });
+      }
+      if (priTaxFreeFixed > 0) {
+        const nomPriTf = p.primaryTaxFreeFixedIncomeReceived ?? (isCouple ? (p.taxFreeFixedIncomeReceived || 0) * 0.5 : (p.taxFreeFixedIncomeReceived || 0));
+        nodes.push({
+          id: 'pri_fixed_taxfree',
+          label: `${primaryName} Reviewable Benefit (Tax-Free)`,
+          sublabel: scale < 0.999 ? `Tax-Free Benefit (e.g. PIP — £${Math.round(nomPriTf).toLocaleString()} nom.)` : 'Tax-Free Benefit (e.g. PIP — Subject to Review)',
+          amount: priTaxFreeFixed,
+          color: '#14b8a6',
           category: 'source',
           column: 0,
         });
@@ -1143,12 +1160,14 @@ export function computeCashFlowSankeyData(
           column: 0,
         });
       }
-      if (priTransitionWorkSpend > 0) {
+      if (priTransitionEmpPay > 0) {
         nodes.push({
           id: 'pri_transition_work_pay',
-          label: `${primaryName} Pre-Retirement Pay (H1)`,
-          sublabel: 'Split-year employment net pay funding living spend',
-          amount: priTransitionWorkSpend,
+          label: `${primaryName} Employment Income (H1)`,
+          sublabel: hasSplitYearEmp
+            ? `Gross ex-SalSac (Net Pay £${Math.round((p.transitionEmploymentNetPay || 0) * scale).toLocaleString()} + PAYE/NI)`
+            : 'Split-year employment net pay funding living spend',
+          amount: priTransitionEmpPay,
           color: '#3b82f6',
           category: 'source',
           column: 0,
@@ -1192,22 +1211,32 @@ export function computeCashFlowSankeyData(
       if (partGiltLadder > 0) {
         nodes.push({
           id: 'part_gilt_ladder',
-          label: `${partnerName} Gilt Ladder`,
-          sublabel: 'Maturing Gilts & Net Coupons',
+          label: `${partnerName} Gilt Ladder Maturity`,
+          sublabel: 'Return of Invested Capital (Gilt Maturity)',
           amount: partGiltLadder,
           color: '#059669',
           category: 'source',
           column: 0,
         });
       }
-      if (partTaxableFixed + partTaxFreeFixed > 0) {
-        const hasNonIndexedPart = (profile.fixedIncomeStreams || []).some((f) => f.enabled !== false && f.owner === 'partner' && !f.inflationLinked);
-        const nomPartFixed = (p.partnerTaxableFixedIncomeReceived || 0) + (p.partnerTaxFreeFixedIncomeReceived || 0);
+      if (partTaxableFixed > 0) {
         nodes.push({
-          id: 'part_fixed',
-          label: `${partnerName} Fixed Income`,
-          sublabel: hasNonIndexedPart && scale < 0.999 ? `0% CPI (£${Math.round(nomPartFixed).toLocaleString()} nom.)` : 'Other Fixed Incomes',
-          amount: partTaxableFixed + partTaxFreeFixed,
+          id: 'part_fixed_taxable',
+          label: `${partnerName} Taxable Fixed Income`,
+          sublabel: 'Contractual / Rental / Other Taxable',
+          amount: partTaxableFixed,
+          color: '#0d9488',
+          category: 'source',
+          column: 0,
+        });
+      }
+      if (partTaxFreeFixed > 0) {
+        const nomPartTf = p.partnerTaxFreeFixedIncomeReceived || 0;
+        nodes.push({
+          id: 'part_fixed_taxfree',
+          label: `${partnerName} Reviewable Benefit (Tax-Free)`,
+          sublabel: scale < 0.999 ? `Tax-Free Benefit (e.g. PIP — £${Math.round(nomPartTf).toLocaleString()} nom.)` : 'Tax-Free Benefit (e.g. PIP — Subject to Review)',
+          amount: partTaxFreeFixed,
           color: '#2dd4bf',
           category: 'source',
           column: 0,
@@ -1316,14 +1345,15 @@ export function computeCashFlowSankeyData(
       if (priDbPension > 0) links.push({ sourceId: 'pri_db_pension', targetId: 'pri_retire_hub', amount: priDbPension, color: '#0284c7' });
       if (priAnnuity > 0) links.push({ sourceId: 'pri_annuity', targetId: 'pri_retire_hub', amount: priAnnuity, color: '#ec4899' });
       if (priGiltLadder > 0) links.push({ sourceId: 'pri_gilt_ladder', targetId: 'pri_retire_hub', amount: priGiltLadder, color: '#059669' });
-      if (priTaxableFixed + priTaxFreeFixed > 0) links.push({ sourceId: 'pri_fixed', targetId: 'pri_retire_hub', amount: priTaxableFixed + priTaxFreeFixed, color: '#0d9488' });
+      if (priTaxableFixed > 0) links.push({ sourceId: 'pri_fixed_taxable', targetId: 'pri_retire_hub', amount: priTaxableFixed, color: '#0d9488' });
+      if (priTaxFreeFixed > 0) links.push({ sourceId: 'pri_fixed_taxfree', targetId: 'pri_retire_hub', amount: priTaxFreeFixed, color: '#14b8a6' });
       if (priTaxableDrawdown > 0) links.push({ sourceId: 'pri_pension_dd_taxable', targetId: 'pri_retire_hub', amount: priTaxableDrawdown, color: '#10b981' });
       if (priTaxFreeDrawdown > 0) links.push({ sourceId: 'pri_pension_dd_taxfree', targetId: 'pri_retire_hub', amount: priTaxFreeDrawdown, color: '#34d399' });
       if (priIsaDrawdown > 0) links.push({ sourceId: 'pri_isa_dd', targetId: 'pri_retire_hub', amount: priIsaDrawdown, color: '#6366f1' });
       if (priCashDrawdown > 0) links.push({ sourceId: 'pri_cash_dd', targetId: 'pri_retire_hub', amount: priCashDrawdown, color: '#f59e0b' });
       if (priLifeEventsInc > 0) links.push({ sourceId: 'pri_life_events', targetId: 'pri_retire_hub', amount: priLifeEventsInc, color: '#06b6d4' });
       if (priDownsizeInc > 0) links.push({ sourceId: 'pri_downsize', targetId: 'pri_retire_hub', amount: priDownsizeInc, color: '#d97706' });
-      if (priTransitionWorkSpend > 0) links.push({ sourceId: 'pri_transition_work_pay', targetId: 'pri_retire_hub', amount: priTransitionWorkSpend, color: '#3b82f6' });
+      if (priTransitionEmpPay > 0) links.push({ sourceId: 'pri_transition_work_pay', targetId: 'pri_retire_hub', amount: priTransitionEmpPay, color: '#3b82f6' });
       if (priLifeEventCapDraw > 0.5) links.push({ sourceId: 'pri_life_event_capital', targetId: 'pri_retire_hub', amount: priLifeEventCapDraw, color: '#f59e0b' });
 
       nodes.push({
@@ -1339,7 +1369,8 @@ export function computeCashFlowSankeyData(
       if (partDbPension > 0) links.push({ sourceId: 'part_db_pension', targetId: 'part_retire_hub', amount: partDbPension, color: '#38bdf8' });
       if (partAnnuity > 0) links.push({ sourceId: 'part_annuity', targetId: 'part_retire_hub', amount: partAnnuity, color: '#f472b6' });
       if (partGiltLadder > 0) links.push({ sourceId: 'part_gilt_ladder', targetId: 'part_retire_hub', amount: partGiltLadder, color: '#059669' });
-      if (partTaxableFixed + partTaxFreeFixed > 0) links.push({ sourceId: 'part_fixed', targetId: 'part_retire_hub', amount: partTaxableFixed + partTaxFreeFixed, color: '#2dd4bf' });
+      if (partTaxableFixed > 0) links.push({ sourceId: 'part_fixed_taxable', targetId: 'part_retire_hub', amount: partTaxableFixed, color: '#0d9488' });
+      if (partTaxFreeFixed > 0) links.push({ sourceId: 'part_fixed_taxfree', targetId: 'part_retire_hub', amount: partTaxFreeFixed, color: '#2dd4bf' });
       if (partTaxableDrawdown > 0) links.push({ sourceId: 'part_pension_dd_taxable', targetId: 'part_retire_hub', amount: partTaxableDrawdown, color: '#059669' });
       if (partTaxFreeDrawdown > 0) links.push({ sourceId: 'part_pension_dd_taxfree', targetId: 'part_retire_hub', amount: partTaxFreeDrawdown, color: '#6ee7b7' });
       if (partIsaDrawdown > 0) links.push({ sourceId: 'part_isa_dd', targetId: 'part_retire_hub', amount: partIsaDrawdown, color: '#818cf8' });
@@ -1480,8 +1511,8 @@ export function computeCashFlowSankeyData(
         links,
         metrics: {
           taxRateEffective: totalGrossRetire > 0 ? (totalTaxPaid / totalGrossRetire) * 100 : 0,
-          guaranteedFloor: priStatePension + priDbPension + priAnnuity + priGiltLadder + partStatePension + partDbPension + partAnnuity + partGiltLadder,
-          portfolioDrawdown: priPensionDrawdownTotal + priIsaDrawdown + priCashDrawdown + partPensionDrawdownTotal + partIsaDrawdown + partCashDrawdown,
+          guaranteedFloor: priStatePension + priDbPension + priAnnuity + partStatePension + partDbPension + partAnnuity,
+          portfolioDrawdown: priPensionDrawdownTotal + priIsaDrawdown + priCashDrawdown + priGiltLadder + partPensionDrawdownTotal + partIsaDrawdown + partCashDrawdown + partGiltLadder,
           netIncome: totalNetRetire,
           essentialSpend: essentialLiving,
           discretionarySpend: discretionaryLiving,
@@ -1506,7 +1537,8 @@ export function computeCashFlowSankeyData(
     let cashDrawdown = (p.cashDrawdown || 0) * scale;
     let lifeEventsInc = (p.lifeEventsIncome || 0) * scale;
     let downsizeInc = (p.propertyDownsizeEquityReleased || 0) * scale;
-    const transitionWorkSpend = activeViewMode === 'partner' ? 0 : priTransitionWorkSpend;
+    const transitionWorkPay = activeViewMode === 'partner' ? 0 : priTransitionEmpPay;
+    const transitionH1SavingsForView = activeViewMode === 'partner' ? 0 : priTransitionH1Savings;
     let totalTaxPaid = (p.totalTaxPaid || 0) * scale;
     let netRetirementIncome = (p.netRetirementIncome || 0) * scale;
     let shortfall = (activeViewMode === 'combined'
@@ -1561,7 +1593,7 @@ export function computeCashFlowSankeyData(
       cashDrawdown +
       downsizeInc +
       lifeEventsInc +
-      transitionWorkSpend;
+      transitionWorkPay;
 
     if (activeViewMode === 'combined' || !isCouple) {
       netRetirementIncome = Math.max(0, totalGrossRetirementInflows - totalTaxPaid);
@@ -1598,7 +1630,7 @@ export function computeCashFlowSankeyData(
     const baseExcessOnly = (p.annualIncomeExcess || 0) * scale;
     const annualExcess = (activeViewMode === 'combined'
       ? baseExcessOnly
-      : (isCouple ? (baseExcessOnly * 0.5) : baseExcessOnly)) + downsizeInc + netPclsReinvestForView;
+      : (isCouple ? (baseExcessOnly * 0.5) : baseExcessOnly)) + downsizeInc + netPclsReinvestForView + transitionH1SavingsForView;
     const reinvestSurplus = Math.min(remainingAfterLifeEvents, annualExcess);
     const availableForLiving = Math.max(0, remainingAfterLifeEvents - reinvestSurplus);
 
@@ -1647,23 +1679,33 @@ export function computeCashFlowSankeyData(
     if (giltLadder > 0) {
       nodes.push({
         id: 'gilt_ladder_income',
-        label: activeViewMode !== 'combined' ? `${currentPersonName} Gilt Ladder` : 'UK Gilt Ladder Income',
-        sublabel: 'Maturing Gilts & Net Coupons',
+        label: activeViewMode !== 'combined' ? `${currentPersonName} Gilt Ladder Maturity` : 'UK Gilt Ladder Maturity',
+        sublabel: 'Return of Invested Capital (Gilt Maturity)',
         amount: giltLadder,
         color: '#059669',
         category: 'source',
         column: 0,
       });
     }
-    if (taxableFixed + taxFreeFixed > 0) {
-      const hasNonIndexedComb = (profile.fixedIncomeStreams || []).some((f) => f.enabled !== false && !f.inflationLinked);
-      const nomCombFixed = (p.taxableFixedIncomeReceived || 0) + (p.taxFreeFixedIncomeReceived || 0);
+    if (taxableFixed > 0) {
       nodes.push({
-        id: 'fixed_other_income',
-        label: activeViewMode !== 'combined' ? `${currentPersonName} Fixed Incomes` : 'Other Fixed Incomes',
-        sublabel: hasNonIndexedComb && scale < 0.999 ? `0% CPI (£${Math.round(nomCombFixed).toLocaleString()} nom.)` : 'Property, PIP, Royalties, etc.',
-        amount: taxableFixed + taxFreeFixed,
+        id: 'fixed_other_taxable',
+        label: activeViewMode !== 'combined' ? `${currentPersonName} Taxable Fixed Income` : 'Taxable Fixed Incomes',
+        sublabel: 'Contractual / Rental / Other Taxable',
+        amount: taxableFixed,
         color: '#0d9488',
+        category: 'source',
+        column: 0,
+      });
+    }
+    if (taxFreeFixed > 0) {
+      const nomCombTf = p.taxFreeFixedIncomeReceived || 0;
+      nodes.push({
+        id: 'fixed_other_taxfree',
+        label: activeViewMode !== 'combined' ? `${currentPersonName} Reviewable Benefit (Tax-Free)` : 'Reviewable Benefits (Tax-Free)',
+        sublabel: scale < 0.999 ? `Tax-Free Benefit (e.g. PIP — £${Math.round(nomCombTf).toLocaleString()} nom.)` : 'Tax-Free Benefit (e.g. PIP — Subject to Review)',
+        amount: taxFreeFixed,
+        color: '#14b8a6',
         category: 'source',
         column: 0,
       });
@@ -1742,12 +1784,14 @@ export function computeCashFlowSankeyData(
         column: 0,
       });
     }
-    if (transitionWorkSpend > 0) {
+    if (transitionWorkPay > 0) {
       nodes.push({
         id: 'transition_work_pay',
-        label: activeViewMode === 'primary' ? `${primaryName} Pre-Retirement Pay (H1)` : 'Pre-Retirement Pay (H1)',
-        sublabel: 'Split-year net employment pay funding living spend',
-        amount: transitionWorkSpend,
+        label: activeViewMode === 'primary' ? `${primaryName} Employment Income (H1)` : 'Employment Income (H1)',
+        sublabel: hasSplitYearEmp
+          ? `Gross ex-SalSac (Net Pay £${Math.round((p.transitionEmploymentNetPay || 0) * scale).toLocaleString()} + PAYE/NI)`
+          : 'Split-year net employment pay funding living spend',
+        amount: transitionWorkPay,
         color: '#3b82f6',
         category: 'source',
         column: 0,
@@ -1779,14 +1823,15 @@ export function computeCashFlowSankeyData(
     if (dbPension > 0) links.push({ sourceId: 'db_pension', targetId: 'gross_retire_hub', amount: dbPension, color: '#0284c7' });
     if (annuity > 0) links.push({ sourceId: 'annuity_income', targetId: 'gross_retire_hub', amount: annuity, color: '#ec4899' });
     if (giltLadder > 0) links.push({ sourceId: 'gilt_ladder_income', targetId: 'gross_retire_hub', amount: giltLadder, color: '#059669' });
-    if (taxableFixed + taxFreeFixed > 0) links.push({ sourceId: 'fixed_other_income', targetId: 'gross_retire_hub', amount: taxableFixed + taxFreeFixed, color: '#0d9488' });
+    if (taxableFixed > 0) links.push({ sourceId: 'fixed_other_taxable', targetId: 'gross_retire_hub', amount: taxableFixed, color: '#0d9488' });
+    if (taxFreeFixed > 0) links.push({ sourceId: 'fixed_other_taxfree', targetId: 'gross_retire_hub', amount: taxFreeFixed, color: '#14b8a6' });
     if (taxableDrawdown > 0) links.push({ sourceId: 'pension_drawdown_taxable', targetId: 'gross_retire_hub', amount: taxableDrawdown, color: '#10b981' });
     if (taxFreeDrawdown > 0) links.push({ sourceId: 'pension_drawdown_taxfree', targetId: 'gross_retire_hub', amount: taxFreeDrawdown, color: '#34d399' });
     if (isaDrawdown > 0) links.push({ sourceId: 'isa_drawdown', targetId: 'gross_retire_hub', amount: isaDrawdown, color: '#6366f1' });
     if (cashDrawdown > 0) links.push({ sourceId: 'cash_drawdown', targetId: 'gross_retire_hub', amount: cashDrawdown, color: '#f59e0b' });
     if (lifeEventsInc > 0) links.push({ sourceId: 'life_events_inflow', targetId: 'gross_retire_hub', amount: lifeEventsInc, color: '#06b6d4' });
     if (downsizeInc > 0) links.push({ sourceId: 'downsize_equity', targetId: 'gross_retire_hub', amount: downsizeInc, color: '#d97706' });
-    if (transitionWorkSpend > 0) links.push({ sourceId: 'transition_work_pay', targetId: 'gross_retire_hub', amount: transitionWorkSpend, color: '#3b82f6' });
+    if (transitionWorkPay > 0) links.push({ sourceId: 'transition_work_pay', targetId: 'gross_retire_hub', amount: transitionWorkPay, color: '#3b82f6' });
     if (lifeEventCapitalDraw > 0.5) links.push({ sourceId: 'life_event_capital_draw', targetId: 'gross_retire_hub', amount: lifeEventCapitalDraw, color: '#f59e0b' });
 
     // Column 2: Tax Deductions
@@ -1891,8 +1936,8 @@ export function computeCashFlowSankeyData(
       links,
       metrics: {
         taxRateEffective: totalGrossRetirementInflows > 0 ? (totalTaxPaid / totalGrossRetirementInflows) * 100 : 0,
-        guaranteedFloor: statePension + dbPension + annuity + giltLadder,
-        portfolioDrawdown: pensionDrawdownTotal + isaDrawdown + cashDrawdown,
+        guaranteedFloor: statePension + dbPension + annuity,
+        portfolioDrawdown: pensionDrawdownTotal + isaDrawdown + cashDrawdown + giltLadder,
         netIncome: netRetirementIncome,
         essentialSpend: essentialLiving,
         discretionarySpend: discretionaryLiving,

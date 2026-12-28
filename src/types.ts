@@ -1070,7 +1070,10 @@ export interface YearProjection {
   transitionWorkingLivingSpend?: number;
   transitionEmploymentCashSurplus?: number;
   transitionPensionContributions?: number;
-  // Transaction-level intra-year minimum Bank Cash Savings balance (measured post-withdrawal, pre-reinvestment)
+  // Transaction-level intra-year Bank Cash Savings bridge & reserve enforcement
+  openingCashSavingsPot?: number;
+  cashSavingsDepositsThisYear?: number;
+  cashSavingsWithdrawalsThisYear?: number;
   intraYearMinCashSavingsPot?: number;
 }
 
