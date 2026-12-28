@@ -311,6 +311,10 @@ describe('Post-a5417c4 Engineering Review Regression Suite', () => {
     expect(pipNode?.label).toContain('Reviewable');
     // Split-year employment income reconciles totalGross - totalTaxes = totalNetIncome
     expect(Math.abs(sankey.totalGross - sankey.totalTaxes - sankey.totalNetIncome)).toBeLessThanOrEqual(2);
+    // Pot-settled savings interest tax must NOT cause Sankey net living income to fall below CSV household consumption
+    const p52 = proj.find((r) => r.age === 52)!;
+    const cons52 = Math.min(p52.targetRetirementIncome || 0, p52.netLivingIncome ?? p52.netRetirementIncome ?? 0);
+    expect(sankey.totalNetIncome).toBeGreaterThanOrEqual(cons52 - 1);
   });
 
   it('buildIndividualIsaSubscriptionLedger aggregates regular, one-off, transfer & PCLS subscriptions by UK tax year', () => {

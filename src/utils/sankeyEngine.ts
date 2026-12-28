@@ -842,6 +842,19 @@ export function computeCashFlowSankeyData(
       ? Math.max(0, (p.transitionEmploymentNetPay || 0) - (p.transitionWorkingLivingSpend || 0)) * scale
       : 0;
     const priTaxPaid = (p.primaryTaxPaid ?? (isCouple ? ((p.totalTaxPaid || 0) * 0.5) : (p.totalTaxPaid || 0))) * scale;
+    const totalPotSettledTaxRaw = Math.max(0, (p.totalTaxPaid || 0) - (p.taxOnWithdrawal || 0) - (p.transitionEmploymentTaxAndNi || 0));
+    const priSavTaxRaw = p.primarySavingsInterestTax ?? (isCouple ? (p.savingsInterestTax || 0) * 0.5 : (p.savingsInterestTax || 0));
+    const partSavTaxRaw = isCouple ? (p.partnerSavingsInterestTax ?? (p.savingsInterestTax || 0) * 0.5) : 0;
+    const sumSavTaxRaw = priSavTaxRaw + partSavTaxRaw;
+    const priPotTaxShare = !isCouple
+      ? 1
+      : sumSavTaxRaw > 0
+      ? priSavTaxRaw / sumSavTaxRaw
+      : (p.totalTaxPaid || 0) > 0 && p.primaryTaxPaid !== undefined
+      ? Math.min(1, Math.max(0, p.primaryTaxPaid / (p.totalTaxPaid || 1)))
+      : 0.5;
+    const priPotTaxDraw = totalPotSettledTaxRaw * priPotTaxShare * scale;
+    const partPotTaxDraw = isCouple ? totalPotSettledTaxRaw * (1 - priPotTaxShare) * scale : 0;
 
     const priGrossTotal =
       priStatePension +
@@ -855,7 +868,8 @@ export function computeCashFlowSankeyData(
       priTransitionEmpPay +
       priPensionDrawdownTotal +
       priIsaDrawdown +
-      priCashDrawdown;
+      priCashDrawdown +
+      priPotTaxDraw;
     const priNetTotal = Math.max(0, priGrossTotal - priTaxPaid);
 
     // Partner components
@@ -891,7 +905,8 @@ export function computeCashFlowSankeyData(
       partDownsizeInc +
       partPensionDrawdownTotal +
       partIsaDrawdown +
-      partCashDrawdown;
+      partCashDrawdown +
+      partPotTaxDraw;
     const partNetTotal = Math.max(0, partGrossTotal - partTaxPaid);
 
     const nodes: FlowNode[] = [];
@@ -1160,6 +1175,17 @@ export function computeCashFlowSankeyData(
           column: 0,
         });
       }
+      if (priPotTaxDraw > 0.5) {
+        nodes.push({
+          id: 'pri_pot_tax_draw',
+          label: `${primaryName} Savings/GIA Tax Draw`,
+          sublabel: 'Pot-settled savings / GIA tax (from Cash/GIA)',
+          amount: priPotTaxDraw,
+          color: '#f97316',
+          category: 'source',
+          column: 0,
+        });
+      }
       if (priTransitionEmpPay > 0) {
         nodes.push({
           id: 'pri_transition_work_pay',
@@ -1297,6 +1323,17 @@ export function computeCashFlowSankeyData(
           column: 0,
         });
       }
+      if (partPotTaxDraw > 0.5) {
+        nodes.push({
+          id: 'part_pot_tax_draw',
+          label: `${partnerName} Savings/GIA Tax Draw`,
+          sublabel: 'Pot-settled savings / GIA tax (from Cash/GIA)',
+          amount: partPotTaxDraw,
+          color: '#fb923c',
+          category: 'source',
+          column: 0,
+        });
+      }
       if (partDownsizeInc > 0) {
         nodes.push({
           id: 'part_downsize',
@@ -1353,6 +1390,7 @@ export function computeCashFlowSankeyData(
       if (priCashDrawdown > 0) links.push({ sourceId: 'pri_cash_dd', targetId: 'pri_retire_hub', amount: priCashDrawdown, color: '#f59e0b' });
       if (priLifeEventsInc > 0) links.push({ sourceId: 'pri_life_events', targetId: 'pri_retire_hub', amount: priLifeEventsInc, color: '#06b6d4' });
       if (priDownsizeInc > 0) links.push({ sourceId: 'pri_downsize', targetId: 'pri_retire_hub', amount: priDownsizeInc, color: '#d97706' });
+      if (priPotTaxDraw > 0.5) links.push({ sourceId: 'pri_pot_tax_draw', targetId: 'pri_retire_hub', amount: priPotTaxDraw, color: '#f97316' });
       if (priTransitionEmpPay > 0) links.push({ sourceId: 'pri_transition_work_pay', targetId: 'pri_retire_hub', amount: priTransitionEmpPay, color: '#3b82f6' });
       if (priLifeEventCapDraw > 0.5) links.push({ sourceId: 'pri_life_event_capital', targetId: 'pri_retire_hub', amount: priLifeEventCapDraw, color: '#f59e0b' });
 
@@ -1375,6 +1413,7 @@ export function computeCashFlowSankeyData(
       if (partTaxFreeDrawdown > 0) links.push({ sourceId: 'part_pension_dd_taxfree', targetId: 'part_retire_hub', amount: partTaxFreeDrawdown, color: '#6ee7b7' });
       if (partIsaDrawdown > 0) links.push({ sourceId: 'part_isa_dd', targetId: 'part_retire_hub', amount: partIsaDrawdown, color: '#818cf8' });
       if (partCashDrawdown > 0) links.push({ sourceId: 'part_cash_dd', targetId: 'part_retire_hub', amount: partCashDrawdown, color: '#fbbf24' });
+      if (partPotTaxDraw > 0.5) links.push({ sourceId: 'part_pot_tax_draw', targetId: 'part_retire_hub', amount: partPotTaxDraw, color: '#fb923c' });
       if (partLifeEventsInc > 0) links.push({ sourceId: 'part_life_events', targetId: 'part_retire_hub', amount: partLifeEventsInc, color: '#06b6d4' });
       if (partDownsizeInc > 0) links.push({ sourceId: 'part_downsize', targetId: 'part_retire_hub', amount: partDownsizeInc, color: '#d97706' });
       if (partLifeEventCapDraw > 0.5) links.push({ sourceId: 'part_life_event_capital', targetId: 'part_retire_hub', amount: partLifeEventCapDraw, color: '#fbbf24' });
@@ -1539,6 +1578,11 @@ export function computeCashFlowSankeyData(
     let downsizeInc = (p.propertyDownsizeEquityReleased || 0) * scale;
     const transitionWorkPay = activeViewMode === 'partner' ? 0 : priTransitionEmpPay;
     const transitionH1SavingsForView = activeViewMode === 'partner' ? 0 : priTransitionH1Savings;
+    const potTaxDraw = activeViewMode === 'primary'
+      ? priPotTaxDraw
+      : activeViewMode === 'partner'
+      ? partPotTaxDraw
+      : (priPotTaxDraw + partPotTaxDraw);
     let totalTaxPaid = (p.totalTaxPaid || 0) * scale;
     let netRetirementIncome = (p.netRetirementIncome || 0) * scale;
     let shortfall = (activeViewMode === 'combined'
@@ -1593,7 +1637,8 @@ export function computeCashFlowSankeyData(
       cashDrawdown +
       downsizeInc +
       lifeEventsInc +
-      transitionWorkPay;
+      transitionWorkPay +
+      potTaxDraw;
 
     if (activeViewMode === 'combined' || !isCouple) {
       netRetirementIncome = Math.max(0, totalGrossRetirementInflows - totalTaxPaid);
@@ -1784,6 +1829,17 @@ export function computeCashFlowSankeyData(
         column: 0,
       });
     }
+    if (potTaxDraw > 0.5) {
+      nodes.push({
+        id: 'pot_tax_draw',
+        label: activeViewMode !== 'combined' ? `${currentPersonName} Savings/GIA Tax Draw` : 'Savings & GIA Tax Draw',
+        sublabel: 'Pot-settled savings / GIA tax (from Cash/GIA)',
+        amount: potTaxDraw,
+        color: '#f97316',
+        category: 'source',
+        column: 0,
+      });
+    }
     if (transitionWorkPay > 0) {
       nodes.push({
         id: 'transition_work_pay',
@@ -1831,6 +1887,7 @@ export function computeCashFlowSankeyData(
     if (cashDrawdown > 0) links.push({ sourceId: 'cash_drawdown', targetId: 'gross_retire_hub', amount: cashDrawdown, color: '#f59e0b' });
     if (lifeEventsInc > 0) links.push({ sourceId: 'life_events_inflow', targetId: 'gross_retire_hub', amount: lifeEventsInc, color: '#06b6d4' });
     if (downsizeInc > 0) links.push({ sourceId: 'downsize_equity', targetId: 'gross_retire_hub', amount: downsizeInc, color: '#d97706' });
+    if (potTaxDraw > 0.5) links.push({ sourceId: 'pot_tax_draw', targetId: 'gross_retire_hub', amount: potTaxDraw, color: '#f97316' });
     if (transitionWorkPay > 0) links.push({ sourceId: 'transition_work_pay', targetId: 'gross_retire_hub', amount: transitionWorkPay, color: '#3b82f6' });
     if (lifeEventCapitalDraw > 0.5) links.push({ sourceId: 'life_event_capital_draw', targetId: 'gross_retire_hub', amount: lifeEventCapitalDraw, color: '#f59e0b' });
 
