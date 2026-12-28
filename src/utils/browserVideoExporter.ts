@@ -791,31 +791,104 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
   });
 }
 
+async function synthesizeViaBrowserWasmTts(
+  audioCtx: AudioContext,
+  chapters: DocumentaryChapter[],
+  signal?: AbortSignal,
+  onProgress?: VideoExportOptions['onProgress']
+): Promise<Array<AudioBuffer | null>> {
+  try {
+    const tts = await import('@diffusionstudio/vits-web');
+    const voiceId = 'en_GB-alan-medium' as const;
+    const storedVoices = await tts.stored();
+    if (!storedVoices.includes(voiceId)) {
+      onProgress?.({
+        chapterIndex: 0,
+        totalChapters: chapters.length,
+        chapterTitle: 'Downloading British neural voice model (one-time browser cache)…',
+        percent: 6,
+      });
+      await tts.download(voiceId, (prog) => {
+        if (signal?.aborted) return;
+        const pct = prog.total > 0 ? Math.round((prog.loaded / prog.total) * 100) : 0;
+        onProgress?.({
+          chapterIndex: 0,
+          totalChapters: chapters.length,
+          chapterTitle: `Downloading British voice model (${pct}%)…`,
+          percent: Math.min(18, 6 + Math.round(pct * 0.12)),
+        });
+      });
+    }
+
+    const buffers: Array<AudioBuffer | null> = [];
+    for (let i = 0; i < chapters.length; i++) {
+      if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
+      onProgress?.({
+        chapterIndex: i + 1,
+        totalChapters: chapters.length,
+        chapterTitle: `Synthesising voiceover (${i + 1}/${chapters.length}): ${chapters[i].title}`,
+        percent: Math.min(28, 18 + Math.round(((i + 1) / Math.max(1, chapters.length)) * 10)),
+      });
+      try {
+        // Strip symbols that can confuse phonemisers while preserving natural British phrasing
+        const cleanText = chapters[i].narrationText
+          .replace(/£/g, ' pounds ')
+          .replace(/→/g, ' to ')
+          .replace(/%/g, ' percent ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const wavBlob = await tts.predict({ text: cleanText, voiceId });
+        const arrBuf = await wavBlob.arrayBuffer();
+        const decoded = await audioCtx.decodeAudioData(arrBuf.slice(0));
+        buffers.push(decoded);
+      } catch (chapterErr) {
+        console.warn(`Browser WASM TTS failed for chapter ${i + 1}:`, chapterErr);
+        buffers.push(null);
+      }
+    }
+    return buffers;
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    console.warn('Browser WASM TTS unavailable:', err);
+    return chapters.map(() => null);
+  }
+}
+
 async function fetchChapterVoiceBuffers(
   audioCtx: AudioContext,
   chapters: DocumentaryChapter[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: VideoExportOptions['onProgress']
 ): Promise<Array<AudioBuffer | null>> {
-  const results = await Promise.all(
-    chapters.map(async (ch) => {
-      try {
-        const voice = ch.voiceRole === 'analyst' ? 'en-GB-SoniaNeural' : 'en-GB-RyanNeural';
-        const rate = ch.voiceRole === 'analyst' ? '-2%' : '-4%';
-        const resp = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: ch.narrationText, voice, rate }),
-          signal,
-        });
-        if (!resp.ok) return null;
-        const arrBuf = await resp.arrayBuffer();
-        return await audioCtx.decodeAudioData(arrBuf.slice(0));
-      } catch {
-        return null;
-      }
-    })
-  );
-  return results;
+  if (chapters.length === 0) return [];
+
+  // 1. Fast probe of local /api/tts on chapter 0 (instant 404 on static hosting / GitHub Pages)
+  const fetchOneApi = async (ch: DocumentaryChapter): Promise<AudioBuffer | null> => {
+    try {
+      const voice = ch.voiceRole === 'analyst' ? 'en-GB-SoniaNeural' : 'en-GB-RyanNeural';
+      const rate = ch.voiceRole === 'analyst' ? '-2%' : '-4%';
+      const resp = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: ch.narrationText, voice, rate }),
+        signal,
+      });
+      if (!resp.ok) return null;
+      const arrBuf = await resp.arrayBuffer();
+      return await audioCtx.decodeAudioData(arrBuf.slice(0));
+    } catch {
+      return null;
+    }
+  };
+
+  const firstApiBuf = await fetchOneApi(chapters[0]);
+  if (firstApiBuf) {
+    const rest = await Promise.all(chapters.slice(1).map((ch) => fetchOneApi(ch)));
+    return [firstApiBuf, ...rest];
+  }
+
+  // 2. 100% In-Browser WebAssembly Neural British TTS (@diffusionstudio/vits-web) — zero backend required
+  return synthesizeViaBrowserWasmTts(audioCtx, chapters, signal, onProgress);
 }
 
 function buildMasterWebAudioTrack(
@@ -929,7 +1002,7 @@ export async function exportDocumentaryVideoInBrowser(
         chapterTitle: 'Synthesising British neural voice commentary…',
         percent: 5,
       });
-      voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, signal);
+      voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, signal, onProgress);
     }
   }
 
