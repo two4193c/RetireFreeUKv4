@@ -186,6 +186,9 @@ export interface PlanAuditAssertion {
   check: string;
   status: AuditStatus;
   detail: string;
+  expected?: string;
+  actual?: string;
+  tolerance?: string;
 }
 
 export interface ExternalVerificationCheck {
@@ -852,25 +855,44 @@ export function buildModelValidationReport(
     });
   }
 
-  if (profile.giltLadderConfig?.enabled || (profile.isCouplePlanning && profile.partnerGiltLadderConfig?.enabled)) {
+  if (profile.crystallisationMode === 'phased_tranches' || profile.preferUfplsFromUncrystallised || (pots.sippBalance || 0) > 0 || (pots.workplacePensionBalance || 0) > 0) {
     externalChecks.push({
       id: 'EXT-03',
-      area: 'Live UK Gilt Dirty-Price & ISIN Settlement Quotes (FIX-18)',
+      area: 'Pension Provider Access Ages & Crystallisation / UFPLS Facilities',
       status: 'UNTESTED_EXTERNAL',
       requirement:
-        'Verify live secondary-market clean/dirty prices, accrued interest, exact ISIN coupon dates, and redemption dates with your broker prior to ladder execution.',
+        'Confirm pension scheme Normal Minimum Pension Age (NMPA 57 from Apr 2028 / any protected age 55), split-pot phased crystallisation, and UFPLS withdrawal rules without punitive per-tranche admin fees.',
     });
   }
 
-  if (profile.crystallisationMode === 'phased_tranches' || profile.preferUfplsFromUncrystallised) {
+  const hasDb = (profile.dbPensions || []).some((d) => d.enabled !== false && ((d.annualIncome || 0) > 0 || (d.taxFreeLumpSum || 0) > 0));
+  if (hasDb) {
     externalChecks.push({
       id: 'EXT-04',
-      area: 'SIPP Platform Split-Pot Crystallisation & UFPLS Terms',
+      area: 'Defined Benefit (DB) Commencement Benefits & Scheme Rules',
       status: 'UNTESTED_EXTERNAL',
       requirement:
-        'Confirm your SIPP provider supports multi-tranche partial crystallisation and/or UFPLS from uncrystallised funds without punitive per-tranche admin fees.',
+        'Confirm DB scheme normal retirement age, commutation factor for tax-free lump sum, CPI/RPI indexation cap, and survivor spouse pension percentage from the latest scheme statement.',
     });
   }
+
+  if (profile.giltLadderConfig?.enabled || (profile.isCouplePlanning && profile.partnerGiltLadderConfig?.enabled)) {
+    externalChecks.push({
+      id: 'EXT-05',
+      area: 'Live UK Gilt Maturity Dates, Clean/Dirty Prices & Settlement Costs (FIX-18)',
+      status: 'UNTESTED_EXTERNAL',
+      requirement:
+        'Verify live secondary-market clean/dirty prices, accrued interest, exact ISIN coupon dates, broker dealing spreads, and redemption dates prior to ladder execution.',
+    });
+  }
+
+  externalChecks.push({
+    id: 'EXT-06',
+    area: 'Pension & ISA Platform Charges and Fund OCFs (FIX-23)',
+    status: 'UNTESTED_EXTERNAL',
+    requirement:
+      'Confirm actual annual platform custody fees, fund OCFs, and any adviser/dealing charges against the fee-drag rates modelled in the plan.',
+  });
 
   const passedCount = assertions.filter((a) => a.status === 'PASS').length;
   const warnCount = assertions.filter((a) => a.status === 'WARN').length;

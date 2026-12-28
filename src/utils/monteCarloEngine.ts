@@ -3182,10 +3182,11 @@ function parseAnnuityTypeConfig(type?: string) {
     if (depletedAtAge !== null) {
       depletionAges.push(depletedAtAge);
     }
+    const simDippedBelowTarget = simMaxCutPct >= 0.5;
     if (simPreNmpaBridgeFailure) runsWithPreNmpaBridgeFailure++;
     if (simCompleteDepletion) runsWithCompleteDepletion++;
-    if (!simCompleteDepletion && (depletedAtAge !== null || simHadCut)) runsWithTempShortfallOrCut++;
-    if (depletedAtAge === null && !simHadCut) runsWithFullTargetUninterrupted++;
+    if (!simCompleteDepletion && (depletedAtAge !== null || simHadCut || simDippedBelowTarget)) runsWithTempShortfallOrCut++;
+    if (depletedAtAge === null && !simHadCut && !simDippedBelowTarget) runsWithFullTargetUninterrupted++;
     if (trackDynamicSpending) {
       if (simHadCut) runsWithAnyCut++;
       if (simHadRaise) runsWithAnyRaise++;

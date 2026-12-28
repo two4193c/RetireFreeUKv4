@@ -4044,7 +4044,7 @@ export async function generateFormulaExcelWorkbook(
       `${repMeta?.accumNetMeanPct ?? 0}% / ${repMeta?.decumNetMeanPct ?? 0}%`,
       `${repMeta?.accumVolPct ?? 16}% / ${repMeta?.decumVolPct ?? 11}%`,
       `${(mcFlexAudit.failureBreakdown?.fullTargetUninterruptedRate ?? mcFixedAudit.successRate).toFixed(1)}%`,
-      `P50 Terminal Real: £${mcFlexAudit.medianEndPot.toLocaleString()} (Flex) vs £${mcFixedAudit.medianEndPot.toLocaleString()} (Fixed); P90 Cut: -${(gkS?.p90WorstCutMagnitudePct ?? 0).toFixed(1)}%, P50 Underspend: £${(gkS?.p50CumulativeUnderspendReal ?? 0).toLocaleString()}`,
+      `P50 Terminal Real: £${mcFlexAudit.medianEndPot.toLocaleString()} (Flex) vs £${mcFixedAudit.medianEndPot.toLocaleString()} (Fixed); Any GK Cut: ${(gkS?.pctRunsWithAnyCut ?? 0).toFixed(1)}%, Below Target (>=0.5%): ${(gkS?.pctRunsWithBelowTargetCut ?? 0).toFixed(1)}%, >10% Cut: ${(gkS?.pctRunsWithMaterialCut ?? 0).toFixed(1)}%, P90 Worst Cut: -${(gkS?.p90WorstCutMagnitudePct ?? 0).toFixed(1)}%, P50 Underspend: £${(gkS?.p50CumulativeUnderspendReal ?? 0).toLocaleString()}`,
     ],
     [
       'TAX-16',

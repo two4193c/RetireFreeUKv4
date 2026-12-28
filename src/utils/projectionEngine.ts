@@ -5539,7 +5539,7 @@ function parseAnnuityTypeConfig(type?: string) {
         canAccessPension,
         intraYearMinCashSavingsPot: intraYearMinCashSavingsVal,
         openingCashSavingsPot: openingCashSavingsPotThisYear,
-        cashSavingsWithdrawalsThisYear: Math.round(cashDrawdown),
+        cashSavingsWithdrawalsThisYear: Math.round(cashDrawdown) + Math.max(0, openingCashSavingsPotThisYear - Math.round(cashSavingsPot) - Math.round(cashDrawdown)),
         cashSavingsDepositsThisYear: Math.round(Math.max(0, Math.round(cashSavingsPot) - openingCashSavingsPotThisYear + Math.round(cashDrawdown))),
         ...(primaryTransitionWorkFrac > 0
           ? {
