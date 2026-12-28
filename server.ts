@@ -71,11 +71,16 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   const cspHeader = [
     "default-src 'self'",
-    isProd ? "script-src 'self'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    isProd
+      ? "script-src 'self' 'wasm-unsafe-eval' blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net"
+      : "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
     "font-src 'self' data:",
-    isProd ? "connect-src 'self'" : "connect-src 'self' ws: wss:",
+    isProd
+      ? "connect-src 'self' data: blob: https://generativelanguage.googleapis.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdnjs.cloudflare.com https://cdn.jsdelivr.net"
+      : "connect-src 'self' ws: wss: data: blob: https://generativelanguage.googleapis.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdnjs.cloudflare.com https://cdn.jsdelivr.net",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "frame-ancestors 'none'",

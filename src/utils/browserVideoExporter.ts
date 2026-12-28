@@ -874,6 +874,8 @@ async function fetchChapterVoiceBuffers(
         signal,
       });
       if (!resp.ok) return null;
+      const ctype = resp.headers.get('content-type') || '';
+      if (!ctype.includes('audio/')) return null;
       const arrBuf = await resp.arrayBuffer();
       return await audioCtx.decodeAudioData(arrBuf.slice(0));
     } catch {
