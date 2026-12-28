@@ -90,6 +90,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
   const handleExportDocumentaryVideo = async () => {
     if (isExportingVideo) return;
+    // Create & unlock AudioContext synchronously inside user click gesture so voiceover + music always record cleanly
+    const AudioCtxCtor = typeof window !== 'undefined'
+      ? (window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
+      : undefined;
+    const unlockedAudioCtx = AudioCtxCtor && (videoAmbientScore || videoVoiceCommentary) ? new AudioCtxCtor() : null;
+    if (unlockedAudioCtx && unlockedAudioCtx.state === 'suspended') {
+      unlockedAudioCtx.resume().catch(() => {});
+    }
     setIsExportingVideo(true);
     setVideoProgress({ chapterIndex: 0, totalChapters: videoMode === 'executive' ? 7 : 11, chapterTitle: 'Running stochastic & historic telemetry…', percent: 2 });
     const controller = new AbortController();
@@ -137,6 +145,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         includeSubtitles: videoSubtitles,
         includeAmbientScore: videoAmbientScore,
         includeVoiceCommentary: videoVoiceCommentary,
+        audioContext: unlockedAudioCtx,
         signal: controller.signal,
         onProgress: (info) => setVideoProgress(info),
       });
@@ -149,7 +158,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      setExportSuccessMsg(`Documentary video (.${result.extension}, ${Math.round(result.durationSec)}s) exported!`);
+      const voiceNote = videoVoiceCommentary
+        ? (result.voiceChaptersCount > 0 ? `with British voice commentary (${result.voiceChaptersCount} chapters)` : 'ambient score only — /api/tts unavailable')
+        : 'ambient score only';
+      setExportSuccessMsg(`Documentary video (.${result.extension}, ${Math.round(result.durationSec)}s, ${voiceNote}) exported!`);
       setTimeout(() => setExportSuccessMsg(null), 5000);
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
@@ -9939,6 +9951,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                 (projRow.taxableFixedIncomeReceived || 0)
             )
           : Math.max(0, row.guaranteedIncome - reviewablePipInc);
+        const statOnlyCashNeed = Math.max(0, row.essentialTargetNominal - statutoryInc);
+        return { row, statutoryInc, reviewablePipInc, statOnlyCashNeed };
       });
       const hasReviewablePipInRunway = runwayRowDetails.some((d) => d.reviewablePipInc > 0);
 

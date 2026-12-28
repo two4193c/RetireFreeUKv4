@@ -15,6 +15,8 @@ export interface VideoExportOptions {
   includeAmbientScore?: boolean;
   includeVoiceCommentary?: boolean;
   speakLivePreview?: boolean;
+  /** Optional AudioContext created synchronously inside the user click handler to guarantee unlocked audio */
+  audioContext?: AudioContext | null;
   signal?: AbortSignal;
   onProgress?: (info: {
     chapterIndex: number;
@@ -29,6 +31,7 @@ export interface VideoExportResult {
   mimeType: string;
   extension: 'mp4' | 'webm';
   durationSec: number;
+  voiceChaptersCount: number;
 }
 
 const IMAGE_URLS: Record<DocumentaryImageKey, string> = {
@@ -898,6 +901,7 @@ export async function exportDocumentaryVideoInBrowser(
     includeAmbientScore = true,
     includeVoiceCommentary = true,
     speakLivePreview = false,
+    audioContext: preUnlockedCtx,
     signal,
     onProgress,
   } = options;
@@ -905,13 +909,20 @@ export async function exportDocumentaryVideoInBrowser(
   const { mimeType, extension } = selectSupportedMimeType();
   const images = await preloadImages();
 
-  // Prepare Web Audio context and optionally fetch neural British voiceover buffers via /api/tts
+  // Reuse pre-unlocked AudioContext (created inside click gesture) or create one and resume it
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   let audioCtx: AudioContext | null = null;
   let voiceBuffers: Array<AudioBuffer | null> = plan.chapters.map(() => null);
-  if (AudioCtx && (includeAmbientScore || includeVoiceCommentary)) {
-    audioCtx = new AudioCtx();
-    if (includeVoiceCommentary) {
+  if (includeAmbientScore || includeVoiceCommentary) {
+    audioCtx = preUnlockedCtx || (AudioCtx ? new AudioCtx() : null);
+    if (audioCtx && audioCtx.state === 'suspended') {
+      try {
+        await audioCtx.resume();
+      } catch {
+        // ignore
+      }
+    }
+    if (audioCtx && includeVoiceCommentary) {
       onProgress?.({
         chapterIndex: 0,
         totalChapters: plan.chapters.length,
@@ -948,6 +959,13 @@ export async function exportDocumentaryVideoInBrowser(
   const scaleFactor = outW / 1920;
 
   const canvasStream = canvas.captureStream(24);
+  if (audioCtx && audioCtx.state === 'suspended') {
+    try {
+      await audioCtx.resume();
+    } catch {
+      // ignore
+    }
+  }
   const audioTrackObj = audioCtx
     ? buildMasterWebAudioTrack(audioCtx, totalDurationSec, includeAmbientScore, voiceTimeline)
     : null;
@@ -1060,10 +1078,12 @@ export async function exportDocumentaryVideoInBrowser(
 
   await stopped;
   const blob = new Blob(chunks, { type: mimeType || `video/${extension}` });
+  const voiceChaptersCount = voiceBuffers.filter((b) => b !== null).length;
   return {
     blob,
     mimeType: mimeType || `video/${extension}`,
     extension,
     durationSec: totalDurationSec,
+    voiceChaptersCount,
   };
 }

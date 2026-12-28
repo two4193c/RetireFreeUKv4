@@ -120,8 +120,8 @@ async function startServer() {
     try {
       await execFileAsync(
         'python',
-        ['-m', 'edge_tts', '--voice', voice, '--rate', rate, '--text', rawText, '--write-media', tmpFile],
-        { timeout: 25_000 }
+        ['-m', 'edge_tts', `--voice=${voice}`, `--rate=${rate}`, '--text', rawText, '--write-media', tmpFile],
+        { timeout: 30_000 }
       );
       const mp3Buf = await fs.readFile(tmpFile);
       res.setHeader('Content-Type', 'audio/mpeg');
