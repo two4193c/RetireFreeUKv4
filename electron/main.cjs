@@ -11,7 +11,19 @@ function sanitiseForPrompt(value, maxLength = 500) {
 }
 
 ipcMain.handle('gemini:analyze', async (_event, payload) => {
-  const { profile, pots, taxResult, projectedAtRetirement, depletionAge, apiKey, customApiKey } = payload || {};
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Invalid IPC payload: expected an object.');
+  }
+  const { profile, pots, taxResult, projectedAtRetirement, depletionAge, apiKey, customApiKey } = payload;
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+    throw new Error('Invalid IPC payload: "profile" object is required.');
+  }
+  if (pots !== undefined && (typeof pots !== 'object' || pots === null || Array.isArray(pots))) {
+    throw new Error('Invalid IPC payload: "pots" must be an object.');
+  }
+  if (taxResult !== undefined && (typeof taxResult !== 'object' || taxResult === null || Array.isArray(taxResult))) {
+    throw new Error('Invalid IPC payload: "taxResult" must be an object.');
+  }
   const resolvedKey = customApiKey || apiKey || process.env.GEMINI_API_KEY;
   if (!resolvedKey) {
     throw new Error('No Gemini API key configured. Provide a custom Gemini API key or set GEMINI_API_KEY.');

@@ -30,7 +30,8 @@ import {
   Dices,
 } from 'lucide-react';
 import { UserProfile, InvestmentPots, TaxCalculationResult, YearProjection, AppMode } from '../types';
-import { runMonteCarloSimulation, MonteCarloResult } from '../utils/monteCarloEngine';
+import type { MonteCarloResult } from '../utils/monteCarloEngine';
+import { runMonteCarloAsync } from '../utils/simulationWorkerClient';
 import { getProjectionEndAge } from '../utils/projectionEngine';
 import { getTaxBandInflationMultiplier } from '../utils/ukTaxEngine';
 
@@ -159,24 +160,30 @@ export const DynamicOptimiserCard: React.FC<DynamicOptimiserCardProps> = ({
       setMcRunning(false);
       return;
     }
+    let cancelled = false;
     setMcSuccessRate(undefined);
     setMcRunning(true);
     const timer = setTimeout(() => {
-      try {
-        const result = runMonteCarloSimulation(profile, pots, taxResult, {
-          numSimulations: 500,
-          accumulationVolatility: 12,
-          decumulationVolatility: 8,
-          maxAge: getProjectionEndAge(profile),
+      runMonteCarloAsync(profile, pots, taxResult, {
+        numSimulations: 500,
+        accumulationVolatility: 12,
+        decumulationVolatility: 8,
+        maxAge: getProjectionEndAge(profile),
+      })
+        .then((result) => {
+          if (!cancelled) setMcSuccessRate(result.successRate);
+        })
+        .catch(() => {
+          if (!cancelled) setMcSuccessRate(undefined);
+        })
+        .finally(() => {
+          if (!cancelled) setMcRunning(false);
         });
-        setMcSuccessRate(result.successRate);
-      } catch {
-        setMcSuccessRate(undefined);
-      } finally {
-        setMcRunning(false);
-      }
     }, 200);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [profile, pots, taxResult, monteCarloResult]);
 
   const kpis = useMemo(() => {

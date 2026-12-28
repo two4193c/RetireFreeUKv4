@@ -5,6 +5,8 @@ import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '
 import {
   getLsaLimit,
   getPartnerLsaLimit,
+  getLsdbaLimit,
+  getPartnerLsdbaLimit,
   getLumpSumTakeAge,
   getPartnerLumpSumTakeAge,
   getProjectedPensionAtTakeAge,
@@ -2881,7 +2883,7 @@ export async function generateFormulaExcelWorkbook(
 
     const stateYouFormula = `IF(B${rowNum}>='Inputs & Setup'!$B$7, 'Inputs & Setup'!$B$8 * ((1 + 'Settings'!$B$15)^(${idx})), 0)`;
     const statePartnerFormula = isCouple
-      ? `IF(C${rowNum}>='Inputs & Setup'!$C$7, 'Inputs & Setup'!$C$8 * ((1 + 'Settings'!$B$15)^(${idx})), 0)`
+      ? `IF(C${rowNum}>='Inputs & Setup'!$C$7, 'Inputs & Setup'!$C$8 * ((1 + 'Settings'!$B$44)^(${idx})), 0)`
       : '0';
 
     const dbYouFormula = `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * ('Fixed Income'!$G$4:$G$25="Taxable") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((B${rowNum}-'Fixed Income'!$C$4:$C$25)*(B${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * ('Fixed Income'!$G$4:$G$25="Taxable") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))`;
@@ -2996,14 +2998,30 @@ export async function generateFormulaExcelWorkbook(
     const capBracketFill = Boolean(profile.capBracketFillToSpending);
     const youSpendingCap = `MAX(0, ${targetYouRef} - (G${rowNum} + I${rowNum} + (${spentLumpSumYouFormula}))) / 0.8`;
     const youTotalAccessible = `(${prevIsaYouRef} + ${spendableCashYouExpr} + ${youAvailPension})`;
+    const giltCreditYouTerm = hasAnyGiltLadder ? ` + (${giltPayoutYouFormula})` : '';
+    const giltCreditPartnerTerm = (hasAnyGiltLadder && isCouple) ? ` + (${giltPayoutPartnerFormula})` : '';
+    const giltDeductYouTerm = hasAnyGiltLadder ? ` - (${giltPayoutYouFormula})` : '';
+    const giltDeductPartnerTerm = (hasAnyGiltLadder && isCouple) ? ` - (${giltPayoutPartnerFormula})` : '';
+    const ufplsBasicNetFactorYou = Number((1 / 3 + priBasicNetFactor).toFixed(4));
+    const ufplsBasicNetFactorPartner = Number((1 / 3 + partBasicNetFactor).toFixed(4));
     let taxableDrawdownYouFormula = '';
     if (strategy === 'tax_optimizer') {
-      // Unified Tax Optimizer: draw pension up to 20% Basic Rate ceiling capped strictly at spending need,
+      // Unified Tax Optimizer: draw pension up to 20% Basic Rate ceiling capped strictly at spending need
+      // (subtracting spent lump sums, tax-free PIP, and Gilt maturities, and accounting for 25% UFPLS tax-free cash),
       // then Cash/GIA, then ISA, then Higher-Rate pension overflow (matching projectionEngine / taxOptimizerSolver).
-      const targetNetYouExpr = `MAX(0, ${targetYouRef} - (${spentLumpSumYouFormula}))`;
-      const grossNeedYouExpr = `MAX(${targetNetYouExpr}, (${targetNetYouExpr} - ${priBasicRateNum} * ${paBandRef}) / ${priBasicNetFactor})`;
-      const brFillYou = `MIN(MAX(0, ${grossNeedYouExpr} - (G${rowNum} + I${rowNum})), MAX(0, ${priBasicCeilingRef} - (G${rowNum} + I${rowNum})))`;
-      const brNetFloorYou = `(${paBandRef} + (${priBasicCeilingRef} - ${paBandRef}) * ${priBasicNetFactor} + MAX(0, (G${rowNum} + I${rowNum}) - ${priBasicCeilingRef}) * ${priHigherNetFactor})`;
+      const targetNetYouExpr = `MAX(0, ${targetYouRef} - (${spentLumpSumYouFormula}) - (${taxFreeFixedYouFormula})${giltDeductYouTerm})`;
+      const grossNeedTaxableYou = `MAX(${targetNetYouExpr}, (${targetNetYouExpr} - ${priBasicRateNum} * ${paBandRef}) / ${priBasicNetFactor})`;
+      const netFromGuarYou = `((G${rowNum} + I${rowNum}) - MAX(0, (G${rowNum} + I${rowNum}) - ${paBandRef}) * ${priBasicRateNum})`;
+      const remNetNeedYou = `MAX(0, ${targetNetYouExpr} - ${netFromGuarYou})`;
+      const paRoomYou = `MAX(0, ${paBandRef} - (G${rowNum} + I${rowNum}))`;
+      const ufplsTaxableDrawNeedYou = `IF(${remNetNeedYou} <= ${paRoomYou} * (4/3), ${remNetNeedYou} * 0.75, ${paRoomYou} + (${remNetNeedYou} - ${paRoomYou} * (4/3)) / ${ufplsBasicNetFactorYou})`;
+      const ufplsActiveYouCond = preferUfpls
+        ? `(${prevUncrystYouRef} - K${rowNum}) > 0`
+        : `AND((${prevCrystYouRef} + K${rowNum} - M${rowNum}) <= 0, (${prevUncrystYouRef} - K${rowNum}) > 0)`;
+      const rawTaxableNeedYou = `IF(${ufplsActiveYouCond}, ${ufplsTaxableDrawNeedYou}, MAX(0, ${grossNeedTaxableYou} - (G${rowNum} + I${rowNum})))`;
+      const brFillYou = `MIN(${rawTaxableNeedYou}, MAX(0, ${priBasicCeilingRef} - (G${rowNum} + I${rowNum})))`;
+      const brNetFloorTaxableYou = `(${paBandRef} + (${priBasicCeilingRef} - ${paBandRef}) * ${priBasicNetFactor} + MAX(0, (G${rowNum} + I${rowNum}) - ${priBasicCeilingRef}) * ${priHigherNetFactor})`;
+      const brNetFloorYou = `IF(${ufplsActiveYouCond}, ${brNetFloorTaxableYou} + MAX(0, ${priBasicCeilingRef} - (G${rowNum} + I${rowNum})) / 3, ${brNetFloorTaxableYou})`;
       const hrOverflowYou = `MAX(0, ${targetNetYouExpr} - ${brNetFloorYou} - ${spendableCashYouExpr} - ${prevIsaYouRef}) / ${priHigherNetFactor}`;
       taxableDrawdownYouFormula = `IF(${youLockedCond}, 0, MIN(${youAvailPension}, ${brFillYou} + ${hrOverflowYou}))`;
     } else if (strategy === 'pro_rata') {
@@ -3032,10 +3050,17 @@ export async function generateFormulaExcelWorkbook(
       const partnerSpendingCap = `MAX(0, (F${rowNum}/2) - (H${rowNum} + J${rowNum} + (${spentLumpSumPartnerFormula}))) / 0.8`;
       const partnerTotalAccessible = `(${prevIsaPartnerRef} + ${spendableCashPartnerExpr} + ${partnerAvailPension})`;
       if (partnerStrategy === 'tax_optimizer') {
-        const targetNetPartnerExpr = `MAX(0, (F${rowNum}/2) - (${spentLumpSumPartnerFormula}))`;
-        const grossNeedPartnerExpr = `MAX(${targetNetPartnerExpr}, (${targetNetPartnerExpr} - ${partBasicRateNum} * ${paBandRef}) / ${partBasicNetFactor})`;
-        const brFillPartner = `MIN(MAX(0, ${grossNeedPartnerExpr} - (H${rowNum} + J${rowNum})), MAX(0, ${partBasicCeilingRef} - (H${rowNum} + J${rowNum})))`;
-        const brNetFloorPartner = `(${paBandRef} + (${partBasicCeilingRef} - ${paBandRef}) * ${partBasicNetFactor} + MAX(0, (H${rowNum} + J${rowNum}) - ${partBasicCeilingRef}) * ${partHigherNetFactor})`;
+        const targetNetPartnerExpr = `MAX(0, (F${rowNum}/2) - (${spentLumpSumPartnerFormula}) - (${taxFreeFixedPartnerFormula})${giltDeductPartnerTerm})`;
+        const grossNeedTaxablePartner = `MAX(${targetNetPartnerExpr}, (${targetNetPartnerExpr} - ${partBasicRateNum} * ${paBandRef}) / ${partBasicNetFactor})`;
+        const netFromGuarPartner = `((H${rowNum} + J${rowNum}) - MAX(0, (H${rowNum} + J${rowNum}) - ${paBandRef}) * ${partBasicRateNum})`;
+        const remNetNeedPartner = `MAX(0, ${targetNetPartnerExpr} - ${netFromGuarPartner})`;
+        const paRoomPartner = `MAX(0, ${paBandRef} - (H${rowNum} + J${rowNum}))`;
+        const ufplsTaxableDrawNeedPartner = `IF(${remNetNeedPartner} <= ${paRoomPartner} * (4/3), ${remNetNeedPartner} * 0.75, ${paRoomPartner} + (${remNetNeedPartner} - ${paRoomPartner} * (4/3)) / ${ufplsBasicNetFactorPartner})`;
+        const ufplsActivePartnerCond = `AND((${prevCrystPartnerRef} + L${rowNum} - N${rowNum}) <= 0, (${prevUncrystPartnerRef} - L${rowNum}) > 0)`;
+        const rawTaxableNeedPartner = `IF(${ufplsActivePartnerCond}, ${ufplsTaxableDrawNeedPartner}, MAX(0, ${grossNeedTaxablePartner} - (H${rowNum} + J${rowNum})))`;
+        const brFillPartner = `MIN(${rawTaxableNeedPartner}, MAX(0, ${partBasicCeilingRef} - (H${rowNum} + J${rowNum})))`;
+        const brNetFloorTaxablePartner = `(${paBandRef} + (${partBasicCeilingRef} - ${paBandRef}) * ${partBasicNetFactor} + MAX(0, (H${rowNum} + J${rowNum}) - ${partBasicCeilingRef}) * ${partHigherNetFactor})`;
+        const brNetFloorPartner = `IF(${ufplsActivePartnerCond}, ${brNetFloorTaxablePartner} + MAX(0, ${partBasicCeilingRef} - (H${rowNum} + J${rowNum})) / 3, ${brNetFloorTaxablePartner})`;
         const hrOverflowPartner = `MAX(0, ${targetNetPartnerExpr} - ${brNetFloorPartner} - ${spendableCashPartnerExpr} - ${prevIsaPartnerRef}) / ${partHigherNetFactor}`;
         taxableDrawdownPartnerFormula = `IF(${partnerLockedCond}, 0, MIN(${partnerAvailPension}, ${brFillPartner} + ${hrOverflowPartner}))`;
       } else if (partnerStrategy === 'pro_rata') {
@@ -3107,8 +3132,6 @@ export async function generateFormulaExcelWorkbook(
     const dynamicPclsYouFormula = `MAX(0, (${ufplsCoveredTaxableYou}) / 3)`;
     const dynamicCrystYouFormula = `MIN(${availUncrystYou}, (${taxableFromUncrystYou}) + (${dynamicPclsYouFormula}))`;
     // Only spendable lump sums (Col M: Spent/Clear Debt) and tax-free gilt maturities enter Net Living Income — PCLS reinvested into ISAs/Cash is an internal transfer, NOT consumption income
-    const giltCreditYouTerm = hasAnyGiltLadder ? ` + (${giltPayoutYouFormula})` : '';
-    const giltCreditPartnerTerm = (hasAnyGiltLadder && isCouple) ? ` + (${giltPayoutPartnerFormula})` : '';
     const baseNetIncomeYouFormula = `Q${rowNum} - S${rowNum} + (${spentLumpSumYouFormula}) + (${taxFreeFixedYouFormula})${giltCreditYouTerm} + ${dynamicPclsYouFormula}`;
     const remainingShortfallYouFormula = `MAX(0, ${targetYouRef} + MAX(0, ${capitalEventYou}) - (${baseNetIncomeYouFormula}))`;
 
@@ -3538,12 +3561,45 @@ export async function generateFormulaExcelWorkbook(
   wsSettings.getCell('B39').numFmt = '£#,##0';
   wsSettings.getCell('B41').numFmt = '0';
 
-  // --- SECTION 7: AUTOMATED ENGINEERING AUDIT ASSERTIONS (PASS / WARN / FAIL) ---
+  // --- SECTION 7: PARTNER STATE PENSION & ADDITIONAL IFA / IHT ASSUMPTIONS ---
   wsSettings.addRow([]); // Row 42 Blank
-  wsSettings.addRow(['7. AUTOMATED MODEL VERIFICATION & AUDIT ASSERTIONS', 'Status', 'Rule ID', 'Verification Evidence']); // Row 43
-  const setS7 = wsSettings.getRow(43);
-  setS7.height = 24;
-  setS7.eachCell((cell) => {
+  wsSettings.addRow(['7. PARTNER INDEXING & ADDITIONAL IFA / IHT ASSUMPTIONS', '', '', 'Engine Reproducibility Parameters']); // Row 43
+  const setS7Ifa = wsSettings.getRow(43);
+  setS7Ifa.height = 24;
+  setS7Ifa.eachCell((cell) => {
+    cell.fill = sectionHeaderFill;
+    cell.font = fontSectionHeader;
+    cell.alignment = { vertical: 'middle' };
+  });
+
+  const partnerTripleLockEnabled = profile.partnerEnableTripleLock !== undefined
+    ? profile.partnerEnableTripleLock
+    : (profile.enableTripleLock !== false);
+  const partnerSpGrowthRate = partnerTripleLockEnabled
+    ? Math.max(0.025, (profile.expectedInflationRate ?? 2.5) / 100)
+    : (profile.expectedInflationRate ?? 2.5) / 100;
+  const priLsdbaCapSet = getLsdbaLimit(profile);
+  const partLsdbaCapSet = getPartnerLsdbaLimit(profile);
+  const ihtSet = profile.ihtSettings;
+  wsSettings.addRow(['Partner State Pension Triple Lock Growth (%)', partnerSpGrowthRate, '% / year', 'Partner Annual State Pension Index (Cell B44)']); // Row 44
+  wsSettings.addRow(['Primary LSDBA Cap (£)', priLsdbaCapSet, '£ Lifetime', 'FA 2004 s.637R Lump Sum & Death Benefit Allowance (Cell B45)']); // Row 45
+  wsSettings.addRow(['Partner LSDBA Cap (£)', isCouple ? partLsdbaCapSet : 0, '£ Lifetime', 'Partner LSDBA Cap (Cell B46)']); // Row 46
+  wsSettings.addRow(['Protected Pension Age 55 (Primary / Partner)', `${Boolean(profile.hasProtectedPensionAge55)} / ${Boolean(profile.partnerHasProtectedPensionAge55)}`, 'Boolean', 'FA 2022 s.10 unqualified scheme right override (Cell B47)']); // Row 47
+  wsSettings.addRow(['Post-75 Beneficiary Pension Tax Rate (%)', ihtSet?.post75BeneficiaryTaxRate ?? 0.20, '% Marginal', 'Heir marginal income tax rate on post-75 DC pension (Cell B48)']); // Row 48
+  wsSettings.addRow(['BPR Unlisted / AIM Assets (£)', `£${(ihtSet?.businessReliefAssets ?? 0).toLocaleString()} / £${(ihtSet?.businessReliefAimAssets ?? 0).toLocaleString()}`, '£', 'Post-Apr 2026 £2.5m/£5m 100% cap; AIM flat 50% (Cell B49)']); // Row 49
+  wsSettings.addRow(['GK Safe-Floor SWR Gate (%)', (profile.dynamicSpendingRules?.minSafeWithdrawalRateFloorPercent ?? 0) / 100, '% SWR', 'Minimum SWR below which GK cuts are suppressed (Cell B50)']); // Row 50
+  wsSettings.getCell('B44').numFmt = '0.00%';
+  wsSettings.getCell('B45').numFmt = '£#,##0';
+  wsSettings.getCell('B46').numFmt = '£#,##0';
+  wsSettings.getCell('B48').numFmt = '0.0%';
+  wsSettings.getCell('B50').numFmt = '0.00%';
+
+  // --- SECTION 8: AUTOMATED ENGINEERING AUDIT ASSERTIONS (PASS / WARN / FAIL) ---
+  wsSettings.addRow([]); // Row 51 Blank
+  wsSettings.addRow(['8. AUTOMATED MODEL VERIFICATION & AUDIT ASSERTIONS', 'Status', 'Rule ID', 'Verification Evidence']); // Row 52
+  const setS8 = wsSettings.getRow(52);
+  setS8.height = 24;
+  setS8.eachCell((cell) => {
     cell.fill = sectionHeaderFill;
     cell.font = fontSectionHeader;
     cell.alignment = { vertical: 'middle' };
@@ -3562,7 +3618,7 @@ export async function generateFormulaExcelWorkbook(
   });
 
   wsSettings.eachRow((row, rowNumber) => {
-    if (rowNumber >= 4 && rowNumber !== 9 && rowNumber !== 16 && rowNumber !== 20 && rowNumber !== 25 && rowNumber !== 35 && rowNumber !== 36 && rowNumber !== 42 && rowNumber !== 43) {
+    if (rowNumber >= 4 && rowNumber !== 9 && rowNumber !== 16 && rowNumber !== 20 && rowNumber !== 25 && rowNumber !== 35 && rowNumber !== 36 && rowNumber !== 42 && rowNumber !== 43 && rowNumber !== 51 && rowNumber !== 52) {
       row.eachCell((cell) => {
         cell.border = borderThin;
       });
@@ -3878,9 +3934,9 @@ export async function generateFormulaExcelWorkbook(
 
   wsValidation.mergeCells('A2:J2');
   const repMeta = mcFlexAudit.reproducibilityMeta;
-  wsValidation.getCell('A2').value = `Scenario: ${valReport.scenarioLabel} | PRNG: ${repMeta?.prngAlgorithm || 'mulberry32'} (Seed ${repMeta?.shockMatrixSeed ?? 20260407}) | Dist: ${repMeta?.distribution || 'Student-t df=5'} | Drift: ${repMeta?.driftEquation || 'Ito Log-Normal'} | Runs: ${mcAuditSimCount.toLocaleString()}`;
+  wsValidation.getCell('A2').value = `Scenario: ${valReport.scenarioLabel} | PRNG: ${repMeta?.prngAlgorithm || 'mulberry32'} (Seed ${repMeta?.shockMatrixSeed ?? 20260407}) | Dist: ${repMeta?.distribution || 'Student-t df=5'} | Drift: ${repMeta?.driftEquation || 'Ito Log-Normal'} | Runs: ${mcAuditSimCount.toLocaleString()} | NOTE: Static export-time stochastic & audit snapshot (does not recalculate when Inputs/Settings are edited in Excel).`;
   wsValidation.getCell('A2').font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF475569' } };
-  wsValidation.getRow(2).height = 18;
+  wsValidation.getRow(2).height = 22;
 
   wsValidation.addRow([]);
   const secAHdr = wsValidation.addRow([
@@ -3958,7 +4014,7 @@ export async function generateFormulaExcelWorkbook(
     'P75 Real Pot (£)',
     'P90 Real Pot (£)',
     'P50 Real Spend (£)',
-    'P50 Return (%)',
+    'Representative Median Path Return (%)',
     'P50 Wrappers (Pen / ISA / Cash-GIA / Gilts)',
   ]);
   mcPathHdr.height = 22;
@@ -3971,7 +4027,7 @@ export async function generateFormulaExcelWorkbook(
   const p50PathReturns = mcFlexAudit.paths?.mc50Returns || [];
   let decIdx = 0;
   (mcFlexAudit.agePercentiles || []).forEach((ap) => {
-    const retVal = ap.isRetired && decIdx < p50PathReturns.length ? Number((p50PathReturns[decIdx++] * 100).toFixed(2)) : 0;
+    const retVal: number | null = ap.isRetired && decIdx < p50PathReturns.length ? Number((p50PathReturns[decIdx++] * 100).toFixed(2)) : null;
     const pRow = wsValidation.addRow([
       ap.age,
       `${ap.year} (${ap.isRetired ? 'Retired' : 'Working'})`,
@@ -3987,7 +4043,7 @@ export async function generateFormulaExcelWorkbook(
     pRow.eachCell((c, colN) => {
       c.border = borderThin;
       if (colN >= 3 && colN <= 8) c.numFmt = '£#,##0';
-      if (colN === 9) c.numFmt = '0.00"%"';
+      if (colN === 9 && retVal !== null) c.numFmt = '0.00"%"';
     });
   });
 

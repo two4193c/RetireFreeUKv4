@@ -38,6 +38,9 @@ export const DEFAULT_IHT_SETTINGS = {
   charityGiftingPercent: 0,
   businessReliefAssets: 0,
   businessReliefExemptionPercent: 50,
+  businessReliefAimAssets: 0,
+  post75BeneficiaryTaxRate: 0.20 as 0.20 | 0.40 | 0.45,
+  annualGiftingIsNormalExpenditure: false,
   lifeInsuranceInTrust: 0,
   petGifts: [],
 };
@@ -484,11 +487,18 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
             : undefined,
         }
       : { ...DEFAULT_PROFILE.spendingPhases! },
+    hasProtectedPensionAge55: base.hasProtectedPensionAge55 !== undefined ? Boolean(base.hasProtectedPensionAge55) : undefined,
+    partnerHasProtectedPensionAge55: base.partnerHasProtectedPensionAge55 !== undefined ? Boolean(base.partnerHasProtectedPensionAge55) : undefined,
     ihtSettings: {
       ...DEFAULT_IHT_SETTINGS,
       ...(base.ihtSettings || {}),
+      businessReliefAimAssets: Math.max(0, Number.isFinite(Number(base.ihtSettings?.businessReliefAimAssets)) ? Number(base.ihtSettings?.businessReliefAimAssets) : 0),
+      post75BeneficiaryTaxRate: ([0.20, 0.40, 0.45] as const).includes(Number(base.ihtSettings?.post75BeneficiaryTaxRate) as 0.20 | 0.40 | 0.45)
+        ? (Number(base.ihtSettings?.post75BeneficiaryTaxRate) as 0.20 | 0.40 | 0.45)
+        : 0.20,
+      annualGiftingIsNormalExpenditure: Boolean(base.ihtSettings?.annualGiftingIsNormalExpenditure),
       petGifts: Array.isArray(base.ihtSettings?.petGifts)
-        ? base.ihtSettings.petGifts.map((g) => ({ ...g }))
+        ? base.ihtSettings.petGifts.map((g) => ({ ...g, isJointGift: Boolean(g.isJointGift) }))
         : [],
     },
     potReturnOverrides: {
@@ -554,6 +564,14 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
           prosperityThresholdPercent: base.dynamicSpendingRules.prosperityThresholdPercent ?? 20,
           prosperityIncreasePercent: base.dynamicSpendingRules.prosperityIncreasePercent ?? 10,
           skipInflationOnNegativeReturn: base.dynamicSpendingRules.skipInflationOnNegativeReturn ?? true,
+          ...(base.dynamicSpendingRules.minSafeWithdrawalRateFloorPercent !== undefined
+            ? {
+                minSafeWithdrawalRateFloorPercent: Math.min(
+                  15,
+                  Math.max(0, Number.isFinite(Number(base.dynamicSpendingRules.minSafeWithdrawalRateFloorPercent)) ? Number(base.dynamicSpendingRules.minSafeWithdrawalRateFloorPercent) : 0)
+                ),
+              }
+            : {}),
         }
       : undefined,
   };

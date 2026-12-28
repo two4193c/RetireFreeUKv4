@@ -407,12 +407,16 @@ export function runHistoricModelingSimulation(
         ? Math.max(0, partnerTaxThisYr.adjustedNetIncome ?? profile.partnerGrossAnnualSalary ?? 0)
         : 0;
 
-      const getAccessibleIsaNet = (owner: 'primary' | 'partner'): number => {
+      const getAccessibleIsaNet = (owner: 'primary' | 'partner', includePenalisedLisa: boolean = false): number => {
         if (owner === 'partner') {
-          const lisaNet = partnerAge >= LISA_PENALTY_FREE_AGE ? partnerLisaPot : partnerLisaPot * (1 - LISA_EARLY_WITHDRAWAL_PENALTY);
+          const lisaNet = partnerAge >= LISA_PENALTY_FREE_AGE
+            ? partnerLisaPot
+            : (includePenalisedLisa ? partnerLisaPot * (1 - LISA_EARLY_WITHDRAWAL_PENALTY) : 0);
           return partnerSsIsaPot + partnerCashIsaPot + lisaNet;
         }
-        const lisaNet = age >= LISA_PENALTY_FREE_AGE ? primaryLisaPot : primaryLisaPot * (1 - LISA_EARLY_WITHDRAWAL_PENALTY);
+        const lisaNet = age >= LISA_PENALTY_FREE_AGE
+          ? primaryLisaPot
+          : (includePenalisedLisa ? primaryLisaPot * (1 - LISA_EARLY_WITHDRAWAL_PENALTY) : 0);
         return primarySsIsaPot + primaryCashIsaPot + lisaNet;
       };
 
@@ -474,7 +478,13 @@ export function runHistoricModelingSimulation(
           if (partRem > 0) deductExplicit('cashGia', partRem, 'partner', true);
         }
       };
-      const deductExplicit = (potType: 'pension' | 'isa' | 'cashGia', amount: number, owner: 'primary' | 'partner', allowDipProtectedBuffer: boolean = false): { grossDrawn: number; netReceived: number } => {
+      const deductExplicit = (
+        potType: 'pension' | 'isa' | 'cashGia',
+        amount: number,
+        owner: 'primary' | 'partner',
+        allowDipProtectedBuffer: boolean = false,
+        allowPenalisedLisa: boolean = false
+      ): { grossDrawn: number; netReceived: number } => {
         if (amount <= 0) return { grossDrawn: 0, netReceived: 0 };
         if (potType === 'pension') {
           let actualDrawn = 0;
@@ -507,7 +517,7 @@ export function runHistoricModelingSimulation(
           pensionPot = primaryPensionPot + partnerPensionPot;
           return { grossDrawn: actualDrawn, netReceived: actualDrawn };
         } else if (potType === 'isa') {
-          // Draw S&S ISA -> Cash ISA -> LISA (with statutory 25% HMRC withdrawal penalty before age 60)
+          // Draw S&S ISA -> Cash ISA -> LISA (age >= 60 penalty-free; pre-60 LISA only when allowPenalisedLisa is true)
           const ownerAge = owner === 'partner' ? partnerAge : age;
           let remNet = amount;
           let grossDrawn = 0;
@@ -523,7 +533,7 @@ export function runHistoricModelingSimulation(
             remNet -= cashDraw;
             grossDrawn += cashDraw;
             netReceived += cashDraw;
-            if (remNet > 0 && primaryLisaPot > 0) {
+            if (remNet > 0 && primaryLisaPot > 0 && (ownerAge >= LISA_PENALTY_FREE_AGE || allowPenalisedLisa)) {
               const lisaDraw = computeLisaWithdrawalForNetNeed(remNet, primaryLisaPot, ownerAge);
               primaryLisaPot = Math.max(0, primaryLisaPot - lisaDraw.grossDrawn);
               grossDrawn += lisaDraw.grossDrawn;
@@ -540,7 +550,7 @@ export function runHistoricModelingSimulation(
             remNet -= cashDraw;
             grossDrawn += cashDraw;
             netReceived += cashDraw;
-            if (remNet > 0 && partnerLisaPot > 0) {
+            if (remNet > 0 && partnerLisaPot > 0 && (ownerAge >= LISA_PENALTY_FREE_AGE || allowPenalisedLisa)) {
               const lisaDraw = computeLisaWithdrawalForNetNeed(remNet, partnerLisaPot, ownerAge);
               partnerLisaPot = Math.max(0, partnerLisaPot - lisaDraw.grossDrawn);
               grossDrawn += lisaDraw.grossDrawn;
@@ -1967,9 +1977,15 @@ export function runHistoricModelingSimulation(
         remainingNeeded = Math.max(0, remainingNeeded - spendOffset);
         spentOrDebtThisYear -= spendOffset;
 
-        const executeDeduct = (potType: 'pension' | 'isa' | 'cashGia', amount: number, owner: 'primary' | 'partner', allowDipProtectedBuffer: boolean = false): number => {
+        const executeDeduct = (
+          potType: 'pension' | 'isa' | 'cashGia',
+          amount: number,
+          owner: 'primary' | 'partner',
+          allowDipProtectedBuffer: boolean = false,
+          allowPenalisedLisa: boolean = false
+        ): number => {
           if (amount <= 0) return 0;
-          const { grossDrawn, netReceived } = deductExplicit(potType, amount, owner, allowDipProtectedBuffer);
+          const { grossDrawn, netReceived } = deductExplicit(potType, amount, owner, allowDipProtectedBuffer, allowPenalisedLisa);
           drawdownThisYr += grossDrawn;
           return netReceived;
         };
@@ -2332,49 +2348,267 @@ export function runHistoricModelingSimulation(
         const primaryStrategy = getDrawdownStrategyForAge(profile, age, false);
         const partnerStrategy = profile.isCouplePlanning ? getDrawdownStrategyForAge(profile, partnerAge, true) : primaryStrategy;
 
-        let priAvailTotal = getAccessibleIsaNet('primary') + getSpendableCashGiaForOwner('primary') + (canAccessPension ? primaryPensionPot : 0);
-        let partAvailTotal = 0;
-        if (profile.isCouplePlanning && !partnerDead) {
-          partAvailTotal = getAccessibleIsaNet('partner') + getSpendableCashGiaForOwner('partner') + (partnerCanAccessPension ? partnerPensionPot : 0);
-        }
-
-        const totalAvail = priAvailTotal + partAvailTotal;
-        let priRatio = 1;
-        let partRatio = 0;
-        if (totalAvail > 0) {
-          priRatio = priAvailTotal / totalAvail;
-          partRatio = partAvailTotal / totalAvail;
-        }
-
-        let primaryNetNeeded = remainingNeeded * priRatio;
-        let partnerNetNeeded = remainingNeeded * partRatio;
-
-        let priAchieved = executeStrategyForOwner(primaryStrategy, 'primary', primaryNetNeeded);
+        let priAchieved = 0;
         let partAchieved = 0;
 
-        let primaryShortfall = primaryNetNeeded - priAchieved;
-        if (profile.isCouplePlanning && !partnerDead) {
-          partnerNetNeeded += Math.max(0, primaryShortfall);
-          partAchieved = executeStrategyForOwner(partnerStrategy, 'partner', partnerNetNeeded);
+        if (
+          profile.isCouplePlanning &&
+          !partnerDead &&
+          primaryStrategy === 'tax_optimizer' &&
+          partnerStrategy === 'tax_optimizer' &&
+          !isReinvestExcess &&
+          remainingNeeded > 0
+        ) {
+          // ENG-10: Joint 5-step household tax-band equalization matching taxOptimizerSolver.ts
+          const isPriScotJoint = profile.taxRegion === 'scotland';
+          const isPartScotJoint = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
+          const baseCalYrJoint = new Date().getFullYear();
+          const inflMultJoint = getTaxBandInflationMultiplier(profile, baseCalYrJoint + (age - safeCurrentAge), cumulativeInflationFactor, baseCalYrJoint);
+          const cbJoint = profile.customTaxBands;
+          const cEnabledJoint = cbJoint?.enabled;
+          const paBaseJoint = cEnabledJoint ? (cbJoint.personalAllowance ?? 12570) : 12570;
+          const singlePAJoint = paBaseJoint * inflMultJoint;
+          const rukBasicJoint = cEnabledJoint && cbJoint.basicRateThreshold != null ? cbJoint.basicRateThreshold : RUK_BASIC_THRESHOLD;
+          const scotIntJoint = cEnabledJoint && cbJoint.scotIntermediateThreshold != null ? cbJoint.scotIntermediateThreshold : SCOT_INTERMEDIATE_THRESHOLD;
+          const priBasicLimit = singlePAJoint + ((isPriScotJoint ? scotIntJoint : rukBasicJoint) * inflMultJoint);
+          const partBasicLimit = singlePAJoint + ((isPartScotJoint ? scotIntJoint : rukBasicJoint) * inflMultJoint);
 
-          let partnerShortfall = partnerNetNeeded - partAchieved;
-          if (partnerShortfall > 0) {
-            priAchieved += executeStrategyForOwner(primaryStrategy, 'primary', partnerShortfall);
+          const getGrossForTaxableTargetJoint = (
+            taxableTarget: number,
+            crystPot: number,
+            uncrystPot: number,
+            remainingLsa: number,
+            preferUfplsFirst: boolean
+          ): number => {
+            if (taxableTarget <= 0) return 0;
+            const uncrystWithPcls = Math.min(Math.max(0, uncrystPot), Math.max(0, remainingLsa) * 4);
+            const maxTaxableWithPcls = uncrystWithPcls * 0.75;
+            if (preferUfplsFirst) {
+              if (taxableTarget <= maxTaxableWithPcls) return taxableTarget / 0.75;
+              return uncrystWithPcls + (taxableTarget - maxTaxableWithPcls);
+            }
+            if (taxableTarget <= crystPot) return taxableTarget;
+            const remTaxable = taxableTarget - crystPot;
+            if (remTaxable <= maxTaxableWithPcls) return crystPot + (remTaxable / 0.75);
+            return crystPot + uncrystWithPcls + (remTaxable - maxTaxableWithPcls);
+          };
+
+          const drawPensionJoint = (grossNeeded: number, owner: 'primary' | 'partner'): { netDraw: number; actualDraw: number } => {
+            const avail = owner === 'primary' ? primaryPensionPot : partnerPensionPot;
+            const draw = Math.min(avail, grossNeeded);
+            if (draw <= 0) return { netDraw: 0, actualDraw: 0 };
+            const netDraw = approximateNetFromGrossForOwner(draw, owner);
+            executeDeduct('pension', draw, owner);
+            return { netDraw, actualDraw: draw };
+          };
+
+          let jointRem = remainingNeeded;
+          const priPreferUfpls = Boolean(profile.preferUfplsFromUncrystallised && canAccessPension);
+
+          const drawJointPensionBand = (priMaxGross: number, partMaxGross: number) => {
+            if (jointRem <= 0) return;
+            const priMaxNet = priMaxGross > 0 ? approximateNetFromGrossForOwner(priMaxGross, 'primary') : 0;
+            const partMaxNet = partMaxGross > 0 ? approximateNetFromGrossForOwner(partMaxGross, 'partner') : 0;
+            const totalBandNet = priMaxNet + partMaxNet;
+            if (totalBandNet <= 0) return;
+
+            if (totalBandNet <= jointRem) {
+              if (priMaxGross > 0) {
+                const { netDraw } = drawPensionJoint(priMaxGross, 'primary');
+                jointRem = Math.max(0, jointRem - netDraw);
+                priAchieved += netDraw;
+              }
+              if (partMaxGross > 0 && jointRem > 0) {
+                const { netDraw } = drawPensionJoint(partMaxGross, 'partner');
+                jointRem = Math.max(0, jointRem - netDraw);
+                partAchieved += netDraw;
+              }
+            } else {
+              let priDrawnGross = 0;
+              const priTargetNet = Math.min(priMaxNet, jointRem * (priMaxNet / totalBandNet));
+              if (priTargetNet > 0 && primaryPensionPot > 0) {
+                const g = Math.min(priMaxGross, getGrossPensionNeededForNetForOwner(priTargetNet, primaryPensionPot, 'primary'));
+                const { netDraw, actualDraw } = drawPensionJoint(g, 'primary');
+                priDrawnGross = actualDraw;
+                jointRem = Math.max(0, jointRem - netDraw);
+                priAchieved += netDraw;
+              }
+              if (partMaxGross > 0 && jointRem > 0 && partnerPensionPot > 0) {
+                const partTargetNet = Math.min(partMaxNet, jointRem);
+                const g = Math.min(partMaxGross, getGrossPensionNeededForNetForOwner(partTargetNet, partnerPensionPot, 'partner'));
+                const { netDraw } = drawPensionJoint(g, 'partner');
+                jointRem = Math.max(0, jointRem - netDraw);
+                partAchieved += netDraw;
+              }
+              const priLeftGross = Math.max(0, priMaxGross - priDrawnGross);
+              if (jointRem > 0.5 && priLeftGross > 0 && primaryPensionPot > 0) {
+                const g = Math.min(priLeftGross, getGrossPensionNeededForNetForOwner(jointRem, primaryPensionPot, 'primary'));
+                const { netDraw } = drawPensionJoint(g, 'primary');
+                jointRem = Math.max(0, jointRem - netDraw);
+                priAchieved += netDraw;
+              }
+            }
+          };
+
+          // Step 1: Both spouses' 0% Personal Allowance pension rooms (equalized, capped at remainingNeeded)
+          const priPaRoom = Math.max(0, singlePAJoint - (primaryGuaranteedIncome + primaryTaxableDrawnThisYear));
+          const partPaRoom = Math.max(0, singlePAJoint - (partnerWorkingGrossSalary + partnerGuaranteedIncome + partnerTaxableDrawnThisYear));
+          const priRemLsa1 = Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn);
+          const partRemLsa1 = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn);
+          const priMaxGrossPA = canAccessPension && primaryPensionPot > 0 && priPaRoom > 0
+            ? Math.min(primaryPensionPot, getGrossForTaxableTargetJoint(priPaRoom, primaryCrystallisedPot, primaryUncrystallisedPot, priRemLsa1, priPreferUfpls))
+            : 0;
+          const partMaxGrossPA = partnerCanAccessPension && partnerPensionPot > 0 && partPaRoom > 0
+            ? Math.min(partnerPensionPot, getGrossForTaxableTargetJoint(partPaRoom, partnerCrystallisedPot, partnerUncrystallisedPot, partRemLsa1, false))
+            : 0;
+          drawJointPensionBand(priMaxGrossPA, partMaxGrossPA);
+
+          // Step 2: Both spouses' 20% Basic Rate pension ceilings (equalized before either hits 40% Higher Rate)
+          if (jointRem > 0) {
+            const priBrRoom = Math.max(0, priBasicLimit - (primaryGuaranteedIncome + primaryTaxableDrawnThisYear));
+            const partBrRoom = Math.max(0, partBasicLimit - (partnerWorkingGrossSalary + partnerGuaranteedIncome + partnerTaxableDrawnThisYear));
+            const priRemLsa2 = Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn);
+            const partRemLsa2 = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn);
+            const priMaxGrossBR = canAccessPension && primaryPensionPot > 0 && priBrRoom > 0
+              ? Math.min(primaryPensionPot, getGrossForTaxableTargetJoint(priBrRoom, primaryCrystallisedPot, primaryUncrystallisedPot, priRemLsa2, priPreferUfpls))
+              : 0;
+            const partMaxGrossBR = partnerCanAccessPension && partnerPensionPot > 0 && partBrRoom > 0
+              ? Math.min(partnerPensionPot, getGrossForTaxableTargetJoint(partBrRoom, partnerCrystallisedPot, partnerUncrystallisedPot, partRemLsa2, false))
+              : 0;
+            drawJointPensionBand(priMaxGrossBR, partMaxGrossBR);
+          }
+
+          // Step 3: Both spouses' spendable Cash/GIA (above protected reserve), capped at remainingNeeded
+          if (jointRem > 0) {
+            const priCash = getSpendableCashGiaForOwner('primary');
+            const partCash = getSpendableCashGiaForOwner('partner');
+            const totalCash = priCash + partCash;
+            if (totalCash > 0) {
+              if (priCash > 0 && jointRem > 0) {
+                const draw = Math.min(priCash, jointRem * (priCash / totalCash));
+                executeDeduct('cashGia', draw, 'primary');
+                jointRem = Math.max(0, jointRem - draw);
+                priAchieved += draw;
+              }
+              if (partCash > 0 && jointRem > 0) {
+                const draw = Math.min(partCash, jointRem);
+                executeDeduct('cashGia', draw, 'partner');
+                jointRem = Math.max(0, jointRem - draw);
+                partAchieved += draw;
+              }
+              const priCashRem = getSpendableCashGiaForOwner('primary');
+              if (priCashRem > 0 && jointRem > 0) {
+                const draw = Math.min(priCashRem, jointRem);
+                executeDeduct('cashGia', draw, 'primary');
+                jointRem = Math.max(0, jointRem - draw);
+                priAchieved += draw;
+              }
+            }
+          }
+
+          // Step 4: Both spouses' penalty-free ISAs (S&S ISA + Cash ISA + LISA age >= 60), capped at remainingNeeded
+          if (jointRem > 0) {
+            const priIsaPf = getAccessibleIsaNet('primary', false);
+            const partIsaPf = getAccessibleIsaNet('partner', false);
+            const totalIsaPf = priIsaPf + partIsaPf;
+            if (totalIsaPf > 0) {
+              if (priIsaPf > 0 && jointRem > 0) {
+                const netDrawn = executeDeduct('isa', Math.min(priIsaPf, jointRem * (priIsaPf / totalIsaPf)), 'primary', false, false);
+                jointRem = Math.max(0, jointRem - netDrawn);
+                priAchieved += netDrawn;
+              }
+              if (partIsaPf > 0 && jointRem > 0) {
+                const netDrawn = executeDeduct('isa', Math.min(partIsaPf, jointRem), 'partner', false, false);
+                jointRem = Math.max(0, jointRem - netDrawn);
+                partAchieved += netDrawn;
+              }
+              const priIsaPfRem = getAccessibleIsaNet('primary', false);
+              if (priIsaPfRem > 0 && jointRem > 0) {
+                const netDrawn = executeDeduct('isa', Math.min(priIsaPfRem, jointRem), 'primary', false, false);
+                jointRem = Math.max(0, jointRem - netDrawn);
+                priAchieved += netDrawn;
+              }
+            }
+          }
+
+          // Step 5: Both spouses' Higher-Rate pension overflow (equalized 50/50 where possible)
+          if (jointRem > 0) {
+            const priHasP = canAccessPension && primaryPensionPot > 0;
+            const partHasP = partnerCanAccessPension && partnerPensionPot > 0;
+            if (priHasP && partHasP) {
+              const halfTarget = jointRem * 0.5;
+              const g1 = getGrossPensionNeededForNetForOwner(halfTarget, primaryPensionPot, 'primary');
+              const { netDraw: n1 } = drawPensionJoint(g1, 'primary');
+              jointRem = Math.max(0, jointRem - n1);
+              priAchieved += n1;
+              if (jointRem > 0 && partnerPensionPot > 0) {
+                const g2 = getGrossPensionNeededForNetForOwner(jointRem, partnerPensionPot, 'partner');
+                const { netDraw: n2 } = drawPensionJoint(g2, 'partner');
+                jointRem = Math.max(0, jointRem - n2);
+                partAchieved += n2;
+              }
+              if (jointRem > 0.5 && primaryPensionPot > 0) {
+                const g3 = getGrossPensionNeededForNetForOwner(jointRem, primaryPensionPot, 'primary');
+                const { netDraw: n3 } = drawPensionJoint(g3, 'primary');
+                jointRem = Math.max(0, jointRem - n3);
+                priAchieved += n3;
+              }
+            } else if (priHasP) {
+              const g = getGrossPensionNeededForNetForOwner(jointRem, primaryPensionPot, 'primary');
+              const { netDraw } = drawPensionJoint(g, 'primary');
+              jointRem = Math.max(0, jointRem - netDraw);
+              priAchieved += netDraw;
+            } else if (partHasP) {
+              const g = getGrossPensionNeededForNetForOwner(jointRem, partnerPensionPot, 'partner');
+              const { netDraw } = drawPensionJoint(g, 'partner');
+              jointRem = Math.max(0, jointRem - netDraw);
+              partAchieved += netDraw;
+            }
+          }
+        } else {
+          let priAvailTotal = getAccessibleIsaNet('primary') + getSpendableCashGiaForOwner('primary') + (canAccessPension ? primaryPensionPot : 0);
+          let partAvailTotal = 0;
+          if (profile.isCouplePlanning && !partnerDead) {
+            partAvailTotal = getAccessibleIsaNet('partner') + getSpendableCashGiaForOwner('partner') + (partnerCanAccessPension ? partnerPensionPot : 0);
+          }
+
+          const totalAvail = priAvailTotal + partAvailTotal;
+          let priRatio = 1;
+          let partRatio = 0;
+          if (totalAvail > 0) {
+            priRatio = priAvailTotal / totalAvail;
+            partRatio = partAvailTotal / totalAvail;
+          }
+
+          let primaryNetNeeded = remainingNeeded * priRatio;
+          let partnerNetNeeded = remainingNeeded * partRatio;
+
+          priAchieved = executeStrategyForOwner(primaryStrategy, 'primary', primaryNetNeeded);
+
+          let primaryShortfall = primaryNetNeeded - priAchieved;
+          if (profile.isCouplePlanning && !partnerDead) {
+            partnerNetNeeded += Math.max(0, primaryShortfall);
+            partAchieved = executeStrategyForOwner(partnerStrategy, 'partner', partnerNetNeeded);
+
+            let partnerShortfall = partnerNetNeeded - partAchieved;
+            if (partnerShortfall > 0) {
+              priAchieved += executeStrategyForOwner(primaryStrategy, 'primary', partnerShortfall);
+            }
           }
         }
 
         netDrawdownAchieved = priAchieved + partAchieved;
         let householdShortfall = remainingNeeded - netDrawdownAchieved;
 
-        // Household safety fallback: sweep ISAs, spendable Cash/GIA, accessible pensions, then last-resort protected Cash reserve
+        // Household safety fallback: sweep penalty-free ISAs, spendable Cash/GIA, accessible pensions, protected Cash reserve, then last-resort penalised pre-60 LISA
         if (householdShortfall > 0) {
           if (primaryIsaPot > 0 && householdShortfall > 0) {
-            const netDrawn = executeDeduct('isa', householdShortfall, 'primary');
+            const netDrawn = executeDeduct('isa', householdShortfall, 'primary', false, false);
             householdShortfall = Math.max(0, householdShortfall - netDrawn);
             priAchieved += netDrawn;
           }
           if (profile.isCouplePlanning && !partnerDead && partnerIsaPot > 0 && householdShortfall > 0) {
-            const netDrawn = executeDeduct('isa', householdShortfall, 'partner');
+            const netDrawn = executeDeduct('isa', householdShortfall, 'partner', false, false);
             householdShortfall = Math.max(0, householdShortfall - netDrawn);
             partAchieved += netDrawn;
           }
@@ -2412,7 +2646,7 @@ export function runHistoricModelingSimulation(
               partAchieved += netDraw;
             }
           }
-          // Last-resort dip into protected Cash reserve only after ISAs and accessible pensions are exhausted
+          // Last-resort dip into protected Cash reserve only after penalty-free ISAs and accessible pensions are exhausted
           if (householdShortfall > 0 && primaryCashGiaPot > 0) {
             const draw = Math.min(primaryCashGiaPot, householdShortfall);
             executeDeduct('cashGia', draw, 'primary', true);
@@ -2424,6 +2658,17 @@ export function runHistoricModelingSimulation(
             executeDeduct('cashGia', draw, 'partner', true);
             householdShortfall -= draw;
             partAchieved += draw;
+          }
+          // Final last-resort: penalised pre-60 LISA withdrawal (25% HMRC penalty) only if all penalty-free sources are exhausted
+          if (householdShortfall > 0 && primaryLisaPot > 0 && age < LISA_PENALTY_FREE_AGE) {
+            const netDrawn = executeDeduct('isa', householdShortfall, 'primary', false, true);
+            householdShortfall = Math.max(0, householdShortfall - netDrawn);
+            priAchieved += netDrawn;
+          }
+          if (householdShortfall > 0 && profile.isCouplePlanning && !partnerDead && partnerLisaPot > 0 && partnerAge < LISA_PENALTY_FREE_AGE) {
+            const netDrawn = executeDeduct('isa', householdShortfall, 'partner', false, true);
+            householdShortfall = Math.max(0, householdShortfall - netDrawn);
+            partAchieved += netDrawn;
           }
         }
         netDrawdownAchieved = priAchieved + partAchieved;

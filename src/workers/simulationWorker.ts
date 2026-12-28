@@ -1,5 +1,6 @@
 import {
   runMonteCarloSimulation,
+  warmMonteCarloShockMatrix,
   MonteCarloParams,
   MonteCarloResult,
 } from '../utils/monteCarloEngine';
@@ -16,6 +17,9 @@ import {
 import { UserProfile, InvestmentPots, TaxCalculationResult } from '../types';
 
 export type SimulationWorkerRequest =
+  | {
+      type: 'WARM';
+    }
   | {
       id: number;
       type: 'RUN_MONTE_CARLO';
@@ -71,6 +75,7 @@ export type SimulationWorkerResponse =
         baseResult: MonteCarloResult;
         stressedResult: MonteCarloResult;
         crashResult: MonteCarloResult;
+        fixedPlanResult: MonteCarloResult | null;
       };
     }
   | { id: number; type: 'RUN_HISTORIC_SUCCESS'; payload: HistoricSimulationSummary }
@@ -79,6 +84,10 @@ export type SimulationWorkerResponse =
 
 self.onmessage = (e: MessageEvent<SimulationWorkerRequest>) => {
   const msg = e.data;
+  if (msg.type === 'WARM') {
+    warmMonteCarloShockMatrix();
+    return;
+  }
   try {
     if (msg.type === 'RUN_MONTE_CARLO') {
       const { profile, pots, taxResult, params } = msg.payload;
@@ -119,11 +128,26 @@ self.onmessage = (e: MessageEvent<SimulationWorkerRequest>) => {
         marketScenario: 'early_crash',
         iterationSeed,
       });
+      const fixedPlanResult = profile.dynamicSpendingRules?.enabled
+        ? runMonteCarloSimulation(
+            {
+              ...profile,
+              dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false },
+            },
+            pots,
+            taxResult,
+            {
+              ...activeParams,
+              numSimulations: Math.min(2000, activeParams.numSimulations || 2000),
+              iterationSeed,
+            }
+          )
+        : null;
 
       const response: SimulationWorkerResponse = {
         id: msg.id,
         type: 'RUN_MONTE_CARLO_BUNDLE_SUCCESS',
-        payload: { mcResult, baseResult, stressedResult, crashResult },
+        payload: { mcResult, baseResult, stressedResult, crashResult, fixedPlanResult },
       };
       self.postMessage(response);
       return;

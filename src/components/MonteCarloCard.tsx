@@ -379,6 +379,8 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
   // "Full-Lifestyle Survival (No Cuts)" side by side.
   const fixedPlanResult = useMemo(() => {
     if (!taxResult || !profile.dynamicSpendingRules?.enabled) return null;
+    if (hasWebWorker && workerBundle) return workerBundle.fixedPlanResult ?? null;
+    if (hasWebWorker) return null;
     const fixedProfile: UserProfile = {
       ...profile,
       dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false },
@@ -388,7 +390,7 @@ export const MonteCarloCard: React.FC<MonteCarloCardProps> = ({
       numSimulations: Math.min(2000, params.numSimulations || 2000),
       iterationSeed,
     });
-  }, [profile, pots, taxResult, params, iterationSeed]);
+  }, [hasWebWorker, workerBundle, profile, pots, taxResult, params, iterationSeed]);
 
   const gkDeliveryInfo = useMemo(() => {
     const gk = mcResult?.dynamicSpendingSummary;

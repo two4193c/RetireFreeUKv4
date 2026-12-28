@@ -41,8 +41,13 @@ describe('Workstream 3: IFA Stochastic Parity, Triple Lock, LISA, PIP, LSDBA & E
         potReturnOverrides: {
           ...DEFAULT_PROFILE.potReturnOverrides!,
           enabled: true,
+          workplacePensionReturn: 0,
+          sippReturn: 0,
+          stocksAndSharesIsaReturn: 0,
           cashSavingsReturn: 0,
           cashIsaReturn: 0,
+          lisaReturn: 0,
+          giaReturn: 0,
         },
         drawdownStrategy: 'tax_optimizer',
         crystallisationMode: 'ufpls',
@@ -108,8 +113,13 @@ describe('Workstream 3: IFA Stochastic Parity, Triple Lock, LISA, PIP, LSDBA & E
         potReturnOverrides: {
           ...DEFAULT_PROFILE.potReturnOverrides!,
           enabled: true,
+          workplacePensionReturn: 0,
+          sippReturn: 0,
+          stocksAndSharesIsaReturn: 0,
           cashSavingsReturn: 0,
           cashIsaReturn: 0,
+          lisaReturn: 0,
+          giaReturn: 0,
         },
         drawdownStrategy: 'tax_optimizer',
         crystallisationMode: 'ufpls',
@@ -165,8 +175,13 @@ describe('Workstream 3: IFA Stochastic Parity, Triple Lock, LISA, PIP, LSDBA & E
         potReturnOverrides: {
           ...DEFAULT_PROFILE.potReturnOverrides!,
           enabled: true,
+          workplacePensionReturn: 0,
+          sippReturn: 0,
+          stocksAndSharesIsaReturn: 0,
           cashSavingsReturn: 0,
           cashIsaReturn: 0,
+          lisaReturn: 0,
+          giaReturn: 0,
         },
         drawdownStrategy: 'tax_optimizer',
         crystallisationMode: 'ufpls',
@@ -246,8 +261,13 @@ describe('Workstream 3: IFA Stochastic Parity, Triple Lock, LISA, PIP, LSDBA & E
         potReturnOverrides: {
           ...DEFAULT_PROFILE.potReturnOverrides!,
           enabled: true,
+          workplacePensionReturn: 0,
+          sippReturn: 0,
+          stocksAndSharesIsaReturn: 0,
           cashSavingsReturn: 0,
           cashIsaReturn: 0,
+          lisaReturn: 0,
+          giaReturn: 0,
         },
       };
       const mcOn = runMonteCarloSimulation(
@@ -612,6 +632,209 @@ describe('Workstream 3: IFA Stochastic Parity, Triple Lock, LISA, PIP, LSDBA & E
         tax
       );
       expect(withFallback.scorecard.guaranteedFloorCoveragePct).toBe(Math.round((12000 / 28000) * 100));
+    });
+  });
+
+  describe('ENG-10: Asymmetric couple tax_optimizer joint 5-step household band equalization parity', () => {
+    it('equalizes both spouses 0% PA and 20% Basic Rate pension bands before hitting Higher Rate across Deterministic, MC, and Historic', () => {
+      // Asymmetric couple: Primary has £500k pension + £0 cash/ISA; Partner has £80k pension + £0 cash/ISA.
+      // Household net need = £70,000 at age 60 (both retired, 0% return, 0% inflation, UFPLS).
+      // Under old pot-ratio split (86.2% / 13.8%): Primary got £60.3k net -> pushed Primary into 40% Higher Rate,
+      // while Partner only drew £9.7k net (wasting Partner's PA + 20% band!).
+      // Under joint 5-step equalization: BOTH spouses fill 0% PA (£16,760 gross each = £33,520 net) and share 20% BR
+      // (~£42.9k gross total for remaining £36.48k net), keeping BOTH strictly inside 20% Basic Rate -> total gross drawn ~£76.4k
+      // (total remaining pension ~£503.6k, vs ~£499k+ under 40% HR spill).
+      const coupleProfile: UserProfile = {
+        ...DEFAULT_PROFILE,
+        isCouplePlanning: true,
+        currentAge: 60,
+        targetRetirementAge: 60,
+        lifeExpectancyAge: 62,
+        partnerCurrentAge: 60,
+        partnerTargetRetirementAge: 60,
+        partnerLifeExpectancyAge: 62,
+        targetRetirementIncomeAnnual: 70000,
+        includeStatePension: false,
+        partnerIncludeStatePension: false,
+        expectedInflationRate: 0,
+        adjustForInflation: false,
+        expectedInvestmentReturn: 0,
+        postRetirementReturn: 0,
+        potReturnOverrides: {
+          ...DEFAULT_PROFILE.potReturnOverrides!,
+          enabled: true,
+          workplacePensionReturn: 0,
+          sippReturn: 0,
+          stocksAndSharesIsaReturn: 0,
+          cashSavingsReturn: 0,
+          cashIsaReturn: 0,
+          lisaReturn: 0,
+          giaReturn: 0,
+        },
+        drawdownStrategy: 'tax_optimizer',
+        partnerDrawdownStrategy: 'tax_optimizer',
+        crystallisationMode: 'ufpls',
+        takeLumpSumAtStart: false,
+        reinvestExcessDrawdown: false,
+        annuityExcessReinvestOption: 'none',
+        partnerPots: {
+          ...ZERO_POTS,
+          workplacePensionBalance: 80000,
+        },
+      };
+      const priPots: InvestmentPots = {
+        ...ZERO_POTS,
+        workplacePensionBalance: 500000,
+      };
+      const tax = calculateUKTax(coupleProfile, priPots);
+
+      const detProj = generateProjections(coupleProfile, priPots, tax);
+      const det60 = detProj.find((r) => r.age === 60)!;
+
+      const mcRes = runMonteCarloSimulation(coupleProfile, priPots, tax, { ...zeroVolParams, maxAge: 61 });
+      const mc60 = mcRes.agePercentiles.find((r) => r.age === 60)!;
+
+      const histRes = runHistoricModelingSimulation(coupleProfile, priPots, emptyTax, 61, {
+        equityPercent: 0,
+        bondPercent: 0,
+        cashPercent: 100,
+      });
+      const hist60 = histRes.runResults[0].trajectory[0];
+
+      // Total starting pension = £580,000. Both spouses staying inside 20% BR means:
+      // 0% PA: £16,760 * 2 = £33,520 gross -> £33,520 net.
+      // Remaining net = £36,480. In 20% BR with 25% UFPLS tax-free, effective tax rate = 15% (net = 85% of gross),
+      // so £36,480 / 0.85 = £42,918 gross -> total gross drawn = £76,438 -> remaining pension = £503,562!
+      const detEndPension = det60.pensionPot;
+      expect(detEndPension).toBeGreaterThan(502500);
+      expect(detEndPension).toBeLessThan(505000);
+
+      // MC must match Deterministic within £1,000 (proving zero Higher-Rate tax spill!)
+      expect(Math.abs(mc60.p50PensionPot - detEndPension)).toBeLessThan(1000);
+
+      // Historic (1950 cash return ~0.6% on £580k = ~£3.5k growth) must also stay closely aligned with no 40% HR spill
+      expect(hist60.pensionPot).toBeGreaterThan(502000);
+      expect(hist60.pensionPot).toBeLessThan(510000);
+    });
+  });
+
+  describe('ENG-11: Pre-60 LISA is NOT raided before penalty-free Cash or 0% PA pension', () => {
+    it('preserves pre-60 LISA under isa_first when penalty-free Cash Savings and accessible pension exist in both MC and Historic', () => {
+      const profile: UserProfile = {
+        ...DEFAULT_PROFILE,
+        currentAge: 58,
+        targetRetirementAge: 58,
+        lifeExpectancyAge: 60,
+        targetRetirementIncomeAnnual: 25000,
+        includeStatePension: false,
+        expectedInflationRate: 0,
+        adjustForInflation: false,
+        expectedInvestmentReturn: 0,
+        postRetirementReturn: 0,
+        potReturnOverrides: {
+          ...DEFAULT_PROFILE.potReturnOverrides!,
+          enabled: true,
+          workplacePensionReturn: 0,
+          sippReturn: 0,
+          stocksAndSharesIsaReturn: 0,
+          cashSavingsReturn: 0,
+          cashIsaReturn: 0,
+          lisaReturn: 0,
+          giaReturn: 0,
+        },
+        drawdownStrategy: 'isa_first',
+        crystallisationMode: 'ufpls',
+        takeLumpSumAtStart: false,
+        reinvestExcessDrawdown: false,
+        annuityExcessReinvestOption: 'none',
+      };
+      // £30k LISA (penalised before age 60!), £15k Cash Savings (penalty-free), £100k Pension (accessible at age 57/58!)
+      const pots: InvestmentPots = {
+        ...ZERO_POTS,
+        lisaBalance: 30000,
+        cashSavingsBalance: 15000,
+        workplacePensionBalance: 100000,
+      };
+      const tax = calculateUKTax(profile, pots);
+
+      const mcRes = runMonteCarloSimulation(profile, pots, tax, { ...zeroVolParams, maxAge: 59 });
+      const mc58 = mcRes.agePercentiles.find((r) => r.age === 58)!;
+
+      // Under ENG-11: LISA (£30k) MUST remain 100% untouched at age 58!
+      // Cash (£15k) is depleted first, then £10k net drawn from Pension (0% PA) -> £90k pension left.
+      expect(mc58.p50IsaPot).toBe(30000);
+      expect(mc58.p50CashGiaPot).toBe(0);
+      expect(mc58.p50PensionPot).toBeGreaterThan(89000);
+      expect(mc58.p50PensionPot).toBeLessThan(91000);
+
+      const histRes = runHistoricModelingSimulation(profile, pots, emptyTax, 59, {
+        equityPercent: 0,
+        bondPercent: 0,
+        cashPercent: 100,
+      });
+      const hist58 = histRes.runResults[0].trajectory[0];
+      // Historic: LISA (£30k + tiny 1950 cash growth) remains untouched; Cash Savings depleted; Pension drawn for remainder
+      expect(hist58.isaPot).toBeGreaterThanOrEqual(30000);
+      expect(hist58.cashGiaPot).toBeLessThan(500);
+      expect(hist58.pensionPot).toBeLessThan(92000);
+    });
+  });
+
+  describe('ENG-19: Survivor stress playbook respects protected LSDBA limits', () => {
+    it('uses getLsdbaLimit / getPartnerLsdbaLimit instead of hardcoded LSDBA_STANDARD_LIMIT for protected pensions', () => {
+      const baseProfile: UserProfile = {
+        ...DEFAULT_PROFILE,
+        isCouplePlanning: true,
+        currentAge: 65,
+        targetRetirementAge: 65,
+        lifeExpectancyAge: 90,
+        partnerCurrentAge: 65,
+        partnerTargetRetirementAge: 65,
+        partnerLifeExpectancyAge: 90,
+        targetRetirementIncomeAnnual: 30000,
+        expectedInflationRate: 0,
+        expectedInvestmentReturn: 0,
+        postRetirementReturn: 0,
+        lsaProtectionType: 'fixed_2014', // Protected LSDBA = £1,500,000
+        partnerLsaProtectionType: 'fixed_2014', // Protected LSDBA = £1,500,000
+        partnerPots: {
+          ...ZERO_POTS,
+          workplacePensionBalance: 1_200_000, // Above standard £1,073,100 but BELOW protected £1,500,000
+        },
+      };
+      const priPotsBelowProtected: InvestmentPots = {
+        ...ZERO_POTS,
+        workplacePensionBalance: 1_200_000, // Above standard £1,073,100 but BELOW protected £1,500,000
+      };
+
+      const scenariosBelow = computeSurvivorStressTests(baseProfile, priPotsBelowProtected);
+      const priDiesBelow = scenariosBelow.find((s) => s.deceasedOwner === 'primary' && s.deathAgePrimary < 75)!;
+      const partDiesBelow = scenariosBelow.find((s) => s.deceasedOwner === 'partner' && s.deathAgePrimary < 75)!;
+      expect(priDiesBelow.lsdbaNote).toBeUndefined();
+      expect(partDiesBelow.lsdbaNote).toBeUndefined();
+
+      // Now exceed protected £1,500,000 limit: note MUST trigger and cite £1,500,000 (not £1,073,100)
+      const scenariosAbove = computeSurvivorStressTests(
+        {
+          ...baseProfile,
+          partnerPots: {
+            ...ZERO_POTS,
+            workplacePensionBalance: 1_700_000,
+          },
+        },
+        {
+          ...ZERO_POTS,
+          workplacePensionBalance: 1_700_000,
+        }
+      );
+      const priDiesAbove = scenariosAbove.find((s) => s.deceasedOwner === 'primary' && s.deathAgePrimary < 75)!;
+      const partDiesAbove = scenariosAbove.find((s) => s.deceasedOwner === 'partner' && s.deathAgePrimary < 75)!;
+      expect(priDiesAbove.lsdbaNote).toBeDefined();
+      expect(priDiesAbove.lsdbaNote).toContain('1,500,000');
+      expect(priDiesAbove.lsdbaNote).not.toContain(LSDBA_STANDARD_LIMIT.toLocaleString());
+      expect(partDiesAbove.lsdbaNote).toBeDefined();
+      expect(partDiesAbove.lsdbaNote).toContain('1,500,000');
+      expect(partDiesAbove.lsdbaNote).not.toContain(LSDBA_STANDARD_LIMIT.toLocaleString());
     });
   });
 });

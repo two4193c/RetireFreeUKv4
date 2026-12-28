@@ -1,6 +1,5 @@
 import {
   runMonteCarloSimulation,
-  warmMonteCarloShockMatrix,
   MonteCarloParams,
   MonteCarloResult,
 } from '../utils/monteCarloEngine';
@@ -96,8 +95,10 @@ export function clearSimulationCache(): void {
 }
 
 export function warmSimulationWorker(): void {
-  warmMonteCarloShockMatrix();
-  getOrCreateWorker();
+  const worker = getOrCreateWorker();
+  if (worker) {
+    worker.postMessage({ type: 'WARM' });
+  }
 }
 
 export function runMonteCarloAsync(
@@ -140,6 +141,7 @@ export interface MonteCarloBundleResult {
   baseResult: MonteCarloResult;
   stressedResult: MonteCarloResult;
   crashResult: MonteCarloResult;
+  fixedPlanResult: MonteCarloResult | null;
 }
 
 export function runMonteCarloBundleAsync(
@@ -188,7 +190,22 @@ export function runMonteCarloBundleAsync(
       marketScenario: 'early_crash',
       iterationSeed,
     });
-    const bundle = { mcResult, baseResult, stressedResult, crashResult };
+    const fixedPlanResult = profile.dynamicSpendingRules?.enabled
+      ? runMonteCarloSimulation(
+          {
+            ...profile,
+            dynamicSpendingRules: { ...profile.dynamicSpendingRules, enabled: false },
+          },
+          pots,
+          taxResult,
+          {
+            ...activeParams,
+            numSimulations: Math.min(2000, activeParams.numSimulations || 2000),
+            iterationSeed,
+          }
+        )
+      : null;
+    const bundle = { mcResult, baseResult, stressedResult, crashResult, fixedPlanResult };
     setLru(mcBundleCache, bundleKey, bundle);
     return Promise.resolve(bundle);
   }

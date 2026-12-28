@@ -1,7 +1,7 @@
 import { InvestmentPots, UserProfile, YearProjection } from '../types';
-import { STATE_PENSION_FULL_ANNUAL, LSDBA_STANDARD_LIMIT } from '../config/ukTaxRates';
+import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { generateProjections, getProjectionEndAge } from './projectionEngine';
-import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit } from './ukTaxEngine';
+import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLsdbaLimit, getPartnerLsdbaLimit } from './ukTaxEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 
 export interface SensitivityRow {
@@ -766,9 +766,10 @@ export function computeSurvivorStressTests(
         const inheritedPartnerDcAtDeath = snapAtDeath?.partnerPensionPot ?? 0;
         const partnerLsaCap = getPartnerLsaLimit(profile);
         const partnerLsaUsed = Math.max(0, partnerLsaCap - (snapAtDeath?.partnerLsaRemaining ?? partnerLsaCap));
-        const partnerExceedsLsdba = isPre75 && (inheritedPartnerDcAtDeath + partnerLsaUsed > LSDBA_STANDARD_LIMIT);
+        const partnerLsdbaLimit = getPartnerLsdbaLimit(profile);
+        const partnerExceedsLsdba = isPre75 && (inheritedPartnerDcAtDeath + partnerLsaUsed > partnerLsdbaLimit);
         const lsdbaNote = partnerExceedsLsdba
-          ? `Beneficiary FAD avoids LSDBA (£${LSDBA_STANDARD_LIMIT.toLocaleString()}) lump-sum tax on £${Math.round(inheritedPartnerDcAtDeath).toLocaleString()} inherited DC`
+          ? `Beneficiary FAD avoids LSDBA (£${partnerLsdbaLimit.toLocaleString()}) lump-sum tax on £${Math.round(inheritedPartnerDcAtDeath).toLocaleString()} inherited DC`
           : undefined;
 
         return {
@@ -811,9 +812,10 @@ export function computeSurvivorStressTests(
       const inheritedPrimaryDcAtDeath = snapAtPriDeath?.primaryPensionPot ?? (snapAtPriDeath?.pensionPot || 0);
       const primaryLsaCap = getLsaLimit(profile);
       const primaryLsaUsed = Math.max(0, primaryLsaCap - (snapAtPriDeath?.primaryLsaRemaining ?? primaryLsaCap));
-      const primaryExceedsLsdba = isPre75 && (inheritedPrimaryDcAtDeath + primaryLsaUsed > LSDBA_STANDARD_LIMIT);
+      const primaryLsdbaLimit = getLsdbaLimit(profile);
+      const primaryExceedsLsdba = isPre75 && (inheritedPrimaryDcAtDeath + primaryLsaUsed > primaryLsdbaLimit);
       const priLsdbaNote = primaryExceedsLsdba
-        ? `Beneficiary FAD avoids LSDBA (£${LSDBA_STANDARD_LIMIT.toLocaleString()}) lump-sum tax on £${Math.round(inheritedPrimaryDcAtDeath).toLocaleString()} inherited DC`
+        ? `Beneficiary FAD avoids LSDBA (£${primaryLsdbaLimit.toLocaleString()}) lump-sum tax on £${Math.round(inheritedPrimaryDcAtDeath).toLocaleString()} inherited DC`
         : undefined;
 
       return {

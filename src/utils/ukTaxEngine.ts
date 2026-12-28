@@ -298,7 +298,7 @@ export function evaluateNmpaStatus(
     return { accessAge: NMPA_CURRENT, isTransitionalCohort: false, isTransitionalLockedOut: false };
   }
 
-  const dobStr = isPartner ? (profile.partnerDateOfBirth ?? profile.dateOfBirth) : profile.dateOfBirth;
+  const dobStr = isPartner ? profile.partnerDateOfBirth : profile.dateOfBirth;
   const dob = parseUtcIsoDate(dobStr);
   if (dob) {
     if (dob.ms < NMPA_TRANSITIONAL_COHORT_START_MS) {

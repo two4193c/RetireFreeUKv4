@@ -3,7 +3,7 @@ import { DEFAULT_IHT_SETTINGS } from './defaultData';
 import { getRemainingMortgageAtAge } from './mortgageEngine';
 import { getEffectiveDecumulationReturn } from './assetAllocation';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
-import { getLsdbaLimit } from './ukTaxEngine';
+import { getLsdbaLimit, getPartnerLsdbaLimit } from './ukTaxEngine';
 import {
   LSDBA_STANDARD_LIMIT,
   BPR_STANDARD_CAP_INDIVIDUAL,
@@ -371,7 +371,9 @@ export function calculateIhtAtAge(
   // FA 2004 s.637R / HMRC PTM174300: Lump Sum & Death Benefit Allowance (LSDBA, standard £1,073,100)
   // Pre-75 death lump sums exceeding remaining LSDBA incur Income Tax at beneficiary's marginal rate.
   // (Designating to Beneficiary Flexi-Access Drawdown avoids LSDBA testing under ITEPA 2003 s.579CZA.)
-  const defaultLsdba = getLsdbaLimit(profile) || LSDBA_STANDARD_LIMIT;
+  const defaultLsdba = isCouple
+    ? (getLsdbaLimit(profile) || LSDBA_STANDARD_LIMIT) + (getPartnerLsdbaLimit(profile) || LSDBA_STANDARD_LIMIT)
+    : (getLsdbaLimit(profile) || LSDBA_STANDARD_LIMIT);
   const lsdbaRemaining =
     projectionRow?.totalLsdbaRemaining !== undefined
       ? Math.max(0, Math.round(projectionRow.totalLsdbaRemaining))

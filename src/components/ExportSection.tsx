@@ -5,7 +5,7 @@ import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, DEFAULT_MORTGAGE, DEFAULT_INVESTMEN
 import { calculateGiltLadder } from '../utils/giltLadderEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
 import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X } from 'lucide-react';
-import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getTaxBandInflationMultiplier, buildLsaAudit } from '../utils/ukTaxEngine';
+import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getTaxBandInflationMultiplier, buildLsaAudit, getLsdbaLimit, getPartnerLsdbaLimit } from '../utils/ukTaxEngine';
 import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '../utils/assetAllocation';
 import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
 import { getRecommendedAllocationVolatility } from '../utils/monteCarloEngine';
@@ -4369,9 +4369,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         renderMemberCrystAuditTable(true);
       }
 
-      // LSDBA (£1,073,100) Death Benefit Allowance Disclosure Box (Section 10)
+      // LSDBA (FA 2004 s.637R) Death Benefit Allowance Disclosure Box (Section 10)
       {
-        const LSDBA_STANDARD_CAP = 1073100;
+        const priLsdbaCap = getLsdbaLimit(profile);
         const priLsaCapSec10 = primaryMaxPcls.lsaLimit || 268275;
         const priMinLsaRem = Math.max(
           0,
@@ -4380,10 +4380,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           )
         );
         const priLifetimeTaxFreeUsed = Math.max(0, Math.round(priLsaCapSec10 - priMinLsaRem));
-        const priLsdbaRem = Math.max(0, LSDBA_STANDARD_CAP - priLifetimeTaxFreeUsed);
+        const terminalRowSec10 = projections[projections.length - 1];
+        const priLsdbaRem =
+          terminalRowSec10?.primaryLsdbaRemaining !== undefined
+            ? Math.max(0, Math.round(terminalRowSec10.primaryLsdbaRemaining))
+            : Math.max(0, priLsdbaCap - priLifetimeTaxFreeUsed);
 
-        let lsdbaMemberSummary = `${primaryName}: Est. Remaining LSDBA £${priLsdbaRem.toLocaleString()} (Standard Cap £1,073,100 less £${priLifetimeTaxFreeUsed.toLocaleString()} lifetime tax-free lump sums).`;
+        let lsdbaMemberSummary = `${primaryName}: Est. Remaining LSDBA £${priLsdbaRem.toLocaleString()} (Cap £${priLsdbaCap.toLocaleString()} less £${priLifetimeTaxFreeUsed.toLocaleString()} lifetime tax-free lump sums).`;
         if (profile.isCouplePlanning) {
+          const partLsdbaCap = getPartnerLsdbaLimit(profile);
           const partLsaCapSec10 = partnerMaxPcls.lsaLimit || 268275;
           const partMinLsaRem = Math.max(
             0,
@@ -4392,11 +4397,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             )
           );
           const partLifetimeTaxFreeUsed = Math.max(0, Math.round(partLsaCapSec10 - partMinLsaRem));
-          const partLsdbaRem = Math.max(0, LSDBA_STANDARD_CAP - partLifetimeTaxFreeUsed);
-          lsdbaMemberSummary += `  |  ${partnerName || 'Partner'}: Est. Remaining LSDBA £${partLsdbaRem.toLocaleString()} (less £${partLifetimeTaxFreeUsed.toLocaleString()} tax-free lump sums).`;
+          const partLsdbaRem =
+            terminalRowSec10?.partnerLsdbaRemaining !== undefined
+              ? Math.max(0, Math.round(terminalRowSec10.partnerLsdbaRemaining))
+              : Math.max(0, partLsdbaCap - partLifetimeTaxFreeUsed);
+          lsdbaMemberSummary += `  |  ${partnerName || 'Partner'}: Est. Remaining LSDBA £${partLsdbaRem.toLocaleString()} (Cap £${partLsdbaCap.toLocaleString()} less £${partLifetimeTaxFreeUsed.toLocaleString()} tax-free lump sums).`;
         }
 
-        const lsdbaText = `Lump Sum & Death Benefit Allowance (LSDBA — £1,073,100 Statutory Cap): ${lsdbaMemberSummary} Lifetime tax-free lump sums (PCLS, DB lump sums & UFPLS tax-free cash) reduce LSDBA £1-for-£1. Crucially, designating pre-75 DC death benefits to Beneficiary Flexi-Access Drawdown (FAD) avoids LSDBA lump-sum tax testing (whereas pre-75 lump sums exceeding remaining LSDBA are taxed at the beneficiary's marginal income tax rate).`;
+        const lsdbaText = `Lump Sum & Death Benefit Allowance (LSDBA — Statutory Cap): ${lsdbaMemberSummary} Lifetime tax-free lump sums (PCLS, DB lump sums & UFPLS tax-free cash) reduce LSDBA £1-for-£1. Crucially, designating pre-75 DC death benefits to Beneficiary Flexi-Access Drawdown (FAD) avoids LSDBA lump-sum tax testing (whereas pre-75 lump sums exceeding remaining LSDBA are taxed at the beneficiary's marginal income tax rate).`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.7);
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(6.5);
         const lsdbaLines: string[] = doc.splitTextToSize(lsdbaText, 174);
@@ -4670,10 +4680,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       p3Y += 7.5;
 
       // 1. KPI Strip (5 Pill Boxes)
+      const kpiPaBase = profile.customTaxBands?.enabled ? (profile.customTaxBands.personalAllowance ?? 12570) : 12570;
+      const kpiPaHousehold = Math.round(kpiPaBase * (profile.isCouplePlanning ? 2 : 1));
       const optKpis = [
         { label: 'Lifetime Tax Saved', val: `£${Math.round(optTaxSaved).toLocaleString()}`, sub: 'vs naive 20% flat gross*', color: [245, 158, 11] },
         { label: 'Avg Effective Tax Rate', val: `${optAvgRate.toFixed(1)}%`, sub: 'across retirement', color: [14, 165, 233] },
-        { label: 'PA Capture Rate', val: `${optPaRate.toFixed(1)}%`, sub: '£12,570 utilized', color: [16, 185, 129] },
+        { label: 'PA Capture Rate', val: `${optPaRate.toFixed(1)}%`, sub: `£${kpiPaHousehold.toLocaleString()} utilized`, color: [16, 185, 129] },
         { label: profile.isCouplePlanning ? 'Couple Income Balance' : 'Tax Bracket Smoothing', val: profile.isCouplePlanning ? `±${(optCoupleBalance ?? 0).toFixed(1)}%` : 'Optimized', sub: profile.isCouplePlanning ? 'deviation from 50/50' : '40% cliff bypass', color: [139, 92, 246] },
         { label: `MC Success Rate (${pdfMcRuns})`, val: `${optMcSuccess}%`, sub: 'solvency probability', color: [99, 102, 241] },
       ];
@@ -4944,8 +4956,13 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         const inflFD = Math.pow(1 + (profile.expectedInflationRate || 2.5) / 100, yrsFromNowD);
         const bandIndexMult = getTaxBandInflationMultiplier(profile, baseCalYrOpt + yrsFromNowD, inflFD, baseCalYrOpt);
         const coupleMult = profile.isCouplePlanning ? 2 : 1;
-        const effPaCap = 12570 * bandIndexMult * coupleMult;
-        const effBasicCeil = 50270 * bandIndexMult * coupleMult;
+        const paBaseD = profile.customTaxBands?.enabled ? (profile.customTaxBands.personalAllowance ?? 12570) : 12570;
+        const isScotOpt = profile.taxRegion === 'scotland';
+        const basicWidthD = profile.customTaxBands?.enabled
+          ? (isScotOpt ? (profile.customTaxBands.scotIntermediateThreshold ?? 31092) : (profile.customTaxBands.basicRateThreshold ?? 37700))
+          : (isScotOpt ? 31092 : 37700);
+        const effPaCap = paBaseD * bandIndexMult * coupleMult;
+        const effBasicCeil = (paBaseD + basicWidthD) * bandIndexMult * coupleMult;
         const paD = Math.min(taxableIncomeD, effPaCap);
         const basicD = Math.min(Math.max(0, taxableIncomeD - effPaCap), effBasicCeil - effPaCap);
         const highD = Math.max(0, taxableIncomeD - effBasicCeil);
@@ -9827,13 +9844,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // Milestone Estate Table Header (Ages 80, 90, 100)
       doc.setFillColor(30, 41, 59);
       doc.rect(14, mc3Y, 182, 6.5, 'F');
+      const ihtHorizonAge = Math.min(100, projections[projections.length - 1]?.age || 100);
+      const ihtHorizonLabel = ihtHorizonAge >= 100 ? 'Age 100 (Century)' : `Age ${ihtHorizonAge} (Horizon)`;
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
       doc.text('Estate Parameter / Milestone Age', 18, mc3Y + 4.5);
       doc.text('Age 80', 115, mc3Y + 4.5, { align: 'right' });
       doc.text('Age 90', 153, mc3Y + 4.5, { align: 'right' });
-      doc.text('Age 100 (Century)', 192, mc3Y + 4.5, { align: 'right' });
+      doc.text(ihtHorizonLabel, 192, mc3Y + 4.5, { align: 'right' });
 
       mc3Y += 6.5;
       doc.setFont('helvetica', 'normal');
@@ -9865,13 +9884,15 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           netPassed: res.netPassedToHeirs,
           cumGifting: res.cumulativeAnnualGifting,
           isSpouse: res.isSpouseTransfer,
+          applicableIhtRatePct: Math.round(((secondDeathRes?.applicableIhtRate ?? res.applicableIhtRate) || 0.40) * 100),
+          post75PenTax: secondDeathRes ? secondDeathRes.post75BeneficiaryIncomeTax : res.post75BeneficiaryIncomeTax,
           secondDeathIht: secondDeathRes?.netIhtLiability ?? 0,
         };
       };
 
       const iht80 = calcIhtForAge(80);
       const iht90 = calcIhtForAge(90);
-      const iht100 = calcIhtForAge(100);
+      const iht100 = calcIhtForAge(ihtHorizonAge);
 
       const formatRnrbCell = (val: number, statusLabel: string): string => {
         if (val > 0) return `£${Math.round(val).toLocaleString()}`;
@@ -9900,9 +9921,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       const post75RatePdf = ihtSettings.post75BeneficiaryTaxRate ?? 0.20;
       const post75BandLabelPdf = post75RatePdf >= 0.45 ? '45% Add.' : post75RatePdf >= 0.40 ? '40% Higher' : '20% Basic';
-      const post75PenTax80 = Math.round(iht80.pen * (heirIht80 > 0 ? 0.60 : 1.0) * post75RatePdf);
-      const post75PenTax90 = Math.round(iht90.pen * (heirIht90 > 0 ? 0.60 : 1.0) * post75RatePdf);
-      const post75PenTax100 = Math.round(iht100.pen * (heirIht100 > 0 ? 0.60 : 1.0) * post75RatePdf);
+      const post75PenTax80 = iht80.post75PenTax;
+      const post75PenTax90 = iht90.post75PenTax;
+      const post75PenTax100 = iht100.post75PenTax;
+      const ihtRateLbl = `${iht100.applicableIhtRatePct}%`;
       const showPost75PenTax =
         ihtSettings.includePensionsInEstate && (post75PenTax80 > 0 || post75PenTax90 > 0 || post75PenTax100 > 0);
 
@@ -9946,17 +9968,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         { label: 'Total Available Allowances (NRB + RNRB)', a80: iht80.totAllow, a90: iht90.totAllow, a100: iht100.totAllow },
         ...(iht80.isSpouse
           ? [
-              { label: 'Est. 40% IHT (1st Death, Spousal Exempt)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax },
-              { label: 'Est. 40% IHT (2nd Death, Passing to Heirs)', a80: iht80.secondDeathIht, a90: iht90.secondDeathIht, a100: iht100.secondDeathIht, isTax: true },
+              { label: `Est. ${ihtRateLbl} IHT (1st Death, Spousal Exempt)`, a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax },
+              { label: `Est. ${ihtRateLbl} IHT (2nd Death, Passing to Heirs)`, a80: iht80.secondDeathIht, a90: iht90.secondDeathIht, a100: iht100.secondDeathIht, isTax: true },
             ]
           : [
-              { label: 'Estimated 40% Inheritance Tax (IHT)', a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
+              { label: `Estimated ${ihtRateLbl} Inheritance Tax (IHT)`, a80: iht80.ihtTax, a90: iht90.ihtTax, a100: iht100.ihtTax, isTax: true },
             ]),
         ...(showPost75PenTax
           ? [{ label: `Est. Post-75 Beneficiary Pension Tax (${post75BandLabelPdf})*`, a80: post75PenTax80, a90: post75PenTax90, a100: post75PenTax100, isTax: true }]
           : []),
         { label: iht80.isSpouse ? 'True Net Estate to Heirs (2nd Death, Nom.)' : showPost75PenTax ? 'True Net Estate After IHT & Pension Tax (Nom.)' : 'Net Wealth Inherited by Heirs (Nominal £)', a80: trueNet80, a90: trueNet90, a100: trueNet100, isNet: true },
-        { label: iht80.isSpouse ? "True Net Estate to Heirs (2nd Death, Today's £)" : showPost75PenTax ? "True Net Estate Inherited (Today's £ Real)" : "Net Wealth Inherited (Today's £ Real)", a80: deflateIht(trueNet80, 80), a90: deflateIht(trueNet90, 90), a100: deflateIht(trueNet100, 100) },
+        { label: iht80.isSpouse ? "True Net Estate to Heirs (2nd Death, Today's £)" : showPost75PenTax ? "True Net Estate Inherited (Today's £ Real)" : "Net Wealth Inherited (Today's £ Real)", a80: deflateIht(trueNet80, 80), a90: deflateIht(trueNet90, 90), a100: deflateIht(trueNet100, ihtHorizonAge) },
       ];
 
       ihtTableRows.forEach((row, rIdx) => {
@@ -10174,28 +10196,36 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         mc3Y += pipBoxH + 3;
       }
 
-      // LSDBA (£1,073,100) Estate & Pre-75 Death Benefit Disclosure (Section 16 / IHT)
+      // LSDBA (FA 2004 s.637R) Estate & Pre-75 Death Benefit Disclosure (Section 16 / IHT)
       {
-        const LSDBA_CAP_IHT = 1073100;
+        const priLsdbaCapIht = getLsdbaLimit(profile);
         const priLsaLimIht = primaryMaxPcls.lsaLimit || 268275;
         const priMinLsaIht = Math.max(
           0,
           Math.round((projections || []).reduce((m, r) => Math.min(m, r.primaryLsaRemaining ?? priLsaLimIht), priLsaLimIht))
         );
         const priTaxFreeTakenIht = Math.max(0, Math.round(priLsaLimIht - priMinLsaIht));
-        const priLsdbaRemIht = Math.max(0, LSDBA_CAP_IHT - priTaxFreeTakenIht);
-        let lsdbaIhtSummary = `${primaryName} Est. Remaining LSDBA: £${priLsdbaRemIht.toLocaleString()}`;
+        const termRowIht = projections[projections.length - 1];
+        const priLsdbaRemIht =
+          termRowIht?.primaryLsdbaRemaining !== undefined
+            ? Math.max(0, Math.round(termRowIht.primaryLsdbaRemaining))
+            : Math.max(0, priLsdbaCapIht - priTaxFreeTakenIht);
+        let lsdbaIhtSummary = `${primaryName} Est. Remaining LSDBA: £${priLsdbaRemIht.toLocaleString()} (Cap £${priLsdbaCapIht.toLocaleString()})`;
         if (profile.isCouplePlanning) {
+          const partLsdbaCapIht = getPartnerLsdbaLimit(profile);
           const partLsaLimIht = partnerMaxPcls.lsaLimit || 268275;
           const partMinLsaIht = Math.max(
             0,
             Math.round((projections || []).reduce((m, r) => Math.min(m, r.partnerLsaRemaining ?? partLsaLimIht), partLsaLimIht))
           );
           const partTaxFreeTakenIht = Math.max(0, Math.round(partLsaLimIht - partMinLsaIht));
-          const partLsdbaRemIht = Math.max(0, LSDBA_CAP_IHT - partTaxFreeTakenIht);
-          lsdbaIhtSummary += `  |  ${partnerName || 'Partner'} Est. Remaining LSDBA: £${partLsdbaRemIht.toLocaleString()}`;
+          const partLsdbaRemIht =
+            termRowIht?.partnerLsdbaRemaining !== undefined
+              ? Math.max(0, Math.round(termRowIht.partnerLsdbaRemaining))
+              : Math.max(0, partLsdbaCapIht - partTaxFreeTakenIht);
+          lsdbaIhtSummary += `  |  ${partnerName || 'Partner'} Est. Remaining LSDBA: £${partLsdbaRemIht.toLocaleString()} (Cap £${partLsdbaCapIht.toLocaleString()})`;
         }
-        const lsdbaIhtText = `LSDBA (£1,073,100) Pre-75 Pension Death Benefit Disclosure: ${lsdbaIhtSummary} (standard £1,073,100 cap reduced £1-for-£1 by lifetime tax-free lump sums). Designating pre-75 DC pension death benefits to Beneficiary Flexi-Access Drawdown (FAD) avoids LSDBA lump-sum tax testing, preserving income-tax-free beneficiary drawdown alongside Finance Act 2026 s.71 estate planning.`;
+        const lsdbaIhtText = `LSDBA Pre-75 Pension Death Benefit Disclosure: ${lsdbaIhtSummary} (cap reduced £1-for-£1 by lifetime tax-free lump sums). Designating pre-75 DC pension death benefits to Beneficiary Flexi-Access Drawdown (FAD) avoids LSDBA lump-sum tax testing, preserving income-tax-free beneficiary drawdown alongside Finance Act 2026 s.71 estate planning.`;
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(6.7);
         const lsdbaIhtLines: string[] = doc.splitTextToSize(lsdbaIhtText, 174);
@@ -10219,10 +10249,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       // Long-Term Care (LTC) Funding Risk & Shock Sensitivity Box (FCA Consumer Duty)
       {
-        const termRealNet100 = deflateIht(trueNet100, 100);
-        const postLtc3Yr = Math.max(0, termRealNet100 - 180000);
-        const postLtc5Yr = Math.max(0, termRealNet100 - 300000);
-        const ltcText = `Long-Term Care (LTC) Funding Risk & Sensitivity Caveat: Age-100 terminal wealth & IHT estimates above assume ZERO residential or nursing care depletion. Self-funded UK residential/nursing care typically costs ~£60,000/yr (Today's £ real) — a 3-to-5 year late-life care shock represents £180,000–£300,000 (Today's £) of capital drawdown (illustrative net Age-100 estate impact: £${termRealNet100.toLocaleString()} -> £${postLtc3Yr.toLocaleString()} after 3 yrs / £${postLtc5Yr.toLocaleString()} after 5 yrs, Today's £, before any IHT reduction on spent capital). Maintain liquid reserves or consider immediate-needs care planning in later life.`;
+        const termRealNetHorizon = deflateIht(trueNet100, ihtHorizonAge);
+        const postLtc3Yr = Math.max(0, termRealNetHorizon - 180000);
+        const postLtc5Yr = Math.max(0, termRealNetHorizon - 300000);
+        const hasCareLifeEvent = (profile.decumulationLifeEvents || []).some(
+          (e) => e.enabled && e.type === 'expense' && /care|nursing|assisted/i.test(e.name || '')
+        );
+        const careBaselineNote = hasCareLifeEvent
+          ? `Age-${ihtHorizonAge} terminal wealth & IHT estimates above include your explicitly modelled care life event(s), shown alongside this additional illustrative sensitivity.`
+          : `Age-${ihtHorizonAge} terminal wealth & IHT estimates above assume ZERO residential or nursing care depletion.`;
+        const ltcText = `Long-Term Care (LTC) Funding Risk & Sensitivity Caveat: ${careBaselineNote} Self-funded UK residential/nursing care typically costs ~£60,000/yr (Today's £ real) — a 3-to-5 year late-life care shock represents £180,000–£300,000 (Today's £) of capital drawdown (illustrative net Age-${ihtHorizonAge} estate impact: £${termRealNetHorizon.toLocaleString()} -> £${postLtc3Yr.toLocaleString()} after 3 yrs / £${postLtc5Yr.toLocaleString()} after 5 yrs, Today's £, before any IHT reduction on spent capital). Maintain liquid reserves or consider immediate-needs care planning in later life.`;
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(6.7);
         const ltcLines: string[] = doc.splitTextToSize(ltcText, 174);

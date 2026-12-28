@@ -83,8 +83,14 @@ async function startServer() {
         });
       }
 
-      // Use custom API key strictly from request header (never req.body) or fall back to env
+      // When using a server-side GEMINI_API_KEY without a user-supplied header key, restrict cross-origin browser calls to local origins
       const headerApiKey = typeof req.headers['x-gemini-api-key'] === 'string' ? req.headers['x-gemini-api-key'].trim() : '';
+      const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      if (!headerApiKey && process.env.GEMINI_API_KEY && originHeader && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(originHeader)) {
+        return res.status(403).json({
+          error: 'Forbidden origin for server-managed Gemini API key.',
+        });
+      }
       const apiKey = headerApiKey || process.env.GEMINI_API_KEY;
       if (!apiKey) {
         return res.status(400).json({

@@ -25,8 +25,30 @@ function evalExcelFormula(
     expr = expr.split(k).join(rep);
   }
 
-  // Replace Excel SUMIFS(...) / SUMPRODUCT(...) expressions not in cellValues if any remain
-  // (for targeted formula tests, callers supply exact values or substitute SUMIFS expressions directly)
+  // Replace remaining SUMPRODUCT(...) / SUMIFS(...) calls (e.g. £0 tax-free fixed income in zero-stream test fixtures) with 0
+  const stripExcelAgg = (src: string, fnName: string): string => {
+    let out = src;
+    const token = `${fnName}(`;
+    let idx = out.indexOf(token);
+    while (idx !== -1) {
+      let depth = 0;
+      let end = idx + token.length;
+      for (let i = idx + token.length - 1; i < out.length; i++) {
+        if (out[i] === '(') depth++;
+        else if (out[i] === ')') {
+          depth--;
+          if (depth === 0) {
+            end = i + 1;
+            break;
+          }
+        }
+      }
+      out = out.slice(0, idx) + '0' + out.slice(end);
+      idx = out.indexOf(token);
+    }
+    return out;
+  };
+  expr = stripExcelAgg(stripExcelAgg(expr, 'SUMPRODUCT'), 'SUMIFS');
   expr = expr
     .replace(/\^/g, '**')
     .replace(/(?<![<>!=])=(?!=)/g, '===');
@@ -619,6 +641,12 @@ describe('excelFormulaExporter - comprehensive formula regression suite', () => 
     // Shortfall £7,270 must trigger Higher-Rate pension overflow (+£7,270 / 0.6 = +£12,116.67 => £62,386.67 total taxable)!
     const drawRegimeC = evalExcelFormula(cleanO5, { ...baseCtx, F5: 140000, AB4: 10000, AA4: 10000 });
     expect(drawRegimeC).toBeCloseTo(50270 + 7270 / 0.6, 2);
+
+    // Regime D (ENG-01): Uncrystallised UFPLS (X4=£400k, Y4=£0) with £45k per-person net target (F5=£90k)
+    // Exact UFPLS taxable draw = £12,570 + (£45,000 - £16,760) / (1/3 + 0.8) ≈ £37,488 (NOT £50,270!)
+    const drawRegimeD = evalExcelFormula(cleanO5, { ...baseCtx, F5: 90000, X4: 400000, Y4: 0 });
+    expect(drawRegimeD).toBeGreaterThan(37400);
+    expect(drawRegimeD).toBeLessThan(37600);
 
     // 3. Cash/GIA (AB5) is drawn BEFORE ISA (AA5) under tax_optimizer
     //    Cash deducts MIN(MAX(0, AB4), remainingShortfall); ISA deducts MAX(0, remainingShortfall - MAX(0, AB4))
