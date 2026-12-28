@@ -5463,8 +5463,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       }
       const minNetChangePctPdf = swrChartData.reduce((m, d) => Math.min(m, d.netWealthChangePct), 0);
       const maxNetChangePctPdf = swrChartData.reduce((m, d) => Math.max(m, d.netWealthChangePct), 0);
+      const maxGrossPensionWrPdf = swrChartData.reduce((m, d) => Math.max(m, d.grossPensionWrPct), 0);
 
-      const swrYMax = Math.min(25, Math.max(8, Math.ceil((Math.max(peakSwrItem.effectiveSwr, maxNetChangePctPdf) * 1.25) / 2) * 2));
+      const rawSwrPeakY = Math.max(peakSwrItem.effectiveSwr, maxNetChangePctPdf, Math.min(20, maxGrossPensionWrPdf));
+      const swrYMax = Math.min(24, Math.max(8, Math.ceil((rawSwrPeakY * 1.18) / 2) * 2));
       const swrYMin = minNetChangePctPdf < 0 ? Math.max(-16, Math.floor((minNetChangePctPdf * 1.15) / 2) * 2) : 0;
 
       doc.setTextColor(slateDark[0], slateDark[1], slateDark[2]);
@@ -5504,19 +5506,32 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       p3Y += 4.5 + swrSubLines.length * 3.4;
 
-      const swrBoxH = 68;
+      const swrBoxH = 84;
+      if (p3Y + swrBoxH > 272) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Retirement Strategy & Withdrawal Rate Trajectory', curPageNum);
+        p3Y = 24;
+      }
       const swrBoxY = p3Y;
       doc.setFillColor(248, 250, 252);
       doc.roundedRect(14, swrBoxY, 182, swrBoxH, 3, 3, 'F');
       doc.setDrawColor(203, 213, 225);
       doc.roundedRect(14, swrBoxY, 182, swrBoxH, 3, 3, 'D');
 
-      const chartLeft = 32;
-      const chartRight = 186;
+      const chartLeft = 30;
+      const chartRight = 191;
       const chartWidth = chartRight - chartLeft;
-      const chartTop = swrBoxY + 7;
-      const chartBottom = swrBoxY + 52;
+      const chartTop = swrBoxY + 10;
+      const chartBottom = swrBoxY + 57;
       const chartHeight = chartBottom - chartTop;
+
+      // White inner plot canvas for crisp contrast
+      doc.setFillColor(255, 255, 255);
+      doc.rect(chartLeft, chartTop, chartWidth, chartHeight, 'F');
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.25);
+      doc.rect(chartLeft, chartTop, chartWidth, chartHeight, 'D');
 
       const swrYRange = Math.max(1, swrYMax - swrYMin);
       const getSwrY = (val: number) => {
@@ -5525,79 +5540,47 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         return chartBottom - norm * chartHeight;
       };
 
-      // Bottom Axis Line & 0% Baseline
-      const yZero = getSwrY(0);
-      doc.setDrawColor(148, 163, 184);
-      doc.setLineWidth(0.35);
-      doc.line(chartLeft, yZero, chartRight, yZero);
-      doc.setFontSize(6.2);
+      // Clean evenly-spaced horizontal gridlines & right-aligned Y-axis numeric labels (zero collision)
+      const yStep = swrYRange > 14 ? 4 : 2;
+      doc.setFontSize(5.8);
       doc.setFont('helvetica', 'normal');
-      doc.setTextColor(100, 116, 139);
-      doc.text('0.0%', 16, yZero + 1);
-
-      if (swrYMin < 0) {
-        doc.setDrawColor(226, 232, 240);
-        doc.setLineWidth(0.25);
-        doc.line(chartLeft, chartBottom, chartRight, chartBottom);
-        doc.text(`${swrYMin.toFixed(1)}%`, 16, chartBottom + 1);
+      for (let yTick = Math.ceil(swrYMin / yStep) * yStep; yTick <= swrYMax; yTick += yStep) {
+        const ty = getSwrY(yTick);
+        doc.setDrawColor(yTick === 0 ? 148 : 241, yTick === 0 ? 163 : 245, yTick === 0 ? 184 : 249);
+        doc.setLineWidth(yTick === 0 ? 0.35 : 0.25);
+        doc.line(chartLeft, ty, chartRight, ty);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`${yTick.toFixed(0)}%`, chartLeft - 2, ty + 1.4, { align: 'right' });
       }
 
-      // Top Scale Line
-      const topY = getSwrY(swrYMax);
-      doc.setDrawColor(226, 232, 240);
-      doc.line(chartLeft, topY, chartRight, topY);
-      doc.text(`${swrYMax.toFixed(1)}%`, 16, topY + 1);
-
-      // 2.8% UK FIRE Benchmark (Indigo dashed)
-      const y28Val = 2.8 <= swrYMax ? getSwrY(2.8) : null;
-      const y35Val = 3.5 <= swrYMax ? getSwrY(3.5) : null;
-      const y50Val = 5.0 <= swrYMax ? getSwrY(5.0) : null;
-      const swrLabelsTight = y28Val !== null && y35Val !== null && Math.abs(y28Val - y35Val) < 3.5;
-      const swrUpperTight = y35Val !== null && y50Val !== null && Math.abs(y50Val - y35Val) < 3.8;
-
-      if (y28Val !== null) {
-        const y28 = y28Val;
-        doc.setDrawColor(99, 102, 241);
-        doc.setLineWidth(0.25);
-        for (let dx = chartLeft; dx < chartRight; dx += 4) {
-          doc.line(dx, y28, Math.min(dx + 2.5, chartRight), y28);
-        }
-        doc.setTextColor(99, 102, 241);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(5.5);
-        doc.text('2.8% UK FIRE', 16, swrLabelsTight ? y28 + 2.8 : y28 + 1);
-      }
-
-      // 3.5% UK Standard Safe Rate (Emerald dashed)
-      if (y35Val !== null) {
-        const y35 = y35Val;
+      // Benchmark reference lines (right-aligned inline tags so left Y-axis stays uncluttered)
+      if (3.5 <= swrYMax) {
+        const y35 = getSwrY(3.5);
         doc.setDrawColor(16, 185, 129);
-        doc.setLineWidth(0.35);
-        for (let dx = chartLeft; dx < chartRight; dx += 4) {
-          doc.line(dx, y35, Math.min(dx + 2.5, chartRight), y35);
+        doc.setLineWidth(0.32);
+        for (let dx = chartLeft; dx < chartRight; dx += 3.5) {
+          doc.line(dx, y35, Math.min(dx + 2.0, chartRight), y35);
         }
-        doc.setTextColor(16, 185, 129);
+        doc.setTextColor(5, 150, 105);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(5.5);
-        const lbl35Y = swrUpperTight ? y35 + 0.5 : (swrLabelsTight ? y35 - 0.6 : y35 + 1);
-        doc.text('3.5% UK SWR', 16, lbl35Y);
+        doc.setFontSize(5.2);
+        doc.text('3.5% UK Safe', chartRight - 1.2, y35 - 0.9, { align: 'right' });
       }
 
-      // 5.0% Danger Zone (Rose dashed)
-      if (y50Val !== null) {
-        const y50 = y50Val;
+      if (5.0 <= swrYMax) {
+        const y50 = getSwrY(5.0);
         doc.setDrawColor(244, 63, 94);
-        doc.setLineWidth(0.35);
-        for (let dx = chartLeft; dx < chartRight; dx += 4) {
-          doc.line(dx, y50, Math.min(dx + 2.5, chartRight), y50);
+        doc.setLineWidth(0.32);
+        for (let dx = chartLeft; dx < chartRight; dx += 3.5) {
+          doc.line(dx, y50, Math.min(dx + 2.0, chartRight), y50);
         }
         doc.setTextColor(225, 29, 72);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(5.5);
-        doc.text('5.0% Danger', 16, swrUpperTight ? y50 - 1.5 : y50 + 1);
+        doc.setFontSize(5.2);
+        doc.text('5.0% Risk', chartRight - 1.2, y50 - 0.9, { align: 'right' });
       }
 
-      // X-Axis Age Ticks & Trajectory Curve
+      // X-Axis Age Ticks & Milestone Vertical Guides (OUT-16)
       const minSwrAge = swrChartData.length > 0 ? swrChartData[0].age : targetAge;
       const maxSwrAge = swrChartData.length > 0 ? swrChartData[swrChartData.length - 1].age : horizonAge;
       const swrAgeSpan = Math.max(1, maxSwrAge - minSwrAge);
@@ -5607,54 +5590,54 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         return chartLeft + pct * chartWidth;
       };
 
+      const milestonesSwr = [
+        { age: primaryAccessAge, label: `NMPA ${primaryAccessAge}` },
+        { age: profile.statePensionAge || 67, label: `SPA ${profile.statePensionAge || 67}` },
+      ].filter((m) => m.age > minSwrAge && m.age < maxSwrAge);
+      milestonesSwr.forEach((m) => {
+        const mx = getAgeX(m.age);
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.25);
+        for (let dy = chartTop; dy < chartBottom; dy += 2.8) {
+          doc.line(mx, dy, mx, Math.min(dy + 1.5, chartBottom));
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.0);
+        doc.setTextColor(100, 116, 139);
+        doc.text(m.label, mx, chartTop - 1.6, { align: 'center' });
+      });
+
       const tickAges = [
         minSwrAge,
         Math.min(maxSwrAge, minSwrAge + 5),
         profile.statePensionAge || 67,
         75,
-        80,
+        85,
         maxSwrAge,
       ].filter((a, idx, arr) => a >= minSwrAge && a <= maxSwrAge && arr.indexOf(a) === idx).sort((a, b) => a - b);
 
       doc.setDrawColor(203, 213, 225);
-      doc.setFontSize(6.5);
+      doc.setFontSize(5.8);
       doc.setTextColor(100, 116, 139);
       doc.setFont('helvetica', 'normal');
       tickAges.forEach((tAge) => {
         const tx = getAgeX(tAge);
-        doc.line(tx, chartBottom, tx, chartBottom + 2.5);
-        doc.text(`Age ${tAge}`, tx - 5, chartBottom + 5.5);
+        doc.line(tx, chartBottom, tx, chartBottom + 2.0);
+        doc.text(`Age ${tAge}`, tx, chartBottom + 4.8, { align: 'center' });
       });
 
       // Plot Trajectory Curve Lines & Points
       if (swrChartData.length > 1) {
         // 1. Net Wealth Change % (Growth - Drawdown) Curve (Teal)
         doc.setDrawColor(13, 148, 136);
-        doc.setLineWidth(0.7);
+        doc.setLineWidth(0.65);
         for (let i = 0; i < swrChartData.length - 1; i++) {
           const p1 = swrChartData[i];
           const p2 = swrChartData[i + 1];
           doc.line(getAgeX(p1.age), getSwrY(p1.netWealthChangePct), getAgeX(p2.age), getSwrY(p2.netWealthChangePct));
         }
-        swrChartData.forEach((pt) => {
-          doc.setFillColor(13, 148, 136);
-          doc.circle(getAgeX(pt.age), getSwrY(pt.netWealthChangePct), 0.55, 'F');
-        });
 
-        // 2. Effective Withdrawal Rate (SWR %) Curve (Indigo)
-        doc.setDrawColor(99, 102, 241);
-        doc.setLineWidth(0.85);
-        for (let i = 0; i < swrChartData.length - 1; i++) {
-          const p1 = swrChartData[i];
-          const p2 = swrChartData[i + 1];
-          const x1 = getAgeX(p1.age);
-          const y1 = getSwrY(p1.effectiveSwr);
-          const x2 = getAgeX(p2.age);
-          const y2 = getSwrY(p2.effectiveSwr);
-          doc.line(x1, y1, x2, y2);
-        }
-
-        // Draw Gross Pension Withdrawal Rate % (Amber dashed, incl. internal PCLS->ISA transfers) — OUT-08
+        // 2. Gross Pension Withdrawal Rate % (Amber dashed, incl. internal PCLS->ISA transfers) — OUT-08
         doc.setDrawColor(217, 119, 6);
         doc.setLineWidth(0.5);
         for (let i = 0; i < swrChartData.length - 1; i++) {
@@ -5665,7 +5648,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.line(x1, y1, (x1 + x2) / 2, (y1 + y2) / 2);
         }
 
-        // Draw Net Consumption Funding Rate % (Slate-Violet thin line, excl. transfers & tax) — OUT-08
+        // 3. Net Consumption Funding Rate % (Violet thin line, excl. transfers & tax) — OUT-08
         doc.setDrawColor(124, 58, 237);
         doc.setLineWidth(0.45);
         for (let i = 0; i < swrChartData.length - 1; i++) {
@@ -5676,65 +5659,65 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           doc.line(x1, y1, x2, y2);
         }
 
-        // Draw Data Markers
-        swrChartData.forEach((pt) => {
-          const px = getAgeX(pt.age);
-          const py = getSwrY(pt.effectiveSwr);
-          doc.setFillColor(99, 102, 241);
-          doc.circle(px, py, 0.7, 'F');
+        // 4. Economic Withdrawal Rate (SWR %) Primary Curve (Indigo bold)
+        doc.setDrawColor(79, 70, 229);
+        doc.setLineWidth(0.95);
+        for (let i = 0; i < swrChartData.length - 1; i++) {
+          const p1 = swrChartData[i];
+          const p2 = swrChartData[i + 1];
+          doc.line(getAgeX(p1.age), getSwrY(p1.effectiveSwr), getAgeX(p2.age), getSwrY(p2.effectiveSwr));
+        }
+        swrChartData.forEach((pt, idx) => {
+          if (idx % 2 === 0 || pt.age === peakSwrItem.age) {
+            doc.setFillColor(79, 70, 229);
+            doc.circle(getAgeX(pt.age), getSwrY(pt.effectiveSwr), pt.age === peakSwrItem.age ? 0.95 : 0.55, 'F');
+          }
         });
 
-        // Peak Pill Highlight
+        // Clean Top-Right Peak Badge inside plot header (never collides with curves)
         if (peakSwrItem.effectiveSwr > 0) {
-          const peakX = getAgeX(peakSwrItem.age);
-          const peakY = getSwrY(peakSwrItem.effectiveSwr);
+          const badgeW = 44;
+          const badgeX = chartRight - badgeW;
+          const badgeY = swrBoxY + 2.6;
           doc.setFillColor(238, 242, 255);
           doc.setDrawColor(99, 102, 241);
-          doc.setLineWidth(0.4);
-          doc.roundedRect(peakX - 14, Math.max(swrBoxY + 3, peakY - 6.5), 28, 4.8, 1, 1, 'FD');
+          doc.setLineWidth(0.35);
+          doc.roundedRect(badgeX, badgeY, badgeW, 5.2, 1.2, 1.2, 'FD');
           doc.setTextColor(67, 56, 202);
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(5.5);
-          doc.text(`Peak: ${peakSwrItem.effectiveSwr}% (Age ${peakSwrItem.age})`, peakX - 12.5, Math.max(swrBoxY + 3, peakY - 6.5) + 3.4);
+          doc.text(`Peak Econ. SWR: ${peakSwrItem.effectiveSwr}% (Age ${peakSwrItem.age})`, badgeX + badgeW / 2, badgeY + 3.6, { align: 'center' });
         }
       }
 
-      // Legend Strip (OUT-08: 3 Distinct Withdrawal Series + Net Portfolio Change)
-      const legY = swrBoxY + 58.5;
-      doc.setFontSize(5.6);
+      // Spacious Legend Strip (Row 1: 4 plotted curves; Row 2: concise definitions)
+      const legY = swrBoxY + 67;
+      doc.setFontSize(5.8);
       doc.setFont('helvetica', 'bold');
-      doc.setTextColor(71, 85, 105);
+      doc.setTextColor(51, 65, 85);
 
-      doc.setFillColor(99, 102, 241);
-      doc.rect(17, legY, 4, 1.3, 'F');
-      doc.text('Economic SWR', 22, legY + 1.3);
-
-      doc.setFillColor(217, 119, 6);
-      doc.rect(46, legY, 4, 1.3, 'F');
-      doc.text('Gross Pension WR', 51, legY + 1.3);
-
-      doc.setFillColor(124, 58, 237);
-      doc.rect(81, legY, 4, 1.3, 'F');
-      doc.text('Net Consump. Fund %', 86, legY + 1.3);
-
-      doc.setFillColor(13, 148, 136);
-      doc.rect(121, legY, 4, 1.3, 'F');
-      doc.text('Net Portf. Chg', 126, legY + 1.3);
-
-      doc.setFillColor(16, 185, 129);
-      doc.rect(152, legY, 3.5, 0.9, 'F');
-      doc.text('3.5% Safe', 156.5, legY + 1.3);
-
-      doc.setFillColor(244, 63, 94);
-      doc.rect(173, legY, 3.5, 0.9, 'F');
-      doc.text('5% Risk', 177.5, legY + 1.3);
+      const swrLegendItems: Array<{ label: string; color: [number, number, number]; x: number }> = [
+        { label: 'Economic SWR % (Excl. PCLS->ISA)', color: [79, 70, 229], x: 17 },
+        { label: 'Gross Pension WR % (Incl. PCLS)', color: [217, 119, 6], x: 70 },
+        { label: 'Net Consump. Funding %', color: [124, 58, 237], x: 121 },
+        { label: 'Net Portf. Change %', color: [13, 148, 136], x: 160 },
+      ];
+      swrLegendItems.forEach((item) => {
+        doc.setFillColor(item.color[0], item.color[1], item.color[2]);
+        doc.rect(item.x, legY, 3.8, 1.4, 'F');
+        doc.text(item.label, item.x + 4.8, legY + 1.4);
+      });
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(5.1);
+      doc.setFontSize(5.2);
       doc.setTextColor(100, 116, 139);
-      doc.text('Economic SWR = external portfolio outflows (excl. PCLS->ISA) / opening pot; Gross Pension WR = all pension outflows incl. transfers; Net Consump. = portfolio-funded spend excl. tax/transfers.', 17, legY + 5.2);
+      const swrDefLines = doc.splitTextToSize(
+        'Definitions: Economic SWR = external portfolio outflows (excl. PCLS->ISA transfers, incl. gilt principal) / opening pot; Gross Pension WR = all pension outflows incl. internal PCLS transfers; Net Consumption Funding = portfolio-funded spending excl. tax & transfers.',
+        174
+      );
+      doc.text(swrDefLines, 17, legY + 5.6);
 
-      p3Y += swrBoxH + 3.5;
+      p3Y += swrBoxH + 4;
 
       // OUT-10: Compact Annual Tax-Efficiency Dashboard (Milestone Retirement Years)
       {
@@ -11100,109 +11083,157 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
       hY += histBoxH + 5;
 
-      // Chart 1: 75 Start Year Sequences Ending Wealth Distribution (Bar Visual — Flexible Plan)
+      // Chart 1 & 1b: 75 Start Year Sequences Ending Wealth Distribution (Flexible Plan + Fixed Spending Plan)
       const fmtHistAxisMoney = (v: number) => {
         if (v >= 1_000_000) return `£${(v / 1_000_000).toFixed(1)}m`;
         return `£${Math.round(v / 1000)}k`;
       };
 
-      doc.setFillColor(30, 41, 59);
-      doc.rect(14, hY, 182, 6, 'F');
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(7.6);
-      doc.setFont('helvetica', 'bold');
-      doc.text('Chart: Final Real Wealth Across 75 Historical Sequence Start Years (1950 - 2024, Flexible Plan)', 18, hY + 4.2);
-
-      hY += 6;
-      const barBoxH = 65;
-      doc.setFillColor(255, 255, 255);
-      doc.rect(14, hY, 182, barBoxH, 'F');
-      doc.setDrawColor(226, 232, 240);
-      doc.rect(14, hY, 182, barBoxH, 'D');
-
-      // Draw Bars (exact match to matrix Final Real Wealth & status colours)
-      const maxRealVal = Math.max(...historicSim.runResults.map((r) => r.finalRealBalance), 500000);
-      const numHistoricRuns = historicSim.runResults.length || 75;
-      const barXStart = 26;
-      const barPlotW = 164;
-      const barW = barPlotW / numHistoricRuns;
-      const barYBase = hY + barBoxH - 12;
-      const maxBarH = barBoxH - 23;
-
-      // Gridlines & right-aligned Y-axis labels (zero overlap with bar 0)
-      doc.setDrawColor(241, 245, 249);
-      doc.setLineWidth(0.3);
-      [0, 0.25, 0.5, 0.75, 1.0].forEach((ratio) => {
-        const gridY = barYBase - ratio * maxBarH;
-        doc.line(barXStart, gridY, barXStart + barPlotW, gridY);
-        doc.setFontSize(5.4);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(148, 163, 184);
-        doc.text(fmtHistAxisMoney(ratio * maxRealVal), barXStart - 1.5, gridY + 1.4, { align: 'right' });
-      });
-
-      historicSim.runResults.forEach((res, i) => {
-        const x = barXStart + i * barW;
-        const bH = res.finalRealBalance > 0 ? Math.max(0.8, (res.finalRealBalance / maxRealVal) * maxBarH) : 0;
-        const bY = barYBase - bH;
-
-        if (bH > 0) {
-          if (res.isSuccess) {
-            doc.setFillColor(16, 185, 129); // emerald: Sustained
-          } else if ((res.depletedAtAge !== null && res.depletedAtAge < primaryAccessAge) || res.minPotBalance > 1000) {
-            doc.setFillColor(217, 119, 6); // amber: Bridge Gap
-          } else {
-            doc.setFillColor(225, 29, 72); // rose: Depleted
-          }
-          doc.rect(x + 0.12, bY, Math.max(0.4, barW - 0.24), bH, 'F');
+      const renderHistoric75BarChart = (
+        simData: typeof historicSim,
+        chartTitle: string
+      ) => {
+        const barBoxH = 65;
+        if (hY + 6 + barBoxH > 272) {
+          doc.addPage();
+          curPageNum++;
+          renderPageHeader('Historical Sequence Backtest Charts (1950 - 2024)', curPageNum);
+          hY = 24;
         }
+        doc.setFillColor(30, 41, 59);
+        doc.rect(14, hY, 182, 6, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(7.6);
+        doc.setFont('helvetica', 'bold');
+        doc.text(chartTitle, 18, hY + 4.2);
 
-        // Year labels on x-axis every 10 years (skip 2020 so 2024 doesn't crowd it)
-        if ((i % 10 === 0 && i < numHistoricRuns - 6) || i === numHistoricRuns - 1) {
+        hY += 6;
+        doc.setFillColor(255, 255, 255);
+        doc.rect(14, hY, 182, barBoxH, 'F');
+        doc.setDrawColor(226, 232, 240);
+        doc.rect(14, hY, 182, barBoxH, 'D');
+
+        const maxRealVal = Math.max(...simData.runResults.map((r) => r.finalRealBalance), 500000);
+        const numHistoricRuns = simData.runResults.length || 75;
+        const barXStart = 26;
+        const barPlotW = 164;
+        const barW = barPlotW / numHistoricRuns;
+        const barYBase = hY + barBoxH - 12;
+        const maxBarH = barBoxH - 23;
+
+        // Gridlines & right-aligned Y-axis labels
+        doc.setDrawColor(241, 245, 249);
+        doc.setLineWidth(0.3);
+        [0, 0.25, 0.5, 0.75, 1.0].forEach((ratio) => {
+          const gridY = barYBase - ratio * maxBarH;
+          doc.line(barXStart, gridY, barXStart + barPlotW, gridY);
           doc.setFontSize(5.4);
           doc.setFont('helvetica', 'normal');
+          doc.setTextColor(148, 163, 184);
+          doc.text(fmtHistAxisMoney(ratio * maxRealVal), barXStart - 1.5, gridY + 1.4, { align: 'right' });
+        });
+
+        // Subtle vertical divider separating Observed Complete (<= wrapCutoffYr) vs Circularly Wrapped (> wrapCutoffYr)
+        const cutoffIdx = simData.runResults.findIndex((r) => r.startYear > wrapCutoffYr);
+        if (cutoffIdx > 0 && cutoffIdx < numHistoricRuns) {
+          const divX = barXStart + cutoffIdx * barW;
+          doc.setDrawColor(148, 163, 184);
+          doc.setLineWidth(0.25);
+          for (let dy = barYBase - maxBarH; dy < barYBase; dy += 2.6) {
+            doc.line(divX, dy, divX, Math.min(dy + 1.4, barYBase));
+          }
+          doc.setFontSize(4.9);
+          doc.setFont('helvetica', 'italic');
           doc.setTextColor(100, 116, 139);
-          doc.text(`${res.startYear}`, Math.max(barXStart, Math.min(barXStart + barPlotW - 5, x)), barYBase + 4.8);
+          doc.text('Observed', divX - 1.5, barYBase - maxBarH + 2.5, { align: 'right' });
+          doc.text('Wrapped', divX + 1.5, barYBase - maxBarH + 2.5, { align: 'left' });
         }
-      });
 
-      // Median P50 reference line across Chart 1
-      if (historicSim.medianFinalReal > 0 && historicSim.medianFinalReal <= maxRealVal) {
-        const medY = barYBase - (historicSim.medianFinalReal / maxRealVal) * maxBarH;
-        doc.setDrawColor(37, 99, 235);
-        doc.setLineWidth(0.45);
-        if (typeof (doc as unknown as { setLineDashPattern?: (p: number[], ph: number) => void }).setLineDashPattern === 'function') {
-          (doc as unknown as { setLineDashPattern: (p: number[], ph: number) => void }).setLineDashPattern([1.5, 1.2], 0);
+        simData.runResults.forEach((res, i) => {
+          const x = barXStart + i * barW;
+          const bH = res.finalRealBalance > 0 ? Math.max(0.8, (res.finalRealBalance / maxRealVal) * maxBarH) : 0;
+          const bY = barYBase - bH;
+
+          if (bH > 0) {
+            if (res.isSuccess) {
+              doc.setFillColor(16, 185, 129); // emerald: Sustained
+            } else if ((res.depletedAtAge !== null && res.depletedAtAge < primaryAccessAge) || res.minPotBalance > 1000) {
+              doc.setFillColor(217, 119, 6); // amber: Bridge Gap
+            } else {
+              doc.setFillColor(225, 29, 72); // rose: Depleted
+            }
+            doc.rect(x + 0.12, bY, Math.max(0.4, barW - 0.24), bH, 'F');
+          } else if (!res.isSuccess) {
+            // Visible rose marker on baseline for £0 depleted sequences
+            doc.setFillColor(225, 29, 72);
+            doc.rect(x + 0.12, barYBase - 1.4, Math.max(0.5, barW - 0.24), 1.4, 'F');
+          }
+
+          // Year labels on x-axis every 10 years
+          if ((i % 10 === 0 && i < numHistoricRuns - 6) || i === numHistoricRuns - 1) {
+            doc.setFontSize(5.4);
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(100, 116, 139);
+            doc.text(`${res.startYear}`, Math.max(barXStart, Math.min(barXStart + barPlotW - 5, x)), barYBase + 4.8);
+          }
+        });
+
+        // Median P50 reference line
+        if (simData.medianFinalReal > 0 && simData.medianFinalReal <= maxRealVal) {
+          const medY = barYBase - (simData.medianFinalReal / maxRealVal) * maxBarH;
+          doc.setDrawColor(37, 99, 235);
+          doc.setLineWidth(0.45);
+          if (typeof (doc as unknown as { setLineDashPattern?: (p: number[], ph: number) => void }).setLineDashPattern === 'function') {
+            (doc as unknown as { setLineDashPattern: (p: number[], ph: number) => void }).setLineDashPattern([1.5, 1.2], 0);
+          }
+          doc.line(barXStart, medY, barXStart + barPlotW, medY);
+          if (typeof (doc as unknown as { setLineDashPattern?: (p: number[], ph: number) => void }).setLineDashPattern === 'function') {
+            (doc as unknown as { setLineDashPattern: (p: number[], ph: number) => void }).setLineDashPattern([], 0);
+          }
+          doc.setLineWidth(0.2);
         }
-        doc.line(barXStart, medY, barXStart + barPlotW, medY);
-        if (typeof (doc as unknown as { setLineDashPattern?: (p: number[], ph: number) => void }).setLineDashPattern === 'function') {
-          (doc as unknown as { setLineDashPattern: (p: number[], ph: number) => void }).setLineDashPattern([], 0);
-        }
-        doc.setLineWidth(0.2);
+
+        // Legend & Survival Badge at top-right
+        const c1HistLeg = [
+          { label: 'Sustained', color: [16, 185, 129] as [number, number, number], x: 76 },
+          { label: 'Bridge Gap', color: [217, 119, 6] as [number, number, number], x: 98 },
+          { label: 'Depleted', color: [225, 29, 72] as [number, number, number], x: 122 },
+          { label: `Median (${fmtHistAxisMoney(simData.medianFinalReal)})`, color: [37, 99, 235] as [number, number, number], x: 142 },
+          { label: `Surv: ${simData.successRate.toFixed(1)}%`, color: [30, 41, 59] as [number, number, number], x: 171 },
+        ];
+        doc.setFontSize(5.2);
+        doc.setFont('helvetica', 'bold');
+        c1HistLeg.forEach((lg) => {
+          doc.setFillColor(lg.color[0], lg.color[1], lg.color[2]);
+          doc.rect(lg.x, hY + 3.2, 2.0, 2.0, 'F');
+          doc.setTextColor(51, 65, 85);
+          doc.text(lg.label, lg.x + 2.8, hY + 5.0);
+        });
+
+        // Baseline
+        doc.setDrawColor(100, 116, 139);
+        doc.setLineWidth(0.5);
+        doc.line(barXStart, barYBase, barXStart + barPlotW, barYBase);
+
+        hY += barBoxH + 6;
+      };
+
+      renderHistoric75BarChart(
+        historicSim,
+        'Chart: Final Real Wealth Across 75 Historical Sequence Start Years (1950 - 2024, Flexible Plan)'
+      );
+      if (historicFixedSim) {
+        renderHistoric75BarChart(
+          historicFixedSim,
+          'Chart: Final Real Wealth Across 75 Historical Sequence Start Years (1950 - 2024, Fixed Spending Plan)'
+        );
       }
-
-      // Legend at top-right of Chart 1
-      const c1HistLeg = [
-        { label: 'Sustained', color: [16, 185, 129] as [number, number, number], x: 96 },
-        { label: 'Bridge Gap', color: [217, 119, 6] as [number, number, number], x: 118 },
-        { label: 'Depleted', color: [225, 29, 72] as [number, number, number], x: 142 },
-        { label: `Median (${fmtHistAxisMoney(historicSim.medianFinalReal)})`, color: [37, 99, 235] as [number, number, number], x: 162 },
-      ];
-      doc.setFontSize(5.4);
-      doc.setFont('helvetica', 'bold');
-      c1HistLeg.forEach((lg) => {
-        doc.setFillColor(lg.color[0], lg.color[1], lg.color[2]);
-        doc.rect(lg.x, hY + 3.2, 2.2, 2.2, 'F');
-        doc.setTextColor(51, 65, 85);
-        doc.text(lg.label, lg.x + 3.0, hY + 5.0);
-      });
-
-      // Baseline
-      doc.setDrawColor(100, 116, 139);
-      doc.setLineWidth(0.5);
-      doc.line(barXStart, barYBase, barXStart + barPlotW, barYBase);
-
-      hY += barBoxH + 6;
+      if (hY + 75 > 272) {
+        doc.addPage();
+        curPageNum++;
+        renderPageHeader('Historical Sequence Backtest Charts (1950 - 2024)', curPageNum);
+        hY = 24;
+      }
 
       // Chart 2: Trajectory Curves (using TRUE historical-inflation-adjusted real percentiles matching the matrix table!)
       doc.setFillColor(30, 41, 59);
