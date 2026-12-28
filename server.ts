@@ -1,7 +1,32 @@
 import express from 'express';
 import path from 'path';
+import os from 'os';
+import fs from 'fs/promises';
+import crypto from 'crypto';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+
+const execFileAsync = promisify(execFile);
+const ALLOWED_TTS_VOICES = new Set(['en-GB-RyanNeural', 'en-GB-SoniaNeural']);
+const ttsRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+
+function isTtsRateLimited(ip: string): boolean {
+  const now = Date.now();
+  if (ttsRateLimitMap.size > 200) {
+    for (const [k, v] of ttsRateLimitMap.entries()) {
+      if (now > v.resetAt) ttsRateLimitMap.delete(k);
+    }
+  }
+  const entry = ttsRateLimitMap.get(ip);
+  if (!entry || now > entry.resetAt) {
+    ttsRateLimitMap.set(ip, { count: 1, resetAt: now + 60_000 });
+    return false;
+  }
+  entry.count++;
+  return entry.count > 40;
+}
 
 // Simple in-memory rate limiter
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
@@ -70,6 +95,44 @@ async function startServer() {
   // Health check
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', service: 'uk-retirement-planner' });
+  });
+
+  // Neural British Documentary TTS Endpoint (for in-browser video export voice commentary)
+  app.post('/api/tts', async (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isTtsRateLimited(clientIp)) {
+      return res.status(429).json({ error: 'TTS rate limit exceeded.' });
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawText = typeof body.text === 'string' ? body.text.replace(/\s+/g, ' ').trim() : '';
+    const voice = typeof body.voice === 'string' && ALLOWED_TTS_VOICES.has(body.voice)
+      ? body.voice
+      : 'en-GB-RyanNeural';
+    const rate = typeof body.rate === 'string' && /^[+-]\d{1,2}%$/.test(body.rate)
+      ? body.rate
+      : '-3%';
+
+    if (!rawText || rawText.length > 2500) {
+      return res.status(400).json({ error: 'Text must be between 1 and 2500 characters.' });
+    }
+
+    const tmpFile = path.join(os.tmpdir(), `rf_tts_${crypto.randomBytes(8).toString('hex')}.mp3`);
+    try {
+      await execFileAsync(
+        'python',
+        ['-m', 'edge_tts', '--voice', voice, '--rate', rate, '--text', rawText, '--write-media', tmpFile],
+        { timeout: 25_000 }
+      );
+      const mp3Buf = await fs.readFile(tmpFile);
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(mp3Buf);
+    } catch (err) {
+      console.error('TTS synthesis unavailable:', err instanceof Error ? err.message : err);
+      return res.status(503).json({ error: 'Neural TTS synthesis unavailable on this host.' });
+    } finally {
+      fs.unlink(tmpFile).catch(() => {});
+    }
   });
 
   // Gemini AI Analysis Endpoint

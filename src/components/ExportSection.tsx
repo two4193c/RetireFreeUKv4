@@ -61,6 +61,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const [videoMode, setVideoMode] = useState<'executive' | 'full'>('executive');
   const [videoSubtitles, setVideoSubtitles] = useState(true);
   const [videoAmbientScore, setVideoAmbientScore] = useState(true);
+  const [videoVoiceCommentary, setVideoVoiceCommentary] = useState(true);
   const [videoProgress, setVideoProgress] = useState<{ chapterIndex: number; totalChapters: number; chapterTitle: string; percent: number } | null>(null);
   const videoAbortRef = useRef<AbortController | null>(null);
   const [exportSuccessMsg, setExportSuccessMsg] = useState<string | null>(null);
@@ -135,6 +136,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         resolution: '720p',
         includeSubtitles: videoSubtitles,
         includeAmbientScore: videoAmbientScore,
+        includeVoiceCommentary: videoVoiceCommentary,
         signal: controller.signal,
         onProgress: (info) => setVideoProgress(info),
       });
@@ -9937,8 +9939,6 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                 (projRow.taxableFixedIncomeReceived || 0)
             )
           : Math.max(0, row.guaranteedIncome - reviewablePipInc);
-        const statOnlyCashNeed = Math.max(0, row.essentialTargetNominal - statutoryInc);
-        return { row, statutoryInc, reviewablePipInc, statOnlyCashNeed };
       });
       const hasReviewablePipInRunway = runwayRowDetails.some((d) => d.reviewablePipInc > 0);
 
@@ -13543,6 +13543,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                 className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
               />
               <span>Ambient Stereo Score</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={videoVoiceCommentary}
+                disabled={isExportingVideo}
+                onChange={(e) => setVideoVoiceCommentary(e.target.checked)}
+                className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+              />
+              <span>British Voice Commentary</span>
             </label>
           </div>
 

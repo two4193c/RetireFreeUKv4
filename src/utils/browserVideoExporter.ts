@@ -13,6 +13,7 @@ export interface VideoExportOptions {
   resolution?: '720p' | '1080p';
   includeSubtitles?: boolean;
   includeAmbientScore?: boolean;
+  includeVoiceCommentary?: boolean;
   speakLivePreview?: boolean;
   signal?: AbortSignal;
   onProgress?: (info: {
@@ -787,20 +788,53 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
   });
 }
 
-function startAmbientWebAudioScore(totalDurationSec: number): {
+async function fetchChapterVoiceBuffers(
+  audioCtx: AudioContext,
+  chapters: DocumentaryChapter[],
+  signal?: AbortSignal
+): Promise<Array<AudioBuffer | null>> {
+  const results = await Promise.all(
+    chapters.map(async (ch) => {
+      try {
+        const voice = ch.voiceRole === 'analyst' ? 'en-GB-SoniaNeural' : 'en-GB-RyanNeural';
+        const rate = ch.voiceRole === 'analyst' ? '-2%' : '-4%';
+        const resp = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: ch.narrationText, voice, rate }),
+          signal,
+        });
+        if (!resp.ok) return null;
+        const arrBuf = await resp.arrayBuffer();
+        return await audioCtx.decodeAudioData(arrBuf.slice(0));
+      } catch {
+        return null;
+      }
+    })
+  );
+  return results;
+}
+
+function buildMasterWebAudioTrack(
+  audioCtx: AudioContext,
+  totalDurationSec: number,
+  includeAmbientScore: boolean,
+  voiceTimeline: Array<{ startSec: number; buffer: AudioBuffer | null }>
+): {
   stream: MediaStream;
   stop: () => void;
-} | null {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-    const ctx = new AudioCtx();
-    const dest = ctx.createMediaStreamDestination();
-    const master = ctx.createGain();
-    master.gain.setValueAtTime(0.001, ctx.currentTime);
-    master.gain.linearRampToValueAtTime(0.14, ctx.currentTime + 2.0);
-    master.gain.setValueAtTime(0.14, ctx.currentTime + Math.max(2.5, totalDurationSec - 2.5));
-    master.gain.linearRampToValueAtTime(0.001, ctx.currentTime + totalDurationSec);
+} {
+  const dest = audioCtx.createMediaStreamDestination();
+  const baseTime = audioCtx.currentTime + 0.05;
+  const hasAnyVoice = voiceTimeline.some((v) => v.buffer !== null);
+
+  if (includeAmbientScore) {
+    const master = audioCtx.createGain();
+    const scoreGain = hasAnyVoice ? 0.065 : 0.14;
+    master.gain.setValueAtTime(0.001, baseTime);
+    master.gain.linearRampToValueAtTime(scoreGain, baseTime + 2.0);
+    master.gain.setValueAtTime(scoreGain, baseTime + Math.max(2.5, totalDurationSec - 2.5));
+    master.gain.linearRampToValueAtTime(0.001, baseTime + totalDurationSec);
     master.connect(dest);
 
     const chords = [
@@ -812,11 +846,11 @@ function startAmbientWebAudioScore(totalDurationSec: number): {
     const barSec = 6.0;
     const bars = Math.ceil(totalDurationSec / barSec);
     for (let b = 0; b < bars; b++) {
-      const start = ctx.currentTime + b * barSec;
+      const start = baseTime + b * barSec;
       const chord = chords[b % chords.length];
       chord.forEach((freq) => {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, start);
         g.gain.setValueAtTime(0.001, start);
@@ -828,19 +862,30 @@ function startAmbientWebAudioScore(totalDurationSec: number): {
         osc.stop(start + barSec + 0.05);
       });
     }
-    return {
-      stream: dest.stream,
-      stop: () => {
-        try {
-          ctx.close();
-        } catch {
-          // ignore
-        }
-      },
-    };
-  } catch {
-    return null;
   }
+
+  // Schedule decoded neural British voice commentary directly into the recorded MediaStream
+  const voiceGain = audioCtx.createGain();
+  voiceGain.gain.setValueAtTime(0.95, baseTime);
+  voiceGain.connect(dest);
+  for (const item of voiceTimeline) {
+    if (!item.buffer) continue;
+    const src = audioCtx.createBufferSource();
+    src.buffer = item.buffer;
+    src.connect(voiceGain);
+    src.start(baseTime + item.startSec);
+  }
+
+  return {
+    stream: dest.stream,
+    stop: () => {
+      try {
+        audioCtx.close();
+      } catch {
+        // ignore
+      }
+    },
+  };
 }
 
 export async function exportDocumentaryVideoInBrowser(
@@ -851,6 +896,7 @@ export async function exportDocumentaryVideoInBrowser(
     resolution = '720p',
     includeSubtitles = true,
     includeAmbientScore = true,
+    includeVoiceCommentary = true,
     speakLivePreview = false,
     signal,
     onProgress,
@@ -858,6 +904,39 @@ export async function exportDocumentaryVideoInBrowser(
 
   const { mimeType, extension } = selectSupportedMimeType();
   const images = await preloadImages();
+
+  // Prepare Web Audio context and optionally fetch neural British voiceover buffers via /api/tts
+  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  let audioCtx: AudioContext | null = null;
+  let voiceBuffers: Array<AudioBuffer | null> = plan.chapters.map(() => null);
+  if (AudioCtx && (includeAmbientScore || includeVoiceCommentary)) {
+    audioCtx = new AudioCtx();
+    if (includeVoiceCommentary) {
+      onProgress?.({
+        chapterIndex: 0,
+        totalChapters: plan.chapters.length,
+        chapterTitle: 'Synthesising British neural voice commentary…',
+        percent: 5,
+      });
+      voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, signal);
+    }
+  }
+
+  // Sync each chapter duration to its actual voiceover length when voice audio is present
+  const syncedChapters = plan.chapters.map((ch, idx) => {
+    const vb = voiceBuffers[idx];
+    if (vb && vb.duration > 1) {
+      return { ...ch, durationSec: Number((0.65 + vb.duration + 0.9).toFixed(2)) };
+    }
+    return ch;
+  });
+  const totalDurationSec = syncedChapters.reduce((s, c) => s + c.durationSec, 0);
+  const voiceTimeline: Array<{ startSec: number; buffer: AudioBuffer | null }> = [];
+  let cursorSec = 0;
+  syncedChapters.forEach((ch, idx) => {
+    voiceTimeline.push({ startSec: cursorSec + 0.65, buffer: voiceBuffers[idx] });
+    cursorSec += ch.durationSec;
+  });
 
   const canvas = document.createElement('canvas');
   const outW = resolution === '1080p' ? 1920 : 1280;
@@ -869,8 +948,10 @@ export async function exportDocumentaryVideoInBrowser(
   const scaleFactor = outW / 1920;
 
   const canvasStream = canvas.captureStream(24);
-  const audioScore = includeAmbientScore ? startAmbientWebAudioScore(plan.totalDurationSec) : null;
-  const tracks = [...canvasStream.getVideoTracks(), ...(audioScore ? audioScore.stream.getAudioTracks() : [])];
+  const audioTrackObj = audioCtx
+    ? buildMasterWebAudioTrack(audioCtx, totalDurationSec, includeAmbientScore, voiceTimeline)
+    : null;
+  const tracks = [...canvasStream.getVideoTracks(), ...(audioTrackObj ? audioTrackObj.stream.getAudioTracks() : [])];
   const combinedStream = new MediaStream(tracks);
 
   const chunks: BlobPart[] = [];
@@ -889,19 +970,20 @@ export async function exportDocumentaryVideoInBrowser(
 
   recorder.start(250);
   const startTimeMs = performance.now();
-  const totalMs = plan.totalDurationSec * 1000;
+  const totalMs = totalDurationSec * 1000;
   let lastSpokenChapterId = '';
+  const hasRecordedVoice = voiceBuffers.some((b) => b !== null);
 
   const getChapterAtElapsed = (elapsedSec: number) => {
     let acc = 0;
-    for (let i = 0; i < plan.chapters.length; i++) {
-      const ch = plan.chapters[i];
-      if (elapsedSec <= acc + ch.durationSec || i === plan.chapters.length - 1) {
+    for (let i = 0; i < syncedChapters.length; i++) {
+      const ch = syncedChapters[i];
+      if (elapsedSec <= acc + ch.durationSec || i === syncedChapters.length - 1) {
         return { index: i, chapter: ch, localProg: clamp01((elapsedSec - acc) / Math.max(0.1, ch.durationSec)) };
       }
       acc += ch.durationSec;
     }
-    return { index: 0, chapter: plan.chapters[0], localProg: 0 };
+    return { index: 0, chapter: syncedChapters[0], localProg: 0 };
   };
 
   try {
@@ -916,7 +998,7 @@ export async function exportDocumentaryVideoInBrowser(
         const globalProg = clamp01(elapsedMs / Math.max(1, totalMs));
         const { index, chapter, localProg } = getChapterAtElapsed(elapsedSec);
 
-        if (speakLivePreview && typeof window !== 'undefined' && 'speechSynthesis' in window && chapter.id !== lastSpokenChapterId) {
+        if (!hasRecordedVoice && speakLivePreview && typeof window !== 'undefined' && 'speechSynthesis' in window && chapter.id !== lastSpokenChapterId) {
           lastSpokenChapterId = chapter.id;
           try {
             window.speechSynthesis.cancel();
@@ -970,7 +1052,7 @@ export async function exportDocumentaryVideoInBrowser(
     });
   } finally {
     if (recorder.state !== 'inactive') recorder.stop();
-    audioScore?.stop();
+    audioTrackObj?.stop();
     if (speakLivePreview && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -982,6 +1064,6 @@ export async function exportDocumentaryVideoInBrowser(
     blob,
     mimeType: mimeType || `video/${extension}`,
     extension,
-    durationSec: plan.totalDurationSec,
+    durationSec: totalDurationSec,
   };
 }
