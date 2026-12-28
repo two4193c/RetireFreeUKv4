@@ -7,7 +7,7 @@
  * via MediaRecorder (MP4 where supported, WebM VP9/Opus fallback). Zero server cost.
  */
 
-import type { DocumentaryPlan, DocumentaryChapter, DocumentaryImageKey } from './documentaryScriptEngine';
+import { formatTextForSpeech, type DocumentaryPlan, type DocumentaryChapter, type DocumentaryImageKey } from './documentaryScriptEngine';
 
 export interface VideoExportOptions {
   resolution?: '720p' | '1080p';
@@ -854,17 +854,8 @@ async function synthesizeViaBrowserWasmTts(
         percent: Math.min(28, 18 + Math.round(((i + 1) / Math.max(1, chapters.length)) * 10)),
       });
       try {
-        // Clean text for Piper espeak-ng phonemiser so symbols in custom plan names never fail synthesis
-        const cleanText = chapters[i].narrationText
-          .replace(/£/g, ' pounds ')
-          .replace(/->|→/g, ' to ')
-          .replace(/%/g, ' percent ')
-          .replace(/&/g, ' and ')
-          .replace(/\+/g, ' plus ')
-          .replace(/[—–]/g, ', ')
-          .replace(/[[\]()]/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
+        // Convert visual financial notation (£17k, £1.66m, 98.0%, UFPLS) into natural spoken British English
+        const cleanText = formatTextForSpeech(chapters[i].narrationText);
         const wavBlob = await tts.predict({ text: cleanText, voiceId });
         const arrBuf = await wavBlob.arrayBuffer();
         const decoded = await audioCtx.decodeAudioData(arrBuf.slice(0));
@@ -898,7 +889,7 @@ async function fetchChapterVoiceBuffers(
       const resp = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: ch.narrationText, voice, rate }),
+        body: JSON.stringify({ text: formatTextForSpeech(ch.narrationText), voice, rate }),
         signal,
       });
       if (!resp.ok) return null;

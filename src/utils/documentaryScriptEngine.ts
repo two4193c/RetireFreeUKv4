@@ -140,9 +140,51 @@ function fmtMoneyShort(v: number): string {
 
 function fmtMoneySpoken(v: number): string {
   const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(2)} million pounds`;
+  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(2).replace(/\.00$/, '')} million pounds`;
   if (abs >= 1_000) return `${Math.round(v / 1_000).toLocaleString()} thousand pounds`;
   return `${Math.round(v).toLocaleString()} pounds`;
+}
+
+/**
+ * Converts visual financial notation (e.g. "£17k", "£1.66m", "£37,424/yr", "98.0%", "UFPLS", "RF4-CA133F6F")
+ * into natural spoken British English for neural TTS engines while keeping on-screen subtitles compact.
+ */
+export function formatTextForSpeech(text: string): string {
+  return text
+    // Currency with million suffix: £1.66m -> 1.66 million pounds (strip .00)
+    .replace(/£(\d+(?:\.\d+)?)\s*m\b/gi, (_, num: string) => `${num.replace(/\.00$/, '')} million pounds`)
+    // Currency with thousand suffix: £17k -> 17 thousand pounds
+    .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)\s*k\b/gi, (_, num: string) => `${num.replace(/,/g, '')} thousand pounds`)
+    // Currency per year: £37,424/yr -> 37,424 pounds a year
+    .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)\s*\/\s*yr\b/gi, '$1 pounds a year')
+    // Plain currency: £37,424 -> 37,424 pounds
+    .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)/g, '$1 pounds')
+    // Negative percentages: -2% -> minus 2 percent
+    .replace(/(^|[\s(])-(\d+(?:\.\d+)?)%/g, (_, pre: string, num: string) => `${pre}minus ${num.replace(/\.0$/, '')} percent`)
+    // Percentages: 98.0% -> 98 percent, 21.2% -> 21.2 percent
+    .replace(/(\d+(?:\.\d+)?)%/g, (_, num: string) => `${num.replace(/\.0$/, '')} percent`)
+    // Assumption hash: RF4-CA133F6F -> R F 4, C A 1 3 3 F 6 F
+    .replace(/\bRF4-([A-Z0-9]{6,10})\b/g, (_, hex: string) => `R F 4, ${hex.split('').join(' ')}`)
+    // Financial acronyms for crisp pronunciation
+    .replace(/\bUFPLS\b/g, 'U F P L S')
+    .replace(/\bPCLS\b/g, 'tax-free cash')
+    .replace(/\bLSA\b/g, 'Lump Sum Allowance')
+    .replace(/\bIRR\b/g, 'internal rate of return')
+    .replace(/\bSWR\b/g, 'safe withdrawal rate')
+    .replace(/\bIHT\b/g, 'Inheritance Tax')
+    .replace(/\bNMPA\b/g, 'minimum pension age')
+    .replace(/\bCPI\b/g, 'C P I')
+    .replace(/\bPIP\b/g, 'P I P')
+    .replace(/\bDB\b/g, 'defined benefit')
+    // Symbols & punctuation
+    .replace(/->|→/g, ' to ')
+    .replace(/&/g, ' and ')
+    .replace(/\+/g, ' plus ')
+    .replace(/[—–]/g, ', ')
+    .replace(/£/g, ' pounds ')
+    .replace(/[[\]()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function splitIntoCaptions(text: string, maxChars = 92): string[] {

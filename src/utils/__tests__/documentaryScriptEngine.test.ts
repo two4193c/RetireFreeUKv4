@@ -5,7 +5,7 @@ import { generateProjections } from '../projectionEngine';
 import { runMonteCarloSimulation } from '../monteCarloEngine';
 import { runHistoricSimulation } from '../historicModelingEngine';
 import { buildModelValidationReport } from '../planAuditAssertions';
-import { buildDocumentaryPlan } from '../documentaryScriptEngine';
+import { buildDocumentaryPlan, formatTextForSpeech } from '../documentaryScriptEngine';
 
 describe('documentaryScriptEngine — dynamic in-browser documentary scripting', () => {
   const profile = { ...DEFAULT_PROFILE, name: 'Test Horizon Plan', primaryName: 'Alex', isCouplePlanning: false };
@@ -64,5 +64,17 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.chapters.find((c) => c.kind === 'chart_bridge')?.narrationText).toContain('runway');
     expect(plan.chapters.find((c) => c.kind === 'chart_swr')?.narrationText).toContain('effective household tax rate');
     expect(plan.totalDurationSec).toBeGreaterThan(120);
+  });
+
+  it('normalises financial notation into natural spoken British English for TTS', () => {
+    expect(formatTextForSpeech('Starting with £17k in cash and £1.66m at age 100.')).toBe(
+      'Starting with 17 thousand pounds in cash and 1.66 million pounds at age 100.'
+    );
+    expect(formatTextForSpeech('Median spend is £37,424/yr with 98.0% fixed survival and -2% stress.')).toBe(
+      'Median spend is 37,424 pounds a year with 98 percent fixed survival and minus 2 percent stress.'
+    );
+    expect(formatTextForSpeech('PCLS->ISA and UFPLS under RF4-CA133F6F')).toBe(
+      'tax-free cash to ISA and U F P L S under R F 4, C A 1 3 3 F 6 F'
+    );
   });
 });
