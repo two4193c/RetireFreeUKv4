@@ -141,7 +141,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       });
 
       const result = await exportDocumentaryVideoInBrowser(docPlan, {
-        resolution: '720p',
+        resolution: '1080p',
         includeSubtitles: videoSubtitles,
         includeAmbientScore: videoAmbientScore,
         includeVoiceCommentary: videoVoiceCommentary,
@@ -159,9 +159,10 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       a.remove();
       URL.revokeObjectURL(url);
       const voiceNote = videoVoiceCommentary
-        ? (result.voiceChaptersCount > 0 ? `with British voice commentary (${result.voiceChaptersCount} chapters)` : 'ambient score only — /api/tts unavailable')
+        ? (result.voiceChaptersCount > 0 ? `with British voice commentary (${result.voiceChaptersCount} chapters)` : 'ambient score only — TTS unavailable')
         : 'ambient score only';
-      setExportSuccessMsg(`Documentary video (.${result.extension}, ${Math.round(result.durationSec)}s, ${voiceNote}) exported!`);
+      const encLabel = result.encoderUsed === 'webcodecs' ? '1080p WebCodecs CFR 30fps' : 'MediaRecorder fallback';
+      setExportSuccessMsg(`Documentary video (.${result.extension}, ${encLabel}, ${Math.round(result.durationSec)}s, ${voiceNote}) exported!`);
       setTimeout(() => setExportSuccessMsg(null), 5000);
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {

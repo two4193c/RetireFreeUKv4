@@ -32,6 +32,7 @@ export interface VideoExportResult {
   extension: 'mp4' | 'webm';
   durationSec: number;
   voiceChaptersCount: number;
+  encoderUsed: 'webcodecs' | 'mediarecorder';
 }
 
 const IMAGE_FILES: Record<DocumentaryImageKey, string> = {
@@ -1046,7 +1047,7 @@ async function renderOfflineMasterAudio(
   const hasAnyVoice = voiceTimeline.some((v) => v.buffer !== null);
   if (!includeAmbientScore && !hasAnyVoice) return null;
 
-  const sampleRate = 44100;
+  const sampleRate = 48000;
   const totalSamples = Math.max(sampleRate, Math.ceil((totalDurationSec + 0.25) * sampleRate));
   const offline = new OfflineAudioContext(2, totalSamples, sampleRate);
 
@@ -1116,8 +1117,8 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   const { canvas, width, height, fps, totalDurationSec, renderAt, includeAmbientScore, voiceTimeline, signal } = params;
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
 
-  // Probe supported H.264 profile (High Profile first, then Baseline)
-  const bitrate = width >= 1920 ? 10_000_000 : 6_000_000;
+  // Probe supported H.264 profile (High Profile first, then Main, then Baseline)
+  const bitrate = width >= 1920 ? 12_000_000 : 8_000_000;
   let videoCodec: string | null = null;
   for (const cand of ['avc1.640028', 'avc1.4d0028', 'avc1.42001f']) {
     try {
@@ -1127,6 +1128,8 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
         height,
         bitrate,
         framerate: fps,
+        bitrateMode: 'variable',
+        latencyMode: 'quality',
       });
       if (sup.supported) {
         videoCodec = cand;
@@ -1138,20 +1141,25 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   }
   if (!videoCodec) return null;
 
-  // Render full stereo audio mix offline in <0.5s & verify AAC AudioEncoder support
+  // Render full stereo audio mix offline at 48kHz & probe AAC (mp4a.40.2) or Opus fallback
   const mixedAudio = await renderOfflineMasterAudio(totalDurationSec, includeAmbientScore, voiceTimeline);
-  let canEncodeAac = false;
+  let audioCodecWeb: 'mp4a.40.2' | 'opus' | null = null;
   if (mixedAudio && typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined') {
-    try {
-      const aSup = await AudioEncoder.isConfigSupported({
-        codec: 'mp4a.40.2',
-        sampleRate: mixedAudio.sampleRate,
-        numberOfChannels: 2,
-        bitrate: 192_000,
-      });
-      canEncodeAac = Boolean(aSup.supported);
-    } catch {
-      canEncodeAac = false;
+    for (const ac of ['mp4a.40.2', 'opus'] as const) {
+      try {
+        const aSup = await AudioEncoder.isConfigSupported({
+          codec: ac,
+          sampleRate: mixedAudio.sampleRate,
+          numberOfChannels: 2,
+          bitrate: 192_000,
+        });
+        if (aSup.supported) {
+          audioCodecWeb = ac;
+          break;
+        }
+      } catch {
+        // try next audio codec
+      }
     }
   }
 
@@ -1160,8 +1168,8 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   const muxer = new Muxer({
     target,
     video: { codec: 'avc', width, height },
-    ...(canEncodeAac && mixedAudio
-      ? { audio: { codec: 'aac', numberOfChannels: 2, sampleRate: mixedAudio.sampleRate } }
+    ...(audioCodecWeb && mixedAudio
+      ? { audio: { codec: audioCodecWeb === 'opus' ? 'opus' : 'aac', numberOfChannels: 2, sampleRate: mixedAudio.sampleRate } }
       : {}),
     fastStart: 'in-memory',
   });
@@ -1179,10 +1187,13 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
     height,
     bitrate,
     framerate: fps,
+    bitrateMode: 'variable',
+    latencyMode: 'quality',
+    avc: { format: 'avc' },
   });
 
   let audioEncoder: AudioEncoder | null = null;
-  if (canEncodeAac && mixedAudio) {
+  if (audioCodecWeb && mixedAudio) {
     audioEncoder = new AudioEncoder({
       output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
       error: (e) => {
@@ -1190,7 +1201,7 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
       },
     });
     audioEncoder.configure({
-      codec: 'mp4a.40.2',
+      codec: audioCodecWeb,
       sampleRate: mixedAudio.sampleRate,
       numberOfChannels: 2,
       bitrate: 192_000,
@@ -1198,7 +1209,7 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   }
 
   try {
-    // 1. Encode offline stereo audio track cleanly in 1024-sample AAC frames
+    // 1. Encode offline 48kHz stereo audio track cleanly in exact 1024-sample frames (zero-padded tail)
     if (audioEncoder && mixedAudio) {
       const sr = mixedAudio.sampleRate;
       const ch0 = mixedAudio.getChannelData(0);
@@ -1208,13 +1219,14 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
         if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
         if (encodeError) throw encodeError;
         const count = Math.min(chunkFrames, mixedAudio.length - offset);
-        const planar = new Float32Array(count * 2);
+        const frameCount = chunkFrames; // Always exact 1024 frames so Windows MF AAC never rejects short tail
+        const planar = new Float32Array(frameCount * 2);
         planar.set(ch0.subarray(offset, offset + count), 0);
-        planar.set(ch1.subarray(offset, offset + count), count);
+        planar.set(ch1.subarray(offset, offset + count), frameCount);
         const audioData = new AudioData({
           format: 'f32-planar',
           sampleRate: sr,
-          numberOfFrames: count,
+          numberOfFrames: frameCount,
           numberOfChannels: 2,
           timestamp: Math.round((offset / sr) * 1_000_000),
           data: planar,
@@ -1274,7 +1286,7 @@ export async function exportDocumentaryVideoInBrowser(
   options: VideoExportOptions = {}
 ): Promise<VideoExportResult> {
   const {
-    resolution = '720p',
+    resolution = '1080p',
     includeSubtitles = true,
     includeAmbientScore = true,
     includeVoiceCommentary = true,
@@ -1467,6 +1479,7 @@ export async function exportDocumentaryVideoInBrowser(
         extension: 'mp4',
         durationSec: totalDurationSec,
         voiceChaptersCount,
+        encoderUsed: 'webcodecs',
       };
     }
   } catch (wcErr) {
@@ -1591,5 +1604,6 @@ export async function exportDocumentaryVideoInBrowser(
     extension,
     durationSec: totalDurationSec,
     voiceChaptersCount,
+    encoderUsed: 'mediarecorder',
   };
 }
