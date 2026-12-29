@@ -105,9 +105,11 @@ function selectSupportedMimeType(): { mimeType: string; extension: 'mp4' | 'webm
   return { mimeType: '', extension: 'webm' };
 }
 
-async function preloadImages(): Promise<Partial<Record<DocumentaryImageKey, HTMLImageElement>>> {
+type SceneSurface = HTMLCanvasElement | HTMLImageElement;
+
+async function preloadImages(): Promise<Partial<Record<DocumentaryImageKey, SceneSurface>>> {
   const entries = Object.entries(IMAGE_FILES) as Array<[DocumentaryImageKey, string]>;
-  const loaded: Partial<Record<DocumentaryImageKey, HTMLImageElement>> = {};
+  const loaded: Partial<Record<DocumentaryImageKey, SceneSurface>> = {};
   await Promise.all(
     entries.map(
       ([key, relPath]) =>
@@ -115,7 +117,23 @@ async function preloadImages(): Promise<Partial<Record<DocumentaryImageKey, HTML
           const img = new Image();
           img.crossOrigin = 'anonymous';
           img.onload = () => {
-            loaded[key] = img;
+            // Pre-decode into an offscreen 1600x900 canvas so Ken Burns drawImage is GPU-fast (<0.3ms/frame)
+            try {
+              const off = document.createElement('canvas');
+              off.width = 1600;
+              off.height = 900;
+              const octx = off.getContext('2d');
+              if (octx) {
+                octx.imageSmoothingEnabled = true;
+                octx.imageSmoothingQuality = 'high';
+                octx.drawImage(img, 0, 0, 1600, 900);
+                loaded[key] = off;
+              } else {
+                loaded[key] = img;
+              }
+            } catch {
+              loaded[key] = img;
+            }
             resolve();
           };
           img.onerror = () => resolve(); // Graceful fallback to editorial gradient
@@ -217,7 +235,7 @@ function drawSceneFrame(
   ctx: CanvasRenderingContext2D,
   chapter: DocumentaryChapter,
   plan: DocumentaryPlan,
-  images: Partial<Record<DocumentaryImageKey, HTMLImageElement>>,
+  images: Partial<Record<DocumentaryImageKey, SceneSurface>>,
   localProg: number,
   globalProg: number
 ) {
@@ -228,9 +246,10 @@ function drawSceneFrame(
   const px = x0 + (x1 - x0) * e;
   const py = y0 + (y1 - y0) * e;
 
-  if (img && img.naturalWidth > 0) {
+  const hasImg = img && (img instanceof HTMLCanvasElement ? img.width > 0 : img.naturalWidth > 0);
+  if (hasImg && img) {
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingQuality = 'medium';
     const dw = 1920 * scale;
     const dh = 1080 * scale;
     const dx = (1920 - dw) / 2 + px * 1920;
@@ -278,7 +297,7 @@ function drawSceneFrame(
 
   // Kinetic title reveal
   const ta = easeOutCubic(localProg * 3.2);
-  const slide = Math.round(24 * (1 - ta));
+  const slide = 24 * (1 - ta);
   ctx.save();
   ctx.globalAlpha = ta;
   ctx.fillStyle = PAL.gold;
@@ -624,7 +643,7 @@ function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
   buckets.forEach(([l1, l2, pct, col], idx) => {
     const bp = easeOutCubic((p - idx * 0.09) * 2.5);
     const bx = left + gap + idx * (bw + gap);
-    const bh = Math.round((pct / maxPct) * (bottom - top) * bp);
+    const bh = (pct / maxPct) * (bottom - top) * bp;
     if (bh > 2) {
       drawRoundedRect(ctx, bx, bottom - bh, bw, bh, 12, col);
       ctx.font = 'bold 30px "Segoe UI", system-ui, sans-serif';
@@ -648,7 +667,7 @@ function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
   ];
   recs.forEach(([lbl, val, sub, col], idx) => {
     const ep = easeOutCubic((p - 0.2 - idx * 0.09) * 2.8);
-    const ry = 185 + idx * 195 + Math.round((1 - ep) * 20);
+    const ry = 185 + idx * 195 + (1 - ep) * 20;
     drawRoundedRect(ctx, rx, ry, 530, 170, 16, PAL.card, col, 2);
     ctx.font = 'bold 18px Consolas, monospace';
     ctx.fillStyle = col;
@@ -672,7 +691,7 @@ function drawHistoricFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
     [`FLEXIBLE PLAN (GK) — ${t.historicFlexSurvivalPct.toFixed(1)}% SURVIVAL`, t.historicFlexRuns, t.historicFlexMedianReal, 185, 545],
     [`FIXED SPENDING PLAN — ${t.historicFixedSurvivalPct.toFixed(1)}% OVERALL | ${t.historicObservedFixedPct.toFixed(1)}% OBSERVED`, t.historicFixedRuns, t.historicFixedMedianReal, 575, 935],
   ];
-  const revN = Math.max(1, Math.floor(75 * easeInOut(Math.min(1, p * 1.25))));
+  const waveSweep = easeInOut(Math.min(1, p * 1.25));
   panels.forEach(([title, runs, med, yTop, yBot]) => {
     drawRoundedRect(ctx, 72, yTop, 1776, yBot - yTop, 18, PAL.card, PAL.border, 2);
     ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
@@ -690,13 +709,15 @@ function drawHistoricFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
     const maxB = Math.max(500_000, ...runs.map((r) => r.finalRealBalance));
     const bw = (right - left) / runs.length;
 
-    for (let i = 0; i < Math.min(revN, runs.length); i++) {
+    for (let i = 0; i < runs.length; i++) {
+      const barProg = easeOutCubic((waveSweep * 1.15 - (i / runs.length)) * 6.5);
+      if (barProg <= 0.01) continue;
       const r = runs[i];
       const bx = left + i * bw;
-      const bh = Math.round((r.finalRealBalance / maxB) * (baseY - plotTop));
+      const bh = (r.finalRealBalance / maxB) * (baseY - plotTop) * barProg;
       ctx.fillStyle = r.isSuccess ? PAL.emerald : PAL.rose;
       if (bh > 2) ctx.fillRect(bx + 2, baseY - bh, Math.max(2, bw - 4), bh);
-      else if (!r.isSuccess) ctx.fillRect(bx + 1, baseY - 12, Math.max(3, bw - 2), 12);
+      else if (!r.isSuccess) ctx.fillRect(bx + 1, baseY - 12 * barProg, Math.max(3, bw - 2), 12 * barProg);
       if (i % 10 === 0 || i === runs.length - 1) {
         ctx.font = '15px "Segoe UI", system-ui, sans-serif';
         ctx.fillStyle = PAL.muted;
@@ -1199,19 +1220,28 @@ export async function exportDocumentaryVideoInBrowser(
       ctx.restore();
     }
 
-    onProgress?.({
-      chapterIndex: index + 1,
-      totalChapters: syncedChapters.length,
-      chapterTitle: chapter.title,
-      percent: Math.round(globalProg * 100),
-    });
+    // Throttle React progress callbacks to only fire when percent or chapter changes (avoids 60Hz full-tree re-renders!)
+    const pctInt = Math.round(globalProg * 100);
+    if (pctInt !== lastReportedPct || index !== lastReportedChapter) {
+      lastReportedPct = pctInt;
+      lastReportedChapter = index;
+      onProgress?.({
+        chapterIndex: index + 1,
+        totalChapters: syncedChapters.length,
+        chapterTitle: chapter.title,
+        percent: pctInt,
+      });
+    }
   };
 
+  let lastReportedPct = -1;
+  let lastReportedChapter = -1;
   // Paint frame 0 before starting MediaRecorder so the stream starts with a valid keyframe
   renderAt(0);
   recorder.start(1000);
   const startTimeMs = performance.now();
   const totalMs = totalDurationSec * 1000;
+  const FRAME_INTERVAL_MS = 1000 / 30; // Pace cleanly at exact 30fps matching captureStream(30)
 
   let rafId: number | null = null;
   let fallbackIntervalId: ReturnType<typeof setInterval> | null = null;
@@ -1227,17 +1257,19 @@ export async function exportDocumentaryVideoInBrowser(
           return;
         }
         const now = performance.now();
-        lastRenderPerfMs = now;
         const elapsedMs = now - startTimeMs;
-        renderAt(elapsedMs / 1000);
-        if (elapsedMs >= totalMs) {
-          done = true;
-          resolve();
-          return;
+        if (now - lastRenderPerfMs >= FRAME_INTERVAL_MS - 2 || elapsedMs >= totalMs) {
+          lastRenderPerfMs = now;
+          renderAt(elapsedMs / 1000);
+          if (elapsedMs >= totalMs) {
+            done = true;
+            resolve();
+            return;
+          }
         }
         rafId = requestAnimationFrame(step);
       };
-      // Primary: vsync-locked requestAnimationFrame for butter-smooth foreground 30/60fps motion
+      // Primary: vsync-locked requestAnimationFrame paced cleanly to 30fps
       rafId = requestAnimationFrame(step);
       // Fallback: only fires if rAF is throttled (>120ms gap when tab is backgrounded)
       fallbackIntervalId = setInterval(() => {
