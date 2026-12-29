@@ -229,6 +229,8 @@ function drawSceneFrame(
   const py = y0 + (y1 - y0) * e;
 
   if (img && img.naturalWidth > 0) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     const dw = 1920 * scale;
     const dh = 1080 * scale;
     const dx = (1920 - dw) / 2 + px * 1920;
@@ -540,7 +542,9 @@ function drawSwrFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
     ctx.fillText(lbl, right - 200, y - 10);
   });
 
-  const nVis = Math.max(2, Math.floor(pts.length * easeInOut(Math.min(1, p * 1.25))));
+  const fVis = Math.max(1, (pts.length - 1) * easeInOut(Math.min(1, p * 1.25)));
+  const fullIdx = Math.min(pts.length - 1, Math.floor(fVis));
+  const frac = fVis - fullIdx;
   ([
     ['gross', PAL.gold, 4],
     ['cons', PAL.violet, 3],
@@ -548,12 +552,21 @@ function drawSwrFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
   ] as const).forEach(([key, col, w]) => {
     ctx.strokeStyle = col;
     ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    for (let i = 0; i < nVis; i++) {
+    for (let i = 0; i <= fullIdx; i++) {
       const x = gx(pts[i].age);
       const y = gy(pts[i][key]);
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
+    }
+    if (fullIdx < pts.length - 1 && frac > 0.001) {
+      const x1 = gx(pts[fullIdx].age);
+      const y1 = gy(pts[fullIdx][key]);
+      const x2 = gx(pts[fullIdx + 1].age);
+      const y2 = gy(pts[fullIdx + 1][key]);
+      ctx.lineTo(x1 + (x2 - x1) * frac, y1 + (y2 - y1) * frac);
     }
     ctx.stroke();
   });
@@ -739,43 +752,60 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
     ctx.fillText(fmtGbp(val), 88, y + 6);
   }
 
-  const nVis = Math.max(2, Math.floor(pcts.length * easeInOut(Math.min(1, p * 1.2))));
-  // P10-P90 Band
+  const fVis = Math.max(1, (pcts.length - 1) * easeInOut(Math.min(1, p * 1.2)));
+  const fullIdx = Math.min(pcts.length - 1, Math.floor(fVis));
+  const frac = fVis - fullIdx;
+  const tipX = fullIdx < pcts.length - 1
+    ? gx(pcts[fullIdx].age) + (gx(pcts[fullIdx + 1].age) - gx(pcts[fullIdx].age)) * frac
+    : gx(pcts[fullIdx].age);
+  const lerpVal = (k: 'p10TotalPot' | 'p25TotalPot' | 'p50TotalPot' | 'p75TotalPot' | 'p90TotalPot') =>
+    fullIdx < pcts.length - 1
+      ? (pcts[fullIdx][k] || 0) + ((pcts[fullIdx + 1][k] || 0) - (pcts[fullIdx][k] || 0)) * frac
+      : (pcts[fullIdx][k] || 0);
+
+  // P10-P90 Band (sub-point interpolated for fluid glide)
   ctx.fillStyle = 'rgba(99, 102, 241, 0.20)';
   ctx.beginPath();
-  for (let i = 0; i < nVis; i++) {
+  for (let i = 0; i <= fullIdx; i++) {
     const x = gx(pcts[i].age);
     const y = gy(pcts[i].p90TotalPot || 0);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
-  for (let i = nVis - 1; i >= 0; i--) ctx.lineTo(gx(pcts[i].age), gy(pcts[i].p10TotalPot || 0));
+  if (fullIdx < pcts.length - 1 && frac > 0.001) ctx.lineTo(tipX, gy(lerpVal('p90TotalPot')));
+  if (fullIdx < pcts.length - 1 && frac > 0.001) ctx.lineTo(tipX, gy(lerpVal('p10TotalPot')));
+  for (let i = fullIdx; i >= 0; i--) ctx.lineTo(gx(pcts[i].age), gy(pcts[i].p10TotalPot || 0));
   ctx.closePath();
   ctx.fill();
 
   // P25-P75 Band
   ctx.fillStyle = 'rgba(16, 185, 129, 0.28)';
   ctx.beginPath();
-  for (let i = 0; i < nVis; i++) {
+  for (let i = 0; i <= fullIdx; i++) {
     const x = gx(pcts[i].age);
     const y = gy(pcts[i].p75TotalPot || 0);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
-  for (let i = nVis - 1; i >= 0; i--) ctx.lineTo(gx(pcts[i].age), gy(pcts[i].p25TotalPot || 0));
+  if (fullIdx < pcts.length - 1 && frac > 0.001) ctx.lineTo(tipX, gy(lerpVal('p75TotalPot')));
+  if (fullIdx < pcts.length - 1 && frac > 0.001) ctx.lineTo(tipX, gy(lerpVal('p25TotalPot')));
+  for (let i = fullIdx; i >= 0; i--) ctx.lineTo(gx(pcts[i].age), gy(pcts[i].p25TotalPot || 0));
   ctx.closePath();
   ctx.fill();
 
   // P50 Median line
   ctx.strokeStyle = PAL.emerald;
   ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
   ctx.beginPath();
-  for (let i = 0; i < nVis; i++) {
+  for (let i = 0; i <= fullIdx; i++) {
     const x = gx(pcts[i].age);
     const y = gy(pcts[i].p50TotalPot || 0);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
+  if (fullIdx < pcts.length - 1 && frac > 0.001) ctx.lineTo(tipX, gy(lerpVal('p50TotalPot')));
   ctx.stroke();
 
   // Deterministic Real line
@@ -783,7 +813,8 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
   ctx.strokeStyle = PAL.gold;
   ctx.lineWidth = 4;
   ctx.beginPath();
-  for (let i = 0; i < Math.min(nVis, proj.length); i++) {
+  const detMaxIdx = Math.min(fullIdx, proj.length - 1);
+  for (let i = 0; i <= detMaxIdx; i++) {
     const realV = (proj[i].totalPot || 0) / Math.pow(1 + inf, Math.max(0, proj[i].age - minA));
     const x = gx(proj[i].age);
     const y = gy(realV);
@@ -1052,7 +1083,7 @@ export async function exportDocumentaryVideoInBrowser(
   if (!ctx) throw new Error('Unable to acquire 2D canvas context.');
   const scaleFactor = outW / 1920;
 
-  const canvasStream = canvas.captureStream(24);
+  const canvasStream = canvas.captureStream(30);
   if (audioCtx && audioCtx.state === 'suspended') {
     try {
       await audioCtx.resume();
@@ -1069,7 +1100,7 @@ export async function exportDocumentaryVideoInBrowser(
   const chunks: BlobPart[] = [];
   const recorder = new MediaRecorder(combinedStream, {
     ...(mimeType ? { mimeType } : {}),
-    videoBitsPerSecond: resolution === '1080p' ? 6_000_000 : 3_500_000,
+    videoBitsPerSecond: resolution === '1080p' ? 12_000_000 : 8_000_000,
   });
   recorder.ondataavailable = (e) => {
     if (e.data && e.data.size > 0) chunks.push(e.data);
@@ -1094,9 +1125,25 @@ export async function exportDocumentaryVideoInBrowser(
     return { index: 0, chapter: syncedChapters[0], localProg: 0 };
   };
 
+  // Offscreen canvas for silky 0.55s crossfades between chapters
+  const prevFrameCanvas = document.createElement('canvas');
+  prevFrameCanvas.width = outW;
+  prevFrameCanvas.height = outH;
+  const prevCtx = prevFrameCanvas.getContext('2d');
+  let lastRenderedChapterIdx = -1;
+  let chapterTransitionStartSec = -10;
+  const XFADE_SEC = 0.55;
+
   const renderAt = (elapsedSec: number) => {
     const globalProg = clamp01(elapsedSec / Math.max(0.1, totalDurationSec));
     const { index, chapter, localProg } = getChapterAtElapsed(elapsedSec);
+
+    if (lastRenderedChapterIdx >= 0 && index !== lastRenderedChapterIdx && prevCtx) {
+      prevCtx.clearRect(0, 0, outW, outH);
+      prevCtx.drawImage(canvas, 0, 0);
+      chapterTransitionStartSec = elapsedSec;
+    }
+    lastRenderedChapterIdx = index;
 
     if (!hasRecordedVoice && speakLivePreview && typeof window !== 'undefined' && 'speechSynthesis' in window && chapter.id !== lastSpokenChapterId) {
       lastSpokenChapterId = chapter.id;
@@ -1114,6 +1161,8 @@ export async function exportDocumentaryVideoInBrowser(
     }
 
     ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.scale(scaleFactor, scaleFactor);
     try {
       if (chapter.kind === 'scene' || chapter.kind === 'scene_closing') {
@@ -1140,6 +1189,16 @@ export async function exportDocumentaryVideoInBrowser(
     }
     ctx.restore();
 
+    // Blend outgoing chapter smoothly over the first 0.55s of the incoming chapter
+    const xfadeElapsed = elapsedSec - chapterTransitionStartSec;
+    if (prevCtx && xfadeElapsed >= 0 && xfadeElapsed < XFADE_SEC) {
+      const outAlpha = 1 - easeInOut(xfadeElapsed / XFADE_SEC);
+      ctx.save();
+      ctx.globalAlpha = outAlpha;
+      ctx.drawImage(prevFrameCanvas, 0, 0);
+      ctx.restore();
+    }
+
     onProgress?.({
       chapterIndex: index + 1,
       totalChapters: syncedChapters.length,
@@ -1150,30 +1209,55 @@ export async function exportDocumentaryVideoInBrowser(
 
   // Paint frame 0 before starting MediaRecorder so the stream starts with a valid keyframe
   renderAt(0);
-  recorder.start(250);
+  recorder.start(1000);
   const startTimeMs = performance.now();
   const totalMs = totalDurationSec * 1000;
 
-  let intervalId: ReturnType<typeof setInterval> | null = null;
+  let rafId: number | null = null;
+  let fallbackIntervalId: ReturnType<typeof setInterval> | null = null;
+  let lastRenderPerfMs = startTimeMs;
   try {
     await new Promise<void>((resolve, reject) => {
       let done = false;
-      const tick = () => {
+      const step = () => {
         if (done) return;
         if (signal?.aborted) {
           done = true;
           reject(new DOMException('Video export cancelled by user.', 'AbortError'));
           return;
         }
-        const elapsedMs = performance.now() - startTimeMs;
+        const now = performance.now();
+        lastRenderPerfMs = now;
+        const elapsedMs = now - startTimeMs;
         renderAt(elapsedMs / 1000);
         if (elapsedMs >= totalMs) {
           done = true;
           resolve();
+          return;
         }
+        rafId = requestAnimationFrame(step);
       };
-      // Use setInterval (24fps) instead of rAF alone so backgrounded tabs still emit frames and finish cleanly
-      intervalId = setInterval(tick, 42);
+      // Primary: vsync-locked requestAnimationFrame for butter-smooth foreground 30/60fps motion
+      rafId = requestAnimationFrame(step);
+      // Fallback: only fires if rAF is throttled (>120ms gap when tab is backgrounded)
+      fallbackIntervalId = setInterval(() => {
+        if (done) return;
+        const now = performance.now();
+        if (now - lastRenderPerfMs > 120) {
+          if (signal?.aborted) {
+            done = true;
+            reject(new DOMException('Video export cancelled by user.', 'AbortError'));
+            return;
+          }
+          lastRenderPerfMs = now;
+          const elapsedMs = now - startTimeMs;
+          renderAt(elapsedMs / 1000);
+          if (elapsedMs >= totalMs) {
+            done = true;
+            resolve();
+          }
+        }
+      }, 100);
     });
     // Flush final frame + trailing audio tail cleanly before stopping MediaRecorder
     renderAt(totalDurationSec);
@@ -1186,7 +1270,8 @@ export async function exportDocumentaryVideoInBrowser(
       await new Promise((r) => setTimeout(r, 250));
     }
   } finally {
-    if (intervalId !== null) clearInterval(intervalId);
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    if (fallbackIntervalId !== null) clearInterval(fallbackIntervalId);
     if (recorder.state !== 'inactive') recorder.stop();
     audioTrackObj?.stop();
     if (speakLivePreview && typeof window !== 'undefined' && 'speechSynthesis' in window) {
