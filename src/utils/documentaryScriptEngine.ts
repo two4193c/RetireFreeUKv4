@@ -26,7 +26,12 @@ export type DocumentaryChapterKind =
   | 'scene_closing'
   | 'chart_dashboard'
   | 'chart_bridge'
+  | 'chart_optimiser'
+  | 'chart_streamgraph'
+  | 'chart_consumption_mix'
+  | 'chart_sankey'
   | 'chart_swr'
+  | 'chart_p50_spending'
   | 'chart_severity'
   | 'chart_historic'
   | 'chart_fan';
@@ -124,6 +129,50 @@ export interface DocumentaryTelemetry {
   statutoryFloorCoveragePct: number;
   survivorSummaryNote?: string;
   topOpportunityNote?: string;
+  optimiser: {
+    strategyLabel: string;
+    coupleOptimisationActive: boolean;
+    gkEnabled: boolean;
+    gkSwrFloorPct: number;
+    gkCutPct: number;
+    gkProsperityPct: number;
+    taxFreeIncomeSharePct: number;
+    zeroTaxYears: number;
+    basicRateYears: number;
+    higherRateYears: number;
+  };
+  streamgraphRows: Array<{
+    age: number;
+    year: number;
+    statePension: number;
+    dbAnnuity: number;
+    reviewableBenefits: number;
+    cashGilt: number;
+    isa: number;
+    pensionNet: number;
+  }>;
+  consumptionMix: {
+    totalRealConsumption: number;
+    totalRealTax: number;
+    sources: Array<{ label: string; realTotal: number; pct: number; color: string }>;
+  };
+  sankeySnapshot: {
+    age: number;
+    year: number;
+    totalFlow: number;
+    sources: Array<{ label: string; amount: number; color: string }>;
+    uses: Array<{ label: string; amount: number; color: string }>;
+  };
+  spendingFanRows: Array<{
+    age: number;
+    p10: number;
+    p25: number;
+    p50: number;
+    p75: number;
+    p90: number;
+    target: number;
+    essentialFloor: number;
+  }>;
   externalChecks: Array<{ id: string; label: string }>;
   projections: YearProjection[];
   mcAgePercentiles: NonNullable<MonteCarloResult['agePercentiles']>;
@@ -567,6 +616,149 @@ export function buildDocumentaryPlan(params: {
     // ignore plan insights error
   }
 
+  // --- 1. Dynamic Optimiser telemetry ---
+  const strategyMap: Record<string, string> = {
+    tax_optimizer: 'Dynamic Tax-Band Optimiser',
+    isa_first: 'ISA-First Bridge & Deferred Pension',
+    cash_first: 'Cash-First Liquidity Drawdown',
+    pension_first: 'Pension-First Drawdown',
+    pro_rata: 'Pro-Rata Multi-Wrapper Drawdown',
+  };
+  const strategyLabel = strategyMap[profile.drawdownStrategy || 'tax_optimizer'] || 'Dynamic Tax-Band Optimiser';
+  const zeroTaxYears = retiredRows.filter((r) => (r.totalTaxPaid || r.taxOnWithdrawal || 0) <= 10).length;
+  const basicRateYears = Math.max(0, retiredRows.length - zeroTaxYears - higherRateTaxYears);
+
+  // --- 2. Optimal Withdrawal Streamgraph (Real £ per retired year, excluding internal PCLS-to-ISA transfers) ---
+  const streamgraphRows = retiredRows.map((r) => {
+    const defl = Math.pow(1 + infRate, Math.max(0, r.age - currentAge));
+    const sp = Math.max(0, (r.statePensionReceived || 0) / defl);
+    const dbAnn = Math.max(0, ((r.dbPensionIncomeReceived || 0) + (r.annuityIncomeReceived || 0)) / defl);
+    const revBen = Math.max(0, (r.taxFreeFixedIncomeReceived || 0) / defl);
+    const cashGilt = Math.max(0, ((r.cashDrawdown || 0) + (r.giltLadderIncomeReceived || 0) + (r.taxableFixedIncomeReceived || 0)) / defl);
+    const isa = Math.max(0, (r.isaDrawdown || 0) / defl);
+    const pclsReinv = Math.max(0, r.pclsReinvestedToPots || 0);
+    const pensionNet = Math.max(0, ((r.pensionDrawdown || 0) - pclsReinv) / defl);
+    return {
+      age: r.age,
+      year: r.year,
+      statePension: Math.round(sp),
+      dbAnnuity: Math.round(dbAnn),
+      reviewableBenefits: Math.round(revBen),
+      cashGilt: Math.round(cashGilt),
+      isa: Math.round(isa),
+      pensionNet: Math.round(pensionNet),
+    };
+  });
+
+  // --- 3. Overview of Household Consumption by Funding Source (Cumulative Real £) ---
+  const sumStatutoryReal = streamgraphRows.reduce((s, r) => s + r.statePension + r.dbAnnuity, 0);
+  const sumPensionNetReal = streamgraphRows.reduce((s, r) => s + r.pensionNet, 0);
+  const sumIsaReal = streamgraphRows.reduce((s, r) => s + r.isa, 0);
+  const sumCashGiltReal = streamgraphRows.reduce((s, r) => s + r.cashGilt, 0);
+  const sumReviewableReal = streamgraphRows.reduce((s, r) => s + r.reviewableBenefits, 0);
+  const totalRealTax = Math.round(
+    retiredRows.reduce((s, r) => {
+      const defl = Math.pow(1 + infRate, Math.max(0, r.age - currentAge));
+      return s + (r.totalTaxPaid || r.taxOnWithdrawal || 0) / defl;
+    }, 0)
+  );
+  const totalRealFunding = Math.max(1, sumStatutoryReal + sumPensionNetReal + sumIsaReal + sumCashGiltReal + sumReviewableReal);
+  const totalRealConsumption = Math.max(1, totalRealFunding - totalRealTax);
+  const rawSources = [
+    { label: 'State & DB Pensions', realTotal: Math.round(sumStatutoryReal), color: '#10B981' },
+    { label: 'Pension Drawdown (Net)', realTotal: Math.round(sumPensionNetReal), color: '#A78BFA' },
+    { label: 'Tax-Free ISA Drawdown', realTotal: Math.round(sumIsaReal), color: '#6366F1' },
+    { label: 'Cash, GIA & Gilt Ladder', realTotal: Math.round(sumCashGiltReal), color: '#F59E0B' },
+    { label: 'Reviewable Tax-Free Benefits', realTotal: Math.round(sumReviewableReal), color: '#38BDF8' },
+  ].filter((s) => s.realTotal > 0);
+  const consumptionMix = {
+    totalRealConsumption: Math.round(totalRealConsumption),
+    totalRealTax,
+    sources: rawSources
+      .map((s) => ({ ...s, pct: Number(((s.realTotal / totalRealFunding) * 100).toFixed(1)) }))
+      .sort((a, b) => b.realTotal - a.realTotal),
+  };
+
+  // Share of lifetime retirement funding drawn completely tax-free (ISA + Cash/Gilt + Reviewable + 25% of pension + zero-tax years)
+  const taxFreeIncomeSharePct = Number(
+    Math.min(
+      99,
+      Math.max(
+        0,
+        ((sumIsaReal + sumCashGiltReal + sumReviewableReal + sumPensionNetReal * 0.25) / totalRealFunding) * 100
+      )
+    ).toFixed(1)
+  );
+
+  const optimiser = {
+    strategyLabel,
+    coupleOptimisationActive: Boolean(profile.isCouplePlanning && profile.coupleTaxBandOptimisation !== false),
+    gkEnabled: Boolean(profile.dynamicSpendingRules?.enabled),
+    gkSwrFloorPct: Number((profile.dynamicSpendingRules?.minSafeWithdrawalRateFloorPercent ?? 0).toFixed(1)),
+    gkCutPct: Number((profile.dynamicSpendingRules?.capitalPreservationCutPercent ?? 10).toFixed(0)),
+    gkProsperityPct: Number((profile.dynamicSpendingRules?.prosperityIncreasePercent ?? 10).toFixed(0)),
+    taxFreeIncomeSharePct,
+    zeroTaxYears,
+    basicRateYears,
+    higherRateYears: higherRateTaxYears,
+  };
+
+  // --- 4. Animated Sankey Diagram Snapshot (representative post-access or active retirement year) ---
+  const sankeyRow =
+    retiredRows.find((r) => r.age === pensionAccessAge && (r.pclsReinvestedToPots || 0) > 0) ||
+    retiredRows.find((r) => r.age >= pensionAccessAge) ||
+    retiredRows[0] ||
+    lastRow;
+  const skSourcesRaw = [
+    { label: 'State & DB Pensions', amount: Math.round((sankeyRow?.statePensionReceived || 0) + (sankeyRow?.dbPensionIncomeReceived || 0) + (sankeyRow?.annuityIncomeReceived || 0)), color: '#10B981' },
+    { label: 'Pension Drawdown & PCLS', amount: Math.round(sankeyRow?.pensionDrawdown || 0), color: '#A78BFA' },
+    { label: 'Tax-Free ISA Drawdown', amount: Math.round(sankeyRow?.isaDrawdown || 0), color: '#6366F1' },
+    { label: 'Cash, GIA & Gilts', amount: Math.round((sankeyRow?.cashDrawdown || 0) + (sankeyRow?.giltLadderIncomeReceived || 0) + (sankeyRow?.taxableFixedIncomeReceived || 0)), color: '#F59E0B' },
+    { label: 'Tax-Free Benefits', amount: Math.round(sankeyRow?.taxFreeFixedIncomeReceived || 0), color: '#38BDF8' },
+  ].filter((s) => s.amount > 0);
+  const skTotalIn = Math.max(1, skSourcesRaw.reduce((s, x) => s + x.amount, 0));
+  const skTax = Math.round(sankeyRow?.totalTaxPaid || sankeyRow?.taxOnWithdrawal || 0);
+  const skPclsReinv = Math.round(sankeyRow?.pclsReinvestedToPots || 0);
+  const skNetAvailable = Math.max(0, skTotalIn - skTax - skPclsReinv);
+  const skTargetSpend = Math.round(sankeyRow?.targetRetirementIncome || skNetAvailable);
+  const skConsumption = Math.min(skNetAvailable, Math.max(0, skTargetSpend));
+  const skSurplus = Math.max(0, skNetAvailable - skConsumption);
+  const skUsesRaw = [
+    { label: 'Household Consumption', amount: skConsumption, color: '#10B981' },
+    { label: 'Internal PCLS → ISA', amount: skPclsReinv, color: '#6366F1' },
+    { label: 'Income Tax (HMRC)', amount: skTax, color: '#F43F5E' },
+    { label: 'Reinvested Surplus', amount: skSurplus, color: '#38BDF8' },
+  ].filter((u) => u.amount > 0);
+  const sankeySnapshot = {
+    age: sankeyRow?.age ?? retirementAge,
+    year: sankeyRow?.year ?? new Date().getFullYear(),
+    totalFlow: skTotalIn,
+    sources: skSourcesRaw,
+    uses: skUsesRaw,
+  };
+
+  // --- 5. P50 Real Annual Spending Fan Chart data (50th Percentile — Median Expected Path) ---
+  const retiredMcRows = mcPctRows.filter((r) => r.isRetired && r.age >= retirementAge);
+  const spendingFanRows = retiredMcRows.length > 0
+    ? retiredMcRows.map((r) => {
+        const base = Math.round(r.baselineRealSpending ?? baselineAvgSpend);
+        return {
+          age: r.age,
+          p10: Math.round(r.p10RealSpending ?? base),
+          p25: Math.round(r.p25RealSpending ?? base),
+          p50: Math.round(r.p50RealSpending ?? base),
+          p75: Math.round(r.p75RealSpending ?? base),
+          p90: Math.round(r.p90RealSpending ?? base),
+          target: base,
+          essentialFloor: Math.round(r.essentialFloorReal ?? essentialFloorReal),
+        };
+      })
+    : retiredRows.map((r) => {
+        const defl = Math.pow(1 + infRate, Math.max(0, r.age - currentAge));
+        const tgt = Math.round((r.targetRetirementIncome || baselineAvgSpend) / defl);
+        return { age: r.age, p10: tgt, p25: tgt, p50: tgt, p75: tgt, p90: tgt, target: tgt, essentialFloor: essentialFloorReal };
+      });
+
   const telemetry: DocumentaryTelemetry = {
     scenarioName,
     householdLabel,
@@ -631,6 +823,11 @@ export function buildDocumentaryPlan(params: {
     statutoryFloorCoveragePct,
     survivorSummaryNote,
     topOpportunityNote,
+    optimiser,
+    streamgraphRows,
+    consumptionMix,
+    sankeySnapshot,
+    spendingFanRows,
     externalChecks: validationReport.externalChecks.map((e) => ({ id: e.id, label: e.area })),
     projections,
     mcAgePercentiles: mcPctRows,
@@ -692,6 +889,21 @@ export function buildDocumentaryPlan(params: {
     ? ` Top model-identified optimisation levers to review next: ${topOpportunityNote}.`
     : '';
   const closingText = `Model verification stands at ${telemetry.modelValidationStatus} under assumption hash ${telemetry.assumptionHash}.${oppClosingClause} Before locking in your retirement date, complete the ${telemetry.externalChecks.length} external documentary checks — confirming pension provider partial-crystallisation and UFPLS facilities, official State Pension forecasts, defined benefit quotations, gilt settlement quotes, and exact platform fee schedules.`;
+
+  // Narration for the 5 expanded Full Documentary deep-dive chapters
+  const optText = `Under the hood, the ${optimiser.strategyLabel} coordinates withdrawals year by year${optimiser.coupleOptimisationActive ? ' across both partners to fill two Personal Allowances and Basic Rate bands equally' : ' to keep taxable draws inside lower Income Tax bands'}. Across ${retiredRows.length} retirement years, ${optimiser.zeroTaxYears} years incur virtually zero Income Tax, ${optimiser.basicRateYears} stay in the basic rate band, and ${optimiser.higherRateYears} touch higher rates — keeping roughly ${optimiser.taxFreeIncomeSharePct.toFixed(0)}% of lifetime funding tax-free.${optimiser.gkEnabled ? ` Dynamic guardrails trim by ${optimiser.gkCutPct}% only when withdrawal pressure breaches the ${optimiser.gkSwrFloorPct > 0 ? `${optimiser.gkSwrFloorPct}% safe floor` : 'upper threshold'}, and lift spending by ${optimiser.gkProsperityPct}% in strong markets.` : ''}`;
+
+  const streamTopSource = consumptionMix.sources[0];
+  const streamSecondSource = consumptionMix.sources[1];
+  const streamText = `This withdrawal streamgraph shows how the household's real-terms funding baton passes smoothly across wrappers from age ${retirementAge} to ${horizonAge}. Early years lean on accessible ISAs, cash, and gilts while pensions compound untouched; at age ${pensionAccessAge}, tax-efficient pension drawdowns step in; and from age ${statePensionAge}, inflation-linked State Pensions take over the heavy lifting so portfolio withdrawals taper sharply.`;
+
+  const mixText = `Summing every retirement year in today's money reveals ${fmtMoneySpoken(consumptionMix.totalRealConsumption)} of true household consumption alongside ${fmtMoneySpoken(consumptionMix.totalRealTax)} in lifetime real Income Tax — excluding internal pension-to-ISA transfers so nothing is double-counted.${streamTopSource ? ` The single largest funding pillar is ${streamTopSource.label} at ${streamTopSource.pct.toFixed(0)}% (${fmtMoneyShort(streamTopSource.realTotal)})${streamSecondSource ? `, followed by ${streamSecondSource.label} at ${streamSecondSource.pct.toFixed(0)}% (${fmtMoneyShort(streamSecondSource.realTotal)})` : ''}.` : ''}`;
+
+  const sankeyText = `Zooming into a single active year — age ${sankeySnapshot.age} in ${sankeySnapshot.year} — this animated Sankey diagram reconciles every pound flowing into and out of the household. Total gross cash movement of ${fmtMoneySpoken(sankeySnapshot.totalFlow)} splits transparently between ${fmtMoneyShort(skConsumption)} of actual living consumption${skPclsReinv > 0 ? `, ${fmtMoneyShort(skPclsReinv)} of internal tax-free cash reinvested straight into ISAs` : ''}, and ${fmtMoneyShort(skTax)} of Income Tax — proving complete cash-flow conservation.`;
+
+  const p50MinAgeRow = spendingFanRows.reduce((min, r) => (r.p50 < min.p50 ? r : min), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend });
+  const p50MaxAgeRow = spendingFanRows.reduce((max, r) => (r.p50 > max.p50 ? r : max), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend });
+  const p50SpendText = `Finally, looking directly at lived lifestyle rather than just pot size: the P50 Real Annual Spending path — the fiftieth-percentile median expected trajectory across ten thousand simulations — tracks closely alongside your planned target, averaging ${fmtMoneyShort(p50RealSpend)} a year in today's money and ranging from ${fmtMoneyShort(p50MinAgeRow.p50)} at age ${p50MinAgeRow.age} to ${fmtMoneyShort(p50MaxAgeRow.p50)} at age ${p50MaxAgeRow.age}. Meanwhile the P10 to P90 confidence band shows how guardrails smoothly cushion bad markets while letting strong markets fund higher discretionary spending.`;
 
   const allChapters: DocumentaryChapter[] = [
     {
@@ -761,6 +973,50 @@ export function buildDocumentaryPlan(params: {
             durationSec: 12,
             kenBurns: [1.0, 1.1, 0.01, -0.02, 0.01, -0.01] as [number, number, number, number, number, number],
           },
+          {
+            id: '05b_dynamic_optimiser',
+            kind: 'chart_optimiser' as const,
+            chapterLabel: 'CHAPTER III · DYNAMIC OPTIMISER',
+            title: 'Dynamic Drawdown Optimiser & Tax Engine',
+            subtitle: `${optimiser.strategyLabel} · ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% Effective Rate`,
+            voiceRole: 'analyst' as const,
+            narrationText: optText,
+            captionLines: splitIntoCaptions(optText),
+            durationSec: 16,
+          },
+          {
+            id: '05c_withdrawal_streamgraph',
+            kind: 'chart_streamgraph' as const,
+            chapterLabel: 'CHAPTER III · FUNDING FLOWS',
+            title: 'Optimal Withdrawal Streamgraph',
+            subtitle: `Real-terms annual funding streams across Age ${retirementAge} – ${horizonAge} (Today's £)`,
+            voiceRole: 'analyst' as const,
+            narrationText: streamText,
+            captionLines: splitIntoCaptions(streamText),
+            durationSec: 16,
+          },
+          {
+            id: '05d_consumption_mix',
+            kind: 'chart_consumption_mix' as const,
+            chapterLabel: 'CHAPTER III · LIFETIME CONSUMPTION',
+            title: 'Household Consumption by Funding Source',
+            subtitle: `Cumulative real lifestyle funding (${fmtMoneyShort(consumptionMix.totalRealConsumption)}) vs Income Tax`,
+            voiceRole: 'analyst' as const,
+            narrationText: mixText,
+            captionLines: splitIntoCaptions(mixText),
+            durationSec: 16,
+          },
+          {
+            id: '05e_sankey_animation',
+            kind: 'chart_sankey' as const,
+            chapterLabel: 'CHAPTER III · CASH-FLOW CONSERVATION',
+            title: `Retirement Cash-Flow Sankey (Age ${sankeySnapshot.age})`,
+            subtitle: `Animated pound-for-pound reconciliation in ${sankeySnapshot.year} (Consumption, Tax & Internal Transfers)`,
+            voiceRole: 'lead' as const,
+            narrationText: sankeyText,
+            captionLines: splitIntoCaptions(sankeyText),
+            durationSec: 16,
+          },
         ]
       : []),
     {
@@ -788,6 +1044,17 @@ export function buildDocumentaryPlan(params: {
             captionLines: splitIntoCaptions(stormText),
             durationSec: 12,
             kenBurns: [1.03, 1.12, -0.02, 0.02, -0.01, 0.01] as [number, number, number, number, number, number],
+          },
+          {
+            id: '07b_p50_real_spending',
+            kind: 'chart_p50_spending' as const,
+            chapterLabel: 'CHAPTER IV · MEDIAN EXPECTED PATH',
+            title: 'P50 Real Annual Spending (50th Percentile)',
+            subtitle: "Median expected lifestyle path vs Target Spending & P10–P90 bands (Today's £)",
+            voiceRole: 'analyst' as const,
+            narrationText: p50SpendText,
+            captionLines: splitIntoCaptions(p50SpendText),
+            durationSec: 17,
           },
         ]
       : []),

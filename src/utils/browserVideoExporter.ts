@@ -217,11 +217,115 @@ function drawHeader(
   ctx.fillRect(0, 1072, Math.round(1920 * clamp01(globalProg)), 8);
 }
 
-function drawSubtitles(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, localProg: number) {
-  const lines = chapter.captionLines;
-  if (!lines.length) return;
-  const idx = Math.min(lines.length - 1, Math.floor(clamp01(localProg) * lines.length));
-  const text = lines[idx];
+interface CaptionCue {
+  text: string;
+  startSec: number;
+  endSec: number;
+}
+
+/**
+ * Detects the exact acoustic start and end of speech inside a decoded TTS AudioBuffer
+ * so leading/trailing encoder silence never shifts subtitles ahead or behind the voiceover.
+ */
+function detectSpeechBounds(buffer: AudioBuffer | null): { startOffsetSec: number; endOffsetSec: number } | null {
+  if (!buffer || buffer.length === 0) return null;
+  const ch = buffer.getChannelData(0);
+  const sr = buffer.sampleRate || 48000;
+  const threshold = 0.012;
+  const stride = 64;
+  let firstIdx = 0;
+  for (let i = 0; i < ch.length; i += stride) {
+    if (Math.abs(ch[i]) > threshold) {
+      firstIdx = Math.max(0, i - stride);
+      break;
+    }
+  }
+  let lastIdx = ch.length - 1;
+  for (let i = ch.length - 1; i >= firstIdx; i -= stride) {
+    if (Math.abs(ch[i]) > threshold) {
+      lastIdx = Math.min(ch.length - 1, i + stride);
+      break;
+    }
+  }
+  const startOffsetSec = firstIdx / sr;
+  const endOffsetSec = Math.max(startOffsetSec + 0.5, lastIdx / sr);
+  return { startOffsetSec, endOffsetSec };
+}
+
+/**
+ * Weights each subtitle line by its actual spoken TTS length (using formatTextForSpeech)
+ * plus natural punctuation pause weights, anchored to the chapter's acoustic speech window.
+ */
+function buildChapterCaptionCues(
+  lines: string[],
+  chapterDurationSec: number,
+  voicePreRollSec: number,
+  voiceBuffer: AudioBuffer | null
+): CaptionCue[] {
+  if (!lines.length) return [];
+  const bounds = detectSpeechBounds(voiceBuffer);
+  const speechStart = bounds
+    ? voicePreRollSec + bounds.startOffsetSec
+    : Math.min(0.4, chapterDurationSec * 0.05);
+  const speechEnd = bounds
+    ? Math.min(chapterDurationSec - 0.15, voicePreRollSec + bounds.endOffsetSec)
+    : Math.max(speechStart + 1.0, chapterDurationSec - 0.5);
+  const speechSpan = Math.max(0.5, speechEnd - speechStart);
+
+  const weights = lines.map((line) => {
+    const spoken = formatTextForSpeech(line);
+    const nonSpaceChars = spoken.replace(/\s+/g, '').length;
+    const words = spoken.split(/\s+/).filter(Boolean).length;
+    const commas = (spoken.match(/[,;]/g) || []).length;
+    const stops = (spoken.match(/[.!?]/g) || []).length;
+    return Math.max(8, nonSpaceChars + words * 0.4 + commas * 5.5 + stops * 12);
+  });
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+
+  const cues: CaptionCue[] = [];
+  let cursor = speechStart;
+  for (let i = 0; i < lines.length; i++) {
+    const dur = (weights[i] / totalWeight) * speechSpan;
+    const end = i === lines.length - 1 ? speechEnd : cursor + dur;
+    cues.push({ text: lines[i], startSec: cursor, endSec: end });
+    cursor = end;
+  }
+  return cues;
+}
+
+function drawSubtitles(
+  ctx: CanvasRenderingContext2D,
+  cues: CaptionCue[],
+  chapterElapsedSec: number
+) {
+  if (!cues.length) return;
+  const firstStart = cues[0].startSec;
+  const lastEnd = cues[cues.length - 1].endSec;
+
+  // Appear smoothly right as the narrator begins speaking; fade out cleanly after speech ends
+  const appearSec = Math.max(0, firstStart - 0.12);
+  const holdEndSec = lastEnd + 0.45;
+  if (chapterElapsedSec < appearSec || chapterElapsedSec > holdEndSec + 0.25) return;
+
+  let alpha = 1;
+  if (chapterElapsedSec < appearSec + 0.18) {
+    alpha = clamp01((chapterElapsedSec - appearSec) / 0.18);
+  } else if (chapterElapsedSec > holdEndSec) {
+    alpha = 1 - clamp01((chapterElapsedSec - holdEndSec) / 0.25);
+  }
+
+  let activeCue = cues[0];
+  for (let i = 0; i < cues.length; i++) {
+    if (chapterElapsedSec >= cues[i].startSec - 0.04) {
+      activeCue = cues[i];
+    } else {
+      break;
+    }
+  }
+
+  const text = activeCue.text;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
   ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
   const metrics = ctx.measureText(text);
   const boxW = Math.min(1720, metrics.width + 64);
@@ -232,6 +336,7 @@ function drawSubtitles(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapte
   ctx.textAlign = 'center';
   ctx.fillText(text, 960, boxY + 36, boxW - 32);
   ctx.textAlign = 'left';
+  ctx.restore();
 }
 
 function drawSceneFrame(
@@ -870,6 +975,570 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
   });
 }
 
+function drawOptimiserFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 1920, 1080);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp);
+
+  const t = plan.telemetry;
+  const opt = t.optimiser;
+
+  // Top row: 4 staggered KPI cards
+  const cards: Array<[string, string, string, string]> = [
+    ['ACTIVE ENGINE', opt.strategyLabel.slice(0, 26), opt.coupleOptimisationActive ? 'Dual-partner allowance equalisation ON' : 'Single-member tax-band coordination', PAL.indigo],
+    ['EFFECTIVE TAX RATE', `${t.effectiveRetirementTaxRatePct.toFixed(1)}%`, `Lifetime nominal tax: ${fmtGbp(t.lifetimeTaxPaidNominal)}`, PAL.emerald],
+    ['TAX-FREE FUNDING SHARE', `${opt.taxFreeIncomeSharePct.toFixed(0)}%`, 'ISA, Cash/Gilts, PCLS & tax-free streams', PAL.gold],
+    ['GUARDRAIL RULES', opt.gkEnabled ? `${opt.gkSwrFloorPct > 0 ? `${opt.gkSwrFloorPct}% SWR Floor` : 'GK Active'}` : 'Fixed Spending', opt.gkEnabled ? `Cut -${opt.gkCutPct}% / Prosperity +${opt.gkProsperityPct}%` : 'Dynamic spending guardrails off', PAL.sky],
+  ];
+  cards.forEach(([lbl, val, sub, col], idx) => {
+    const ep = easeOutCubic((p - idx * 0.06) * 2.8);
+    const x = 72 + idx * 452;
+    const y = 185 + (1 - ep) * 24;
+    drawRoundedRect(ctx, x, y, 424, 210, 18, PAL.card, col, 2);
+    ctx.font = 'bold 17px Consolas, monospace';
+    ctx.fillStyle = col;
+    ctx.fillText(lbl, x + 26, y + 40);
+    ctx.font = 'bold 34px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(val, x + 26, y + 108, 372);
+    ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(sub, x + 26, y + 166, 372);
+  });
+
+  // Bottom-left panel: Retirement Tax-Band Year Distribution
+  drawRoundedRect(ctx, 72, 430, 860, 510, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 24px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText('RETIREMENT TAX-BAND DISTRIBUTION (YEARS)', 108, 480);
+
+  const totalYrs = Math.max(1, opt.zeroTaxYears + opt.basicRateYears + opt.higherRateYears);
+  const bands: Array<[string, number, string, string]> = [
+    ['Zero / Negligible Tax Years', opt.zeroTaxYears, PAL.emerald, 'Full Personal Allowance & tax-free wrappers'],
+    ['Basic-Rate Band Years (20%)', opt.basicRateYears, PAL.sky, 'Controlled taxable pension & State Pension draws'],
+    ['Higher-Rate Band Years (40%+)', opt.higherRateYears, PAL.rose, opt.higherRateYears === 0 ? 'Zero higher-rate tax drag achieved!' : 'Candidate years for withdrawal smoothing'],
+  ];
+  bands.forEach(([label, yrs, col, desc], idx) => {
+    const bp = easeOutCubic((p - 0.18 - idx * 0.08) * 2.5);
+    const pct = (yrs / totalYrs) * 100;
+    const by = 530 + idx * 124;
+    ctx.font = 'bold 21px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(label, 108, by);
+    ctx.font = 'bold 21px Consolas, monospace';
+    ctx.fillStyle = col;
+    ctx.fillText(`${yrs} yrs (${pct.toFixed(0)}%)`, 735, by);
+
+    drawRoundedRect(ctx, 108, by + 16, 780, 28, 8, '#1B2845');
+    const fillW = Math.max(yrs > 0 ? 10 : 0, (pct / 100) * 780 * bp);
+    if (fillW > 0) drawRoundedRect(ctx, 108, by + 16, fillW, 28, 8, col);
+
+    ctx.font = '17px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(desc, 108, by + 70);
+  });
+
+  // Bottom-right panel: Optimiser Architecture Highlights
+  drawRoundedRect(ctx, 964, 430, 884, 510, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 24px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText('OPTIMISER ARCHITECTURE & LEVERS', 1000, 480);
+
+  const levers: Array<[string, string, string]> = [
+    ['PCLS → ISA Shielding', t.totalPclsReinvested > 0 ? `${fmtGbp(t.totalPclsReinvested)} transferred tax-free (0% wealth leakage)` : 'Standard drawdown sequencing active', PAL.indigo],
+    ['Peak → Post-SPA SWR Drop', `Peaks at ${t.peakEconSwrPct.toFixed(2)}%, dropping to ${t.postSpaEconSwrPct.toFixed(2)}% after Age ${t.statePensionAge}`, PAL.emerald],
+    ['Statutory Guaranteed Floor', `${fmtGbp(t.statutoryFloorAtSpaReal)}/yr real (${t.statutoryFloorCoveragePct}% of target spend at SPA)`, PAL.gold],
+    ['Crash Liquidity Buffer', `Min full runway ${t.minFullRunwayYears} yrs at Age ${t.minFullRunwayAge} · Essential ${t.minEssentialRunwayYears} yrs`, PAL.sky],
+  ];
+  levers.forEach(([title, detail, col], idx) => {
+    const ep = easeOutCubic((p - 0.25 - idx * 0.08) * 2.6);
+    const ly = 524 + idx * 96 + (1 - ep) * 16;
+    drawRoundedRect(ctx, 1000, ly, 812, 78, 12, '#0F182D', col, 1.5);
+    ctx.fillStyle = col;
+    ctx.fillRect(1000, ly + 12, 6, 54);
+    ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(title, 1024, ly + 33);
+    ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(detail, 1024, ly + 62, 770);
+  });
+}
+
+function drawStreamgraphFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 1920, 1080);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp);
+
+  const rows = plan.telemetry.streamgraphRows;
+  drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
+  if (!rows.length) return;
+
+  const layers: Array<{ key: keyof (typeof rows)[0]; label: string; color: string }> = [
+    { key: 'statePension', label: 'State Pension', color: PAL.emerald },
+    { key: 'dbAnnuity', label: 'DB / Annuity', color: PAL.teal },
+    { key: 'reviewableBenefits', label: 'Tax-Free Benefits', color: PAL.sky },
+    { key: 'cashGilt', label: 'Cash / GIA / Gilts', color: PAL.gold },
+    { key: 'isa', label: 'Tax-Free ISA', color: PAL.indigo },
+    { key: 'pensionNet', label: 'Pension Drawdown (Net)', color: PAL.violet },
+  ];
+
+  // Top Legend
+  layers.forEach((l, idx) => {
+    const lx = 115 + idx * 282;
+    drawRoundedRect(ctx, lx, 212, 22, 16, 4, l.color);
+    ctx.font = 'bold 17px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(l.label, lx + 30, 226);
+  });
+
+  const left = 180;
+  const right = 1800;
+  const top = 272;
+  const bottom = 865;
+  const minA = rows[0].age;
+  const maxA = rows[rows.length - 1].age;
+  const totals = rows.map((r) => r.statePension + r.dbAnnuity + r.reviewableBenefits + r.cashGilt + r.isa + r.pensionNet);
+  const maxY = Math.max(25_000, ...totals) * 1.12;
+  const gx = (age: number) => left + ((age - minA) / Math.max(1, maxA - minA)) * (right - left);
+  const gy = (val: number) => bottom - (val / maxY) * (bottom - top);
+
+  // Horizontal gridlines
+  for (let i = 0; i <= 4; i++) {
+    const val = (maxY * i) / 4;
+    const y = gy(val);
+    ctx.strokeStyle = '#1E2D4A';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
+    ctx.stroke();
+    ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(fmtGbp(val), 88, y + 6);
+  }
+
+  // Smooth left-to-right clip sweep for silky 30fps streamgraph reveal
+  const sweep = easeInOut(Math.min(1, p * 1.2));
+  const clipW = (right - left) * sweep;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, top - 20, clipW + 2, bottom - top + 30);
+  ctx.clip();
+
+  const cumBase = rows.map(() => 0);
+  for (const layer of layers) {
+    const nextTop = rows.map((r, i) => cumBase[i] + Number(r[layer.key] || 0));
+    ctx.fillStyle = layer.color;
+    ctx.globalAlpha = 0.86;
+    ctx.beginPath();
+    rows.forEach((r, i) => {
+      const x = gx(r.age);
+      const y = gy(nextTop[i]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    for (let i = rows.length - 1; i >= 0; i--) {
+      ctx.lineTo(gx(rows[i].age), gy(cumBase[i]));
+    }
+    ctx.closePath();
+    ctx.fill();
+    for (let i = 0; i < rows.length; i++) cumBase[i] = nextTop[i];
+  }
+  ctx.restore();
+
+  // Milestone vertical markers (Pension Access & State Pension)
+  const milestones: Array<[number, string, string]> = [
+    [plan.telemetry.pensionAccessAge, `Pension Access (Age ${plan.telemetry.pensionAccessAge})`, PAL.violet],
+    [plan.telemetry.statePensionAge, `State Pension (Age ${plan.telemetry.statePensionAge})`, PAL.emerald],
+  ];
+  milestones.forEach(([mAge, mLbl, mCol]) => {
+    if (mAge >= minA && mAge <= maxA) {
+      const mx = gx(mAge);
+      ctx.save();
+      ctx.strokeStyle = mCol;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(mx, top);
+      ctx.lineTo(mx, bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      drawRoundedRect(ctx, mx - 108, top + 6, 216, 30, 8, 'rgba(11,17,32,0.9)', mCol, 1.5);
+      ctx.font = 'bold 15px Consolas, monospace';
+      ctx.fillStyle = mCol;
+      ctx.textAlign = 'center';
+      ctx.fillText(mLbl, mx, top + 26);
+      ctx.textAlign = 'left';
+      ctx.restore();
+    }
+  });
+
+  // X-axis age labels
+  const step = Math.max(5, Math.round((maxA - minA) / 9));
+  for (let a = minA; a <= maxA; a += step) {
+    ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(`Age ${a}`, gx(a) - 24, bottom + 36);
+  }
+}
+
+function drawConsumptionMixFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 1920, 1080);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp);
+
+  const mix = plan.telemetry.consumptionMix;
+  const sweep = easeOutCubic(Math.min(1, p * 1.35));
+
+  // Left Panel: Animated Donut Chart
+  drawRoundedRect(ctx, 72, 185, 680, 755, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText("LIFETIME FUNDING MIX (TODAY'S £)", 112, 236);
+
+  const cx = 412;
+  const cy = 540;
+  const outerR = 230;
+  const innerR = 138;
+  const totalSrc = Math.max(1, mix.sources.reduce((s, x) => s + x.realTotal, 0));
+  let startAngle = -Math.PI / 2;
+  const maxAngle = -Math.PI / 2 + Math.PI * 2 * sweep;
+
+  for (const src of mix.sources) {
+    const slice = (src.realTotal / totalSrc) * Math.PI * 2;
+    const endAngle = Math.min(maxAngle, startAngle + slice);
+    if (endAngle > startAngle + 0.005) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR, startAngle, endAngle);
+      ctx.arc(cx, cy, innerR, endAngle, startAngle, true);
+      ctx.closePath();
+      ctx.fillStyle = src.color;
+      ctx.fill();
+    }
+    startAngle += slice;
+  }
+
+  // Centre donut summary
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 18px Consolas, monospace';
+  ctx.fillStyle = PAL.muted;
+  ctx.fillText('NET CONSUMPTION', cx, cy - 18);
+  ctx.font = 'bold 42px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.emerald;
+  ctx.fillText(fmtGbp(mix.totalRealConsumption * sweep), cx, cy + 30);
+  ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.muted;
+  ctx.fillText(`Lifetime Real Tax: ${fmtGbp(mix.totalRealTax)}`, cx, cy + 68);
+  ctx.textAlign = 'left';
+
+  // Right Panel: Ranked Funding Bars + Net Consumption vs Tax Bar
+  drawRoundedRect(ctx, 784, 185, 1064, 755, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText('FUNDING SOURCES RANKED (EXCLUDING INTERNAL PCLS→ISA)', 824, 236);
+
+  mix.sources.forEach((src, idx) => {
+    const bp = easeOutCubic((p - idx * 0.08) * 2.5);
+    const y = 285 + idx * 102;
+    ctx.font = 'bold 21px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(src.label, 824, y);
+    ctx.font = 'bold 21px Consolas, monospace';
+    ctx.fillStyle = src.color;
+    ctx.textAlign = 'right';
+    ctx.fillText(`${fmtGbp(src.realTotal * bp)}  (${src.pct.toFixed(1)}%)`, 1808, y);
+    ctx.textAlign = 'left';
+
+    drawRoundedRect(ctx, 824, y + 14, 984, 30, 8, '#1B2845');
+    const fw = Math.max(8, (src.pct / 100) * 984 * bp);
+    drawRoundedRect(ctx, 824, y + 14, fw, 30, 8, src.color);
+  });
+
+  // Bottom bar: Net Consumption vs HMRC Income Tax
+  const splitY = 824;
+  const totalOut = Math.max(1, mix.totalRealConsumption + mix.totalRealTax);
+  const consShare = mix.totalRealConsumption / totalOut;
+  const taxShare = mix.totalRealTax / totalOut;
+  ctx.font = 'bold 19px Consolas, monospace';
+  ctx.fillStyle = PAL.muted;
+  ctx.fillText(`NET LIFESTYLE CONSUMPTION (${(consShare * 100).toFixed(1)}%)  VS  HMRC INCOME TAX (${(taxShare * 100).toFixed(1)}%)`, 824, splitY);
+  drawRoundedRect(ctx, 824, splitY + 16, 984, 34, 8, '#1B2845');
+  drawRoundedRect(ctx, 824, splitY + 16, Math.max(8, 984 * consShare * sweep), 34, 8, PAL.emerald);
+  const taxW = Math.max(taxShare > 0.005 ? 10 : 0, 984 * taxShare * sweep);
+  if (taxW > 0) drawRoundedRect(ctx, 824 + 984 - taxW, splitY + 16, taxW, 34, 8, PAL.rose);
+}
+
+function drawSankeyFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 1920, 1080);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp);
+
+  const sk = plan.telemetry.sankeySnapshot;
+  drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 22px Consolas, monospace';
+  ctx.fillStyle = PAL.gold;
+  ctx.fillText(`LEDGER SNAPSHOT · AGE ${sk.age} (${sk.year}) · TOTAL FLOW: £${sk.totalFlow.toLocaleString()} NOMINAL`, 112, 232);
+
+  const topY = 270;
+  const availH = 610;
+  const nodeW = 36;
+  const leftX = 360;
+  const midX = 942;
+  const rightX = 1524;
+  const totalFlow = Math.max(1, sk.totalFlow);
+  const flowReveal = easeOutCubic(Math.min(1, p * 1.4));
+
+  // Helper to lay out stacked vertical nodes
+  const layoutColumn = (items: Array<{ label: string; amount: number; color: string }>) => {
+    const gap = 18;
+    const usableH = availH - Math.max(0, items.length - 1) * gap;
+    let curY = topY;
+    return items.map((it) => {
+      const h = Math.max(26, (it.amount / totalFlow) * usableH);
+      const node = { ...it, y: curY, h };
+      curY += h + gap;
+      return node;
+    });
+  };
+
+  const leftNodes = layoutColumn(sk.sources);
+  const rightNodes = layoutColumn(sk.uses);
+  const midTop = topY + 20;
+  const midH = availH - 40;
+
+  // Draw cubic Bezier ribbon + flowing animated particles
+  const drawRibbon = (
+    x0: number,
+    y0: number,
+    h0: number,
+    x1: number,
+    y1: number,
+    h1: number,
+    col: string,
+    seedIdx: number
+  ) => {
+    const cpX = (x0 + x1) / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.bezierCurveTo(cpX, y0, cpX, y1, x1, y1);
+    ctx.lineTo(x1, y1 + h1);
+    ctx.bezierCurveTo(cpX, y1 + h1, cpX, y0 + h0, x0, y0 + h0);
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.globalAlpha = 0.28 * flowReveal;
+    ctx.fill();
+
+    // Animated glowing cash-flow pulses gliding along the Bezier centreline
+    if (flowReveal > 0.2) {
+      const y0c = y0 + h0 / 2;
+      const y1c = y1 + h1 / 2;
+      for (let k = 0; k < 3; k++) {
+        const u = (p * 2.4 + k / 3 + seedIdx * 0.13) % 1;
+        const inv = 1 - u;
+        const px = inv * inv * inv * x0 + 3 * inv * inv * u * cpX + 3 * inv * u * u * cpX + u * u * u * x1;
+        const py = inv * inv * inv * y0c + 3 * inv * inv * u * y0c + 3 * inv * u * u * y1c + u * u * u * y1c;
+        ctx.globalAlpha = Math.sin(u * Math.PI) * 0.9 * flowReveal;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.min(7, Math.max(3.5, Math.min(h0, h1) * 0.16)), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  };
+
+  // Left -> Centre ribbons
+  let midLeftY = midTop;
+  leftNodes.forEach((n, idx) => {
+    const mh = Math.max(12, (n.amount / totalFlow) * midH);
+    drawRibbon(leftX + nodeW, n.y, n.h, midX, midLeftY, mh, n.color, idx);
+    midLeftY += mh;
+  });
+
+  // Centre -> Right ribbons
+  let midRightY = midTop;
+  rightNodes.forEach((n, idx) => {
+    const mh = Math.max(12, (n.amount / totalFlow) * midH);
+    drawRibbon(midX + nodeW, midRightY, mh, rightX, n.y, n.h, n.color, idx + 5);
+    midRightY += mh;
+  });
+
+  // Left nodes & labels
+  leftNodes.forEach((n) => {
+    drawRoundedRect(ctx, leftX, n.y, nodeW, n.h, 8, n.color);
+    ctx.textAlign = 'right';
+    ctx.font = 'bold 19px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(n.label, leftX - 16, n.y + n.h / 2 - 4);
+    ctx.font = 'bold 18px Consolas, monospace';
+    ctx.fillStyle = n.color;
+    ctx.fillText(`£${n.amount.toLocaleString()}`, leftX - 16, n.y + n.h / 2 + 20);
+    ctx.textAlign = 'left';
+  });
+
+  // Centre hub node
+  drawRoundedRect(ctx, midX, midTop, nodeW, midH, 10, PAL.gold);
+  drawRoundedRect(ctx, midX - 115, midTop + midH / 2 - 36, 266, 72, 12, 'rgba(11,17,32,0.94)', PAL.gold, 2);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 16px Consolas, monospace';
+  ctx.fillStyle = PAL.gold;
+  ctx.fillText('HOUSEHOLD CASH POOL', midX + nodeW / 2, midTop + midH / 2 - 6);
+  ctx.font = 'bold 22px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText(`£${sk.totalFlow.toLocaleString()}`, midX + nodeW / 2, midTop + midH / 2 + 24);
+  ctx.textAlign = 'left';
+
+  // Right nodes & labels
+  rightNodes.forEach((n) => {
+    drawRoundedRect(ctx, rightX, n.y, nodeW, n.h, 8, n.color);
+    ctx.font = 'bold 19px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(n.label, rightX + nodeW + 16, n.y + n.h / 2 - 4);
+    ctx.font = 'bold 18px Consolas, monospace';
+    ctx.fillStyle = n.color;
+    ctx.fillText(`£${n.amount.toLocaleString()} (${((n.amount / totalFlow) * 100).toFixed(0)}%)`, rightX + nodeW + 16, n.y + n.h / 2 + 20);
+  });
+}
+
+function drawP50SpendingFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 1920, 1080);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp);
+
+  const rows = plan.telemetry.spendingFanRows;
+  drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
+  if (!rows.length) return;
+
+  const left = 185;
+  const right = 1800;
+  const top = 265;
+  const bottom = 835;
+  const minA = rows[0].age;
+  const maxA = rows[rows.length - 1].age;
+  const maxY = Math.max(25_000, ...rows.map((r) => Math.max(r.p90, r.target))) * 1.15;
+  const gx = (age: number) => left + ((age - minA) / Math.max(1, maxA - minA)) * (right - left);
+  const gy = (val: number) => bottom - (val / maxY) * (bottom - top);
+
+  // Gridlines
+  for (let i = 0; i <= 4; i++) {
+    const val = (maxY * i) / 4;
+    const y = gy(val);
+    ctx.strokeStyle = '#1E2D4A';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
+    ctx.stroke();
+    ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(fmtGbp(val), 88, y + 6);
+  }
+
+  const sweep = easeInOut(Math.min(1, p * 1.18));
+  const clipW = (right - left) * sweep;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left - 2, top - 20, clipW + 6, bottom - top + 30);
+  ctx.clip();
+
+  const fillBand = (getHi: (r: (typeof rows)[0]) => number, getLo: (r: (typeof rows)[0]) => number, rgba: string) => {
+    ctx.fillStyle = rgba;
+    ctx.beginPath();
+    rows.forEach((r, i) => {
+      const x = gx(r.age);
+      const y = gy(getHi(r));
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    for (let i = rows.length - 1; i >= 0; i--) {
+      ctx.lineTo(gx(rows[i].age), gy(getLo(rows[i])));
+    }
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  fillBand((r) => r.p90, (r) => r.p10, 'rgba(99, 102, 241, 0.22)');
+  fillBand((r) => r.p75, (r) => r.p25, 'rgba(20, 184, 166, 0.30)');
+
+  // Essential Spending Floor (dashed rose)
+  if (rows[0].essentialFloor > 0) {
+    ctx.strokeStyle = PAL.rose;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    rows.forEach((r, i) => {
+      const x = gx(r.age);
+      const y = gy(r.essentialFloor);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Planned Target Spending (dashed gold)
+  ctx.strokeStyle = PAL.gold;
+  ctx.lineWidth = 3.5;
+  ctx.setLineDash([10, 6]);
+  ctx.beginPath();
+  rows.forEach((r, i) => {
+    const x = gx(r.age);
+    const y = gy(r.target);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // P50 Real Annual Spending — 50th Percentile Median Expected Path (bold emerald)
+  ctx.strokeStyle = PAL.emerald;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  rows.forEach((r, i) => {
+    const x = gx(r.age);
+    const y = gy(r.p50);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.restore();
+
+  // X-axis age labels
+  const step = Math.max(5, Math.round((maxA - minA) / 9));
+  for (let a = minA; a <= maxA; a += step) {
+    ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(`Age ${a}`, gx(a) - 24, bottom + 36);
+  }
+
+  // Top-right KPI Summary Box
+  if (p > 0.35) {
+    drawRoundedRect(ctx, 1230, 206, 575, 92, 14, 'rgba(11, 17, 32, 0.94)', PAL.emerald, 2);
+    ctx.font = 'bold 16px Consolas, monospace';
+    ctx.fillStyle = PAL.emerald;
+    ctx.fillText('P50 REAL ANNUAL SPENDING (MEDIAN EXPECTED PATH)', 1254, 236);
+    ctx.font = 'bold 25px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(`Avg P50: ${fmtGbp(plan.telemetry.p50RealSpend)}/yr   |   Uninterrupted: ${plan.telemetry.trueUninterruptedPct.toFixed(1)}%`, 1254, 276);
+  }
+
+  // Bottom Legend
+  ([
+    ['P50 Median Expected Path', PAL.emerald, 185],
+    ['Planned Target Spending', PAL.gold, 560],
+    ['P25–P75 Band', PAL.teal, 920],
+    ['P10–P90 Band', PAL.indigo, 1185],
+    ['Essential Floor', PAL.rose, 1450],
+  ] as const).forEach(([lbl, col, x]) => {
+    drawRoundedRect(ctx, x, 892, 28, 14, 4, col);
+    ctx.font = '19px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(lbl, x + 38, 905);
+  });
+}
+
 async function synthesizeViaBrowserWasmTts(
   audioCtx: AudioContext,
   chapters: DocumentaryChapter[],
@@ -1369,18 +2038,22 @@ export async function exportDocumentaryVideoInBrowser(
   }
 
   // Sync each chapter duration to its actual voiceover length when voice audio is present
+  const VOICE_PRE_ROLL_SEC = 0.65;
   const syncedChapters = plan.chapters.map((ch, idx) => {
     const vb = voiceBuffers[idx];
     if (vb && vb.duration > 1) {
-      return { ...ch, durationSec: Number((0.65 + vb.duration + 0.9).toFixed(2)) };
+      return { ...ch, durationSec: Number((VOICE_PRE_ROLL_SEC + vb.duration + 0.9).toFixed(2)) };
     }
     return ch;
   });
+  const chapterCaptionCues: CaptionCue[][] = syncedChapters.map((ch, idx) =>
+    buildChapterCaptionCues(ch.captionLines, ch.durationSec, VOICE_PRE_ROLL_SEC, voiceBuffers[idx])
+  );
   const totalDurationSec = syncedChapters.reduce((s, c) => s + c.durationSec, 0);
   const voiceTimeline: Array<{ startSec: number; buffer: AudioBuffer | null }> = [];
   let cursorSec = 0;
   syncedChapters.forEach((ch, idx) => {
-    voiceTimeline.push({ startSec: cursorSec + 0.65, buffer: voiceBuffers[idx] });
+    voiceTimeline.push({ startSec: cursorSec + VOICE_PRE_ROLL_SEC, buffer: voiceBuffers[idx] });
     cursorSec += ch.durationSec;
   });
 
@@ -1400,11 +2073,17 @@ export async function exportDocumentaryVideoInBrowser(
     for (let i = 0; i < syncedChapters.length; i++) {
       const ch = syncedChapters[i];
       if (elapsedSec <= acc + ch.durationSec || i === syncedChapters.length - 1) {
-        return { index: i, chapter: ch, localProg: clamp01((elapsedSec - acc) / Math.max(0.1, ch.durationSec)) };
+        const chapterElapsedSec = Math.max(0, elapsedSec - acc);
+        return {
+          index: i,
+          chapter: ch,
+          chapterElapsedSec,
+          localProg: clamp01(chapterElapsedSec / Math.max(0.1, ch.durationSec)),
+        };
       }
       acc += ch.durationSec;
     }
-    return { index: 0, chapter: syncedChapters[0], localProg: 0 };
+    return { index: 0, chapter: syncedChapters[0], chapterElapsedSec: 0, localProg: 0 };
   };
 
   // Offscreen canvas for silky 0.55s crossfades between chapters
@@ -1420,7 +2099,7 @@ export async function exportDocumentaryVideoInBrowser(
 
   const renderAt = (elapsedSec: number) => {
     const globalProg = clamp01(elapsedSec / Math.max(0.1, totalDurationSec));
-    const { index, chapter, localProg } = getChapterAtElapsed(elapsedSec);
+    const { index, chapter, chapterElapsedSec, localProg } = getChapterAtElapsed(elapsedSec);
 
     if (lastRenderedChapterIdx >= 0 && index !== lastRenderedChapterIdx && prevCtx) {
       prevCtx.clearRect(0, 0, outW, outH);
@@ -1455,8 +2134,18 @@ export async function exportDocumentaryVideoInBrowser(
         drawDashboardFrame(ctx, chapter, plan, localProg, globalProg);
       } else if (chapter.kind === 'chart_bridge') {
         drawBridgeFrame(ctx, chapter, plan, localProg, globalProg);
+      } else if (chapter.kind === 'chart_optimiser') {
+        drawOptimiserFrame(ctx, chapter, plan, localProg, globalProg);
+      } else if (chapter.kind === 'chart_streamgraph') {
+        drawStreamgraphFrame(ctx, chapter, plan, localProg, globalProg);
+      } else if (chapter.kind === 'chart_consumption_mix') {
+        drawConsumptionMixFrame(ctx, chapter, plan, localProg, globalProg);
+      } else if (chapter.kind === 'chart_sankey') {
+        drawSankeyFrame(ctx, chapter, plan, localProg, globalProg);
       } else if (chapter.kind === 'chart_swr') {
         drawSwrFrame(ctx, chapter, plan, localProg, globalProg);
+      } else if (chapter.kind === 'chart_p50_spending') {
+        drawP50SpendingFrame(ctx, chapter, plan, localProg, globalProg);
       } else if (chapter.kind === 'chart_severity') {
         drawSeverityFrame(ctx, chapter, plan, localProg, globalProg);
       } else if (chapter.kind === 'chart_historic') {
@@ -1465,7 +2154,7 @@ export async function exportDocumentaryVideoInBrowser(
         drawFanFrame(ctx, chapter, plan, localProg, globalProg);
       }
       if (includeSubtitles) {
-        drawSubtitles(ctx, chapter, localProg);
+        drawSubtitles(ctx, chapterCaptionCues[index] || [], chapterElapsedSec);
       }
     } catch (frameErr) {
       console.warn('Documentary frame draw fallback:', frameErr);

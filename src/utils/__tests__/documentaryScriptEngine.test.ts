@@ -54,7 +54,7 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     });
 
     expect(plan.mode).toBe('full');
-    expect(plan.chapters.length).toBe(11);
+    expect(plan.chapters.length).toBe(16);
     expect(plan.telemetry.householdLabel).toBe('Richard & Natasha');
     expect(plan.telemetry.effectiveRetirementTaxRatePct).toBeGreaterThanOrEqual(0);
     expect(plan.telemetry.minFullRunwayYears).toBeGreaterThanOrEqual(0);
@@ -62,6 +62,15 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.telemetry.pensionSharePct).toBeGreaterThanOrEqual(0);
     expect(plan.telemetry.statutoryFloorCoveragePct).toBeGreaterThanOrEqual(0);
     expect(plan.telemetry.survivorSummaryNote).toBeTruthy();
+    expect(plan.telemetry.streamgraphRows.length).toBeGreaterThan(0);
+    expect(plan.telemetry.consumptionMix.sources.length).toBeGreaterThan(0);
+    expect(plan.telemetry.sankeySnapshot.totalFlow).toBeGreaterThan(0);
+    expect(plan.telemetry.spendingFanRows.length).toBeGreaterThan(0);
+    expect(plan.chapters.some((c) => c.kind === 'chart_optimiser')).toBe(true);
+    expect(plan.chapters.some((c) => c.kind === 'chart_streamgraph')).toBe(true);
+    expect(plan.chapters.some((c) => c.kind === 'chart_consumption_mix')).toBe(true);
+    expect(plan.chapters.some((c) => c.kind === 'chart_sankey')).toBe(true);
+    expect(plan.chapters.some((c) => c.kind === 'chart_p50_spending')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_historic')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'scene_closing')).toBe(true);
     expect(plan.chapters.find((c) => c.kind === 'chart_bridge')?.narrationText).toContain('runway');
