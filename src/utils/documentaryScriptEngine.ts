@@ -195,19 +195,36 @@ function splitIntoCaptions(text: string, maxChars = 92): string[] {
   const out: string[] = [];
   for (const s of sentences) {
     if (s.length <= maxChars) {
-      out.push(s);
+      // Merge very short trailing fragments (<28 chars) with previous caption if it fits
+      if (s.length < 28 && out.length > 0 && out[out.length - 1].length + 1 + s.length <= maxChars + 14) {
+        out[out.length - 1] = `${out[out.length - 1]} ${s}`;
+      } else {
+        out.push(s);
+      }
     } else {
       const words = s.split(/\s+/);
+      const chunks: string[] = [];
       let cur = '';
       for (const w of words) {
         if ((cur + ' ' + w).trim().length > maxChars && cur) {
-          out.push(cur.trim());
+          chunks.push(cur.trim());
           cur = w;
         } else {
           cur = (cur + ' ' + w).trim();
         }
       }
-      if (cur) out.push(cur.trim());
+      if (cur) chunks.push(cur.trim());
+      // Rebalance last chunk if it's a tiny orphan (<22 chars)
+      if (chunks.length >= 2 && chunks[chunks.length - 1].length < 22) {
+        const merged = `${chunks[chunks.length - 2]} ${chunks[chunks.length - 1]}`;
+        const mid = Math.floor(merged.length / 2);
+        const splitIdx = merged.indexOf(' ', mid);
+        if (splitIdx > 0 && splitIdx < merged.length - 1) {
+          chunks[chunks.length - 2] = merged.slice(0, splitIdx).trim();
+          chunks[chunks.length - 1] = merged.slice(splitIdx + 1).trim();
+        }
+      }
+      out.push(...chunks);
     }
   }
   return out.length > 0 ? out : [text];
@@ -253,7 +270,7 @@ export function buildDocumentaryPlan(params: {
     ? (pName && sName ? `${pName} & ${sName}` : 'your household')
     : (pName || 'your retirement plan');
 
-  const scenarioName = profile.name || validationReport.scenarioLabel || 'Active Retirement Plan';
+  const scenarioName = validationReport.scenarioLabel || profile.name || 'Active Retirement Plan';
   const retirementDateLabel = extProf.retirementDate || `Age ${retirementAge}`;
 
   const partnerPots = profile.isCouplePlanning ? profile.partnerPots : undefined;
@@ -514,7 +531,10 @@ export function buildDocumentaryPlan(params: {
   // Helper to size chapter duration cleanly for Executive (compact) vs Full (cinematic)
   const dur = (execSec: number, fullSec: number) => (mode === 'executive' ? execSec : fullSec);
 
-  const openText = `${scenarioName}. Target retirement: ${retirementDateLabel} at age ${retirementAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)} — ${fmtMoneyShort(startingPensionWealth)} in pensions and ${fmtMoneyShort(startingAccessibleWealth)} in accessible capital — this plan targets ${phasesSummary}.${majorOutflowNote}${moveNote}`;
+  const retWhenStr = retirementDateLabel.toLowerCase().startsWith('age ')
+    ? retirementDateLabel
+    : `${retirementDateLabel} at age ${retirementAge}`;
+  const openText = `${scenarioName}. Target retirement: ${retWhenStr}. Starting with ${fmtMoneySpoken(startingTotalWealth)} — ${fmtMoneyShort(startingPensionWealth)} in pensions and ${fmtMoneyShort(startingAccessibleWealth)} in accessible capital — this plan targets ${phasesSummary}.${majorOutflowNote}${moveNote}`;
 
   const dashText = `Audited under assumption hash ${telemetry.assumptionHash}. Fixed uncut spending survives ${fixedSurvivalPct.toFixed(1)}% of ten thousand market worlds, and ${fixedLowReturnSurvivalPct.toFixed(1)}% if returns run two percentage points lower. Flexible guardrails lift survival to ${flexSurvivalPct.toFixed(1)}%, delivering a median ${fmtMoneyShort(p50RealSpend)} a year in today's money and ${fmtMoneyShort(p10RealSpend)} in a one-in-ten downside, with ${trueUninterruptedPct.toFixed(1)}% true uninterrupted delivery. In deterministic real terms, wealth grows in ${realGrowingYears} years and draws down in ${realDecliningYears} years, with a longest real decline streak of ${longestRealDeclineStreak} years.`;
 

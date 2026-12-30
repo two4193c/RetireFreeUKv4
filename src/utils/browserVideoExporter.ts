@@ -33,6 +33,8 @@ export interface VideoExportResult {
   durationSec: number;
   voiceChaptersCount: number;
   encoderUsed: 'webcodecs' | 'mediarecorder';
+  resolutionUsed: '1080p' | '720p';
+  webCodecsError?: string;
 }
 
 const IMAGE_FILES: Record<DocumentaryImageKey, string> = {
@@ -1103,123 +1105,67 @@ async function renderOfflineMasterAudio(
   return await offline.startRendering();
 }
 
-async function tryEncodeDeterministicWebCodecsMp4(params: {
-  canvas: HTMLCanvasElement;
-  width: number;
-  height: number;
-  fps: number;
-  totalDurationSec: number;
-  renderAt: (elapsedSec: number) => void;
-  includeAmbientScore: boolean;
-  voiceTimeline: Array<{ startSec: number; buffer: AudioBuffer | null }>;
-  signal?: AbortSignal;
-}): Promise<Blob | null> {
-  const { canvas, width, height, fps, totalDurationSec, renderAt, includeAmbientScore, voiceTimeline, signal } = params;
-  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
+interface PreEncodedAudioTrack {
+  muxerCodec: 'aac' | 'opus';
+  sampleRate: number;
+  chunks: Array<{ chunk: EncodedAudioChunk; meta?: EncodedAudioChunkMetadata }>;
+}
 
-  // Probe supported H.264 profile (High Profile first, then Main, then Baseline)
-  const bitrate = width >= 1920 ? 12_000_000 : 8_000_000;
-  let videoCodec: string | null = null;
-  for (const cand of ['avc1.640028', 'avc1.4d0028', 'avc1.42001f']) {
+async function encodeOfflineAudioChunks(
+  mixedAudio: AudioBuffer | null,
+  signal?: AbortSignal
+): Promise<PreEncodedAudioTrack | null> {
+  if (!mixedAudio || typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') return null;
+
+  const candidates: Array<{ webCodec: 'mp4a.40.2' | 'opus'; muxerCodec: 'aac' | 'opus'; bitrate: number }> = [
+    { webCodec: 'mp4a.40.2', muxerCodec: 'aac', bitrate: 192_000 },
+    { webCodec: 'mp4a.40.2', muxerCodec: 'aac', bitrate: 128_000 },
+    { webCodec: 'opus', muxerCodec: 'opus', bitrate: 128_000 },
+  ];
+
+  for (const cand of candidates) {
+    let supported = false;
     try {
-      const sup = await VideoEncoder.isConfigSupported({
-        codec: cand,
-        width,
-        height,
-        bitrate,
-        framerate: fps,
-        bitrateMode: 'variable',
-        latencyMode: 'quality',
+      const aSup = await AudioEncoder.isConfigSupported({
+        codec: cand.webCodec,
+        sampleRate: mixedAudio.sampleRate,
+        numberOfChannels: 2,
+        bitrate: cand.bitrate,
       });
-      if (sup.supported) {
-        videoCodec = cand;
-        break;
-      }
+      supported = Boolean(aSup.supported);
     } catch {
-      // try next codec
+      supported = false;
     }
-  }
-  if (!videoCodec) return null;
+    if (!supported) continue;
 
-  // Render full stereo audio mix offline at 48kHz & probe AAC (mp4a.40.2) or Opus fallback
-  const mixedAudio = await renderOfflineMasterAudio(totalDurationSec, includeAmbientScore, voiceTimeline);
-  let audioCodecWeb: 'mp4a.40.2' | 'opus' | null = null;
-  if (mixedAudio && typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined') {
-    for (const ac of ['mp4a.40.2', 'opus'] as const) {
-      try {
-        const aSup = await AudioEncoder.isConfigSupported({
-          codec: ac,
-          sampleRate: mixedAudio.sampleRate,
-          numberOfChannels: 2,
-          bitrate: 192_000,
-        });
-        if (aSup.supported) {
-          audioCodecWeb = ac;
-          break;
-        }
-      } catch {
-        // try next audio codec
-      }
-    }
-  }
-
-  const { Muxer, ArrayBufferTarget } = await import('mp4-muxer');
-  const target = new ArrayBufferTarget();
-  const muxer = new Muxer({
-    target,
-    video: { codec: 'avc', width, height },
-    ...(audioCodecWeb && mixedAudio
-      ? { audio: { codec: audioCodecWeb === 'opus' ? 'opus' : 'aac', numberOfChannels: 2, sampleRate: mixedAudio.sampleRate } }
-      : {}),
-    fastStart: 'in-memory',
-  });
-
-  let encodeError: Error | null = null;
-  const videoEncoder = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-    error: (e) => {
-      encodeError = e instanceof Error ? e : new Error(String(e));
-    },
-  });
-  videoEncoder.configure({
-    codec: videoCodec,
-    width,
-    height,
-    bitrate,
-    framerate: fps,
-    bitrateMode: 'variable',
-    latencyMode: 'quality',
-    avc: { format: 'avc' },
-  });
-
-  let audioEncoder: AudioEncoder | null = null;
-  if (audioCodecWeb && mixedAudio) {
-    audioEncoder = new AudioEncoder({
-      output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+    const encodedChunks: Array<{ chunk: EncodedAudioChunk; meta?: EncodedAudioChunkMetadata }> = [];
+    let audioErr: Error | null = null;
+    const audioEncoder = new AudioEncoder({
+      output: (chunk, meta) => {
+        encodedChunks.push({ chunk, meta });
+      },
       error: (e) => {
-        encodeError = e instanceof Error ? e : new Error(String(e));
+        audioErr = e instanceof Error ? e : new Error(String(e));
       },
     });
-    audioEncoder.configure({
-      codec: audioCodecWeb,
-      sampleRate: mixedAudio.sampleRate,
-      numberOfChannels: 2,
-      bitrate: 192_000,
-    });
-  }
 
-  try {
-    // 1. Encode offline 48kHz stereo audio track cleanly in exact 1024-sample frames (zero-padded tail)
-    if (audioEncoder && mixedAudio) {
+    try {
+      audioEncoder.configure({
+        codec: cand.webCodec,
+        sampleRate: mixedAudio.sampleRate,
+        numberOfChannels: 2,
+        bitrate: cand.bitrate,
+      });
+
       const sr = mixedAudio.sampleRate;
       const ch0 = mixedAudio.getChannelData(0);
       const ch1 = mixedAudio.numberOfChannels > 1 ? mixedAudio.getChannelData(1) : ch0;
-      const chunkFrames = 1024;
+      const chunkFrames = cand.webCodec === 'opus' ? 960 : 1024;
       for (let offset = 0; offset < mixedAudio.length; offset += chunkFrames) {
         if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
-        if (encodeError) throw encodeError;
+        if (audioErr) throw audioErr;
         const count = Math.min(chunkFrames, mixedAudio.length - offset);
-        const frameCount = chunkFrames; // Always exact 1024 frames so Windows MF AAC never rejects short tail
+        const frameCount = chunkFrames;
         const planar = new Float32Array(frameCount * 2);
         planar.set(ch0.subarray(offset, offset + count), 0);
         planar.set(ch1.subarray(offset, offset + count), frameCount);
@@ -1238,6 +1184,109 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
         }
       }
       await audioEncoder.flush();
+      if (audioErr) throw audioErr;
+      if (encodedChunks.length > 0) {
+        return { muxerCodec: cand.muxerCodec, sampleRate: sr, chunks: encodedChunks };
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err;
+      console.warn(`[WebCodecs AudioEncoder] ${cand.webCodec} (${cand.bitrate}bps) failed, trying next codec:`, err);
+    } finally {
+      try {
+        audioEncoder.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return null;
+}
+
+async function tryEncodeDeterministicWebCodecsMp4(params: {
+  canvas: HTMLCanvasElement;
+  width: number;
+  height: number;
+  fps: number;
+  totalDurationSec: number;
+  renderAt: (elapsedSec: number) => void;
+  preEncodedAudio: PreEncodedAudioTrack | null;
+  hardwareAcceleration?: HardwareAcceleration;
+  signal?: AbortSignal;
+}): Promise<Blob | null> {
+  const {
+    canvas,
+    width,
+    height,
+    fps,
+    totalDurationSec,
+    renderAt,
+    preEncodedAudio,
+    hardwareAcceleration = 'no-preference',
+    signal,
+  } = params;
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
+
+  // Probe supported H.264 profile — Level 4.2 (0x2a) supports 1080p@30fps; Level 3.1 (0x1f) supports 720p@30fps
+  const bitrate = width >= 1920 ? 10_000_000 : 6_000_000;
+  const levelHex = width >= 1920 ? '2a' : '1f';
+  const codecCandidates = [
+    `avc1.6400${levelHex}`, // High Profile
+    `avc1.4d00${levelHex}`, // Main Profile
+    `avc1.4200${levelHex}`, // Baseline Profile
+    `avc1.42E0${levelHex}`, // Constrained Baseline (OpenH264 software fallback)
+  ];
+  let chosenVideoConfig: VideoEncoderConfig | null = null;
+  for (const cand of codecCandidates) {
+    // Try quality VBR first, then minimal config
+    const configs: VideoEncoderConfig[] = [
+      { codec: cand, width, height, bitrate, framerate: fps, hardwareAcceleration, bitrateMode: 'variable', latencyMode: 'quality' },
+      { codec: cand, width, height, bitrate, framerate: fps, hardwareAcceleration },
+    ];
+    for (const cfg of configs) {
+      try {
+        const sup = await VideoEncoder.isConfigSupported(cfg);
+        if (sup.supported) {
+          chosenVideoConfig = cfg;
+          break;
+        }
+      } catch {
+        // try next
+      }
+    }
+    if (chosenVideoConfig) break;
+  }
+  if (!chosenVideoConfig) {
+    console.error('[WebCodecs] No supported H.264 VideoEncoder config found for', width, 'x', height, hardwareAcceleration);
+    return null;
+  }
+
+  const { Muxer, ArrayBufferTarget } = await import('mp4-muxer');
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({
+    target,
+    video: { codec: 'avc', width, height },
+    ...(preEncodedAudio
+      ? { audio: { codec: preEncodedAudio.muxerCodec, numberOfChannels: 2, sampleRate: preEncodedAudio.sampleRate } }
+      : {}),
+    fastStart: 'in-memory',
+  });
+
+  let encodeError: Error | null = null;
+  const videoEncoder = new VideoEncoder({
+    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    error: (e) => {
+      console.error('[WebCodecs VideoEncoder error]', e);
+      encodeError = e instanceof Error ? e : new Error(String(e));
+    },
+  });
+  videoEncoder.configure(chosenVideoConfig);
+
+  try {
+    // 1. Mux pre-encoded 48kHz stereo audio track cleanly
+    if (preEncodedAudio) {
+      for (const item of preEncodedAudio.chunks) {
+        muxer.addAudioChunk(item.chunk, item.meta);
+      }
     }
 
     // 2. Deterministically render & encode every single frame at exact 30.000 fps CFR
@@ -1265,16 +1314,12 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
     }
 
     await videoEncoder.flush();
+    if (encodeError) throw encodeError;
     muxer.finalize();
     return new Blob([target.buffer], { type: 'video/mp4' });
   } finally {
     try {
       videoEncoder.close();
-    } catch {
-      // ignore
-    }
-    try {
-      audioEncoder?.close();
     } catch {
       // ignore
     }
@@ -1340,13 +1385,13 @@ export async function exportDocumentaryVideoInBrowser(
   });
 
   const canvas = document.createElement('canvas');
-  const outW = resolution === '1080p' ? 1920 : 1280;
-  const outH = resolution === '1080p' ? 1080 : 720;
+  let outW = resolution === '1080p' ? 1920 : 1280;
+  let outH = resolution === '1080p' ? 1080 : 720;
   canvas.width = outW;
   canvas.height = outH;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Unable to acquire 2D canvas context.');
-  const scaleFactor = outW / 1920;
+  let scaleFactor = outW / 1920;
 
   let lastSpokenChapterId = '';
   const hasRecordedVoice = voiceBuffers.some((b) => b !== null);
@@ -1454,42 +1499,93 @@ export async function exportDocumentaryVideoInBrowser(
 
   const voiceChaptersCount = voiceBuffers.filter((b) => b !== null).length;
 
-  // PRIMARY PATH: Deterministic 30.000fps Constant-Frame-Rate WebCodecs H.264/AAC MP4 (zero dropped frames, 5-10x faster than real-time!)
-  try {
-    const mp4Blob = await tryEncodeDeterministicWebCodecsMp4({
-      canvas,
-      width: outW,
-      height: outH,
-      fps: 30,
-      totalDurationSec,
-      renderAt,
-      includeAmbientScore,
-      voiceTimeline,
-      signal,
-    });
-    if (mp4Blob && mp4Blob.size > 0) {
-      try {
-        audioCtx?.close();
-      } catch {
-        // ignore
-      }
-      return {
-        blob: mp4Blob,
-        mimeType: 'video/mp4',
-        extension: 'mp4',
-        durationSec: totalDurationSec,
-        voiceChaptersCount,
-        encoderUsed: 'webcodecs',
-      };
+  // PRIMARY PATH: Deterministic 30.000fps Constant-Frame-Rate WebCodecs H.264/AAC MP4 (zero dropped frames, works even in background tabs!)
+  // Automatically retries software OpenH264 and 720p step-down before ever falling back to real-time MediaRecorder.
+  let webCodecsError: string | undefined;
+  if (typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined') {
+    let preEncodedAudio: PreEncodedAudioTrack | null = null;
+    try {
+      const mixedAudio = await renderOfflineMasterAudio(totalDurationSec, includeAmbientScore, voiceTimeline);
+      preEncodedAudio = await encodeOfflineAudioChunks(mixedAudio, signal);
+    } catch (audioMixErr) {
+      if ((audioMixErr as Error)?.name === 'AbortError') throw audioMixErr;
+      console.warn('[WebCodecs] Offline audio mix/encode failed; continuing video encode:', audioMixErr);
     }
-  } catch (wcErr) {
-    if ((wcErr as Error)?.name === 'AbortError') throw wcErr;
-    console.warn('WebCodecs deterministic MP4 unavailable, falling back to MediaRecorder:', wcErr);
+
+    const attempts: Array<{ res: '1080p' | '720p'; hw: HardwareAcceleration }> =
+      resolution === '1080p'
+        ? [
+            { res: '1080p', hw: 'no-preference' },
+            { res: '1080p', hw: 'prefer-software' },
+            { res: '720p', hw: 'no-preference' },
+            { res: '720p', hw: 'prefer-software' },
+          ]
+        : [
+            { res: '720p', hw: 'no-preference' },
+            { res: '720p', hw: 'prefer-software' },
+          ];
+
+    for (const attempt of attempts) {
+      const targetW = attempt.res === '1080p' ? 1920 : 1280;
+      const targetH = attempt.res === '1080p' ? 1080 : 720;
+      if (outW !== targetW || outH !== targetH) {
+        outW = targetW;
+        outH = targetH;
+        canvas.width = outW;
+        canvas.height = outH;
+        prevFrameCanvas.width = outW;
+        prevFrameCanvas.height = outH;
+        scaleFactor = outW / 1920;
+      }
+      // Reset crossfade & progress state cleanly before each attempt
+      lastRenderedChapterIdx = -1;
+      chapterTransitionStartSec = -10;
+      lastReportedPct = -1;
+      lastReportedChapter = -1;
+
+      try {
+        const mp4Blob = await tryEncodeDeterministicWebCodecsMp4({
+          canvas,
+          width: outW,
+          height: outH,
+          fps: 30,
+          totalDurationSec,
+          renderAt,
+          preEncodedAudio,
+          hardwareAcceleration: attempt.hw,
+          signal,
+        });
+        if (mp4Blob && mp4Blob.size > 0) {
+          try {
+            audioCtx?.close();
+          } catch {
+            // ignore
+          }
+          return {
+            blob: mp4Blob,
+            mimeType: 'video/mp4',
+            extension: 'mp4',
+            durationSec: totalDurationSec,
+            voiceChaptersCount,
+            encoderUsed: 'webcodecs',
+            resolutionUsed: attempt.res,
+          };
+        }
+        webCodecsError = `No H.264 WebCodecs config supported (${attempt.res}, ${attempt.hw})`;
+      } catch (wcErr) {
+        if ((wcErr as Error)?.name === 'AbortError') throw wcErr;
+        webCodecsError = wcErr instanceof Error ? wcErr.message : String(wcErr);
+        console.warn(`WebCodecs deterministic MP4 attempt (${attempt.res}, ${attempt.hw}) failed:`, wcErr);
+      }
+    }
+    console.warn('All WebCodecs deterministic MP4 attempts failed; falling back to MediaRecorder:', webCodecsError);
     // Reset crossfade state before MediaRecorder fallback
     lastRenderedChapterIdx = -1;
     chapterTransitionStartSec = -10;
     lastReportedPct = -1;
     lastReportedChapter = -1;
+  } else {
+    webCodecsError = 'WebCodecs VideoEncoder API unavailable in this browser';
   }
 
   // FALLBACK PATH: Real-time MediaRecorder (only on older browsers without WebCodecs H.264)
@@ -1605,5 +1701,7 @@ export async function exportDocumentaryVideoInBrowser(
     durationSec: totalDurationSec,
     voiceChaptersCount,
     encoderUsed: 'mediarecorder',
+    resolutionUsed: outW >= 1920 ? '1080p' : '720p',
+    webCodecsError,
   };
 }

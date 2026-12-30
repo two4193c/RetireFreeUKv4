@@ -161,7 +161,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const voiceNote = videoVoiceCommentary
         ? (result.voiceChaptersCount > 0 ? `with British voice commentary (${result.voiceChaptersCount} chapters)` : 'ambient score only — TTS unavailable')
         : 'ambient score only';
-      const encLabel = result.encoderUsed === 'webcodecs' ? '1080p WebCodecs CFR 30fps' : 'MediaRecorder fallback';
+      const encLabel = result.encoderUsed === 'webcodecs'
+        ? `${result.resolutionUsed} WebCodecs CFR 30fps`
+        : `MediaRecorder fallback${result.webCodecsError ? ` (${result.webCodecsError})` : ''}`;
       setExportSuccessMsg(`Documentary video (.${result.extension}, ${encLabel}, ${Math.round(result.durationSec)}s, ${voiceNote}) exported!`);
       setTimeout(() => setExportSuccessMsg(null), 5000);
     } catch (err) {
