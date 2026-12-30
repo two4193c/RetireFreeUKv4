@@ -14,8 +14,8 @@ import type { ModelValidationReport } from './planAuditAssertions';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 import { getPensionAccessAge } from './ukTaxEngine';
 import { getProtectedCashBufferForAge } from './projectionEngine';
-import { computeCanonicalDecumulationTaxMetrics } from './planInsightsEngine';
-import { computeLiquidityRunway } from './planStressPlaybookEngine';
+import { computeCanonicalDecumulationTaxMetrics, computePlanInsights } from './planInsightsEngine';
+import { computeLiquidityRunway, computeSurvivorStressTests } from './planStressPlaybookEngine';
 import { calculateIhtAtAge } from './ihtCalculator';
 import { calculateGiltLadder } from './giltLadderEngine';
 
@@ -117,6 +117,13 @@ export interface DocumentaryTelemetry {
   ihtPayableNominal: number;
   worstHistoricYear: number;
   worstHistoricFinalReal: number;
+  pensionSharePct: number;
+  bridgeTotalNeedReal: number;
+  postSpaEconSwrPct: number;
+  higherRateTaxYears: number;
+  statutoryFloorCoveragePct: number;
+  survivorSummaryNote?: string;
+  topOpportunityNote?: string;
   externalChecks: Array<{ id: string; label: string }>;
   projections: YearProjection[];
   mcAgePercentiles: NonNullable<MonteCarloResult['agePercentiles']>;
@@ -169,6 +176,9 @@ export function formatTextForSpeech(text: string): string {
     .replace(/\bUFPLS\b/g, 'U F P L S')
     .replace(/\bPCLS\b/g, 'tax-free cash')
     .replace(/\bLSA\b/g, 'Lump Sum Allowance')
+    .replace(/\bMPAA\b/g, 'Money Purchase Annual Allowance')
+    .replace(/\bRNRB\b/g, 'Residence Nil-Rate Band')
+    .replace(/\bGIA\b/g, 'General Investment Account')
     .replace(/\bIRR\b/g, 'internal rate of return')
     .replace(/\bSWR\b/g, 'safe withdrawal rate')
     .replace(/\bIHT\b/g, 'Inheritance Tax')
@@ -464,6 +474,99 @@ export function buildDocumentaryPlan(params: {
   const p10RealSpend = Math.round(gk?.avgLifetimeRealSpendingP10 ?? Math.round(p50RealSpend * 0.85));
   const lsaRemainingAtEnd = Math.round(lastRow?.primaryLsaRemaining ?? 0);
 
+  // Additional strategic insights for richer wealth-management commentary
+  const pensionSharePct = startingTotalWealth > 0 ? Math.round((startingPensionWealth / startingTotalWealth) * 100) : 0;
+  const accessibleSharePct = Math.max(0, 100 - pensionSharePct);
+  const retirementHorizonYears = Math.max(1, horizonAge - retirementAge);
+
+  // Pre-pension bridge cumulative real funding demand
+  const bridgeRows = retiredRows.filter((r) => r.age < pensionAccessAge);
+  const bridgeTotalNeedReal = Math.round(
+    bridgeRows.reduce((sum, r) => {
+      const defl = Math.pow(1 + infRate, Math.max(0, r.age - currentAge));
+      const draw = (r.isaDrawdown || 0) + (r.cashDrawdown || 0) + (r.giltLadderIncomeReceived || 0);
+      return sum + draw / defl;
+    }, 0)
+  );
+
+  // Economic SWR drop once State Pensions arrive
+  const postSpaSwrSamples: number[] = [];
+  for (const r of retiredRows) {
+    if (r.age >= statePensionAge) {
+      const idx = projections.indexOf(r);
+      const openPot = idx > 0 ? projections[idx - 1].totalPot : r.totalPot;
+      const extOut = Math.max(0, (r.totalWithdrawalAmount || 0) - (r.pclsReinvestedToPots || 0)) + (r.giltLadderIncomeReceived || 0);
+      if (openPot > 0) postSpaSwrSamples.push((extOut / openPot) * 100);
+    }
+  }
+  const postSpaEconSwrPct = postSpaSwrSamples.length > 0
+    ? Number((postSpaSwrSamples.reduce((a, b) => a + b, 0) / postSpaSwrSamples.length).toFixed(2))
+    : peakEconSwrPct;
+
+  // Higher-rate (40%+) Income Tax exposure during retirement
+  const higherRateTaxYears = retiredRows.filter((r) => {
+    const pTax = r.primaryTaxPaid ?? r.taxOnWithdrawal ?? 0;
+    const pGross = (r.primaryNetRetirementIncome ?? 0) + pTax;
+    const qTax = r.partnerTaxPaid ?? 0;
+    const qGross = (r.partnerNetRetirementIncome ?? 0) + qTax;
+    // Flag years where either member's effective tax rate exceeds 16.5% (clear indicator of 40% band entry)
+    return (pGross > 0 && pTax / pGross > 0.165) || (qGross > 0 && qTax / qGross > 0.165);
+  }).length;
+
+  // Statutory guaranteed income floor coverage at State Pension age
+  const spaTargetReal = spaRow && spaRow.targetRetirementIncome
+    ? spaRow.targetRetirementIncome / spaDeflator
+    : Math.max(1, baselineAvgSpend);
+  const statutoryFloorCoveragePct = spaTargetReal > 0
+    ? Math.min(100, Math.round((statutoryFloorAtSpaReal / spaTargetReal) * 100))
+    : 0;
+
+  // Monte Carlo P10 downside terminal real wealth
+  const endRealMcP10 = Math.round(mcPctRows[mcPctRows.length - 1]?.p10TotalPot ?? 0);
+
+  // Essential spending floor comparison against 1-in-10 downside spending
+  const essentialFloorReal = Math.round(
+    profile.essentialRetirementIncomeAnnual ||
+    customRanges[0]?.essentialIncomeFloor ||
+    0
+  );
+
+  // Survivor ("Widow's Tax Trap") stress insight for couples
+  let survivorSummaryNote: string | undefined;
+  if (profile.isCouplePlanning) {
+    try {
+      const survResults = computeSurvivorStressTests(profile, pots, projections);
+      if (survResults && survResults.length > 0) {
+        const allSolvent = survResults.every((s) => s.isSolvent);
+        const worstTaxDelta = Math.max(...survResults.map((s) => Math.round(s.lifetimeTaxDeltaReal ?? 0)));
+        if (allSolvent) {
+          survivorSummaryNote = `First-death survivor stress testing confirms the surviving partner remains solvent across every tested bereavement age${worstTaxDelta > 5000 ? `, though losing a second personal allowance can add up to ${fmtMoneyShort(worstTaxDelta)} in extra lifetime real tax` : ''}.`;
+        } else {
+          const atRisk = survResults.find((s) => !s.isSolvent);
+          survivorSummaryNote = `First-death survivor stress testing flags a potential Widow's Tax Trap shortfall around age ${atRisk?.firstShortfallAge ?? horizonAge} if ${atRisk?.survivorName ?? 'the surviving partner'} loses a second State Pension and personal allowance — highlighting the value of spousal pension equalisation and life cover.`;
+        }
+      }
+    } catch {
+      // ignore survivor stress calculation error
+    }
+  }
+
+  // Top actionable strategic opportunity from Plan Insights engine
+  let topOpportunityNote: string | undefined;
+  try {
+    const insights = computePlanInsights(profile, pots, projections, undefined, mcFlex);
+    const topRecs = (insights.opportunities || [])
+      .filter((o) => o.status === 'recommended')
+      .slice(0, 2);
+    if (topRecs.length > 0) {
+      topOpportunityNote = topRecs
+        .map((o) => `${o.title} (${o.projectedBenefit})`)
+        .join(' and ');
+    }
+  } catch {
+    // ignore plan insights error
+  }
+
   const telemetry: DocumentaryTelemetry = {
     scenarioName,
     householdLabel,
@@ -521,6 +624,13 @@ export function buildDocumentaryPlan(params: {
     ihtPayableNominal: Math.round(ihtAtHorizon.netIhtLiability || 0),
     worstHistoricYear,
     worstHistoricFinalReal,
+    pensionSharePct,
+    bridgeTotalNeedReal,
+    postSpaEconSwrPct,
+    higherRateTaxYears,
+    statutoryFloorCoveragePct,
+    survivorSummaryNote,
+    topOpportunityNote,
     externalChecks: validationReport.externalChecks.map((e) => ({ id: e.id, label: e.area })),
     projections,
     mcAgePercentiles: mcPctRows,
@@ -534,31 +644,54 @@ export function buildDocumentaryPlan(params: {
   const retWhenStr = retirementDateLabel.toLowerCase().startsWith('age ')
     ? retirementDateLabel
     : `${retirementDateLabel} at age ${retirementAge}`;
-  const openText = `${scenarioName}. Target retirement: ${retWhenStr}. Starting with ${fmtMoneySpoken(startingTotalWealth)} — ${fmtMoneyShort(startingPensionWealth)} in pensions and ${fmtMoneyShort(startingAccessibleWealth)} in accessible capital — this plan targets ${phasesSummary}.${majorOutflowNote}${moveNote}`;
+  const openText = `${scenarioName}. Target retirement: ${retWhenStr}, launching a ${retirementHorizonYears}-year financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)} — ${pensionSharePct}% held in tax-advantaged pensions and ${accessibleSharePct}% in accessible wrappers — this plan targets ${phasesSummary}.${majorOutflowNote}${moveNote} Over the next few minutes, we examine whether the early liquidity bridge holds, how reliably the intended lifestyle survives severe markets, and where the biggest tax and estate levers sit.`;
 
-  const dashText = `Audited under assumption hash ${telemetry.assumptionHash}. Fixed uncut spending survives ${fixedSurvivalPct.toFixed(1)}% of ten thousand market worlds, and ${fixedLowReturnSurvivalPct.toFixed(1)}% if returns run two percentage points lower. Flexible guardrails lift survival to ${flexSurvivalPct.toFixed(1)}%, delivering a median ${fmtMoneyShort(p50RealSpend)} a year in today's money and ${fmtMoneyShort(p10RealSpend)} in a one-in-ten downside, with ${trueUninterruptedPct.toFixed(1)}% true uninterrupted delivery. In deterministic real terms, wealth grows in ${realGrowingYears} years and draws down in ${realDecliningYears} years, with a longest real decline streak of ${longestRealDeclineStreak} years.`;
+  const survivalVerdictInsight = flexSurvivalPct >= 99 && trueUninterruptedPct < 50
+    ? `That gap is the core strategic takeaway: the portfolio almost never runs out of money, but preserving full target spending without ever trimming relies on staying flexible when markets dip.`
+    : flexSurvivalPct >= 95
+      ? `Both solvency and spending stability sit in a strong resilience band.`
+      : `This highlights meaningful depletion risk that warrants either a lower starting spend, extra bridge liquidity, or a later retirement date.`;
+  const dashText = `Audited under assumption hash ${telemetry.assumptionHash}. Fixed uncut spending survives ${fixedSurvivalPct.toFixed(1)}% of ten thousand market worlds, and ${fixedLowReturnSurvivalPct.toFixed(1)}% if long-term returns run two percentage points lower. Flexible guardrails lift portfolio survival to ${flexSurvivalPct.toFixed(1)}%, delivering a median ${fmtMoneyShort(p50RealSpend)} a year in today's money and ${fmtMoneyShort(p10RealSpend)} in a one-in-ten downside, with ${trueUninterruptedPct.toFixed(1)}% true uninterrupted delivery. ${survivalVerdictInsight} In deterministic real terms, wealth grows in ${realGrowingYears} retirement years and draws down in ${realDecliningYears} years, with a longest real decline streak of ${longestRealDeclineStreak} years.`;
 
   const bridgeSceneText = bridgeYears > 0
-    ? `Private pensions holding ${fmtMoneySpoken(startingPensionWealth)} stay locked until age ${pensionAccessAge}. Across the ${bridgeYears}-year pre-pension bridge from age ${retirementAge} to ${pensionAccessAge}, ${householdLabel} must fund living costs strictly from ${fmtMoneySpoken(startingAccessibleWealth)} of accessible liquidity without forced equity sales.`
-    : `Because pensions are already accessible at age ${retirementAge}, ${householdLabel} moves directly into tax-optimised decumulation with zero pre-pension liquidity lock.`;
+    ? `The first operational test is liquidity, not total net worth. Private pensions holding ${fmtMoneySpoken(startingPensionWealth)} remain locked until age ${pensionAccessAge}. Across the ${bridgeYears}-year pre-pension bridge from age ${retirementAge} to ${pensionAccessAge}, ${householdLabel} must fund roughly ${fmtMoneySpoken(bridgeTotalNeedReal)} of real-terms bridge demand strictly from ${fmtMoneySpoken(startingAccessibleWealth)} of accessible capital without forced equity sales.`
+    : `Because pensions are already accessible at age ${retirementAge}, ${householdLabel} bypasses early liquidity lock-in and moves directly into tax-optimised decumulation.`;
 
-  const bridgeChartText = `${giltNote ? giltNote.trim() + ' ' : ''}Liquidity crash-runway analysis shows a minimum full-spending low-risk runway of ${telemetry.minFullRunwayYears} years at age ${telemetry.minFullRunwayAge}, and an essential-floor runway of ${telemetry.minEssentialRunwayYears} years.${hasProtectedCash ? ` The strict ${fmtMoneyShort(protectedCashFloor)} CPI-indexed bank cash reserve holds at least ${fmtMoneyShort(Math.max(0, telemetry.minIntraYearHeadroom))} of intrayear headroom with zero breaches.` : ''}`;
+  const runwayPinchInsight = telemetry.minFullRunwayYears < 2.5
+    ? `Because full-spending low-risk runway narrows to ${telemetry.minFullRunwayYears} years at age ${telemetry.minFullRunwayAge}, holding an extra six to twelve months of short-dated cash or gilts ahead of that pinch point is a simple way to eliminate forced equity sales in a downturn.`
+    : `Even at its tightest point at age ${telemetry.minFullRunwayAge}, low-risk liquid reserves maintain a comfortable ${telemetry.minFullRunwayYears}-year full-spending crash buffer.`;
+  const bridgeChartText = `${giltNote ? giltNote.trim() + ' ' : ''}${runwayPinchInsight} On an essential-spending basis, low-risk runway stays at ${telemetry.minEssentialRunwayYears} years.${hasProtectedCash ? ` Crucially, the strict ${fmtMoneyShort(protectedCashFloor)} CPI-indexed bank cash reserve holds at least ${fmtMoneyShort(Math.max(0, telemetry.minIntraYearHeadroom))} of intrayear headroom across every retirement year with zero breaches.` : ''}`;
 
+  const taxBandInsight = higherRateTaxYears === 0
+    ? `By coordinating allowances and tax-free wrappers, the plan avoids forty-percent higher-rate Income Tax drag across retirement.`
+    : `The projection crosses into higher-rate Income Tax in ${higherRateTaxYears} retirement years, signalling potential value in smoothing withdrawals or accelerating ISA funding.`;
   const vaultText = totalPclsReinvested > 0
-    ? `From age ${pensionAccessAge}, the strategy crystallises ${fmtMoneySpoken(totalGrossCrystallised)} in phased tranches, moving ${fmtMoneySpoken(totalPclsReinvested)} of tax-free cash into ISAs with zero household wealth leakage, followed by tax-efficient UFPLS withdrawals. Terminal unused Lump Sum Allowance finishes at ${fmtMoneyShort(lsaRemainingAtEnd)}.${dbNote}`
-    : `From age ${pensionAccessAge}, flexible pension drawdowns combine with ISA balances to keep taxable income inside basic-rate bands.${dbNote}`;
+    ? `From age ${pensionAccessAge}, the drawdown engine unlocks the pension wrapper systematically: crystallising ${fmtMoneySpoken(totalGrossCrystallised)} in phased tranches and moving ${fmtMoneySpoken(totalPclsReinvested)} of tax-free cash straight into ISAs. That transfer is an internal reallocation with zero wealth leakage — sheltering future compounding from Income Tax while keeping the Money Purchase Annual Allowance untouched during pure tax-free cash years. Subsequent withdrawals use tax-efficient UFPLS, finishing with ${fmtMoneyShort(lsaRemainingAtEnd)} of unused Lump Sum Allowance.${dbNote}`
+    : `From age ${pensionAccessAge}, flexible pension drawdowns pair with tax-free ISA balances to keep annual taxable income tightly managed inside lower tax bands.${dbNote}`;
 
-  const swrText = `Separating internal pension-to-ISA transfers from external spending reveals a true Economic Withdrawal Rate peaking at ${peakEconSwrPct.toFixed(2)}%, well within safe boundaries. Across retirement, the average effective household tax rate is just ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% (${fmtMoneyShort(telemetry.lifetimeTaxPaidNominal)} lifetime nominal tax).${statutoryFloorAtSpaReal > 0 ? ` By State Pension age ${statePensionAge}, statutory inflation-linked income provides a guaranteed floor of ${fmtMoneyShort(statutoryFloorAtSpaReal)} a year in today's money.` : ''}`;
+  const swrDropInsight = postSpaEconSwrPct < peakEconSwrPct - 0.5
+    ? `Once State Pensions begin at age ${statePensionAge}, average economic portfolio reliance drops sharply from that ${peakEconSwrPct.toFixed(2)}% peak down to ${postSpaEconSwrPct.toFixed(2)}%, dramatically reducing late-life sequence risk.`
+    : `Portfolio withdrawal discipline remains steady across the later retirement phases.`;
+  const swrText = `Separating internal pension-to-ISA transfers from genuine household spending prevents false withdrawal-rate spikes: the true Economic Withdrawal Rate peaks at ${peakEconSwrPct.toFixed(2)}%. ${swrDropInsight} Across the full retirement, the effective household tax rate averages just ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% (${fmtMoneyShort(telemetry.lifetimeTaxPaidNominal)} lifetime nominal tax). ${taxBandInsight}${statutoryFloorAtSpaReal > 0 ? ` By age ${statePensionAge}, statutory inflation-linked pensions provide a guaranteed floor of ${fmtMoneyShort(statutoryFloorAtSpaReal)} a year in today's money — covering ${statutoryFloorCoveragePct}% of target spending before touching investments.` : ''}`;
 
-  const stormText = `Deterministic curves never suffer a nineteen-seventies stagflation shock or a global crash. Ten thousand fat-tailed Student-t simulations test both solvency and lived spending reliability across the entire ${horizonAge - retirementAge}-year retirement.`;
+  const stormText = `Straight-line projections hide the single greatest threat to early retirees: sequence-of-returns risk. Ten thousand fat-tailed Student-t simulations subject this plan to nineteen-seventies stagflation, dot-com bear markets, and deep early crashes across the entire ${retirementHorizonYears}-year horizon — measuring both solvency and lived lifestyle stability.`;
 
-  const sevText = `Across ten thousand paths, ${severityBuckets.noMaterial.toFixed(1)}% need no material cut, ${(severityBuckets.mild + severityBuckets.moderate).toFixed(1)}% see trims under ten percent, and ${materialCutPct.toFixed(1)}% face a deeper reduction — with a median cut duration of ${recovery.medianDurationYrs} years, ${recovery.recoveryPct.toFixed(1)}% episode recovery back to full target, and an average lifetime shortfall of ${fmtMoneyShort(recovery.avgShortfallReal)} in today's money.${reviewableBenefitAnnualReal > 0 ? ` Note that ${fmtMoneyShort(reviewableBenefitAnnualReal)} a year of tax-free reviewable benefits is excluded from the statutory floor and stress-tested separately.` : ''}`;
+  const essentialDownsideInsight = essentialFloorReal > 0 && p10RealSpend > essentialFloorReal
+    ? `Even in a one-in-ten adverse market path, median annual spending of ${fmtMoneyShort(p10RealSpend)} still sits comfortably above the ${fmtMoneyShort(essentialFloorReal)} essential floor.`
+    : '';
+  const sevText = `Looking at lifestyle impact across ten thousand paths: ${severityBuckets.noMaterial.toFixed(1)}% require no material cut, ${(severityBuckets.mild + severityBuckets.moderate).toFixed(1)}% need only modest trims under ten percent, and ${materialCutPct.toFixed(1)}% experience a deeper temporary reduction. Guardrail cuts last a median of ${recovery.medianDurationYrs} years, with ${recovery.recoveryPct.toFixed(1)}% of cut episodes recovering back to full target spending and an average lifetime shortfall of ${fmtMoneyShort(recovery.avgShortfallReal)} in today's money. ${essentialDownsideInsight}${reviewableBenefitAnnualReal > 0 ? ` Importantly, ${fmtMoneyShort(reviewableBenefitAnnualReal)} a year of tax-free reviewable benefit income is excluded from the statutory floor and must be treated as a reviewable buffer rather than a lifelong guarantee.` : ''}`;
 
-  const histText = `Replaying seventy-five historical market sequences from 1950 to 2024: flexible guardrails sustain ${telemetry.historicFlexSurvivalPct.toFixed(1)}% of start years (worst start year ${worstHistoricYear}, ending at ${fmtMoneyShort(worstHistoricFinalReal)} real). Fixed uncut spending sustains ${telemetry.historicFixedSurvivalPct.toFixed(1)}% overall (${fixedHistFailCount} failure${fixedHistFailCount === 1 ? '' : 's'}) and ${telemetry.historicObservedFixedPct.toFixed(1)}% across the ${telemetry.historicObservedCount} complete observed historical sequences.`;
+  const histText = `Stress-testing against real market history from 1950 to 2024 separates the ${telemetry.historicObservedCount} complete historically observed retirements from circularly extended sequences. Under flexible guardrails, ${telemetry.historicFlexSurvivalPct.toFixed(1)}% of all seventy-five start years survive, with a historical median terminal wealth of ${fmtMoneyShort(telemetry.historicFlexMedianReal)} real — even the toughest ${worstHistoricYear} stagflation vintage ends at ${fmtMoneyShort(worstHistoricFinalReal)} real. Under rigid uncut spending, survival is ${telemetry.historicFixedSurvivalPct.toFixed(1)}% overall (${fixedHistFailCount} failure${fixedHistFailCount === 1 ? '' : 's'}) and ${telemetry.historicObservedFixedPct.toFixed(1)}% across the fully observed historical windows.`;
 
-  const fanText = `Across the full horizon to age ${horizonAge}, the Monte Carlo median real portfolio reaches ${fmtMoneyShort(endRealMcP50)} and the deterministic baseline reaches ${fmtMoneyShort(endRealDeterministic)} in today's money (${fmtMoneyShort(endNominalDeterministic)} nominal).${telemetry.ihtPayableNominal > 0 ? ` Under post-April 2027 Finance Act rules bringing unused pensions into the estate, projected Age ${horizonAge} nominal estate of ${fmtMoneyShort(telemetry.ihtGrossEstateNominal)} carries an estimated ${fmtMoneyShort(telemetry.ihtPayableNominal)} Inheritance Tax liability — creating clear scope for later-life gifting or higher discretionary spending once State Pensions begin.` : ' Projected estate values remain cleanly managed within available Inheritance Tax allowances.'}`;
+  const ihtStrategicInsight = telemetry.ihtPayableNominal > 0
+    ? `Under post-April 2027 Finance Act rules bringing unused pensions inside the estate, the projected Age ${horizonAge} nominal estate of ${fmtMoneyShort(telemetry.ihtGrossEstateNominal)}${telemetry.ihtGrossEstateNominal > 2_000_000 ? ' crosses the two-million-pound Residence Nil-Rate Band taper threshold and' : ''} carries an estimated ${fmtMoneyShort(telemetry.ihtPayableNominal)} Inheritance Tax bill. Rather than simply hoarding late-life surplus, that creates clear scope for earlier family gifting, normal expenditure out of surplus income, or upgrading discretionary spending once State Pensions arrive.`
+    : `Projected estate values remain cleanly managed within available Inheritance Tax allowances.`;
+  const fanText = `Zooming out to age ${horizonAge}, the wealth fan illustrates long-term compounding power: Monte Carlo median real wealth reaches ${fmtMoneyShort(endRealMcP50)}${endRealMcP10 > 0 ? ` (with even the bottom tenth percentile holding ${fmtMoneyShort(endRealMcP10)} real)` : ''}, alongside ${fmtMoneyShort(endRealDeterministic)} real in the deterministic baseline (${fmtMoneyShort(endNominalDeterministic)} nominal). ${survivorSummaryNote ? survivorSummaryNote + ' ' : ''}${ihtStrategicInsight}`;
 
-  const closingText = `Model verification is ${telemetry.modelValidationStatus} under assumption hash ${telemetry.assumptionHash}. Before executing retirement, confirm the ${telemetry.externalChecks.length} external documentary checks — led by pension provider withdrawal facilities, official State Pension forecasts, scheme quotations, and platform fee schedules.`;
+  const oppClosingClause = topOpportunityNote
+    ? ` Top model-identified optimisation levers to review next: ${topOpportunityNote}.`
+    : '';
+  const closingText = `Model verification stands at ${telemetry.modelValidationStatus} under assumption hash ${telemetry.assumptionHash}.${oppClosingClause} Before locking in your retirement date, complete the ${telemetry.externalChecks.length} external documentary checks — confirming pension provider partial-crystallisation and UFPLS facilities, official State Pension forecasts, defined benefit quotations, gilt settlement quotes, and exact platform fee schedules.`;
 
   const allChapters: DocumentaryChapter[] = [
     {

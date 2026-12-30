@@ -59,10 +59,14 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.telemetry.effectiveRetirementTaxRatePct).toBeGreaterThanOrEqual(0);
     expect(plan.telemetry.minFullRunwayYears).toBeGreaterThanOrEqual(0);
     expect(plan.telemetry.realGrowingYears + plan.telemetry.realDecliningYears).toBeGreaterThan(0);
+    expect(plan.telemetry.pensionSharePct).toBeGreaterThanOrEqual(0);
+    expect(plan.telemetry.statutoryFloorCoveragePct).toBeGreaterThanOrEqual(0);
+    expect(plan.telemetry.survivorSummaryNote).toBeTruthy();
     expect(plan.chapters.some((c) => c.kind === 'chart_historic')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'scene_closing')).toBe(true);
     expect(plan.chapters.find((c) => c.kind === 'chart_bridge')?.narrationText).toContain('runway');
     expect(plan.chapters.find((c) => c.kind === 'chart_swr')?.narrationText).toContain('effective household tax rate');
+    expect(plan.chapters.find((c) => c.kind === 'chart_fan')?.narrationText).toContain('survivor stress testing');
     expect(plan.totalDurationSec).toBeGreaterThan(120);
   });
 
