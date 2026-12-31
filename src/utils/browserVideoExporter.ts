@@ -798,8 +798,8 @@ function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
 
   const t = plan.telemetry;
   const endBridgeAge = Math.max(t.retirementAge + 5, t.pensionAccessAge);
-  let rows = t.projections.filter((r) => r.age >= t.retirementAge && r.age <= endBridgeAge).slice(0, 7);
-  if (rows.length === 0) rows = t.projections.slice(0, 7);
+  let rows = t.projections.filter((r) => r.age >= t.retirementAge && r.age <= endBridgeAge);
+  if (rows.length === 0) rows = t.projections.slice(0, 8);
   drawRoundedRect(ctx, 72, 185, 1228, 760, 20, PAL.card, PAL.border, 2);
 
   const left = 160;
@@ -825,8 +825,8 @@ function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
     ctx.fillText(fmtGbp(val), 88, gy + 6);
   }
 
-  const bw = Math.min(110, Math.floor((right - left) / Math.max(1, rows.length) - 24));
-  const gap = Math.floor((right - left - rows.length * bw) / Math.max(1, rows.length + 1));
+  const bw = Math.max(22, Math.min(110, Math.floor((right - left) / Math.max(1, rows.length) - (rows.length > 9 ? 10 : 24))));
+  const gap = Math.max(6, Math.floor((right - left - rows.length * bw) / Math.max(1, rows.length + 1)));
   rows.forEach((r, idx) => {
     const bp = easeOutCubic((p - idx * 0.08) * 2.5);
     const bx = left + gap + idx * (bw + gap);
@@ -2496,9 +2496,14 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
 
   const rows = sens.rows.slice(0, 7);
   if (!rows.length) return;
+  const hasShortfallAtHorizon = rows.some((r) => r.status === 'At Risk' || r.firstShortfallAge !== null);
+  const checkpoints = hasShortfallAtHorizon ? (sens.byAgeCheckpoints || []).slice(0, 3) : [];
+  const rowStep = checkpoints.length > 0 ? 74 : 88;
+  const barH = checkpoints.length > 0 ? 30 : 38;
   const maxVal = Math.max(250_000, sens.baselineFinalRealWealth, ...rows.map((r) => r.finalRealWealth)) * 1.12;
   const barLeft = 570;
   const barMaxW = 910;
+  const barsBottom = 264 + rows.length * rowStep;
 
   // Baseline vertical reference line
   const baseX = barLeft + (sens.baselineFinalRealWealth / maxVal) * barMaxW;
@@ -2507,40 +2512,65 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   ctx.lineWidth = 2.5;
   ctx.setLineDash([8, 6]);
   ctx.beginPath();
-  ctx.moveTo(baseX, 260);
-  ctx.lineTo(baseX, 905);
+  ctx.moveTo(baseX, 256);
+  ctx.lineTo(baseX, Math.min(895, barsBottom));
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
 
   rows.forEach((r, idx) => {
     const bp = easeOutCubic((p - idx * 0.07) * 2.7);
-    const y = 278 + idx * 90;
+    const y = 268 + idx * rowStep;
     const col = r.status === 'Resilient' ? PAL.emerald : r.status === 'Watch' ? PAL.gold : PAL.rose;
 
-    ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+    ctx.font = 'bold 19px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.text;
-    ctx.fillText(r.label.slice(0, 36), 112, y + 26);
-    ctx.font = '14px Consolas, monospace';
+    ctx.fillText(r.label.slice(0, 36), 112, y + 22);
+    ctx.font = '13px Consolas, monospace';
     ctx.fillStyle = PAL.muted;
-    ctx.fillText(r.category.toUpperCase(), 112, y + 50);
+    ctx.fillText(r.category.toUpperCase(), 112, y + 44);
 
-    drawRoundedRect(ctx, barLeft, y + 8, barMaxW, 38, 9, '#1B2845');
+    drawRoundedRect(ctx, barLeft, y + 6, barMaxW, barH, 8, '#1B2845');
     const fw = Math.max(r.finalRealWealth > 0 ? 10 : 0, (r.finalRealWealth / maxVal) * barMaxW * bp);
-    if (fw > 0) drawRoundedRect(ctx, barLeft, y + 8, fw, 38, 9, col);
+    if (fw > 0) drawRoundedRect(ctx, barLeft, y + 6, fw, barH, 8, col);
 
     const deltaSign = r.deltaRealWealth >= 0 ? '+' : '';
-    ctx.font = 'bold 19px Consolas, monospace';
+    ctx.font = 'bold 18px Consolas, monospace';
     ctx.fillStyle = PAL.text;
-    ctx.fillText(`${fmtGbp(r.finalRealWealth * bp)} (${deltaSign}${fmtGbp(r.deltaRealWealth)})`, barLeft + barMaxW + 20, y + 24);
+    ctx.fillText(`${fmtGbp(r.finalRealWealth * bp)} (${deltaSign}${fmtGbp(r.deltaRealWealth)})`, barLeft + barMaxW + 20, y + 20);
 
-    drawRoundedRect(ctx, barLeft + barMaxW + 20, y + 34, 154, 24, 6, 'rgba(11,17,32,0.9)', col, 1.4);
-    ctx.font = 'bold 13px Consolas, monospace';
+    drawRoundedRect(ctx, barLeft + barMaxW + 20, y + 28, 154, 22, 6, 'rgba(11,17,32,0.9)', col, 1.4);
+    ctx.font = 'bold 12px Consolas, monospace';
     ctx.fillStyle = col;
     ctx.textAlign = 'center';
-    ctx.fillText(r.firstShortfallAge ? `SHORTFALL ${r.firstShortfallAge}` : r.status.toUpperCase(), barLeft + barMaxW + 97, y + 50);
+    ctx.fillText(r.firstShortfallAge ? `SHORTFALL ${r.firstShortfallAge}` : r.status.toUpperCase(), barLeft + barMaxW + 97, y + 43);
     ctx.textAlign = 'left';
   });
+
+  // When any stress test shows a shortfall at horizon, render Age 80 / 85 / 90 intermediate checkpoint cards
+  if (checkpoints.length > 0) {
+    const stripY = Math.min(804, barsBottom + 14);
+    const cardW = 552;
+    checkpoints.forEach((cp, idx) => {
+      const cx = 112 + idx * (cardW + 26);
+      const cpCol = cp.resilientCount === cp.totalCount ? PAL.emerald : cp.resilientCount >= Math.ceil(cp.totalCount / 2) ? PAL.gold : PAL.rose;
+      drawRoundedRect(ctx, cx, stripY, cardW, 88, 12, '#0F182D', cpCol, 1.6);
+      ctx.font = 'bold 15px Consolas, monospace';
+      ctx.fillStyle = cpCol;
+      ctx.fillText(`AGE ${cp.age} CHECKPOINT  ·  ${cp.resilientCount}/${cp.totalCount} SOLVENT`, cx + 18, stripY + 26);
+      ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PAL.text;
+      ctx.fillText(`Base: ${fmtGbp(cp.baselineRealWealth)} Real`, cx + 18, stripY + 54);
+      ctx.font = '14px Consolas, monospace';
+      ctx.fillStyle = PAL.muted;
+      ctx.fillText(
+        `Worst (${cp.worstLabel.slice(0, 18)}): ${cp.worstShortfallAge ? `Shortfall @ ${cp.worstShortfallAge}` : fmtGbp(cp.worstRealWealth)}`,
+        cx + 18,
+        stripY + 76,
+        cardW - 32
+      );
+    });
+  }
   drawTakeawayBanner(ctx, chapter.takeaway);
 }
 

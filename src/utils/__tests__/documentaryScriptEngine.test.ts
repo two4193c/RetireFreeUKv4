@@ -90,6 +90,12 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.chapters.some((c) => c.kind === 'chart_roadmap')).toBe(true);
     expect(plan.telemetry.survivorIhtData.survivorScenarios.length).toBeGreaterThan(0);
     expect(plan.telemetry.actionRoadmap.length).toBeGreaterThan(0);
+    expect(
+      plan.telemetry.actionRoadmap.some(
+        (m) => m.category === 'PCLS / Tranche' || /private pension|pension access|ufpls|crystallis/i.test(m.action)
+      )
+    ).toBe(true);
+    expect(plan.telemetry.sensitivityData.byAgeCheckpoints.length).toBeGreaterThan(0);
     expect(plan.chapters.find((c) => c.kind === 'chart_swr')?.takeaway).toBeTruthy();
     expect(plan.chapters.some((c) => c.kind === 'scene_closing')).toBe(true);
     expect(plan.chapters.find((c) => c.kind === 'chart_bridge')?.narrationText).toContain('runway');

@@ -148,6 +148,15 @@ export interface SensitivityTelemetry {
     firstShortfallAge: number | null;
     status: 'Resilient' | 'Watch' | 'At Risk';
   }>;
+  byAgeCheckpoints: Array<{
+    age: number;
+    baselineRealWealth: number;
+    resilientCount: number;
+    totalCount: number;
+    worstLabel: string;
+    worstRealWealth: number;
+    worstShortfallAge: number | null;
+  }>;
 }
 
 export interface SurvivorIhtTelemetry {
@@ -878,21 +887,46 @@ export function buildDocumentaryPlan(params: {
     },
   };
 
-  // --- 4f. Year-by-Year Execution Roadmap (from buildActionPlaybook) ---
+  // --- 4f. Year-by-Year Execution Roadmap (from buildActionPlaybook, guaranteed to include Private Pension Access) ---
   let actionRoadmap: RoadmapMilestoneItem[] = [];
   try {
     const playbook = buildActionPlaybook(profile, projections);
-    if (Array.isArray(playbook) && playbook.length > 0) {
-      actionRoadmap = playbook.slice(0, 8).map((item) => ({
-        year: item.year,
-        ukTaxYear: item.ukTaxYear,
-        ageLabel: item.ageLabel,
-        category: item.category,
-        owner: item.owner,
-        action: item.action,
-        amountLabel: item.amountLabel,
-      }));
+    const baseList: RoadmapMilestoneItem[] = Array.isArray(playbook)
+      ? playbook.map((item) => ({
+          year: item.year,
+          ukTaxYear: item.ukTaxYear,
+          ageLabel: item.ageLabel,
+          category: item.category,
+          owner: item.owner,
+          action: item.action,
+          amountLabel: item.amountLabel,
+        }))
+      : [];
+
+    // Guarantee a Private Pension Access milestone is present when the user holds pension wealth
+    const hasPrivatePensionMilestone = baseList.some(
+      (m) =>
+        m.category === 'PCLS / Tranche' ||
+        /private pension|pension access|ufpls|crystallis/i.test(m.action)
+    );
+    if (!hasPrivatePensionMilestone && startingPensionWealth > 0) {
+      const penAccessRow = projections.find((r) => r.age === pensionAccessAge);
+      const penAccessYr = penAccessRow?.year ?? (projections[0]?.year ?? new Date().getFullYear()) + Math.max(0, pensionAccessAge - currentAge);
+      const penDefl = Math.pow(1 + infRate, Math.max(0, pensionAccessAge - currentAge));
+      const estPenReal = Math.round((penAccessRow?.pensionPot || startingPensionWealth) / penDefl);
+      baseList.push({
+        year: penAccessYr,
+        ukTaxYear: `${penAccessYr}/${String((penAccessYr + 1) % 100).padStart(2, '0')}`,
+        ageLabel: `Age ${pensionAccessAge}`,
+        category: 'PCLS / Tranche',
+        owner: primaryNameLabel,
+        action: 'Private Pension Access Unlocks (UFPLS / Flexi-Access)',
+        amountLabel: `Est. ${fmtMoneyShort(estPenReal)} real pot`,
+      });
     }
+
+    baseList.sort((a, b) => a.year - b.year);
+    actionRoadmap = baseList.slice(0, 8);
   } catch {
     // ignore playbook error
   }
@@ -1192,11 +1226,31 @@ export function buildDocumentaryPlan(params: {
     lsaRemaining: lsaRemainingAtEnd,
   };
 
-  // --- 4e. What-If Sensitivity Stress Matrix ---
-  let sensitivityData: SensitivityTelemetry = { baselineFinalRealWealth: endRealDeterministic, rows: [] };
+  // --- 4e. What-If Sensitivity Stress Matrix (including Age 80 / 85 / 90 checkpoints) ---
+  let sensitivityData: SensitivityTelemetry = { baselineFinalRealWealth: endRealDeterministic, rows: [], byAgeCheckpoints: [] };
   try {
     const sens = computeSensitivityMatrix(profile, pots, projections);
     if (sens && sens.rows.length > 0) {
+      const targetCheckpointAges = [80, 85, 90];
+      const byAgeCheckpoints = (sens.byAge || [])
+        .filter((tbl) => targetCheckpointAges.includes(tbl.age))
+        .sort((a, b) => a.age - b.age)
+        .map((tbl) => {
+          const resilientCount = tbl.rows.filter((r) => r.status === 'Resilient' || !r.firstShortfallAge).length;
+          const worstRow = tbl.rows.reduce(
+            (w, r) => (r.finalRealWealth < w.finalRealWealth ? r : w),
+            tbl.rows[0]
+          );
+          return {
+            age: tbl.age,
+            baselineRealWealth: Math.round(tbl.baselineRealWealth),
+            resilientCount,
+            totalCount: tbl.rows.length,
+            worstLabel: worstRow?.label || 'Lower Returns',
+            worstRealWealth: Math.round(worstRow?.finalRealWealth ?? 0),
+            worstShortfallAge: worstRow?.firstShortfallAge ?? null,
+          };
+        });
       sensitivityData = {
         baselineFinalRealWealth: Math.round(sens.baselineFinalRealWealth),
         rows: sens.rows.slice(0, 7).map((r) => ({
@@ -1207,6 +1261,7 @@ export function buildDocumentaryPlan(params: {
           firstShortfallAge: r.firstShortfallAge,
           status: r.status,
         })),
+        byAgeCheckpoints,
       };
     }
   } catch {
@@ -1357,8 +1412,14 @@ export function buildDocumentaryPlan(params: {
     (w, r) => (r.finalRealWealth < w.finalRealWealth ? r : w),
     sensitivityData.rows[0] || { label: 'Lower Returns', finalRealWealth: endRealDeterministic, deltaRealWealth: 0, firstShortfallAge: null, status: 'Resilient' as const }
   );
-  const sensAtRiskCount = sensitivityData.rows.filter((r) => r.status === 'At Risk').length;
-  const sensitivityText = `Beyond historical sequences, this What-If Stress Matrix isolates individual headwinds at constant uncut spending — testing sustained lower returns, higher inflation, frozen tax bands, and benefit changes. ${sensAtRiskCount === 0 ? `Every single tested shock stays solvent to age ${horizonAge}, with the toughest headwind — ${worstSens.label} — still finishing at ${fmtMoneyShort(worstSens.finalRealWealth)} real.` : `The toughest headwind is ${worstSens.label}, which trims terminal real wealth by ${fmtMoneyShort(Math.abs(worstSens.deltaRealWealth))}${worstSens.firstShortfallAge ? ` and triggers a shortfall around age ${worstSens.firstShortfallAge}` : ''} — showing exactly which assumption deserves closest monitoring.`}`;
+  const sensAtRiskCount = sensitivityData.rows.filter((r) => r.status === 'At Risk' || r.firstShortfallAge !== null).length;
+  const ageCheckpointNarration =
+    sensAtRiskCount > 0 && sensitivityData.byAgeCheckpoints.length > 0
+      ? ` Checking earlier longevity horizons: ${sensitivityData.byAgeCheckpoints
+          .map((cp) => `at age ${cp.age}, ${cp.resilientCount} of ${cp.totalCount} stress tests stay solvent with baseline wealth at ${fmtMoneyShort(cp.baselineRealWealth)} real`)
+          .join('; ')}.`
+      : '';
+  const sensitivityText = `Beyond historical sequences, this What-If Stress Matrix isolates individual headwinds at constant uncut spending — testing sustained lower returns, higher inflation, frozen tax bands, and benefit changes. ${sensAtRiskCount === 0 ? `Every single tested shock stays solvent to age ${horizonAge}, with the toughest headwind — ${worstSens.label} — still finishing at ${fmtMoneyShort(worstSens.finalRealWealth)} real.` : `At age ${horizonAge}, the toughest headwind is ${worstSens.label}, which trims terminal real wealth by ${fmtMoneyShort(Math.abs(worstSens.deltaRealWealth))}${worstSens.firstShortfallAge ? ` and triggers a shortfall around age ${worstSens.firstShortfallAge}` : ''}.${ageCheckpointNarration}`}`;
 
   const bridgeSceneText = bridgeYears > 0
     ? `The first operational test is liquidity, not total net worth. Private pensions holding ${fmtMoneySpoken(startingPensionWealth)} remain locked until age ${pensionAccessAge}. Across the ${bridgeYears}-year pre-pension bridge from age ${retirementAge} to ${pensionAccessAge}, ${householdLabel} must fund roughly ${fmtMoneySpoken(bridgeTotalNeedReal)} of real-terms bridge demand strictly from ${fmtMoneySpoken(startingAccessibleWealth)} of accessible capital without forced equity sales.`
