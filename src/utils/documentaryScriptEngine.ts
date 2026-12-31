@@ -720,9 +720,20 @@ export function buildDocumentaryPlan(params: {
   );
   const spaRow = projections.find((r) => r.age === statePensionAge);
   const spaDeflator = Math.pow(1 + infRate, Math.max(0, statePensionAge - currentAge));
-  const statutoryFloorAtSpaReal = spaRow
+  const statutoryFloorAtPrimarySpaReal = spaRow
     ? Math.round(((spaRow.statePensionReceived || 0) + (spaRow.dbPensionIncomeReceived || 0) + (spaRow.annuityIncomeReceived || 0)) / spaDeflator)
     : 0;
+
+  // For couples with staggered State Pension ages, compute the full combined statutory floor once BOTH State Pensions are in payment
+  const fullJointSpaAge =
+    isCouple && partnerStatePensionOnPrimaryAge !== undefined
+      ? Math.max(statePensionAge, partnerStatePensionOnPrimaryAge)
+      : statePensionAge;
+  const fullJointSpaRow = projections.find((r) => r.age === fullJointSpaAge) || spaRow;
+  const fullJointSpaDeflator = Math.pow(1 + infRate, Math.max(0, fullJointSpaAge - currentAge));
+  const statutoryFloorAtSpaReal = fullJointSpaRow
+    ? Math.round(((fullJointSpaRow.statePensionReceived || 0) + (fullJointSpaRow.dbPensionIncomeReceived || 0) + (fullJointSpaRow.annuityIncomeReceived || 0)) / fullJointSpaDeflator)
+    : statutoryFloorAtPrimarySpaReal;
 
   // Worst historic start year & Fixed failure breakdown
   const worstHistFlex = historicFlex?.worstStartYear;
@@ -747,10 +758,10 @@ export function buildDocumentaryPlan(params: {
     }, 0)
   );
 
-  // Economic SWR drop once State Pensions arrive
+  // Economic SWR drop once State Pensions (both partners if couple) arrive
   const postSpaSwrSamples: number[] = [];
   for (const r of retiredRows) {
-    if (r.age >= statePensionAge) {
+    if (r.age >= fullJointSpaAge) {
       const idx = projections.indexOf(r);
       const openPot = idx > 0 ? projections[idx - 1].totalPot : r.totalPot;
       const extOut = Math.max(0, (r.totalWithdrawalAmount || 0) - (r.pclsReinvestedToPots || 0)) + (r.giltLadderIncomeReceived || 0);
@@ -771,9 +782,9 @@ export function buildDocumentaryPlan(params: {
     return (pGross > 0 && pTax / pGross > 0.165) || (qGross > 0 && qTax / qGross > 0.165);
   }).length;
 
-  // Statutory guaranteed income floor coverage at State Pension age
-  const spaTargetReal = spaRow && spaRow.targetRetirementIncome
-    ? spaRow.targetRetirementIncome / spaDeflator
+  // Statutory guaranteed income floor coverage once all State Pensions are in payment
+  const spaTargetReal = fullJointSpaRow && fullJointSpaRow.targetRetirementIncome
+    ? fullJointSpaRow.targetRetirementIncome / fullJointSpaDeflator
     : Math.max(1, baselineAvgSpend);
   const statutoryFloorCoveragePct = spaTargetReal > 0
     ? Math.min(100, Math.round((statutoryFloorAtSpaReal / spaTargetReal) * 100))
@@ -1268,12 +1279,27 @@ export function buildDocumentaryPlan(params: {
     : `From age ${pensionAccessAge}, flexible pension drawdowns pair with tax-free ISA balances${isCouple ? ` across both partners' allowances` : ''} to keep annual taxable income tightly managed inside lower tax bands.${dbNote}`;
 
   const swrDropInsight = postSpaEconSwrPct < peakEconSwrPct - 0.5
-    ? `Once ${isCouple ? 'both State Pensions' : 'State Pension'} begin at age ${statePensionAge}, average economic portfolio reliance drops sharply from that ${peakEconSwrPct.toFixed(2)}% peak down to ${postSpaEconSwrPct.toFixed(2)}%, dramatically reducing late-life sequence risk.`
+    ? `Once ${isCouple ? (fullJointSpaAge > statePensionAge ? `both State Pensions are active by age ${fullJointSpaAge}` : `both State Pensions begin at age ${statePensionAge}`) : `State Pension begins at age ${statePensionAge}`}, average economic portfolio reliance drops sharply from that ${peakEconSwrPct.toFixed(2)}% peak down to ${postSpaEconSwrPct.toFixed(2)}%, dramatically reducing late-life sequence risk.`
     : `Portfolio withdrawal discipline remains steady across the later retirement phases.`;
   const coupleMilestoneNote = isCouple && partnerNameLabel && partnerPensionAccessAge && partnerStatePensionAge
     ? ` Milestone ages plotted across the timeline mark pension access at ${pensionAccessAge} for ${primaryNameLabel} and ${partnerPensionAccessAge} for ${partnerNameLabel}, followed by State Pensions at ${statePensionAge} and ${partnerStatePensionAge}.`
     : '';
-  const swrText = `Separating internal pension-to-ISA transfers from genuine household spending prevents false withdrawal-rate spikes: the true Economic Withdrawal Rate peaks at ${peakEconSwrPct.toFixed(2)}%. ${swrDropInsight}${coupleMilestoneNote} Across the full retirement, the ${isCouple ? 'joint ' : ''}effective household tax rate averages just ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% (${fmtMoneyShort(telemetry.lifetimeTaxPaidNominal)} lifetime nominal tax). ${taxBandInsight}${statutoryFloorAtSpaReal > 0 ? ` By age ${statePensionAge}, ${isCouple ? 'combined ' : ''}statutory inflation-linked pensions provide a guaranteed floor of ${fmtMoneyShort(statutoryFloorAtSpaReal)} a year in today's money — covering ${statutoryFloorCoveragePct}% of target spending before touching investments.` : ''}`;
+  const staggeredFloorClause =
+    statutoryFloorAtSpaReal <= 0
+      ? ''
+      : isCouple &&
+          partnerNameLabel &&
+          partnerStatePensionOnPrimaryAge !== undefined &&
+          partnerStatePensionOnPrimaryAge > statePensionAge &&
+          statutoryFloorAtSpaReal > statutoryFloorAtPrimarySpaReal + 500
+        ? ` At age ${statePensionAge}, ${primaryNameLabel}'s State Pension lifts statutory inflation-linked income to ${fmtMoneyShort(statutoryFloorAtPrimarySpaReal)} a year in today's money; then ${partnerStatePensionOnPrimaryAge - statePensionAge === 1 ? 'a year later' : `${partnerStatePensionOnPrimaryAge - statePensionAge} years later`} at ${primaryNameLabel}'s age ${partnerStatePensionOnPrimaryAge}, ${partnerNameLabel}'s State Pension joins in, raising the combined guaranteed floor to ${fmtMoneyShort(statutoryFloorAtSpaReal)} a year — covering ${statutoryFloorCoveragePct}% of target spending before touching investments.`
+        : isCouple &&
+            partnerNameLabel &&
+            partnerStatePensionOnPrimaryAge !== undefined &&
+            partnerStatePensionOnPrimaryAge < statePensionAge
+          ? ` ${partnerNameLabel}'s State Pension starts first, and once ${primaryNameLabel}'s State Pension joins at age ${statePensionAge}, combined statutory inflation-linked income reaches ${fmtMoneyShort(statutoryFloorAtSpaReal)} a year in today's money — covering ${statutoryFloorCoveragePct}% of target spending before touching investments.`
+          : ` By age ${fullJointSpaAge}, ${isCouple ? 'combined ' : ''}statutory inflation-linked pensions provide a guaranteed floor of ${fmtMoneyShort(statutoryFloorAtSpaReal)} a year in today's money — covering ${statutoryFloorCoveragePct}% of target spending before touching investments.`;
+  const swrText = `Separating internal pension-to-ISA transfers from genuine household spending prevents false withdrawal-rate spikes: the true Economic Withdrawal Rate peaks at ${peakEconSwrPct.toFixed(2)}%. ${swrDropInsight}${coupleMilestoneNote} Across the full retirement, the ${isCouple ? 'joint ' : ''}effective household tax rate averages just ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% (${fmtMoneyShort(telemetry.lifetimeTaxPaidNominal)} lifetime nominal tax). ${taxBandInsight}${staggeredFloorClause}`;
 
   const stormText = `Straight-line projections hide the single greatest threat to early retirees: sequence-of-returns risk. Ten thousand fat-tailed Student-t simulations subject this plan to nineteen-seventies stagflation, dot-com bear markets, and deep early crashes across the entire ${retirementHorizonYears}-year horizon — measuring both solvency and lived lifestyle stability.`;
 

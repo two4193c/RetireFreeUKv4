@@ -125,4 +125,36 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(DOCUMENTARY_CHAPTER_CATALOG.length).toBe(21);
     expect(plan.chapters.map((c) => c.id)).toEqual(customIds);
   });
+
+  it('clearly narrates the two-step statutory floor when partner State Pension starts a year after primary SPA', () => {
+    const staggeredCouple = {
+      ...DEFAULT_PROFILE,
+      name: 'Plan 51',
+      primaryName: 'Richard',
+      partnerName: 'Natasha',
+      isCouplePlanning: true,
+      currentAge: 51,
+      partnerCurrentAge: 50,
+      statePensionAge: 67,
+      partnerStatePensionAge: 67,
+      statePensionAmountAnnual: 11973,
+      partnerStatePensionAmountAnnual: 11973,
+    };
+    const stTax = calculateUKTax(staggeredCouple, pots);
+    const stProj = generateProjections(staggeredCouple, pots, stTax);
+    const stVal = buildModelValidationReport(staggeredCouple, pots, stProj, 'Plan 51');
+    const plan = buildDocumentaryPlan({
+      profile: staggeredCouple,
+      pots,
+      projections: stProj,
+      mcFlex,
+      historicFlex: histFlex,
+      validationReport: stVal,
+      mode: 'executive',
+    });
+    const swrNarration = plan.chapters.find((c) => c.kind === 'chart_swr')?.narrationText || '';
+    expect(swrNarration).toContain("Richard's State Pension lifts statutory inflation-linked income");
+    expect(swrNarration).toContain("a year later at Richard's age 68, Natasha's State Pension joins in");
+    expect(plan.telemetry.statutoryFloorAtSpaReal).toBeGreaterThan(20000);
+  });
 });
