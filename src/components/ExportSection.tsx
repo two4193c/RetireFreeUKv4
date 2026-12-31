@@ -59,11 +59,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isExportingVideo, setIsExportingVideo] = useState(false);
   const [videoMode, setVideoMode] = useState<'executive' | 'full'>('executive');
+  const [videoResolution, setVideoResolution] = useState<'1080p' | '720p'>('1080p');
   const [videoSubtitles, setVideoSubtitles] = useState(true);
   const [videoAmbientScore, setVideoAmbientScore] = useState(true);
   const [videoVoiceCommentary, setVideoVoiceCommentary] = useState(true);
   const [videoProgress, setVideoProgress] = useState<{ chapterIndex: number; totalChapters: number; chapterTitle: string; percent: number } | null>(null);
   const videoAbortRef = useRef<AbortController | null>(null);
+  const videoTelemetryCacheRef = useRef<{
+    key: string;
+    mcFlex: Awaited<ReturnType<typeof runMonteCarloAsync>>;
+    mcFixed: Awaited<ReturnType<typeof runMonteCarloAsync>>;
+    mcFixedLow: Awaited<ReturnType<typeof runMonteCarloAsync>>;
+    historicFlex: Awaited<ReturnType<typeof runHistoricAsync>>;
+    historicFixed: Awaited<ReturnType<typeof runHistoricAsync>>;
+  } | null>(null);
   const [exportSuccessMsg, setExportSuccessMsg] = useState<string | null>(null);
   const [exportErrorMsg, setExportErrorMsg] = useState<string | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -111,22 +120,48 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const vidProj = projections && projections.length > 0 ? projections : generateProjections(profile, pots, vidTax);
       const horizonAgeVid = getProjectionEndAge(profile);
       const mcRunsVid = Math.min(10000, Math.max(1000, Number(profile.monteCarloParams?.numSimulations) || 10000));
-      const fixedProfVid: UserProfile = {
-        ...profile,
-        dynamicSpendingRules: profile.dynamicSpendingRules
-          ? { ...profile.dynamicSpendingRules, enabled: false }
-          : undefined,
-      };
-      const [mcFlexVid, mcFixVid, mcFixLowVid, histFlexVid, histFixVid] = await Promise.all([
-        runMonteCarloAsync(profile, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'standard', maxAge: horizonAgeVid }),
-        runMonteCarloAsync(fixedProfVid, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'standard', maxAge: horizonAgeVid }),
-        runMonteCarloAsync(fixedProfVid, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'stressed', maxAge: horizonAgeVid }),
-        runHistoricAsync(profile, pots, vidTax, horizonAgeVid),
-        runHistoricAsync(fixedProfVid, pots, vidTax, horizonAgeVid),
-      ]);
+      const valReportVid = buildModelValidationReport(profile, pots, vidProj, effectivePlanName);
+      const telemetryCacheKey = `${valReportVid.assumptionHash}:${horizonAgeVid}:${mcRunsVid}`;
+
+      let mcFlexVid: Awaited<ReturnType<typeof runMonteCarloAsync>>;
+      let mcFixVid: Awaited<ReturnType<typeof runMonteCarloAsync>>;
+      let mcFixLowVid: Awaited<ReturnType<typeof runMonteCarloAsync>>;
+      let histFlexVid: Awaited<ReturnType<typeof runHistoricAsync>>;
+      let histFixVid: Awaited<ReturnType<typeof runHistoricAsync>>;
+
+      if (videoTelemetryCacheRef.current?.key === telemetryCacheKey) {
+        ({
+          mcFlex: mcFlexVid,
+          mcFixed: mcFixVid,
+          mcFixedLow: mcFixLowVid,
+          historicFlex: histFlexVid,
+          historicFixed: histFixVid,
+        } = videoTelemetryCacheRef.current);
+      } else {
+        const fixedProfVid: UserProfile = {
+          ...profile,
+          dynamicSpendingRules: profile.dynamicSpendingRules
+            ? { ...profile.dynamicSpendingRules, enabled: false }
+            : undefined,
+        };
+        [mcFlexVid, mcFixVid, mcFixLowVid, histFlexVid, histFixVid] = await Promise.all([
+          runMonteCarloAsync(profile, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'standard', maxAge: horizonAgeVid }),
+          runMonteCarloAsync(fixedProfVid, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'standard', maxAge: horizonAgeVid }),
+          runMonteCarloAsync(fixedProfVid, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'stressed', maxAge: horizonAgeVid }),
+          runHistoricAsync(profile, pots, vidTax, horizonAgeVid),
+          runHistoricAsync(fixedProfVid, pots, vidTax, horizonAgeVid),
+        ]);
+        videoTelemetryCacheRef.current = {
+          key: telemetryCacheKey,
+          mcFlex: mcFlexVid,
+          mcFixed: mcFixVid,
+          mcFixedLow: mcFixLowVid,
+          historicFlex: histFlexVid,
+          historicFixed: histFixVid,
+        };
+      }
       if (controller.signal.aborted) return;
 
-      const valReportVid = buildModelValidationReport(profile, pots, vidProj, effectivePlanName);
       const docPlan = buildDocumentaryPlan({
         profile,
         pots,
@@ -141,7 +176,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       });
 
       const result = await exportDocumentaryVideoInBrowser(docPlan, {
-        resolution: '1080p',
+        resolution: videoResolution,
         includeSubtitles: videoSubtitles,
         includeAmbientScore: videoAmbientScore,
         includeVoiceCommentary: videoVoiceCommentary,
@@ -13541,6 +13576,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                 Full Documentary (~6.5m, 17 ch)
               </button>
             </div>
+            <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+              <button
+                type="button"
+                disabled={isExportingVideo}
+                onClick={() => setVideoResolution('720p')}
+                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoResolution === '720p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+              >
+                720p Fast
+              </button>
+              <button
+                type="button"
+                disabled={isExportingVideo}
+                onClick={() => setVideoResolution('1080p')}
+                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoResolution === '1080p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+              >
+                1080p HQ
+              </button>
+            </div>
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -13869,7 +13922,25 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setVideoMode('full')}
               className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'full' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
             >
-              Full Documentary (~3m)
+              Full Documentary (~6.5m, 17 ch)
+            </button>
+          </div>
+          <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => setVideoResolution('720p')}
+              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoResolution === '720p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+            >
+              720p Fast
+            </button>
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => setVideoResolution('1080p')}
+              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoResolution === '1080p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+            >
+              1080p HQ
             </button>
           </div>
           <label className="inline-flex items-center gap-1.5 cursor-pointer">

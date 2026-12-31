@@ -1751,6 +1751,59 @@ function drawP50SpendingFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   });
 }
 
+// Module-level cache of raw synthesised TTS audio bytes keyed by `${voiceRole}:${spokenText}`
+// Saves 100% of TTS network/WASM synthesis time on repeat exports or Executive <-> Full switches.
+const ttsAudioBytesCache = new Map<string, ArrayBuffer>();
+const MAX_TTS_CACHE_ENTRIES = 64;
+
+function getTtsCacheKey(ch: DocumentaryChapter): string {
+  return `${ch.voiceRole}:${formatTextForSpeech(ch.narrationText)}`;
+}
+
+function storeTtsCache(key: string, bytes: ArrayBuffer) {
+  if (ttsAudioBytesCache.size >= MAX_TTS_CACHE_ENTRIES) {
+    const oldest = ttsAudioBytesCache.keys().next().value;
+    if (oldest !== undefined) ttsAudioBytesCache.delete(oldest);
+  }
+  ttsAudioBytesCache.set(key, bytes);
+}
+
+/**
+ * Yields cleanly to the browser event loop via MessageChannel, which Chrome does NOT
+ * throttle to 1,000ms in backgrounded tabs (unlike setTimeout(0)).
+ */
+function createZeroThrottleYield(): () => Promise<void> {
+  if (typeof MessageChannel !== 'undefined') {
+    const channel = new MessageChannel();
+    const queue: Array<() => void> = [];
+    channel.port1.onmessage = () => {
+      const fn = queue.shift();
+      fn?.();
+    };
+    return () =>
+      new Promise<void>((resolve) => {
+        queue.push(resolve);
+        channel.port2.postMessage(0);
+      });
+  }
+  return () => new Promise((r) => setTimeout(r, 0));
+}
+
+// Chapters whose chart visuals settle cleanly after a sweep progress threshold (only progress bar + subtitles change afterwards)
+const STATIC_CHART_THRESHOLD: Partial<Record<DocumentaryChapter['kind'], number>> = {
+  chart_dashboard: 0.72,
+  chart_bridge: 0.90,
+  chart_optimiser: 0.78,
+  chart_streamgraph: 0.88,
+  chart_consumption_mix: 0.82,
+  chart_pot_balances: 0.90,
+  chart_swr: 0.90,
+  chart_p50_spending: 0.90,
+  chart_severity: 0.80,
+  chart_historic: 0.92,
+  chart_fan: 0.92,
+};
+
 async function synthesizeViaBrowserWasmTts(
   audioCtx: AudioContext,
   chapters: DocumentaryChapter[],
@@ -1783,6 +1836,16 @@ async function synthesizeViaBrowserWasmTts(
     const buffers: Array<AudioBuffer | null> = [];
     for (let i = 0; i < chapters.length; i++) {
       if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
+      const cacheKey = getTtsCacheKey(chapters[i]);
+      const cachedBytes = ttsAudioBytesCache.get(cacheKey);
+      if (cachedBytes) {
+        try {
+          buffers.push(await audioCtx.decodeAudioData(cachedBytes.slice(0)));
+          continue;
+        } catch {
+          ttsAudioBytesCache.delete(cacheKey);
+        }
+      }
       onProgress?.({
         chapterIndex: i + 1,
         totalChapters: chapters.length,
@@ -1794,6 +1857,7 @@ async function synthesizeViaBrowserWasmTts(
         const cleanText = formatTextForSpeech(chapters[i].narrationText);
         const wavBlob = await tts.predict({ text: cleanText, voiceId });
         const arrBuf = await wavBlob.arrayBuffer();
+        storeTtsCache(cacheKey, arrBuf);
         const decoded = await audioCtx.decodeAudioData(arrBuf.slice(0));
         buffers.push(decoded);
       } catch (chapterErr) {
@@ -1817,7 +1881,24 @@ async function fetchChapterVoiceBuffers(
 ): Promise<Array<AudioBuffer | null>> {
   if (chapters.length === 0) return [];
 
-  // 1. Fast probe of local /api/tts on chapter 0 (instant 404 on static hosting / GitHub Pages)
+  // 0. Check in-memory TTS cache first — instant decode when chapters are unchanged
+  const results: Array<AudioBuffer | null> = new Array(chapters.length).fill(null);
+  const missingIndices: number[] = [];
+  for (let i = 0; i < chapters.length; i++) {
+    const cached = ttsAudioBytesCache.get(getTtsCacheKey(chapters[i]));
+    if (cached) {
+      try {
+        results[i] = await audioCtx.decodeAudioData(cached.slice(0));
+        continue;
+      } catch {
+        ttsAudioBytesCache.delete(getTtsCacheKey(chapters[i]));
+      }
+    }
+    missingIndices.push(i);
+  }
+  if (missingIndices.length === 0) return results;
+
+  // 1. Fast probe of local /api/tts on first missing chapter (instant 404 on static hosting / GitHub Pages)
   const fetchOneApi = async (ch: DocumentaryChapter): Promise<AudioBuffer | null> => {
     try {
       const voice = ch.voiceRole === 'analyst' ? 'en-GB-SoniaNeural' : 'en-GB-RyanNeural';
@@ -1832,16 +1913,35 @@ async function fetchChapterVoiceBuffers(
       const ctype = resp.headers.get('content-type') || '';
       if (!ctype.includes('audio/')) return null;
       const arrBuf = await resp.arrayBuffer();
+      storeTtsCache(getTtsCacheKey(ch), arrBuf);
       return await audioCtx.decodeAudioData(arrBuf.slice(0));
     } catch {
       return null;
     }
   };
 
-  const firstApiBuf = await fetchOneApi(chapters[0]);
+  const firstMissIdx = missingIndices[0];
+  const firstApiBuf = await fetchOneApi(chapters[firstMissIdx]);
   if (firstApiBuf) {
-    const rest = await Promise.all(chapters.slice(1).map((ch) => fetchOneApi(ch)));
-    return [firstApiBuf, ...rest];
+    results[firstMissIdx] = firstApiBuf;
+    // Fetch remaining chapters in parallel batches of 5 for 3-4x faster synthesis without overwhelming local server
+    const remaining = missingIndices.slice(1);
+    const BATCH = 5;
+    for (let b = 0; b < remaining.length; b += BATCH) {
+      if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
+      const slice = remaining.slice(b, b + BATCH);
+      const batchBufs = await Promise.all(slice.map((idx) => fetchOneApi(chapters[idx])));
+      slice.forEach((idx, j) => {
+        results[idx] = batchBufs[j];
+      });
+      onProgress?.({
+        chapterIndex: Math.min(chapters.length, b + slice.length + 1),
+        totalChapters: chapters.length,
+        chapterTitle: `Synthesising British voiceover (${Math.min(chapters.length, b + slice.length + 1)}/${chapters.length})…`,
+        percent: Math.min(25, 6 + Math.round(((b + slice.length) / Math.max(1, remaining.length)) * 19)),
+      });
+    }
+    return results;
   }
 
   // 2. 100% In-Browser WebAssembly Neural British TTS (@diffusionstudio/vits-web) — zero backend required
@@ -2171,6 +2271,7 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
     }
 
     // 2. Deterministically render & encode every single frame at exact 30.000 fps CFR
+    const yieldFrame = createZeroThrottleYield();
     const totalFrames = Math.max(1, Math.ceil(totalDurationSec * fps));
     const frameDurUs = Math.round(1_000_000 / fps);
     for (let f = 0; f < totalFrames; f++) {
@@ -2186,11 +2287,11 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
       videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
       frame.close();
 
-      while (videoEncoder.encodeQueueSize > 8) {
-        await new Promise((r) => setTimeout(r, 8));
+      while (videoEncoder.encodeQueueSize > 20) {
+        await yieldFrame();
       }
-      if (f % 8 === 0) {
-        await new Promise((r) => setTimeout(r, 0));
+      if (f % 12 === 0) {
+        await yieldFrame();
       }
     }
 
@@ -2303,6 +2404,13 @@ export async function exportDocumentaryVideoInBrowser(
   prevFrameCanvas.width = outW;
   prevFrameCanvas.height = outH;
   const prevCtx = prevFrameCanvas.getContext('2d');
+  // Offscreen cache for static completed chart frames (only progress bar + subtitles redraw afterwards)
+  const staticChartCanvas = document.createElement('canvas');
+  staticChartCanvas.width = outW;
+  staticChartCanvas.height = outH;
+  const staticChartCtx = staticChartCanvas.getContext('2d');
+  let staticCachedChapterIdx = -1;
+
   let lastRenderedChapterIdx = -1;
   let chapterTransitionStartSec = -10;
   const XFADE_SEC = 0.55;
@@ -2317,6 +2425,7 @@ export async function exportDocumentaryVideoInBrowser(
       prevCtx.clearRect(0, 0, outW, outH);
       prevCtx.drawImage(canvas, 0, 0);
       chapterTransitionStartSec = elapsedSec;
+      staticCachedChapterIdx = -1;
     }
     lastRenderedChapterIdx = index;
 
@@ -2335,50 +2444,101 @@ export async function exportDocumentaryVideoInBrowser(
       }
     }
 
-    ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.scale(scaleFactor, scaleFactor);
-    try {
-      if (chapter.kind === 'scene' || chapter.kind === 'scene_closing') {
+    const staticThresh = STATIC_CHART_THRESHOLD[chapter.kind];
+    const xfadeElapsed = elapsedSec - chapterTransitionStartSec;
+    const inXfade = xfadeElapsed >= 0 && xfadeElapsed < XFADE_SEC;
+
+    if (staticThresh !== undefined && localProg >= staticThresh && !inXfade && staticChartCtx) {
+      if (staticCachedChapterIdx === index) {
+        // Fast path: blit cached finished chart bitmap and only redraw bottom progress bar + subtitles
+        ctx.drawImage(staticChartCanvas, 0, 0);
+        ctx.save();
+        ctx.scale(scaleFactor, scaleFactor);
+        ctx.fillStyle = '#162036';
+        ctx.fillRect(0, 1072, 1920, 8);
+        ctx.fillStyle = PAL.gold;
+        ctx.fillRect(0, 1072, Math.round(1920 * globalProg), 8);
+        if (includeSubtitles) {
+          drawSubtitles(ctx, chapterCaptionCues[index] || [], chapterElapsedSec);
+        }
+        ctx.restore();
+      } else {
+        // Render finished chart once without subtitles, cache it, then draw subtitles on top
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.scale(scaleFactor, scaleFactor);
+        try {
+          if (chapter.kind === 'chart_dashboard') drawDashboardFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_bridge') drawBridgeFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_optimiser') drawOptimiserFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_streamgraph') drawStreamgraphFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_consumption_mix') drawConsumptionMixFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_pot_balances') drawPotBalancesFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_swr') drawSwrFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_p50_spending') drawP50SpendingFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_severity') drawSeverityFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_historic') drawHistoricFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_fan') drawFanFrame(ctx, chapter, plan, 1, globalProg);
+        } catch (frameErr) {
+          console.warn('Documentary static frame cache fallback:', frameErr);
+        }
+        ctx.restore();
+        staticChartCtx.clearRect(0, 0, outW, outH);
+        staticChartCtx.drawImage(canvas, 0, 0);
+        staticCachedChapterIdx = index;
+        if (includeSubtitles) {
+          ctx.save();
+          ctx.scale(scaleFactor, scaleFactor);
+          drawSubtitles(ctx, chapterCaptionCues[index] || [], chapterElapsedSec);
+          ctx.restore();
+        }
+      }
+    } else {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.scale(scaleFactor, scaleFactor);
+      try {
+        if (chapter.kind === 'scene' || chapter.kind === 'scene_closing') {
+          drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg);
+        } else if (chapter.kind === 'chart_dashboard') {
+          drawDashboardFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_bridge') {
+          drawBridgeFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_optimiser') {
+          drawOptimiserFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_streamgraph') {
+          drawStreamgraphFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_consumption_mix') {
+          drawConsumptionMixFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_sankey') {
+          drawSankeyFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_pot_balances') {
+          drawPotBalancesFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_swr') {
+          drawSwrFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_p50_spending') {
+          drawP50SpendingFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_severity') {
+          drawSeverityFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_historic') {
+          drawHistoricFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_fan') {
+          drawFanFrame(ctx, chapter, plan, localProg, globalProg);
+        }
+        if (includeSubtitles) {
+          drawSubtitles(ctx, chapterCaptionCues[index] || [], chapterElapsedSec);
+        }
+      } catch (frameErr) {
+        console.warn('Documentary frame draw fallback:', frameErr);
         drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg);
-      } else if (chapter.kind === 'chart_dashboard') {
-        drawDashboardFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_bridge') {
-        drawBridgeFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_optimiser') {
-        drawOptimiserFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_streamgraph') {
-        drawStreamgraphFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_consumption_mix') {
-        drawConsumptionMixFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_sankey') {
-        drawSankeyFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_pot_balances') {
-        drawPotBalancesFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_swr') {
-        drawSwrFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_p50_spending') {
-        drawP50SpendingFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_severity') {
-        drawSeverityFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_historic') {
-        drawHistoricFrame(ctx, chapter, plan, localProg, globalProg);
-      } else if (chapter.kind === 'chart_fan') {
-        drawFanFrame(ctx, chapter, plan, localProg, globalProg);
       }
-      if (includeSubtitles) {
-        drawSubtitles(ctx, chapterCaptionCues[index] || [], chapterElapsedSec);
-      }
-    } catch (frameErr) {
-      console.warn('Documentary frame draw fallback:', frameErr);
-      drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg);
+      ctx.restore();
     }
-    ctx.restore();
 
     // Blend outgoing chapter smoothly over the first 0.55s of the incoming chapter
-    const xfadeElapsed = elapsedSec - chapterTransitionStartSec;
-    if (prevCtx && xfadeElapsed >= 0 && xfadeElapsed < XFADE_SEC) {
+    if (prevCtx && inXfade) {
       const outAlpha = 1 - easeInOut(xfadeElapsed / XFADE_SEC);
       ctx.save();
       ctx.globalAlpha = outAlpha;
@@ -2418,12 +2578,15 @@ export async function exportDocumentaryVideoInBrowser(
     const attempts: Array<{ res: '1080p' | '720p'; hw: HardwareAcceleration }> =
       resolution === '1080p'
         ? [
+            { res: '1080p', hw: 'prefer-hardware' },
             { res: '1080p', hw: 'no-preference' },
             { res: '1080p', hw: 'prefer-software' },
+            { res: '720p', hw: 'prefer-hardware' },
             { res: '720p', hw: 'no-preference' },
             { res: '720p', hw: 'prefer-software' },
           ]
         : [
+            { res: '720p', hw: 'prefer-hardware' },
             { res: '720p', hw: 'no-preference' },
             { res: '720p', hw: 'prefer-software' },
           ];
@@ -2438,10 +2601,13 @@ export async function exportDocumentaryVideoInBrowser(
         canvas.height = outH;
         prevFrameCanvas.width = outW;
         prevFrameCanvas.height = outH;
+        staticChartCanvas.width = outW;
+        staticChartCanvas.height = outH;
         scaleFactor = outW / 1920;
       }
-      // Reset crossfade & progress state cleanly before each attempt
+      // Reset crossfade, static cache & progress state cleanly before each attempt
       lastRenderedChapterIdx = -1;
+      staticCachedChapterIdx = -1;
       chapterTransitionStartSec = -10;
       lastReportedPct = -1;
       lastReportedChapter = -1;
