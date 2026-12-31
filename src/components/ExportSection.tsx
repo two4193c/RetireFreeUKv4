@@ -61,6 +61,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const [isExportingVideo, setIsExportingVideo] = useState(false);
   const [videoMode, setVideoMode] = useState<'executive' | 'full'>('executive');
   const [videoQualityPreset, setVideoQualityPreset] = useState<'share' | '720p' | '1080p'>('1080p');
+  const [videoCustomTitle, setVideoCustomTitle] = useState('');
   const [lastVideoVtt, setLastVideoVtt] = useState<string | null>(null);
   const [selectedVideoChapters, setSelectedVideoChapters] = useState<string[]>(() =>
     DOCUMENTARY_CHAPTER_CATALOG.filter((c) => c.inExecutive).map((c) => c.id)
@@ -69,7 +70,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const [videoSubtitles, setVideoSubtitles] = useState(true);
   const [videoAmbientScore, setVideoAmbientScore] = useState(true);
   const [videoVoiceCommentary, setVideoVoiceCommentary] = useState(true);
-  const [videoProgress, setVideoProgress] = useState<{ chapterIndex: number; totalChapters: number; chapterTitle: string; percent: number } | null>(null);
+  const [videoProgress, setVideoProgress] = useState<{
+    chapterIndex: number;
+    totalChapters: number;
+    chapterTitle: string;
+    percent: number;
+    stage?: 'telemetry' | 'voice' | 'encoding';
+    currentFrame?: number;
+    totalFrames?: number;
+    etaSeconds?: number;
+  } | null>(null);
   const videoAbortRef = useRef<AbortController | null>(null);
   const videoTelemetryCacheRef = useRef<{
     key: string;
@@ -118,13 +128,36 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
     );
   };
 
+  const selectedCatalogItems = DOCUMENTARY_CHAPTER_CATALOG.filter((c) => selectedVideoChapters.includes(c.id));
+  const estVideoDurationSec = selectedCatalogItems.reduce(
+    (s, c) => s + Math.round(c.estDurationSec * (videoVoiceCommentary ? 1 : 0.72)),
+    0
+  );
+  const estVideoMbps = videoQualityPreset === 'share' ? 2.95 : videoQualityPreset === '720p' ? 6.15 : 10.15;
+  const estVideoSizeMb = Math.max(1, Math.round((estVideoDurationSec * estVideoMbps) / 8));
+  const estRenderFactor = videoQualityPreset === 'share' ? 0.14 : videoQualityPreset === '720p' ? 0.22 : 0.42;
+  const estRenderSec = Math.max(5, Math.round(estVideoDurationSec * estRenderFactor + (videoVoiceCommentary ? selectedCatalogItems.length * 0.7 : 0)));
+  const fmtDurShort = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return m > 0 ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
+  };
+
+  const CHAPTER_GROUPS: Array<'Overview' | 'Bridge & Cash' | 'Tax & Cash Flows' | 'Risk & History' | 'Horizon'> = [
+    'Overview',
+    'Bridge & Cash',
+    'Tax & Cash Flows',
+    'Risk & History',
+    'Horizon',
+  ];
+
   const renderVideoChapterPicker = () => {
     if (!showChapterPicker) return null;
     return (
-      <div className="mt-2 p-3 rounded-xl bg-slate-900/90 border border-slate-700/80 space-y-2.5">
+      <div className="mt-2 p-3.5 rounded-xl bg-slate-950/75 border border-slate-700/80 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="font-bold text-slate-200">
-            Select Chapters to Include ({selectedVideoChapters.length} of {DOCUMENTARY_CHAPTER_CATALOG.length})
+            Select Chapters ({selectedVideoChapters.length} / {DOCUMENTARY_CHAPTER_CATALOG.length})
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -133,7 +166,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setSelectedVideoChapters(DOCUMENTARY_CHAPTER_CATALOG.map((c) => c.id))}
               className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 font-semibold border border-slate-700 cursor-pointer"
             >
-              Select All (18)
+              All (18)
             </button>
             <button
               type="button"
@@ -142,6 +175,42 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold border border-slate-700 cursor-pointer"
             >
               Executive (7)
+            </button>
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() =>
+                setSelectedVideoChapters([
+                  '01_opening_sunrise',
+                  '05b_dynamic_optimiser',
+                  '05c_withdrawal_streamgraph',
+                  '05d_consumption_mix',
+                  '05e_sankey_animation',
+                  '05f_pot_balances',
+                  '06_swr_chart',
+                ])
+              }
+              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 font-semibold border border-slate-700 cursor-pointer"
+            >
+              Tax & Cash-Flow (7)
+            </button>
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() =>
+                setSelectedVideoChapters([
+                  '02_exec_dashboard',
+                  '04_bridge_chart',
+                  '07b_p50_real_spending',
+                  '08_severity_chart',
+                  '09_historic_chart',
+                  '10_wealth_fan',
+                  '10b_survivor_iht',
+                ])
+              }
+              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-violet-300 font-semibold border border-slate-700 cursor-pointer"
+            >
+              Stress & Risk (7)
             </button>
             <button
               type="button"
@@ -161,33 +230,282 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             </button>
           </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 text-[11px]">
-          {DOCUMENTARY_CHAPTER_CATALOG.map((ch) => {
-            const checked = selectedVideoChapters.includes(ch.id);
+        <div className="space-y-2.5">
+          {CHAPTER_GROUPS.map((grp) => {
+            const items = DOCUMENTARY_CHAPTER_CATALOG.filter((c) => c.group === grp);
             return (
-              <label
-                key={ch.id}
-                className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border cursor-pointer transition-colors ${
-                  checked
-                    ? 'bg-slate-800/90 border-amber-500/40 text-slate-100'
-                    : 'bg-slate-950/50 border-slate-800 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={isExportingVideo}
-                  onChange={() => toggleVideoChapter(ch.id)}
-                  className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
-                />
-                <span className="truncate flex-1">{ch.label}</span>
-                <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-900 text-slate-400">
-                  {ch.group}
-                </span>
-              </label>
+              <div key={grp} className="space-y-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">{grp}</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 text-[11px]">
+                  {items.map((ch) => {
+                    const checked = selectedVideoChapters.includes(ch.id);
+                    return (
+                      <label
+                        key={ch.id}
+                        className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-slate-800/90 border-amber-500/40 text-slate-100'
+                            : 'bg-slate-900/50 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={isExportingVideo}
+                          onChange={() => toggleVideoChapter(ch.id)}
+                          className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+                        />
+                        <span className="truncate flex-1">{ch.label}</span>
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">~{ch.estDurationSec}s</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </div>
+      </div>
+    );
+  };
+
+  const renderDocumentaryVideoCard = () => {
+    const activeStage = videoProgress?.stage || 'telemetry';
+    const stages: Array<{ id: 'telemetry' | 'voice' | 'encoding'; label: string }> = [
+      { id: 'telemetry', label: '1. Telemetry' },
+      { id: 'voice', label: '2. Voiceover' },
+      { id: 'encoding', label: '3. Encoding MP4' },
+    ];
+    const stageOrder = { telemetry: 0, voice: 1, encoding: 2 } as const;
+    const curStageIdx = stageOrder[activeStage];
+
+    return (
+      <div className="bg-slate-900 text-slate-100 p-5 rounded-2xl border border-amber-500/40 shadow-lg space-y-3.5 relative overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center shrink-0">
+              <Film className="w-5 h-5 text-amber-400" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h4 className="font-extrabold text-sm text-white">Cinematic Plan Documentary (In-Browser Video)</h4>
+                <span className="bg-amber-500 text-slate-950 font-black text-[9px] px-2 py-0.5 rounded-full uppercase tracking-wider">
+                  100% Local · Dynamic Script
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed max-w-2xl">
+                Renders a bespoke MP4 documentary directly in your browser with dynamically scripted British narration, illustrated Ken Burns scenes, independently animated charts, and ducked ambient stereo score.
+              </p>
+              {/* Live Estimated Duration, File Size & Render Time Badge */}
+              <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px] font-mono">
+                <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-amber-300 font-bold">
+                  {selectedVideoChapters.length} chapters · ~{fmtDurShort(estVideoDurationSec)} video
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-sky-300 font-bold">
+                  Est. size ~{estVideoSizeMb} MB
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-emerald-300 font-bold">
+                  Est. render ~{fmtDurShort(estRenderSec)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isExportingVideo ? (
+              <button
+                type="button"
+                onClick={handleCancelVideoExport}
+                className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-all cursor-pointer"
+              >
+                <Square className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={selectedVideoChapters.length === 0}
+                onClick={handleExportDocumentaryVideo}
+                className="flex items-center gap-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-md active:scale-95 cursor-pointer whitespace-nowrap"
+              >
+                <Film className="w-4 h-4" />
+                <span>Export Documentary Video</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Row 1: Structure, Chapter Picker & Quality Presets */}
+        <div className="flex flex-wrap items-center gap-2.5 pt-1 text-[11px] text-slate-300">
+          <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => applyVideoModePreset('executive')}
+              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'executive' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+            >
+              Executive (7 ch)
+            </button>
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => applyVideoModePreset('full')}
+              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'full' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+            >
+              Full (18 ch)
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={isExportingVideo}
+            onClick={() => setShowChapterPicker((v) => !v)}
+            className={`px-2.5 py-1 rounded-lg font-bold border transition-colors cursor-pointer ${showChapterPicker ? 'bg-sky-500/20 border-sky-400 text-sky-200' : 'bg-slate-800 border-slate-700 text-slate-200 hover:text-white'}`}
+          >
+            Chapters ({selectedVideoChapters.length}/{DOCUMENTARY_CHAPTER_CATALOG.length}) {showChapterPicker ? '▲' : '▼'}
+          </button>
+          <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => setVideoQualityPreset('share')}
+              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === 'share' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+            >
+              Share (720p 24fps)
+            </button>
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => setVideoQualityPreset('720p')}
+              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === '720p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+            >
+              720p Fast
+            </button>
+            <button
+              type="button"
+              disabled={isExportingVideo}
+              onClick={() => setVideoQualityPreset('1080p')}
+              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === '1080p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
+            >
+              1080p HQ
+            </button>
+          </div>
+          {lastVideoVtt && (
+            <button
+              type="button"
+              onClick={() => {
+                const blob = new Blob([lastVideoVtt], { type: 'text/vtt;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${appName.replace(/\s+/g, '_')}_${fileNameSlug}_Subtitles.vtt`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+              }}
+              className="px-2.5 py-1 rounded-lg font-bold border bg-slate-800 border-emerald-500/50 text-emerald-300 hover:bg-slate-700 cursor-pointer"
+            >
+              Download .VTT Subtitles
+            </button>
+          )}
+        </div>
+
+        {/* Row 2: Audio, Subtitles & Optional Custom Spoken Title */}
+        <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-slate-800 text-[11px] text-slate-300">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={videoSubtitles}
+              disabled={isExportingVideo}
+              onChange={(e) => setVideoSubtitles(e.target.checked)}
+              className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+            />
+            <span>Dynamic Subtitles</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={videoAmbientScore}
+              disabled={isExportingVideo}
+              onChange={(e) => setVideoAmbientScore(e.target.checked)}
+              className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+            />
+            <span>Ambient Stereo Score</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={videoVoiceCommentary}
+              disabled={isExportingVideo}
+              onChange={(e) => setVideoVoiceCommentary(e.target.checked)}
+              className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+            />
+            <span>British Voice Commentary</span>
+          </label>
+          <div className="flex items-center gap-1.5 ml-auto">
+            <span className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider">Title:</span>
+            <input
+              type="text"
+              value={videoCustomTitle}
+              disabled={isExportingVideo}
+              onChange={(e) => setVideoCustomTitle(e.target.value)}
+              placeholder="Auto short title"
+              className="w-40 sm:w-48 px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-100 placeholder-slate-500 text-[11px] focus:outline-none focus:border-amber-500"
+            />
+          </div>
+        </div>
+
+        {renderVideoChapterPicker()}
+
+        {/* Multi-Stage Render Progress & Live ETA */}
+        {isExportingVideo && videoProgress && (
+          <div className="space-y-2 pt-2 border-t border-slate-800">
+            <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold">
+              {stages.map((st, idx) => {
+                const done = idx < curStageIdx;
+                const active = idx === curStageIdx;
+                return (
+                  <span
+                    key={st.id}
+                    className={`px-2 py-0.5 rounded-full border ${
+                      done
+                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                        : active
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-slate-800 border-slate-700 text-slate-500'
+                    }`}
+                  >
+                    {done ? '✓ ' : ''}{st.label}
+                  </span>
+                );
+              })}
+              {videoProgress.currentFrame && videoProgress.totalFrames && (
+                <span className="ml-auto font-mono text-slate-400">
+                  Frame {videoProgress.currentFrame.toLocaleString()} / {videoProgress.totalFrames.toLocaleString()}
+                </span>
+              )}
+              {videoProgress.etaSeconds !== undefined && (
+                <span className="font-mono text-emerald-300">
+                  ~{fmtDurShort(videoProgress.etaSeconds)} left
+                </span>
+              )}
+            </div>
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-amber-300 truncate pr-2">
+                {videoProgress.chapterIndex > 0
+                  ? `Chapter ${videoProgress.chapterIndex}/${videoProgress.totalChapters}: ${videoProgress.chapterTitle}`
+                  : videoProgress.chapterTitle}
+              </span>
+              <span className="font-mono font-bold text-white shrink-0">{videoProgress.percent}%</span>
+            </div>
+            <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-amber-500 transition-all duration-200"
+                style={{ width: `${Math.max(3, videoProgress.percent)}%` }}
+              />
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -207,7 +525,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       unlockedAudioCtx.resume().catch(() => {});
     }
     setIsExportingVideo(true);
-    setVideoProgress({ chapterIndex: 0, totalChapters: selectedVideoChapters.length, chapterTitle: 'Running stochastic & historic telemetry…', percent: 2 });
+    setVideoProgress({ chapterIndex: 0, totalChapters: selectedVideoChapters.length, chapterTitle: 'Running stochastic & historic telemetry…', percent: 2, stage: 'telemetry' });
     const controller = new AbortController();
     videoAbortRef.current = controller;
     try {
@@ -273,6 +591,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         validationReport: valReportVid,
         mode: videoMode,
         includedChapterIds: selectedVideoChapters,
+        customTitle: videoCustomTitle.trim() || undefined,
       });
 
       const result = await exportDocumentaryVideoInBrowser(docPlan, {
@@ -13619,172 +13938,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         </div>
 
         {/* Dynamic In-Browser Cinematic Documentary Video Export (Option 2) */}
-        <div className="bg-slate-900 text-slate-100 p-5 rounded-2xl border border-amber-500/40 shadow-lg space-y-3.5 relative overflow-hidden">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center shrink-0">
-                <Film className="w-5 h-5 text-amber-400" />
-              </div>
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="font-extrabold text-sm text-white">Cinematic Plan Documentary (In-Browser Video)</h4>
-                  <span className="bg-amber-500 text-slate-950 font-black text-[9px] px-2 py-0.5 rounded-full uppercase tracking-wider">
-                    100% Local · Dynamic Script
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-300 leading-relaxed max-w-2xl">
-                  Renders a bespoke video documentary directly in your browser with dynamically scripted captions from your active plan, illustrated Ken Burns scenes, independently animated charts, and ambient stereo score.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {isExportingVideo ? (
-                <button
-                  type="button"
-                  onClick={handleCancelVideoExport}
-                  className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-all cursor-pointer"
-                >
-                  <Square className="w-3.5 h-3.5" />
-                  <span>Cancel</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleExportDocumentaryVideo}
-                  className="flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-md active:scale-95 cursor-pointer whitespace-nowrap"
-                >
-                  <Film className="w-4 h-4" />
-                  <span>Export Documentary Video</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-slate-300">
-            <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
-              <button
-                type="button"
-                disabled={isExportingVideo}
-                onClick={() => applyVideoModePreset('executive')}
-                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'executive' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
-              >
-                Executive Brief (~90s)
-              </button>
-              <button
-                type="button"
-                disabled={isExportingVideo}
-                onClick={() => applyVideoModePreset('full')}
-                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'full' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
-              >
-                Full Documentary (~7m, 18 ch)
-              </button>
-            </div>
-            <button
-              type="button"
-              disabled={isExportingVideo}
-              onClick={() => setShowChapterPicker((v) => !v)}
-              className={`px-2.5 py-1 rounded-lg font-bold border transition-colors cursor-pointer ${showChapterPicker ? 'bg-sky-500/20 border-sky-400 text-sky-200' : 'bg-slate-800 border-slate-700 text-slate-200 hover:text-white'}`}
-            >
-              Chapters ({selectedVideoChapters.length}/{DOCUMENTARY_CHAPTER_CATALOG.length}) {showChapterPicker ? '▲' : '▼'}
-            </button>
-            <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
-              <button
-                type="button"
-                disabled={isExportingVideo}
-                onClick={() => setVideoQualityPreset('share')}
-                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === 'share' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
-              >
-                Share (720p 24fps)
-              </button>
-              <button
-                type="button"
-                disabled={isExportingVideo}
-                onClick={() => setVideoQualityPreset('720p')}
-                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === '720p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
-              >
-                720p Fast
-              </button>
-              <button
-                type="button"
-                disabled={isExportingVideo}
-                onClick={() => setVideoQualityPreset('1080p')}
-                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === '1080p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
-              >
-                1080p HQ
-              </button>
-            </div>
-            {lastVideoVtt && (
-              <button
-                type="button"
-                onClick={() => {
-                  const blob = new Blob([lastVideoVtt], { type: 'text/vtt;charset=utf-8' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `${appName.replace(/\s+/g, '_')}_${fileNameSlug}_Subtitles.vtt`;
-                  document.body.appendChild(a);
-                  a.click();
-                  a.remove();
-                  URL.revokeObjectURL(url);
-                }}
-                className="px-2.5 py-1 rounded-lg font-bold border bg-slate-800 border-emerald-500/50 text-emerald-300 hover:bg-slate-700 cursor-pointer"
-              >
-                Download .VTT Subtitles
-              </button>
-            )}
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={videoSubtitles}
-                disabled={isExportingVideo}
-                onChange={(e) => setVideoSubtitles(e.target.checked)}
-                className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
-              />
-              <span>Dynamic Subtitles</span>
-            </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={videoAmbientScore}
-                disabled={isExportingVideo}
-                onChange={(e) => setVideoAmbientScore(e.target.checked)}
-                className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
-              />
-              <span>Ambient Stereo Score</span>
-            </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={videoVoiceCommentary}
-                disabled={isExportingVideo}
-                onChange={(e) => setVideoVoiceCommentary(e.target.checked)}
-                className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
-              />
-              <span>British Voice Commentary</span>
-            </label>
-          </div>
-          {renderVideoChapterPicker()}
-
-          {isExportingVideo && videoProgress && (
-            <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-amber-300">
-                  {videoProgress.chapterIndex > 0
-                    ? `Chapter ${videoProgress.chapterIndex}/${videoProgress.totalChapters}: ${videoProgress.chapterTitle}`
-                    : videoProgress.chapterTitle}
-                </span>
-                <span className="font-mono font-bold text-white">{videoProgress.percent}%</span>
-              </div>
-              <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-amber-500 transition-all duration-200"
-                  style={{ width: `${Math.max(3, videoProgress.percent)}%` }}
-                />
-              </div>
-            </div>
-          )}
-        </div>
+        {renderDocumentaryVideoCard()}
       </div>
     );
   }
@@ -14006,140 +14160,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       </div>
 
       {/* Dynamic In-Browser Cinematic Documentary Video Export (Option 2) */}
-      <div className="bg-slate-900 text-slate-100 p-5 rounded-2xl border border-amber-500/40 shadow-lg space-y-3.5 relative overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center shrink-0">
-              <Film className="w-5 h-5 text-amber-400" />
-            </div>
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h4 className="font-extrabold text-sm text-white">Cinematic Plan Documentary (In-Browser Video)</h4>
-                <span className="bg-amber-500 text-slate-950 font-black text-[9px] px-2 py-0.5 rounded-full uppercase tracking-wider">
-                  100% Local · Dynamic Script
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-300 leading-relaxed max-w-2xl">
-                Renders a bespoke video documentary directly in your browser with dynamically scripted captions from your active plan, illustrated Ken Burns scenes, independently animated charts, and ambient stereo score.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {isExportingVideo ? (
-              <button
-                type="button"
-                onClick={handleCancelVideoExport}
-                className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-all cursor-pointer"
-              >
-                <Square className="w-3.5 h-3.5" />
-                <span>Cancel</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleExportDocumentaryVideo}
-                className="flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-md active:scale-95 cursor-pointer whitespace-nowrap"
-              >
-                <Film className="w-4 h-4" />
-                <span>Export Documentary Video</span>
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-slate-300">
-          <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
-            <button
-              type="button"
-              disabled={isExportingVideo}
-              onClick={() => applyVideoModePreset('executive')}
-              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'executive' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
-            >
-              Executive Brief (~90s)
-            </button>
-            <button
-              type="button"
-              disabled={isExportingVideo}
-              onClick={() => applyVideoModePreset('full')}
-              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'full' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
-            >
-              Full Documentary (~7m, 18 ch)
-            </button>
-          </div>
-          <button
-            type="button"
-            disabled={isExportingVideo}
-            onClick={() => setShowChapterPicker((v) => !v)}
-            className={`px-2.5 py-1 rounded-lg font-bold border transition-colors cursor-pointer ${showChapterPicker ? 'bg-sky-500/20 border-sky-400 text-sky-200' : 'bg-slate-800 border-slate-700 text-slate-200 hover:text-white'}`}
-          >
-            Chapters ({selectedVideoChapters.length}/{DOCUMENTARY_CHAPTER_CATALOG.length}) {showChapterPicker ? '▲' : '▼'}
-          </button>
-          <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
-            <button
-              type="button"
-              disabled={isExportingVideo}
-              onClick={() => setVideoQualityPreset('share')}
-              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === 'share' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
-            >
-              Share (720p 24fps)
-            </button>
-            <button
-              type="button"
-              disabled={isExportingVideo}
-              onClick={() => setVideoQualityPreset('720p')}
-              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === '720p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
-            >
-              720p Fast
-            </button>
-            <button
-              type="button"
-              disabled={isExportingVideo}
-              onClick={() => setVideoQualityPreset('1080p')}
-              className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === '1080p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
-            >
-              1080p HQ
-            </button>
-          </div>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={videoSubtitles}
-              disabled={isExportingVideo}
-              onChange={(e) => setVideoSubtitles(e.target.checked)}
-              className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
-            />
-            <span>Dynamic Subtitles</span>
-          </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={videoAmbientScore}
-              disabled={isExportingVideo}
-              onChange={(e) => setVideoAmbientScore(e.target.checked)}
-              className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
-            />
-            <span>Ambient Stereo Score</span>
-          </label>
-        </div>
-        {renderVideoChapterPicker()}
-        {isExportingVideo && videoProgress && (
-          <div className="space-y-1.5 pt-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-amber-300">
-                {videoProgress.chapterIndex > 0
-                  ? `Chapter ${videoProgress.chapterIndex}/${videoProgress.totalChapters}: ${videoProgress.chapterTitle}`
-                  : videoProgress.chapterTitle}
-              </span>
-              <span className="font-mono font-bold text-white">{videoProgress.percent}%</span>
-            </div>
-            <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-amber-500 transition-all duration-200"
-                style={{ width: `${Math.max(3, videoProgress.percent)}%` }}
-              />
-            </div>
-          </div>
-        )}
-      </div>
+      {renderDocumentaryVideoCard()}
     </div>
   );
 };

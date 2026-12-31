@@ -27,27 +27,28 @@ export interface DocumentaryChapterCatalogItem {
   group: 'Overview' | 'Bridge & Cash' | 'Tax & Cash Flows' | 'Risk & History' | 'Horizon';
   inExecutive: boolean;
   isChart: boolean;
+  estDurationSec: number;
 }
 
 export const DOCUMENTARY_CHAPTER_CATALOG: DocumentaryChapterCatalogItem[] = [
-  { id: '01_opening_sunrise', label: 'Opening & Spending Targets', group: 'Overview', inExecutive: true, isChart: false },
-  { id: '02_exec_dashboard', label: 'Executive Decision Dashboard', group: 'Overview', inExecutive: true, isChart: true },
-  { id: '03_bridge_scene', label: 'Pre-Pension Bridge Scene', group: 'Bridge & Cash', inExecutive: false, isChart: false },
-  { id: '04_bridge_chart', label: 'Bridge & Protected Cash Reserve', group: 'Bridge & Cash', inExecutive: true, isChart: true },
-  { id: '05_vault_scene', label: 'Pension Access & Wrapper Scene', group: 'Tax & Cash Flows', inExecutive: false, isChart: false },
-  { id: '05b_dynamic_optimiser', label: 'Dynamic Drawdown Optimiser', group: 'Tax & Cash Flows', inExecutive: false, isChart: true },
-  { id: '05c_withdrawal_streamgraph', label: 'Optimal Withdrawal Streamgraph', group: 'Tax & Cash Flows', inExecutive: false, isChart: true },
-  { id: '05d_consumption_mix', label: 'Consumption by Funding Source', group: 'Tax & Cash Flows', inExecutive: false, isChart: true },
-  { id: '05e_sankey_animation', label: 'Multi-Year Cash-Flow Sankey', group: 'Tax & Cash Flows', inExecutive: false, isChart: true },
-  { id: '05f_pot_balances', label: 'Deterministic Pot Balances', group: 'Tax & Cash Flows', inExecutive: false, isChart: true },
-  { id: '06_swr_chart', label: 'Three-Series Withdrawal Rate', group: 'Tax & Cash Flows', inExecutive: true, isChart: true },
-  { id: '07_storm_scene', label: 'Stochastic Stress Scene', group: 'Risk & History', inExecutive: false, isChart: false },
-  { id: '07b_p50_real_spending', label: 'P50 Real Annual Spending Path', group: 'Risk & History', inExecutive: false, isChart: true },
-  { id: '08_severity_chart', label: 'Spending-Cut Severity & Recovery', group: 'Risk & History', inExecutive: true, isChart: true },
-  { id: '09_historic_chart', label: '75-Year Historical Backtest', group: 'Risk & History', inExecutive: false, isChart: true },
-  { id: '10_wealth_fan', label: 'Real Portfolio Wealth Fan', group: 'Horizon', inExecutive: true, isChart: true },
-  { id: '10b_survivor_iht', label: "Survivor Stress & Post-2027 IHT", group: 'Horizon', inExecutive: false, isChart: true },
-  { id: '11_closing_horizon', label: 'Closing & Readiness Gate', group: 'Horizon', inExecutive: true, isChart: false },
+  { id: '01_opening_sunrise', label: 'Opening & Spending Targets', group: 'Overview', inExecutive: true, isChart: false, estDurationSec: 22 },
+  { id: '02_exec_dashboard', label: 'Executive Decision Dashboard', group: 'Overview', inExecutive: true, isChart: true, estDurationSec: 26 },
+  { id: '03_bridge_scene', label: 'Pre-Pension Bridge Scene', group: 'Bridge & Cash', inExecutive: false, isChart: false, estDurationSec: 16 },
+  { id: '04_bridge_chart', label: 'Bridge & Protected Cash Reserve', group: 'Bridge & Cash', inExecutive: true, isChart: true, estDurationSec: 22 },
+  { id: '05_vault_scene', label: 'Pension Access & Wrapper Scene', group: 'Tax & Cash Flows', inExecutive: false, isChart: false, estDurationSec: 20 },
+  { id: '05b_dynamic_optimiser', label: 'Dynamic Drawdown Optimiser', group: 'Tax & Cash Flows', inExecutive: false, isChart: true, estDurationSec: 24 },
+  { id: '05c_withdrawal_streamgraph', label: 'Optimal Withdrawal Streamgraph', group: 'Tax & Cash Flows', inExecutive: false, isChart: true, estDurationSec: 20 },
+  { id: '05d_consumption_mix', label: 'Consumption by Funding Source', group: 'Tax & Cash Flows', inExecutive: false, isChart: true, estDurationSec: 20 },
+  { id: '05e_sankey_animation', label: 'Multi-Year Cash-Flow Sankey', group: 'Tax & Cash Flows', inExecutive: false, isChart: true, estDurationSec: 22 },
+  { id: '05f_pot_balances', label: 'Deterministic Pot Balances', group: 'Tax & Cash Flows', inExecutive: false, isChart: true, estDurationSec: 22 },
+  { id: '06_swr_chart', label: 'Three-Series Withdrawal Rate', group: 'Tax & Cash Flows', inExecutive: true, isChart: true, estDurationSec: 26 },
+  { id: '07_storm_scene', label: 'Stochastic Stress Scene', group: 'Risk & History', inExecutive: false, isChart: false, estDurationSec: 15 },
+  { id: '07b_p50_real_spending', label: 'P50 Real Annual Spending Path', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 22 },
+  { id: '08_severity_chart', label: 'Spending-Cut Severity & Recovery', group: 'Risk & History', inExecutive: true, isChart: true, estDurationSec: 26 },
+  { id: '09_historic_chart', label: '75-Year Historical Backtest', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 24 },
+  { id: '10_wealth_fan', label: 'Real Portfolio Wealth Fan', group: 'Horizon', inExecutive: true, isChart: true, estDurationSec: 24 },
+  { id: '10b_survivor_iht', label: "Survivor Stress & Post-2027 IHT", group: 'Horizon', inExecutive: false, isChart: true, estDurationSec: 22 },
+  { id: '11_closing_horizon', label: 'Closing & Readiness Gate', group: 'Horizon', inExecutive: true, isChart: false, estDurationSec: 20 },
 ];
 
 export type DocumentaryChapterKind =
@@ -415,6 +416,7 @@ export function buildDocumentaryPlan(params: {
   validationReport: ModelValidationReport;
   mode?: DocumentaryMode;
   includedChapterIds?: string[];
+  customTitle?: string;
 }): DocumentaryPlan {
   const {
     profile,
@@ -428,6 +430,7 @@ export function buildDocumentaryPlan(params: {
     validationReport,
     mode = 'executive',
     includedChapterIds,
+    customTitle,
   } = params;
 
   const currentAge = profile.currentAge || 50;
@@ -461,7 +464,7 @@ export function buildDocumentaryPlan(params: {
       : undefined;
 
   const scenarioName = validationReport.scenarioLabel || profile.name || 'Active Retirement Plan';
-  const spokenTitle = shortenTitleForSpeech(scenarioName);
+  const spokenTitle = customTitle && customTitle.trim() ? customTitle.trim() : shortenTitleForSpeech(scenarioName);
   const retirementDateLabel = extProf.retirementDate || `Age ${retirementAge}`;
 
   const partnerPots = profile.isCouplePlanning ? profile.partnerPots : undefined;

@@ -25,6 +25,10 @@ export interface VideoExportOptions {
     totalChapters: number;
     chapterTitle: string;
     percent: number;
+    stage?: 'telemetry' | 'voice' | 'encoding';
+    currentFrame?: number;
+    totalFrames?: number;
+    etaSeconds?: number;
   }) => void;
 }
 
@@ -2164,6 +2168,7 @@ async function synthesizeViaBrowserWasmTts(
           totalChapters: chapters.length,
           chapterTitle: `Downloading ${label} British voice model (one-time browser cache)…`,
           percent: 6,
+          stage: 'voice',
         });
         await tts.download(vid, (prog) => {
           if (signal?.aborted) return;
@@ -2173,6 +2178,7 @@ async function synthesizeViaBrowserWasmTts(
             totalChapters: chapters.length,
             chapterTitle: `Downloading ${label} voice model (${pct}%)…`,
             percent: Math.min(18, 6 + Math.round(pct * 0.12)),
+            stage: 'voice',
           });
         });
         return true;
@@ -2204,6 +2210,7 @@ async function synthesizeViaBrowserWasmTts(
         totalChapters: chapters.length,
         chapterTitle: `Synthesising voiceover (${i + 1}/${chapters.length}): ${chapters[i].title}`,
         percent: Math.min(28, 18 + Math.round(((i + 1) / Math.max(1, chapters.length)) * 10)),
+        stage: 'voice',
       });
       try {
         const cleanText = formatTextForSpeech(chapters[i].narrationText);
@@ -2292,6 +2299,7 @@ async function fetchChapterVoiceBuffers(
         totalChapters: chapters.length,
         chapterTitle: `Synthesising British voiceover (${Math.min(chapters.length, b + slice.length + 1)}/${chapters.length})…`,
         percent: Math.min(25, 6 + Math.round(((b + slice.length) / Math.max(1, remaining.length)) * 19)),
+        stage: 'voice',
       });
     }
     return results;
@@ -2558,7 +2566,7 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   fps: number;
   bitrateMbps?: number;
   totalDurationSec: number;
-  renderAt: (elapsedSec: number) => void;
+  renderAt: (elapsedSec: number, frameMeta?: { currentFrame: number; totalFrames: number; etaSeconds?: number }) => void;
   preEncodedAudio: PreEncodedAudioTrack | null;
   hardwareAcceleration?: HardwareAcceleration;
   signal?: AbortSignal;
@@ -2640,16 +2648,23 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
       }
     }
 
-    // 2. Deterministically render & encode every single frame at exact 30.000 fps CFR
+    // 2. Deterministically render & encode every single frame at exact CFR
     const yieldFrame = createZeroThrottleYield();
     const totalFrames = Math.max(1, Math.ceil(totalDurationSec * fps));
     const frameDurUs = Math.round(1_000_000 / fps);
+    const encodeStartPerf = performance.now();
     for (let f = 0; f < totalFrames; f++) {
       if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
       if (encodeError) throw encodeError;
 
       const elapsedSec = f / fps;
-      renderAt(elapsedSec);
+      let etaSeconds: number | undefined;
+      if (f >= 24) {
+        const wallSec = (performance.now() - encodeStartPerf) / 1000;
+        const fpsRate = f / Math.max(0.05, wallSec);
+        etaSeconds = Math.max(0, Math.round((totalFrames - f) / Math.max(1, fpsRate)));
+      }
+      renderAt(elapsedSec, { currentFrame: f + 1, totalFrames, etaSeconds });
       const frame = new VideoFrame(canvas, {
         timestamp: Math.round((f * 1_000_000) / fps),
         duration: frameDurUs,
@@ -2717,6 +2732,7 @@ export async function exportDocumentaryVideoInBrowser(
         totalChapters: plan.chapters.length,
         chapterTitle: 'Synthesising British neural voice commentary…',
         percent: 5,
+        stage: 'voice',
       });
       voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, signal, onProgress);
     }
@@ -2790,7 +2806,7 @@ export async function exportDocumentaryVideoInBrowser(
   let lastReportedPct = -1;
   let lastReportedChapter = -1;
 
-  const renderAt = (elapsedSec: number) => {
+  const renderAt = (elapsedSec: number, frameMeta?: { currentFrame: number; totalFrames: number; etaSeconds?: number }) => {
     const globalProg = clamp01(elapsedSec / Math.max(0.1, totalDurationSec));
     const { index, chapter, chapterElapsedSec, localProg } = getChapterAtElapsed(elapsedSec);
 
@@ -2932,6 +2948,10 @@ export async function exportDocumentaryVideoInBrowser(
         totalChapters: syncedChapters.length,
         chapterTitle: chapter.title,
         percent: pctInt,
+        stage: 'encoding',
+        currentFrame: frameMeta?.currentFrame,
+        totalFrames: frameMeta?.totalFrames,
+        etaSeconds: frameMeta?.etaSeconds,
       });
     }
   };
