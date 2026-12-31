@@ -21,6 +21,35 @@ import { calculateGiltLadder } from './giltLadderEngine';
 
 export type DocumentaryMode = 'executive' | 'full';
 
+export interface DocumentaryChapterCatalogItem {
+  id: string;
+  label: string;
+  group: 'Overview' | 'Bridge & Cash' | 'Tax & Cash Flows' | 'Risk & History' | 'Horizon';
+  inExecutive: boolean;
+  isChart: boolean;
+}
+
+export const DOCUMENTARY_CHAPTER_CATALOG: DocumentaryChapterCatalogItem[] = [
+  { id: '01_opening_sunrise', label: 'Opening & Spending Targets', group: 'Overview', inExecutive: true, isChart: false },
+  { id: '02_exec_dashboard', label: 'Executive Decision Dashboard', group: 'Overview', inExecutive: true, isChart: true },
+  { id: '03_bridge_scene', label: 'Pre-Pension Bridge Scene', group: 'Bridge & Cash', inExecutive: false, isChart: false },
+  { id: '04_bridge_chart', label: 'Bridge & Protected Cash Reserve', group: 'Bridge & Cash', inExecutive: true, isChart: true },
+  { id: '05_vault_scene', label: 'Pension Access & Wrapper Scene', group: 'Tax & Cash Flows', inExecutive: false, isChart: false },
+  { id: '05b_dynamic_optimiser', label: 'Dynamic Drawdown Optimiser', group: 'Tax & Cash Flows', inExecutive: false, isChart: true },
+  { id: '05c_withdrawal_streamgraph', label: 'Optimal Withdrawal Streamgraph', group: 'Tax & Cash Flows', inExecutive: false, isChart: true },
+  { id: '05d_consumption_mix', label: 'Consumption by Funding Source', group: 'Tax & Cash Flows', inExecutive: false, isChart: true },
+  { id: '05e_sankey_animation', label: 'Multi-Year Cash-Flow Sankey', group: 'Tax & Cash Flows', inExecutive: false, isChart: true },
+  { id: '05f_pot_balances', label: 'Deterministic Pot Balances', group: 'Tax & Cash Flows', inExecutive: false, isChart: true },
+  { id: '06_swr_chart', label: 'Three-Series Withdrawal Rate', group: 'Tax & Cash Flows', inExecutive: true, isChart: true },
+  { id: '07_storm_scene', label: 'Stochastic Stress Scene', group: 'Risk & History', inExecutive: false, isChart: false },
+  { id: '07b_p50_real_spending', label: 'P50 Real Annual Spending Path', group: 'Risk & History', inExecutive: false, isChart: true },
+  { id: '08_severity_chart', label: 'Spending-Cut Severity & Recovery', group: 'Risk & History', inExecutive: true, isChart: true },
+  { id: '09_historic_chart', label: '75-Year Historical Backtest', group: 'Risk & History', inExecutive: false, isChart: true },
+  { id: '10_wealth_fan', label: 'Real Portfolio Wealth Fan', group: 'Horizon', inExecutive: true, isChart: true },
+  { id: '10b_survivor_iht', label: "Survivor Stress & Post-2027 IHT", group: 'Horizon', inExecutive: false, isChart: true },
+  { id: '11_closing_horizon', label: 'Closing & Readiness Gate', group: 'Horizon', inExecutive: true, isChart: false },
+];
+
 export type DocumentaryChapterKind =
   | 'scene'
   | 'scene_closing'
@@ -35,7 +64,8 @@ export type DocumentaryChapterKind =
   | 'chart_p50_spending'
   | 'chart_severity'
   | 'chart_historic'
-  | 'chart_fan';
+  | 'chart_fan'
+  | 'chart_survivor_iht';
 
 export type DocumentaryImageKey = 'sunrise' | 'bridge' | 'vault' | 'storm' | 'horizon';
 
@@ -79,6 +109,32 @@ export interface SpendingTargetPhase {
   startAge: number;
   endAge: number;
   annualReal: number;
+}
+
+export interface SurvivorIhtTelemetry {
+  survivorScenarios: Array<{
+    label: string;
+    survivorName: string;
+    deathAgePrimary: number;
+    isSolvent: boolean;
+    firstShortfallAge: number | null;
+    finalRealWealth: number;
+    lifetimeTaxDeltaReal: number;
+    lostGuaranteedIncomeAnnual: number;
+  }>;
+  iht: {
+    horizonAge: number;
+    grossEstateNominal: number;
+    pensionWealthNominal: number;
+    nonPensionWealthNominal: number;
+    propertyValueNominal: number;
+    otherAssetsNominal: number;
+    totalAllowancesNominal: number;
+    rnrbTaperLossNominal: number;
+    rnrbStatusLabel: string;
+    netIhtLiabilityNominal: number;
+    effectiveIhtRatePct: number;
+  };
 }
 
 export interface DocumentaryTelemetry {
@@ -204,6 +260,7 @@ export interface DocumentaryTelemetry {
   };
   sankeyTimeline: SankeyYearFrame[];
   potBalanceRows: PotBalanceRow[];
+  survivorIhtData: SurvivorIhtTelemetry;
   spendingFanRows: Array<{
     age: number;
     p10: number;
@@ -291,10 +348,11 @@ export function formatTextForSpeech(text: string): string {
     .replace(/\bCPI\b/g, 'C P I')
     .replace(/\bPIP\b/g, 'P I P')
     .replace(/\bDB\b/g, 'defined benefit')
-    // Symbols & punctuation
+    // Symbols & natural micro-breath punctuation for studio TTS pacing
     .replace(/->|→/g, ' to ')
     .replace(/&/g, ' and ')
     .replace(/\+/g, ' plus ')
+    .replace(/:\s*/g, ', ')
     .replace(/[—–]/g, ', ')
     .replace(/£/g, ' pounds ')
     .replace(/[[\]()]/g, ' ')
@@ -356,6 +414,7 @@ export function buildDocumentaryPlan(params: {
   historicFixed?: HistoricSimOutput | null;
   validationReport: ModelValidationReport;
   mode?: DocumentaryMode;
+  includedChapterIds?: string[];
 }): DocumentaryPlan {
   const {
     profile,
@@ -368,6 +427,7 @@ export function buildDocumentaryPlan(params: {
     historicFixed,
     validationReport,
     mode = 'executive',
+    includedChapterIds,
   } = params;
 
   const currentAge = profile.currentAge || 50;
@@ -691,10 +751,23 @@ export function buildDocumentaryPlan(params: {
 
   // Survivor ("Widow's Tax Trap") stress insight for couples
   let survivorSummaryNote: string | undefined;
+  const survivorScenarioRows: SurvivorIhtTelemetry['survivorScenarios'] = [];
   if (profile.isCouplePlanning) {
     try {
       const survResults = computeSurvivorStressTests(profile, pots, projections);
       if (survResults && survResults.length > 0) {
+        survResults.forEach((s) => {
+          survivorScenarioRows.push({
+            label: s.label,
+            survivorName: s.survivorName,
+            deathAgePrimary: s.deathAgePrimary,
+            isSolvent: s.isSolvent,
+            firstShortfallAge: s.firstShortfallAge,
+            finalRealWealth: Math.round(s.finalRealWealth || 0),
+            lifetimeTaxDeltaReal: Math.round(s.lifetimeTaxDeltaReal ?? 0),
+            lostGuaranteedIncomeAnnual: Math.round(s.lostGuaranteedIncomeAnnual || 0),
+          });
+        });
         const allSolvent = survResults.every((s) => s.isSolvent);
         const worstTaxDelta = Math.max(...survResults.map((s) => Math.round(s.lifetimeTaxDeltaReal ?? 0)));
         if (allSolvent) {
@@ -708,6 +781,23 @@ export function buildDocumentaryPlan(params: {
       // ignore survivor stress calculation error
     }
   }
+
+  const survivorIhtData: SurvivorIhtTelemetry = {
+    survivorScenarios: survivorScenarioRows,
+    iht: {
+      horizonAge,
+      grossEstateNominal: Math.round(ihtAtHorizon.grossEstateValuation || 0),
+      pensionWealthNominal: Math.round(ihtAtHorizon.pensionWealth || 0),
+      nonPensionWealthNominal: Math.round(ihtAtHorizon.grossNonPensionWealth || 0),
+      propertyValueNominal: Math.round(ihtAtHorizon.grossPropertyValue || 0),
+      otherAssetsNominal: Math.round(ihtAtHorizon.otherAssets || 0),
+      totalAllowancesNominal: Math.round(ihtAtHorizon.totalAllowances || 0),
+      rnrbTaperLossNominal: Math.round(ihtAtHorizon.rnrbTaperLoss || 0),
+      rnrbStatusLabel: ihtAtHorizon.rnrbStatusLabel || 'Standard',
+      netIhtLiabilityNominal: Math.round(ihtAtHorizon.netIhtLiability || 0),
+      effectiveIhtRatePct: Number(parseFloat(String(ihtAtHorizon.effectiveIhtRate || '0')) || 0),
+    },
+  };
 
   // Top actionable strategic opportunity from Plan Insights engine
   let topOpportunityNote: string | undefined;
@@ -1012,6 +1102,7 @@ export function buildDocumentaryPlan(params: {
     sankeySnapshot,
     sankeyTimeline,
     potBalanceRows,
+    survivorIhtData,
     spendingFanRows,
     externalChecks: validationReport.externalChecks.map((e) => ({ id: e.id, label: e.area })),
     projections,
@@ -1076,6 +1167,8 @@ export function buildDocumentaryPlan(params: {
     : `Projected estate values remain cleanly managed within available Inheritance Tax allowances.`;
   const fanText = `Zooming out to age ${horizonAge}, the wealth fan illustrates long-term compounding power: Monte Carlo median real wealth reaches ${fmtMoneyShort(endRealMcP50)}${endRealMcP10 > 0 ? ` (with even the bottom tenth percentile holding ${fmtMoneyShort(endRealMcP10)} real)` : ''}, alongside ${fmtMoneyShort(endRealDeterministic)} real in the deterministic baseline (${fmtMoneyShort(endNominalDeterministic)} nominal). ${survivorSummaryNote ? survivorSummaryNote + ' ' : ''}${ihtStrategicInsight}`;
 
+  const survivorIhtText = `${survivorSummaryNote ? survivorSummaryNote + ' ' : `On a single-person horizon, preserving liquid reserves and care-cost flexibility remains central to late-life security. `}${ihtStrategicInsight}${survivorIhtData.iht.rnrbTaperLossNominal > 0 ? ` Specifically, the two-million-pound taper reduces the Residence Nil-Rate Band by ${fmtMoneyShort(survivorIhtData.iht.rnrbTaperLossNominal)}.` : ''}`;
+
   const oppClosingClause = topOpportunityNote
     ? ` Top model-identified optimisation levers to review next: ${topOpportunityNote}.`
     : '';
@@ -1101,6 +1194,7 @@ export function buildDocumentaryPlan(params: {
   const p50MaxAgeRow = spendingFanRows.reduce((max, r) => (r.p50 > max.p50 ? r : max), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend });
   const p50SpendText = `Finally, looking directly at lived lifestyle rather than just pot size: the P50 Real Annual Spending path — the fiftieth-percentile median expected trajectory across ten thousand simulations — tracks closely alongside your planned target, averaging ${fmtMoneyShort(p50RealSpend)} a year in today's money and ranging from ${fmtMoneyShort(p50MinAgeRow.p50)} at age ${p50MinAgeRow.age} to ${fmtMoneyShort(p50MaxAgeRow.p50)} at age ${p50MaxAgeRow.age}. Meanwhile the P10 to P90 confidence band shows how guardrails smoothly cushion bad markets while letting strong markets fund higher discretionary spending.`;
 
+  const includeFullPool = mode === 'full' || (Array.isArray(includedChapterIds) && includedChapterIds.length > 0);
   const allChapters: DocumentaryChapter[] = [
     {
       id: '01_opening_sunrise',
@@ -1126,7 +1220,7 @@ export function buildDocumentaryPlan(params: {
       captionLines: splitIntoCaptions(dashText),
       durationSec: dur(14, 20),
     },
-    ...(mode === 'full'
+    ...(includeFullPool
       ? [
           {
             id: '03_bridge_scene',
@@ -1154,7 +1248,7 @@ export function buildDocumentaryPlan(params: {
       captionLines: splitIntoCaptions(bridgeChartText),
       durationSec: dur(12, 17),
     },
-    ...(mode === 'full'
+    ...(includeFullPool
       ? [
           {
             id: '05_vault_scene',
@@ -1237,7 +1331,7 @@ export function buildDocumentaryPlan(params: {
       captionLines: splitIntoCaptions(swrText),
       durationSec: dur(13, 18),
     },
-    ...(mode === 'full'
+    ...(includeFullPool
       ? [
           {
             id: '07_storm_scene',
@@ -1276,7 +1370,7 @@ export function buildDocumentaryPlan(params: {
       captionLines: splitIntoCaptions(sevText),
       durationSec: dur(14, 19),
     },
-    ...(mode === 'full' && histFlexRuns.length > 0
+    ...(includeFullPool && histFlexRuns.length > 0
       ? [
           {
             id: '09_historic_chart',
@@ -1302,6 +1396,21 @@ export function buildDocumentaryPlan(params: {
       captionLines: splitIntoCaptions(fanText),
       durationSec: dur(13, 17),
     },
+    ...(includeFullPool
+      ? [
+          {
+            id: '10b_survivor_iht',
+            kind: 'chart_survivor_iht' as const,
+            chapterLabel: 'CHAPTER VI · SURVIVOR & ESTATE RISK',
+            title: isCouple ? "Widow's Tax Trap & Post-2027 Pension IHT" : 'Late-Life Resilience & Post-2027 Estate IHT',
+            subtitle: `First-death solvency stress & Age ${horizonAge} nominal estate / RNRB taper waterfall`,
+            voiceRole: 'analyst' as const,
+            narrationText: survivorIhtText,
+            captionLines: splitIntoCaptions(survivorIhtText),
+            durationSec: 17,
+          },
+        ]
+      : []),
     {
       id: '11_closing_horizon',
       kind: 'scene_closing',
@@ -1317,12 +1426,17 @@ export function buildDocumentaryPlan(params: {
     },
   ];
 
-  const totalDurationSec = allChapters.reduce((s, c) => s + c.durationSec, 0);
+  const finalChapters =
+    Array.isArray(includedChapterIds) && includedChapterIds.length > 0
+      ? allChapters.filter((c) => includedChapterIds.includes(c.id))
+      : allChapters;
+  const chaptersOut = finalChapters.length > 0 ? finalChapters : allChapters;
+  const totalDurationSec = chaptersOut.reduce((s, c) => s + c.durationSec, 0);
 
   return {
     mode,
     totalDurationSec,
     telemetry,
-    chapters: allChapters,
+    chapters: chaptersOut,
   };
 }

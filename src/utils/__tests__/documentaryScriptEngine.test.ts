@@ -5,7 +5,7 @@ import { generateProjections } from '../projectionEngine';
 import { runMonteCarloSimulation } from '../monteCarloEngine';
 import { runHistoricSimulation } from '../historicModelingEngine';
 import { buildModelValidationReport } from '../planAuditAssertions';
-import { buildDocumentaryPlan, formatTextForSpeech, shortenTitleForSpeech } from '../documentaryScriptEngine';
+import { buildDocumentaryPlan, formatTextForSpeech, shortenTitleForSpeech, DOCUMENTARY_CHAPTER_CATALOG } from '../documentaryScriptEngine';
 
 describe('documentaryScriptEngine — dynamic in-browser documentary scripting', () => {
   const profile = { ...DEFAULT_PROFILE, name: 'Test Horizon Plan', primaryName: 'Alex', isCouplePlanning: false };
@@ -54,7 +54,7 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     });
 
     expect(plan.mode).toBe('full');
-    expect(plan.chapters.length).toBe(17);
+    expect(plan.chapters.length).toBe(18);
     expect(plan.telemetry.isCouple).toBe(true);
     expect(plan.telemetry.householdLabel).toBe('Richard & Natasha');
     expect(plan.telemetry.spokenTitle).toBe('Test Horizon Plan');
@@ -83,6 +83,8 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.chapters.some((c) => c.kind === 'chart_pot_balances')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_p50_spending')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_historic')).toBe(true);
+    expect(plan.chapters.some((c) => c.kind === 'chart_survivor_iht')).toBe(true);
+    expect(plan.telemetry.survivorIhtData.survivorScenarios.length).toBeGreaterThan(0);
     expect(plan.chapters.some((c) => c.kind === 'scene_closing')).toBe(true);
     expect(plan.chapters.find((c) => c.kind === 'chart_bridge')?.narrationText).toContain('runway');
     expect(plan.chapters.find((c) => c.kind === 'chart_swr')?.narrationText).toContain('effective household tax rate');
@@ -103,5 +105,21 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(
       shortenTitleForSpeech('Plan 51 (Jul 2027) - Bank-Statement Baseline (£36k/£38k/£40k/£35k + £6k PIP)')
     ).toBe('Plan 51');
+  });
+
+  it('filters chapters cleanly when includedChapterIds is provided', () => {
+    const customIds = ['01_opening_sunrise', '05e_sankey_animation', '05f_pot_balances', '06_swr_chart'];
+    const plan = buildDocumentaryPlan({
+      profile,
+      pots,
+      projections,
+      mcFlex,
+      historicFlex: histFlex,
+      validationReport: valReport,
+      mode: 'executive',
+      includedChapterIds: customIds,
+    });
+    expect(DOCUMENTARY_CHAPTER_CATALOG.length).toBe(18);
+    expect(plan.chapters.map((c) => c.id)).toEqual(customIds);
   });
 });

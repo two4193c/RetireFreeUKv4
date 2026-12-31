@@ -11,6 +11,8 @@ import { formatTextForSpeech, type DocumentaryPlan, type DocumentaryChapter, typ
 
 export interface VideoExportOptions {
   resolution?: '720p' | '1080p';
+  fps?: 24 | 30;
+  bitrateMbps?: number;
   includeSubtitles?: boolean;
   includeAmbientScore?: boolean;
   includeVoiceCommentary?: boolean;
@@ -34,6 +36,8 @@ export interface VideoExportResult {
   voiceChaptersCount: number;
   encoderUsed: 'webcodecs' | 'mediarecorder';
   resolutionUsed: '1080p' | '720p';
+  fpsUsed: number;
+  vttSubtitles: string;
   webCodecsError?: string;
 }
 
@@ -311,6 +315,49 @@ function buildChapterCaptionCues(
   return cues;
 }
 
+function formatVttTimestamp(sec: number): string {
+  const s = Math.max(0, sec);
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = Math.floor(s % 60);
+  const ms = Math.round((s - Math.floor(s)) * 1000);
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(Math.min(999, ms)).padStart(3, '0')}`;
+}
+
+function buildWebVttSubtitles(syncedChapters: DocumentaryChapter[], chapterCues: CaptionCue[][]): string {
+  const out: string[] = ['WEBVTT', ''];
+  let offset = 0;
+  for (let i = 0; i < syncedChapters.length; i++) {
+    const cues = chapterCues[i] || [];
+    for (const cue of cues) {
+      out.push(`${formatVttTimestamp(offset + cue.startSec)} --> ${formatVttTimestamp(offset + cue.endSec)}`);
+      out.push(cue.text);
+      out.push('');
+    }
+    offset += syncedChapters[i].durationSec;
+  }
+  return out.join('\n');
+}
+
+function wrapSubtitleTwoLines(ctx: CanvasRenderingContext2D, text: string, maxLineWidth: number): string[] {
+  if (ctx.measureText(text).width <= maxLineWidth) return [text];
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length < 3) return [text];
+  const mid = Math.floor(text.length / 2);
+  let bestIdx = Math.floor(words.length / 2);
+  let bestDist = Infinity;
+  let running = 0;
+  for (let i = 0; i < words.length - 1; i++) {
+    running += words[i].length + (i > 0 ? 1 : 0);
+    const d = Math.abs(running - mid);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i + 1;
+    }
+  }
+  return [words.slice(0, bestIdx).join(' '), words.slice(bestIdx).join(' ')];
+}
+
 function drawSubtitles(
   ctx: CanvasRenderingContext2D,
   cues: CaptionCue[],
@@ -341,18 +388,27 @@ function drawSubtitles(
     }
   }
 
-  const text = activeCue.text;
   ctx.save();
   ctx.globalAlpha *= alpha;
   ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
-  const metrics = ctx.measureText(text);
-  const boxW = Math.min(1720, metrics.width + 64);
+  const wrapped = wrapSubtitleTwoLines(ctx, activeCue.text, 1340);
+  const widest = Math.max(...wrapped.map((ln) => ctx.measureText(ln).width));
+  const boxW = Math.min(1680, widest + 68);
+  const boxH = wrapped.length === 2 ? 84 : 56;
   const boxX = (1920 - boxW) / 2;
-  const boxY = 992;
-  drawRoundedRect(ctx, boxX, boxY, boxW, 56, 12, 'rgba(8, 13, 26, 0.86)', 'rgba(245, 158, 11, 0.45)', 1.5);
+  const boxY = wrapped.length === 2 ? 968 : 992;
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 13, 'rgba(8, 13, 26, 0.88)', 'rgba(245, 158, 11, 0.48)', 1.5);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 1;
   ctx.fillStyle = PAL.text;
   ctx.textAlign = 'center';
-  ctx.fillText(text, 960, boxY + 36, boxW - 32);
+  if (wrapped.length === 1) {
+    ctx.fillText(wrapped[0], 960, boxY + 36, boxW - 36);
+  } else {
+    ctx.fillText(wrapped[0], 960, boxY + 34, boxW - 36);
+    ctx.fillText(wrapped[1], 960, boxY + 66, boxW - 36);
+  }
   ctx.textAlign = 'left';
   ctx.restore();
 }
@@ -1936,6 +1992,104 @@ function drawP50SpendingFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   });
 }
 
+function drawSurvivorIhtFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 1920, 1080);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+
+  const data = plan.telemetry.survivorIhtData;
+  const iht = data.iht;
+
+  // Left Panel: First-Death Survivor Stress ("The Widow's Tax Trap")
+  drawRoundedRect(ctx, 72, 185, 860, 755, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText(
+    plan.telemetry.isCouple ? "FIRST-DEATH SURVIVOR STRESS (WIDOW'S TAX TRAP)" : 'LATE-LIFE LONGEVITY & LIQUIDITY RESILIENCE',
+    108,
+    236
+  );
+
+  if (data.survivorScenarios.length > 0) {
+    const scenarios = data.survivorScenarios.slice(0, 4);
+    scenarios.forEach((sc, idx) => {
+      const ep = easeOutCubic((p - idx * 0.08) * 2.8);
+      const sy = 276 + idx * 158 + (1 - ep) * 18;
+      const col = sc.isSolvent ? PAL.emerald : PAL.rose;
+      drawRoundedRect(ctx, 108, sy, 788, 138, 14, '#0F182D', col, 1.8);
+
+      ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PAL.text;
+      ctx.fillText(sc.label.slice(0, 44), 134, sy + 38);
+
+      drawRoundedRect(ctx, 724, sy + 14, 150, 32, 8, sc.isSolvent ? 'rgba(16,185,129,0.18)' : 'rgba(244,63,94,0.20)', col, 1.5);
+      ctx.font = 'bold 15px Consolas, monospace';
+      ctx.fillStyle = col;
+      ctx.textAlign = 'center';
+      ctx.fillText(sc.isSolvent ? '100% SOLVENT' : `SHORTFALL ${sc.firstShortfallAge ?? ''}`, 799, sy + 35);
+      ctx.textAlign = 'left';
+
+      ctx.font = 'bold 22px Consolas, monospace';
+      ctx.fillStyle = PAL.sky;
+      ctx.fillText(`End Real: ${fmtGbp(sc.finalRealWealth)}`, 134, sy + 82);
+      ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PAL.muted;
+      ctx.fillText(
+        `Lost Guaranteed: ${fmtGbp(sc.lostGuaranteedIncomeAnnual)}/yr  ·  Extra Single-Allowance Tax: ${sc.lifetimeTaxDeltaReal > 0 ? '+' : ''}${fmtGbp(sc.lifetimeTaxDeltaReal)}`,
+        134,
+        sy + 116,
+        740
+      );
+    });
+  } else {
+    drawRoundedRect(ctx, 108, 286, 788, 220, 16, '#0F182D', PAL.sky, 1.8);
+    ctx.font = 'bold 22px Consolas, monospace';
+    ctx.fillStyle = PAL.sky;
+    ctx.fillText('SINGLE-HOUSEHOLD HORIZON', 138, 336);
+    ctx.font = '20px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(`Deterministic Real End Wealth (Age ${iht.horizonAge}): ${fmtGbp(plan.telemetry.endRealDeterministic)}`, 138, 388);
+    ctx.fillText(`Minimum Essential Low-Risk Runway: ${plan.telemetry.minEssentialRunwayYears} years`, 138, 430);
+    ctx.fillText(`Protected Cash Headroom: ${fmtGbp(Math.max(0, plan.telemetry.minIntraYearHeadroom))} intrayear min`, 138, 472);
+  }
+
+  // Right Panel: Post-April 2027 Estate & IHT Waterfall (Age Horizon Nominal)
+  drawRoundedRect(ctx, 964, 185, 884, 755, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText(`POST-APRIL 2027 ESTATE & IHT (AGE ${iht.horizonAge} NOMINAL)`, 1000, 236);
+
+  const items: Array<[string, number, string, string]> = [
+    ['Unused Pensions (In Estate Post-2027)', iht.pensionWealthNominal, PAL.violet, 'Finance Act 2026 s.71 inclusion'],
+    ['Non-Pension Assets (ISA, Cash, GIA, Gilts)', iht.nonPensionWealthNominal, PAL.indigo, 'Liquid wrappers & savings'],
+    ['Primary Residence & Other Assets', iht.propertyValueNominal + iht.otherAssetsNominal, PAL.sky, 'Property equity & physical assets'],
+    ['Gross Estate Valuation', iht.grossEstateNominal, PAL.gold, iht.grossEstateNominal > 2_000_000 ? 'Exceeds £2m RNRB taper threshold' : 'Below £2m RNRB taper threshold'],
+    ['Available NRB + Tapered RNRB Allowances', iht.totalAllowancesNominal, PAL.emerald, iht.rnrbTaperLossNominal > 0 ? `RNRB reduced by ${fmtGbp(iht.rnrbTaperLossNominal)} taper` : iht.rnrbStatusLabel],
+    ['Estimated Inheritance Tax Liability (40%)', iht.netIhtLiabilityNominal, PAL.rose, `Effective Estate IHT Rate: ${iht.effectiveIhtRatePct.toFixed(1)}%`],
+  ];
+  const maxBar = Math.max(500_000, iht.grossEstateNominal);
+  items.forEach(([label, amount, col, note], idx) => {
+    const bp = easeOutCubic((p - 0.14 - idx * 0.08) * 2.6);
+    const iy = 282 + idx * 102;
+    ctx.font = 'bold 19px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(label, 1000, iy);
+    ctx.font = 'bold 20px Consolas, monospace';
+    ctx.fillStyle = col;
+    ctx.textAlign = 'right';
+    ctx.fillText(fmtGbp(amount * bp), 1812, iy);
+    ctx.textAlign = 'left';
+
+    drawRoundedRect(ctx, 1000, iy + 12, 812, 24, 7, '#1B2845');
+    const fw = Math.max(amount > 0 ? 10 : 0, (Math.min(maxBar, amount) / maxBar) * 812 * bp);
+    if (fw > 0) drawRoundedRect(ctx, 1000, iy + 12, fw, 24, 7, col);
+
+    ctx.font = '15px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(note, 1000, iy + 56);
+  });
+}
+
 // Module-level cache of raw synthesised TTS audio bytes keyed by `${voiceRole}:${spokenText}`
 // Saves 100% of TTS network/WASM synthesis time on repeat exports or Executive <-> Full switches.
 const ttsAudioBytesCache = new Map<string, ArrayBuffer>();
@@ -1987,6 +2141,7 @@ const STATIC_CHART_THRESHOLD: Partial<Record<DocumentaryChapter['kind'], number>
   chart_severity: 0.80,
   chart_historic: 0.92,
   chart_fan: 0.92,
+  chart_survivor_iht: 0.84,
 };
 
 async function synthesizeViaBrowserWasmTts(
@@ -1997,26 +2152,39 @@ async function synthesizeViaBrowserWasmTts(
 ): Promise<Array<AudioBuffer | null>> {
   try {
     const tts = await import('@diffusionstudio/vits-web');
-    const voiceId = 'en_GB-alan-medium' as const;
+    const leadVoice = 'en_GB-alan-medium' as const;
+    const analystVoice = 'en_GB-cori-medium' as const;
     const storedVoices = await tts.stored();
-    if (!storedVoices.includes(voiceId)) {
-      onProgress?.({
-        chapterIndex: 0,
-        totalChapters: chapters.length,
-        chapterTitle: 'Downloading British neural voice model (one-time browser cache)…',
-        percent: 6,
-      });
-      await tts.download(voiceId, (prog) => {
-        if (signal?.aborted) return;
-        const pct = prog.total > 0 ? Math.round((prog.loaded / prog.total) * 100) : 0;
+
+    const ensureVoice = async (vid: typeof leadVoice | typeof analystVoice, label: string): Promise<boolean> => {
+      if (storedVoices.includes(vid)) return true;
+      try {
         onProgress?.({
           chapterIndex: 0,
           totalChapters: chapters.length,
-          chapterTitle: `Downloading British voice model (${pct}%)…`,
-          percent: Math.min(18, 6 + Math.round(pct * 0.12)),
+          chapterTitle: `Downloading ${label} British voice model (one-time browser cache)…`,
+          percent: 6,
         });
-      });
-    }
+        await tts.download(vid, (prog) => {
+          if (signal?.aborted) return;
+          const pct = prog.total > 0 ? Math.round((prog.loaded / prog.total) * 100) : 0;
+          onProgress?.({
+            chapterIndex: 0,
+            totalChapters: chapters.length,
+            chapterTitle: `Downloading ${label} voice model (${pct}%)…`,
+            percent: Math.min(18, 6 + Math.round(pct * 0.12)),
+          });
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    await ensureVoice(leadVoice, 'Host');
+    const hasAnalystVoice = chapters.some((c) => c.voiceRole === 'analyst')
+      ? await ensureVoice(analystVoice, 'Analyst')
+      : false;
 
     const buffers: Array<AudioBuffer | null> = [];
     for (let i = 0; i < chapters.length; i++) {
@@ -2038,8 +2206,8 @@ async function synthesizeViaBrowserWasmTts(
         percent: Math.min(28, 18 + Math.round(((i + 1) / Math.max(1, chapters.length)) * 10)),
       });
       try {
-        // Convert visual financial notation (£17k, £1.66m, 98.0%, UFPLS) into natural spoken British English
         const cleanText = formatTextForSpeech(chapters[i].narrationText);
+        const voiceId = chapters[i].voiceRole === 'analyst' && hasAnalystVoice ? analystVoice : leadVoice;
         const wavBlob = await tts.predict({ text: cleanText, voiceId });
         const arrBuf = await wavBlob.arrayBuffer();
         storeTtsCache(cacheKey, arrBuf);
@@ -2221,10 +2389,25 @@ async function renderOfflineMasterAudio(
 
   if (includeAmbientScore) {
     const master = offline.createGain();
-    const scoreGain = hasAnyVoice ? 0.065 : 0.14;
+    const swellGain = hasAnyVoice ? 0.125 : 0.14;
+    const duckGain = 0.042;
     master.gain.setValueAtTime(0.001, 0);
-    master.gain.linearRampToValueAtTime(scoreGain, Math.min(2.0, totalDurationSec * 0.2));
-    master.gain.setValueAtTime(scoreGain, Math.max(2.2, totalDurationSec - 2.2));
+    master.gain.linearRampToValueAtTime(swellGain, Math.min(1.5, totalDurationSec * 0.15));
+    // Automatic dynamic music ducking around every voiceover segment
+    if (hasAnyVoice) {
+      for (const item of voiceTimeline) {
+        if (!item.buffer) continue;
+        const duckIn = Math.max(0.15, item.startSec - 0.28);
+        const duckOut = Math.min(totalDurationSec - 0.6, item.startSec + item.buffer.duration + 0.10);
+        if (duckOut > duckIn + 0.2) {
+          master.gain.setValueAtTime(swellGain, duckIn);
+          master.gain.linearRampToValueAtTime(duckGain, duckIn + 0.26);
+          master.gain.setValueAtTime(duckGain, duckOut);
+          master.gain.linearRampToValueAtTime(swellGain, Math.min(totalDurationSec - 0.2, duckOut + 0.35));
+        }
+      }
+    }
+    master.gain.setValueAtTime(swellGain, Math.max(2.2, totalDurationSec - 1.8));
     master.gain.linearRampToValueAtTime(0.001, totalDurationSec);
     master.connect(offline.destination);
 
@@ -2373,6 +2556,7 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   width: number;
   height: number;
   fps: number;
+  bitrateMbps?: number;
   totalDurationSec: number;
   renderAt: (elapsedSec: number) => void;
   preEncodedAudio: PreEncodedAudioTrack | null;
@@ -2384,6 +2568,7 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
     width,
     height,
     fps,
+    bitrateMbps,
     totalDurationSec,
     renderAt,
     preEncodedAudio,
@@ -2393,7 +2578,7 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
 
   // Probe supported H.264 profile — Level 4.2 (0x2a) supports 1080p@30fps; Level 3.1 (0x1f) supports 720p@30fps
-  const bitrate = width >= 1920 ? 10_000_000 : 6_000_000;
+  const bitrate = bitrateMbps ? Math.round(bitrateMbps * 1_000_000) : (width >= 1920 ? 10_000_000 : 6_000_000);
   const levelHex = width >= 1920 ? '2a' : '1f';
   const codecCandidates = [
     `avc1.6400${levelHex}`, // High Profile
@@ -2499,6 +2684,8 @@ export async function exportDocumentaryVideoInBrowser(
 ): Promise<VideoExportResult> {
   const {
     resolution = '1080p',
+    fps = 30,
+    bitrateMbps,
     includeSubtitles = true,
     includeAmbientScore = true,
     includeVoiceCommentary = true,
@@ -2547,6 +2734,7 @@ export async function exportDocumentaryVideoInBrowser(
   const chapterCaptionCues: CaptionCue[][] = syncedChapters.map((ch, idx) =>
     buildChapterCaptionCues(ch.captionLines, ch.durationSec, VOICE_PRE_ROLL_SEC, voiceBuffers[idx])
   );
+  const vttSubtitles = buildWebVttSubtitles(syncedChapters, chapterCaptionCues);
   const totalDurationSec = syncedChapters.reduce((s, c) => s + c.durationSec, 0);
   const voiceTimeline: Array<{ startSec: number; buffer: AudioBuffer | null }> = [];
   let cursorSec = 0;
@@ -2665,6 +2853,7 @@ export async function exportDocumentaryVideoInBrowser(
           else if (chapter.kind === 'chart_severity') drawSeverityFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_historic') drawHistoricFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_fan') drawFanFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_survivor_iht') drawSurvivorIhtFrame(ctx, chapter, plan, 1, globalProg);
         } catch (frameErr) {
           console.warn('Documentary static frame cache fallback:', frameErr);
         }
@@ -2711,6 +2900,8 @@ export async function exportDocumentaryVideoInBrowser(
           drawHistoricFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_fan') {
           drawFanFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_survivor_iht') {
+          drawSurvivorIhtFrame(ctx, chapter, plan, localProg, globalProg);
         }
         if (includeSubtitles) {
           drawSubtitles(ctx, chapterCaptionCues[index] || [], chapterElapsedSec);
@@ -2802,7 +2993,8 @@ export async function exportDocumentaryVideoInBrowser(
           canvas,
           width: outW,
           height: outH,
-          fps: 30,
+          fps,
+          bitrateMbps,
           totalDurationSec,
           renderAt,
           preEncodedAudio,
@@ -2823,6 +3015,8 @@ export async function exportDocumentaryVideoInBrowser(
             voiceChaptersCount,
             encoderUsed: 'webcodecs',
             resolutionUsed: attempt.res,
+            fpsUsed: fps,
+            vttSubtitles,
           };
         }
         webCodecsError = `No H.264 WebCodecs config supported (${attempt.res}, ${attempt.hw})`;
@@ -2956,6 +3150,8 @@ export async function exportDocumentaryVideoInBrowser(
     voiceChaptersCount,
     encoderUsed: 'mediarecorder',
     resolutionUsed: outW >= 1920 ? '1080p' : '720p',
+    fpsUsed: fps,
+    vttSubtitles,
     webCodecsError,
   };
 }
