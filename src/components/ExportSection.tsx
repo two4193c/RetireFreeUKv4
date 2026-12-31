@@ -99,7 +99,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       unlockedAudioCtx.resume().catch(() => {});
     }
     setIsExportingVideo(true);
-    setVideoProgress({ chapterIndex: 0, totalChapters: videoMode === 'executive' ? 7 : 16, chapterTitle: 'Running stochastic & historic telemetry…', percent: 2 });
+    setVideoProgress({ chapterIndex: 0, totalChapters: videoMode === 'executive' ? 7 : 17, chapterTitle: 'Running stochastic & historic telemetry…', percent: 2 });
     const controller = new AbortController();
     videoAbortRef.current = controller;
     try {
@@ -13538,7 +13538,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                 onClick={() => setVideoMode('full')}
                 className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'full' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
               >
-                Full Documentary (~6m, 16 ch)
+                Full Documentary (~6.5m, 17 ch)
               </button>
             </div>
             <label className="inline-flex items-center gap-1.5 cursor-pointer">

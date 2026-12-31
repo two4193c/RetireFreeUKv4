@@ -5,7 +5,7 @@ import { generateProjections } from '../projectionEngine';
 import { runMonteCarloSimulation } from '../monteCarloEngine';
 import { runHistoricSimulation } from '../historicModelingEngine';
 import { buildModelValidationReport } from '../planAuditAssertions';
-import { buildDocumentaryPlan, formatTextForSpeech } from '../documentaryScriptEngine';
+import { buildDocumentaryPlan, formatTextForSpeech, shortenTitleForSpeech } from '../documentaryScriptEngine';
 
 describe('documentaryScriptEngine — dynamic in-browser documentary scripting', () => {
   const profile = { ...DEFAULT_PROFILE, name: 'Test Horizon Plan', primaryName: 'Alex', isCouplePlanning: false };
@@ -54,8 +54,10 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     });
 
     expect(plan.mode).toBe('full');
-    expect(plan.chapters.length).toBe(16);
+    expect(plan.chapters.length).toBe(17);
+    expect(plan.telemetry.isCouple).toBe(true);
     expect(plan.telemetry.householdLabel).toBe('Richard & Natasha');
+    expect(plan.telemetry.spokenTitle).toBe('Test Horizon Plan');
     expect(plan.telemetry.effectiveRetirementTaxRatePct).toBeGreaterThanOrEqual(0);
     expect(plan.telemetry.minFullRunwayYears).toBeGreaterThanOrEqual(0);
     expect(plan.telemetry.realGrowingYears + plan.telemetry.realDecliningYears).toBeGreaterThan(0);
@@ -65,11 +67,15 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.telemetry.streamgraphRows.length).toBeGreaterThan(0);
     expect(plan.telemetry.consumptionMix.sources.length).toBeGreaterThan(0);
     expect(plan.telemetry.sankeySnapshot.totalFlow).toBeGreaterThan(0);
+    expect(plan.telemetry.sankeyTimeline.length).toBeGreaterThan(1);
+    expect(plan.telemetry.potBalanceRows.length).toBeGreaterThan(0);
     expect(plan.telemetry.spendingFanRows.length).toBeGreaterThan(0);
+    expect(plan.chapters[0].narrationText).toContain('joint retirement briefing for Richard & Natasha');
     expect(plan.chapters.some((c) => c.kind === 'chart_optimiser')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_streamgraph')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_consumption_mix')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_sankey')).toBe(true);
+    expect(plan.chapters.some((c) => c.kind === 'chart_pot_balances')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_p50_spending')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_historic')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'scene_closing')).toBe(true);
@@ -89,5 +95,8 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(formatTextForSpeech('PCLS->ISA and UFPLS under RF4-CA133F6F')).toBe(
       'tax-free cash to ISA and U F P L S under R F 4, C A 1 3 3 F 6 F'
     );
+    expect(
+      shortenTitleForSpeech('Plan 51 (Jul 2027) - Bank-Statement Baseline (£36k/£38k/£40k/£35k + £6k PIP)')
+    ).toBe('Plan 51');
   });
 });
