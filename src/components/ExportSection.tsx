@@ -20,6 +20,7 @@ import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngi
 import { parseAndValidateImportJson, MAX_IMPORT_FILE_BYTES } from '../utils/importValidation';
 import { formatCsvRow } from '../utils/csvUtils';
 import { DOCUMENTARY_CHAPTER_CATALOG } from '../utils/documentaryScriptEngine';
+import type { DocumentaryLeadVoiceId } from '../utils/browserVideoExporter';
 import {
   computeCashFlowSankeyData,
   computeSankeyLayout,
@@ -70,6 +71,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const [videoSubtitles, setVideoSubtitles] = useState(true);
   const [videoAmbientScore, setVideoAmbientScore] = useState(true);
   const [videoVoiceCommentary, setVideoVoiceCommentary] = useState(true);
+  const [videoLeadVoice, setVideoLeadVoice] = useState<DocumentaryLeadVoiceId>('en_GB-northern_english_male-medium');
   const [videoProgress, setVideoProgress] = useState<{
     chapterIndex: number;
     totalChapters: number;
@@ -346,7 +348,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => applyVideoModePreset('executive')}
               className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'executive' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
             >
-              Executive (7 ch)
+              Executive ({DOCUMENTARY_CHAPTER_CATALOG.filter((c) => c.inExecutive).length} ch)
             </button>
             <button
               type="button"
@@ -354,7 +356,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => applyVideoModePreset('full')}
               className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'full' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
             >
-              Full (22 ch)
+              Full ({DOCUMENTARY_CHAPTER_CATALOG.length} ch)
             </button>
           </div>
           <button
@@ -442,8 +444,26 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onChange={(e) => setVideoVoiceCommentary(e.target.checked)}
               className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
             />
-            <span>British Voice Commentary</span>
+            <span>Voice Commentary</span>
           </label>
+          {videoVoiceCommentary && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider">Male Voice:</span>
+              <select
+                value={videoLeadVoice}
+                disabled={isExportingVideo}
+                onChange={(e) => setVideoLeadVoice(e.target.value as DocumentaryLeadVoiceId)}
+                className="px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-100 text-[11px] font-medium focus:outline-none focus:border-amber-500 cursor-pointer"
+                title="Choose the neural voice used for the male host narration"
+              >
+                <option value="en_GB-northern_english_male-medium">UK Northern Male (Default)</option>
+                <option value="en_US-ryan-high">Broadcast Male (Ryan HQ)</option>
+                <option value="en_US-joe-medium">Deep Male (Joe)</option>
+                <option value="en_US-hfc_male-medium">Studio Male (HFC)</option>
+                <option value="en_GB-alan-medium">UK Alan (Previous)</option>
+              </select>
+            </div>
+          )}
           <div className="flex items-center gap-1.5 ml-auto">
             <span className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider">Title:</span>
             <input
@@ -603,6 +623,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         includeSubtitles: videoSubtitles,
         includeAmbientScore: videoAmbientScore,
         includeVoiceCommentary: videoVoiceCommentary,
+        leadVoiceId: videoLeadVoice,
         audioContext: unlockedAudioCtx,
         signal: controller.signal,
         onProgress: (info) => setVideoProgress(info),

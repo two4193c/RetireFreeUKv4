@@ -9,6 +9,21 @@
 
 import { formatTextForSpeech, type DocumentaryPlan, type DocumentaryChapter, type DocumentaryImageKey } from './documentaryScriptEngine';
 
+export type DocumentaryLeadVoiceId =
+  | 'en_GB-northern_english_male-medium'
+  | 'en_GB-alan-medium'
+  | 'en_US-ryan-high'
+  | 'en_US-joe-medium'
+  | 'en_US-hfc_male-medium';
+
+export const DOCUMENTARY_LEAD_VOICES: ReadonlyArray<{ id: DocumentaryLeadVoiceId; label: string }> = [
+  { id: 'en_GB-northern_english_male-medium', label: 'UK Northern Male (Default)' },
+  { id: 'en_US-ryan-high', label: 'Broadcast Male (Ryan HQ)' },
+  { id: 'en_US-joe-medium', label: 'Deep Male (Joe)' },
+  { id: 'en_US-hfc_male-medium', label: 'Studio Male (HFC)' },
+  { id: 'en_GB-alan-medium', label: 'UK Alan (Original)' },
+];
+
 export interface VideoExportOptions {
   resolution?: '720p' | '1080p';
   fps?: 24 | 30;
@@ -16,6 +31,7 @@ export interface VideoExportOptions {
   includeSubtitles?: boolean;
   includeAmbientScore?: boolean;
   includeVoiceCommentary?: boolean;
+  leadVoiceId?: DocumentaryLeadVoiceId;
   speakLivePreview?: boolean;
   /** Optional AudioContext created synchronously inside the user click handler to guarantee unlocked audio */
   audioContext?: AudioContext | null;
@@ -2781,8 +2797,8 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
 const ttsAudioBytesCache = new Map<string, ArrayBuffer>();
 const MAX_TTS_CACHE_ENTRIES = 64;
 
-function getTtsCacheKey(ch: DocumentaryChapter): string {
-  return `${ch.voiceRole}:${formatTextForSpeech(ch.narrationText)}`;
+function getTtsCacheKey(ch: DocumentaryChapter, leadVoiceId: DocumentaryLeadVoiceId): string {
+  return `${leadVoiceId}:${ch.voiceRole}:${formatTextForSpeech(ch.narrationText)}`;
 }
 
 function storeTtsCache(key: string, bytes: ArrayBuffer) {
@@ -2837,22 +2853,23 @@ const STATIC_CHART_THRESHOLD: Partial<Record<DocumentaryChapter['kind'], number>
 async function synthesizeViaBrowserWasmTts(
   audioCtx: AudioContext,
   chapters: DocumentaryChapter[],
+  leadVoiceId: DocumentaryLeadVoiceId,
   signal?: AbortSignal,
   onProgress?: VideoExportOptions['onProgress']
 ): Promise<Array<AudioBuffer | null>> {
   try {
     const tts = await import('@diffusionstudio/vits-web');
-    const leadVoice = 'en_GB-alan-medium' as const;
+    const leadVoice: DocumentaryLeadVoiceId = leadVoiceId || 'en_GB-northern_english_male-medium';
     const analystVoice = 'en_GB-cori-medium' as const;
     const storedVoices = await tts.stored();
 
-    const ensureVoice = async (vid: typeof leadVoice | typeof analystVoice, label: string): Promise<boolean> => {
+    const ensureVoice = async (vid: DocumentaryLeadVoiceId | typeof analystVoice, label: string): Promise<boolean> => {
       if (storedVoices.includes(vid)) return true;
       try {
         onProgress?.({
           chapterIndex: 0,
           totalChapters: chapters.length,
-          chapterTitle: `Downloading ${label} British voice model (one-time browser cache)…`,
+          chapterTitle: `Downloading ${label} voice model (one-time browser cache)…`,
           percent: 6,
           stage: 'voice',
         });
@@ -2881,7 +2898,7 @@ async function synthesizeViaBrowserWasmTts(
     const buffers: Array<AudioBuffer | null> = [];
     for (let i = 0; i < chapters.length; i++) {
       if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
-      const cacheKey = getTtsCacheKey(chapters[i]);
+      const cacheKey = getTtsCacheKey(chapters[i], leadVoice);
       const cachedBytes = ttsAudioBytesCache.get(cacheKey);
       if (cachedBytes) {
         try {
@@ -2922,6 +2939,7 @@ async function synthesizeViaBrowserWasmTts(
 async function fetchChapterVoiceBuffers(
   audioCtx: AudioContext,
   chapters: DocumentaryChapter[],
+  leadVoiceId: DocumentaryLeadVoiceId,
   signal?: AbortSignal,
   onProgress?: VideoExportOptions['onProgress']
 ): Promise<Array<AudioBuffer | null>> {
@@ -2931,13 +2949,13 @@ async function fetchChapterVoiceBuffers(
   const results: Array<AudioBuffer | null> = new Array(chapters.length).fill(null);
   const missingIndices: number[] = [];
   for (let i = 0; i < chapters.length; i++) {
-    const cached = ttsAudioBytesCache.get(getTtsCacheKey(chapters[i]));
+    const cached = ttsAudioBytesCache.get(getTtsCacheKey(chapters[i], leadVoiceId));
     if (cached) {
       try {
         results[i] = await audioCtx.decodeAudioData(cached.slice(0));
         continue;
       } catch {
-        ttsAudioBytesCache.delete(getTtsCacheKey(chapters[i]));
+        ttsAudioBytesCache.delete(getTtsCacheKey(chapters[i], leadVoiceId));
       }
     }
     missingIndices.push(i);
@@ -2959,7 +2977,7 @@ async function fetchChapterVoiceBuffers(
       const ctype = resp.headers.get('content-type') || '';
       if (!ctype.includes('audio/')) return null;
       const arrBuf = await resp.arrayBuffer();
-      storeTtsCache(getTtsCacheKey(ch), arrBuf);
+      storeTtsCache(getTtsCacheKey(ch, leadVoiceId), arrBuf);
       return await audioCtx.decodeAudioData(arrBuf.slice(0));
     } catch {
       return null;
@@ -2991,8 +3009,8 @@ async function fetchChapterVoiceBuffers(
     return results;
   }
 
-  // 2. 100% In-Browser WebAssembly Neural British TTS (@diffusionstudio/vits-web) — zero backend required
-  return synthesizeViaBrowserWasmTts(audioCtx, chapters, signal, onProgress);
+  // 2. 100% In-Browser WebAssembly Neural TTS (@diffusionstudio/vits-web) — zero backend required
+  return synthesizeViaBrowserWasmTts(audioCtx, chapters, leadVoiceId, signal, onProgress);
 }
 
 function buildMasterWebAudioTrack(
@@ -3420,7 +3438,8 @@ export async function exportDocumentaryVideoInBrowser(
         percent: 5,
         stage: 'voice',
       });
-      voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, signal, onProgress);
+      const selectedLeadVoice: DocumentaryLeadVoiceId = options.leadVoiceId || 'en_GB-northern_english_male-medium';
+      voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, selectedLeadVoice, signal, onProgress);
     }
   }
 
