@@ -166,7 +166,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setSelectedVideoChapters(DOCUMENTARY_CHAPTER_CATALOG.map((c) => c.id))}
               className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 font-semibold border border-slate-700 cursor-pointer"
             >
-              All (22)
+              All ({DOCUMENTARY_CHAPTER_CATALOG.length})
             </button>
             <button
               type="button"
@@ -174,7 +174,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setSelectedVideoChapters(DOCUMENTARY_CHAPTER_CATALOG.filter((c) => c.inExecutive).map((c) => c.id))}
               className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold border border-slate-700 cursor-pointer"
             >
-              Executive (7)
+              Executive ({DOCUMENTARY_CHAPTER_CATALOG.filter((c) => c.inExecutive).length})
             </button>
             <button
               type="button"
@@ -188,11 +188,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                   '05e_sankey_animation',
                   '05f_pot_balances',
                   '06_swr_chart',
+                  '12_disclaimer',
                 ])
               }
               className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 font-semibold border border-slate-700 cursor-pointer"
             >
-              Tax & Cash-Flow (7)
+              Tax & Cash-Flow (8)
             </button>
             <button
               type="button"
@@ -206,11 +207,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                   '09_historic_chart',
                   '10_wealth_fan',
                   '10b_survivor_iht',
+                  '12_disclaimer',
                 ])
               }
               className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-violet-300 font-semibold border border-slate-700 cursor-pointer"
             >
-              Stress & Risk (7)
+              Stress & Risk (8)
             </button>
             <button
               type="button"
@@ -218,7 +220,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setSelectedVideoChapters(DOCUMENTARY_CHAPTER_CATALOG.filter((c) => c.isChart).map((c) => c.id))}
               className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold border border-slate-700 cursor-pointer"
             >
-              Charts Only (17)
+              Charts Only ({DOCUMENTARY_CHAPTER_CATALOG.filter((c) => c.isChart).length})
             </button>
             <button
               type="button"
