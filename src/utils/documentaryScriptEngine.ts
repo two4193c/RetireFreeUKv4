@@ -12,7 +12,7 @@ import type { runHistoricSimulation } from './historicModelingEngine';
 type HistoricSimOutput = ReturnType<typeof runHistoricSimulation>;
 import type { ModelValidationReport } from './planAuditAssertions';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
-import { getPensionAccessAge } from './ukTaxEngine';
+import { getPensionAccessAge, getPartnerPensionAccessAge } from './ukTaxEngine';
 import { getProtectedCashBufferForAge } from './projectionEngine';
 import { computeCanonicalDecumulationTaxMetrics, computePlanInsights } from './planInsightsEngine';
 import { computeLiquidityRunway, computeSurvivorStressTests } from './planStressPlaybookEngine';
@@ -74,11 +74,20 @@ export interface PotBalanceRow {
   totalNominal: number;
 }
 
+export interface SpendingTargetPhase {
+  label: string;
+  startAge: number;
+  endAge: number;
+  annualReal: number;
+}
+
 export interface DocumentaryTelemetry {
   scenarioName: string;
   spokenTitle: string;
   isCouple: boolean;
   householdLabel: string;
+  primaryNameLabel: string;
+  partnerNameLabel?: string;
   assumptionHash: string;
   engineVersion: string;
   modelValidationStatus: 'PASS' | 'FAIL';
@@ -87,8 +96,14 @@ export interface DocumentaryTelemetry {
   retirementAge: number;
   pensionAccessAge: number;
   statePensionAge: number;
+  partnerPensionAccessAge?: number;
+  partnerPensionAccessOnPrimaryAge?: number;
+  partnerStatePensionAge?: number;
+  partnerStatePensionOnPrimaryAge?: number;
   horizonAge: number;
   bridgeYears: number;
+  essentialFloorReal: number;
+  spendingTargetPhases: SpendingTargetPhase[];
   startingTotalWealth: number;
   startingPensionWealth: number;
   startingAccessibleWealth: number;
@@ -367,9 +382,23 @@ export function buildDocumentaryPlan(params: {
   const isCouple = Boolean(profile.isCouplePlanning);
   const pName = (extProf.primaryName || '').trim();
   const sName = (profile.partnerName || '').trim();
+  const primaryNameLabel = pName || 'Primary';
+  const partnerNameLabel = isCouple ? (sName || 'Partner') : undefined;
   const householdLabel = isCouple
     ? (pName && sName ? `${pName} & ${sName}` : 'both partners')
     : (pName || 'your retirement plan');
+
+  const partnerCurrentAge = isCouple ? (profile.partnerCurrentAge || currentAge) : undefined;
+  const partnerPensionAccessAge = isCouple ? getPartnerPensionAccessAge(profile) : undefined;
+  const partnerPensionAccessOnPrimaryAge =
+    isCouple && partnerCurrentAge !== undefined && partnerPensionAccessAge !== undefined
+      ? currentAge + (partnerPensionAccessAge - partnerCurrentAge)
+      : undefined;
+  const partnerStatePensionAge = isCouple ? (profile.partnerStatePensionAge || 67) : undefined;
+  const partnerStatePensionOnPrimaryAge =
+    isCouple && partnerCurrentAge !== undefined && partnerStatePensionAge !== undefined
+      ? currentAge + (partnerStatePensionAge - partnerCurrentAge)
+      : undefined;
 
   const scenarioName = validationReport.scenarioLabel || profile.name || 'Active Retirement Plan';
   const spokenTitle = shortenTitleForSpeech(scenarioName);
@@ -503,7 +532,7 @@ export function buildDocumentaryPlan(params: {
     }
   }
 
-  // Spending phases summary (matches PDF Section 2)
+  // Spending phases summary & structured chart phases (matches PDF Section 2)
   const spCfg = profile.spendingPhases;
   const customRanges = spCfg?.enabled && Array.isArray(spCfg.customRanges)
     ? spCfg.customRanges.filter((r) => (r.annualTargetIncome || 0) > 0)
@@ -513,6 +542,43 @@ export function buildDocumentaryPlan(params: {
     : (spCfg?.enabled && spCfg.goGoIncomeAnnual && spCfg.slowGoIncomeAnnual)
       ? `${fmtMoneyShort(spCfg.goGoIncomeAnnual)} in early retirement, stepping to ${fmtMoneyShort(spCfg.slowGoIncomeAnnual)}`
       : `${fmtMoneyShort(profile.targetRetirementIncomeAnnual || baselineAvgSpend)} per year in today's money`;
+
+  const spendingTargetPhases: SpendingTargetPhase[] = [];
+  if (customRanges.length >= 1) {
+    const sorted = [...customRanges].sort((a, b) => a.startAge - b.startAge);
+    sorted.forEach((r, idx) => {
+      const startA = Math.max(retirementAge, r.startAge);
+      const endA = r.endAge
+        ? Math.min(horizonAge, r.endAge)
+        : idx < sorted.length - 1
+          ? Math.max(startA, sorted[idx + 1].startAge - 1)
+          : horizonAge;
+      spendingTargetPhases.push({
+        label: r.name || `Phase ${idx + 1}`,
+        startAge: startA,
+        endAge: endA,
+        annualReal: Math.round(r.annualTargetIncome),
+      });
+    });
+  } else if (spCfg?.enabled && spCfg.goGoIncomeAnnual && spCfg.slowGoIncomeAnnual) {
+    const goEnd = spCfg.goGoEndAge || Math.min(horizonAge, retirementAge + 15);
+    const slowEnd = spCfg.slowGoEndAge || Math.min(horizonAge, goEnd + 10);
+    spendingTargetPhases.push(
+      { label: 'Go-Go Years', startAge: retirementAge, endAge: goEnd, annualReal: Math.round(spCfg.goGoIncomeAnnual) },
+      { label: 'Slow-Go Years', startAge: goEnd + 1, endAge: slowEnd, annualReal: Math.round(spCfg.slowGoIncomeAnnual) }
+    );
+    if (spCfg.noGoIncomeAnnual) {
+      spendingTargetPhases.push({ label: 'No-Go Years', startAge: slowEnd + 1, endAge: horizonAge, annualReal: Math.round(spCfg.noGoIncomeAnnual) });
+    }
+  } else {
+    const flatAmt = Math.round(profile.targetRetirementIncomeAnnual || baselineAvgSpend);
+    spendingTargetPhases.push({
+      label: 'Target Spending',
+      startAge: retirementAge,
+      endAge: horizonAge,
+      annualReal: flatAmt,
+    });
+  }
 
   // Major one-off capital events (e.g. house move, lump-sum expenses)
   const majorOutflows = (profile.decumulationLifeEvents || [])
@@ -871,6 +937,8 @@ export function buildDocumentaryPlan(params: {
     spokenTitle,
     isCouple,
     householdLabel,
+    primaryNameLabel,
+    partnerNameLabel,
     assumptionHash: validationReport.assumptionHash,
     engineVersion: validationReport.engineVersion,
     modelValidationStatus: validationReport.failedCount === 0 ? 'PASS' : 'FAIL',
@@ -879,8 +947,14 @@ export function buildDocumentaryPlan(params: {
     retirementAge,
     pensionAccessAge,
     statePensionAge,
+    partnerPensionAccessAge,
+    partnerPensionAccessOnPrimaryAge,
+    partnerStatePensionAge,
+    partnerStatePensionOnPrimaryAge,
     horizonAge,
     bridgeYears,
+    essentialFloorReal,
+    spendingTargetPhases,
     startingTotalWealth,
     startingPensionWealth,
     startingAccessibleWealth,
@@ -983,7 +1057,10 @@ export function buildDocumentaryPlan(params: {
   const swrDropInsight = postSpaEconSwrPct < peakEconSwrPct - 0.5
     ? `Once ${isCouple ? 'both State Pensions' : 'State Pension'} begin at age ${statePensionAge}, average economic portfolio reliance drops sharply from that ${peakEconSwrPct.toFixed(2)}% peak down to ${postSpaEconSwrPct.toFixed(2)}%, dramatically reducing late-life sequence risk.`
     : `Portfolio withdrawal discipline remains steady across the later retirement phases.`;
-  const swrText = `Separating internal pension-to-ISA transfers from genuine household spending prevents false withdrawal-rate spikes: the true Economic Withdrawal Rate peaks at ${peakEconSwrPct.toFixed(2)}%. ${swrDropInsight} Across the full retirement, the ${isCouple ? 'joint ' : ''}effective household tax rate averages just ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% (${fmtMoneyShort(telemetry.lifetimeTaxPaidNominal)} lifetime nominal tax). ${taxBandInsight}${statutoryFloorAtSpaReal > 0 ? ` By age ${statePensionAge}, ${isCouple ? 'combined ' : ''}statutory inflation-linked pensions provide a guaranteed floor of ${fmtMoneyShort(statutoryFloorAtSpaReal)} a year in today's money — covering ${statutoryFloorCoveragePct}% of target spending before touching investments.` : ''}`;
+  const coupleMilestoneNote = isCouple && partnerNameLabel && partnerPensionAccessAge && partnerStatePensionAge
+    ? ` Milestone ages plotted across the timeline mark pension access at ${pensionAccessAge} for ${primaryNameLabel} and ${partnerPensionAccessAge} for ${partnerNameLabel}, followed by State Pensions at ${statePensionAge} and ${partnerStatePensionAge}.`
+    : '';
+  const swrText = `Separating internal pension-to-ISA transfers from genuine household spending prevents false withdrawal-rate spikes: the true Economic Withdrawal Rate peaks at ${peakEconSwrPct.toFixed(2)}%. ${swrDropInsight}${coupleMilestoneNote} Across the full retirement, the ${isCouple ? 'joint ' : ''}effective household tax rate averages just ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% (${fmtMoneyShort(telemetry.lifetimeTaxPaidNominal)} lifetime nominal tax). ${taxBandInsight}${statutoryFloorAtSpaReal > 0 ? ` By age ${statePensionAge}, ${isCouple ? 'combined ' : ''}statutory inflation-linked pensions provide a guaranteed floor of ${fmtMoneyShort(statutoryFloorAtSpaReal)} a year in today's money — covering ${statutoryFloorCoveragePct}% of target spending before touching investments.` : ''}`;
 
   const stormText = `Straight-line projections hide the single greatest threat to early retirees: sequence-of-returns risk. Ten thousand fat-tailed Student-t simulations subject this plan to nineteen-seventies stagflation, dot-com bear markets, and deep early crashes across the entire ${retirementHorizonYears}-year horizon — measuring both solvency and lived lifestyle stability.`;
 

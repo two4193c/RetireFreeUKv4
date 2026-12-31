@@ -396,6 +396,114 @@ function drawSceneFrame(
   ctx.fillStyle = vig;
   ctx.fillRect(0, 620, 1920, 460);
 
+  // Opening Prologue: Animated Spending Targets & Phases Chart Card
+  if (chapter.id === '01_opening_sunrise' && plan.telemetry.spendingTargetPhases.length > 0) {
+    const phases = plan.telemetry.spendingTargetPhases.slice(0, 6);
+    const floor = plan.telemetry.essentialFloorReal;
+    const ca = easeOutCubic((localProg - 0.14) * 3.0);
+    if (ca > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = ca;
+      const cx = 1124;
+      const cy = 84;
+      const cw = 724;
+      const ch = 530;
+      drawRoundedRect(ctx, cx, cy, cw, ch, 20, 'rgba(11, 17, 32, 0.90)', PAL.gold, 2);
+
+      ctx.font = 'bold 20px Consolas, monospace';
+      ctx.fillStyle = PAL.gold;
+      ctx.fillText("PLANNED SPENDING TARGETS (TODAY'S £)", cx + 30, cy + 42);
+
+      const badgeTxt = plan.telemetry.isCouple
+        ? `JOINT · ${plan.telemetry.householdLabel.toUpperCase()}`
+        : plan.telemetry.householdLabel.toUpperCase();
+      ctx.font = 'bold 14px Consolas, monospace';
+      const bwTag = Math.min(260, ctx.measureText(badgeTxt).width + 24);
+      drawRoundedRect(ctx, cx + cw - bwTag - 26, cy + 20, bwTag, 28, 7, 'rgba(56, 189, 248, 0.16)', PAL.sky, 1.4);
+      ctx.fillStyle = PAL.sky;
+      ctx.textAlign = 'center';
+      ctx.fillText(badgeTxt, cx + cw - bwTag / 2 - 26, cy + 39, bwTag - 16);
+      ctx.textAlign = 'left';
+
+      const plotL = cx + 88;
+      const plotR = cx + cw - 36;
+      const plotT = cy + 92;
+      const plotB = cy + ch - 110;
+      const maxVal = Math.max(25_000, floor * 1.2, ...phases.map((ph) => ph.annualReal)) * 1.18;
+
+      // Gridlines
+      for (let i = 0; i <= 3; i++) {
+        const val = (maxVal * i) / 3;
+        const gyLine = plotB - (val / maxVal) * (plotB - plotT);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.20)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(plotL, gyLine);
+        ctx.lineTo(plotR, gyLine);
+        ctx.stroke();
+        ctx.font = '15px Consolas, monospace';
+        ctx.fillStyle = PAL.muted;
+        ctx.fillText(fmtGbp(val), cx + 24, gyLine + 5);
+      }
+
+      // Staggered animated spending phase bars
+      const barColors = [PAL.emerald, PAL.sky, PAL.gold, PAL.violet, PAL.indigo, PAL.teal];
+      const slotW = (plotR - plotL) / phases.length;
+      const barW = Math.min(110, Math.max(44, slotW * 0.62));
+      phases.forEach((ph, idx) => {
+        const bp = easeOutCubic((localProg - 0.20 - idx * 0.08) * 3.2);
+        const bx = plotL + idx * slotW + (slotW - barW) / 2;
+        const bh = Math.max(4, (ph.annualReal / maxVal) * (plotB - plotT) * bp);
+        const col = barColors[idx % barColors.length];
+        if (bp > 0.02) {
+          drawRoundedRect(ctx, bx, plotB - bh, barW, bh, 10, col);
+          ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+          ctx.fillStyle = PAL.text;
+          ctx.textAlign = 'center';
+          ctx.fillText(fmtGbp(ph.annualReal * bp), bx + barW / 2, plotB - bh - 12);
+          ctx.font = 'bold 16px Consolas, monospace';
+          ctx.fillStyle = col;
+          ctx.fillText(`Age ${ph.startAge}–${ph.endAge}`, bx + barW / 2, plotB + 26);
+          ctx.textAlign = 'left';
+        }
+      });
+
+      // Essential Spending Floor dashed reference line
+      if (floor > 0 && floor < maxVal) {
+        const fy = plotB - (floor / maxVal) * (plotB - plotT);
+        ctx.save();
+        ctx.strokeStyle = PAL.rose;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.moveTo(plotL, fy);
+        ctx.lineTo(plotR, fy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = 'bold 14px Consolas, monospace';
+        ctx.fillStyle = PAL.rose;
+        ctx.textAlign = 'right';
+        ctx.fillText(`Essential Floor: ${fmtGbp(floor)}/yr`, plotR, fy - 8);
+        ctx.textAlign = 'left';
+        ctx.restore();
+      }
+
+      // Bottom Summary Strip
+      const peakPhase = Math.max(...phases.map((ph) => ph.annualReal));
+      drawRoundedRect(ctx, cx + 28, cy + ch - 58, cw - 56, 38, 10, 'rgba(22, 33, 58, 0.92)', '#334870', 1);
+      ctx.font = 'bold 16px Consolas, monospace';
+      ctx.fillStyle = PAL.text;
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `Peak Target: ${fmtGbp(peakPhase)}/yr  ·  Baseline Avg: ${fmtGbp(plan.telemetry.baselineAvgSpend)}/yr${floor > 0 ? `  ·  Floor: ${fmtGbp(floor)}/yr` : ''}`,
+        cx + cw / 2,
+        cy + ch - 33
+      );
+      ctx.textAlign = 'left';
+      ctx.restore();
+    }
+  }
+
   // Closing EXT-01..06 gate card
   if (chapter.kind === 'scene_closing') {
     const ca = easeOutCubic(localProg * 2.2);
@@ -715,6 +823,83 @@ function drawSwrFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
     }
     ctx.stroke();
   });
+
+  // Vertical Milestone Markers: Primary & Partner Pension Access Age and State Pension Age
+  const tSwr = plan.telemetry;
+  const swrMilestones: Array<{ plotAge: number; label: string; color: string }> = [
+    { plotAge: tSwr.pensionAccessAge, label: `${tSwr.primaryNameLabel} Pension (${tSwr.pensionAccessAge})`, color: PAL.violet },
+    { plotAge: tSwr.statePensionAge, label: `${tSwr.primaryNameLabel} SPA (${tSwr.statePensionAge})`, color: PAL.emerald },
+  ];
+  if (tSwr.isCouple && tSwr.partnerNameLabel) {
+    if (tSwr.partnerPensionAccessOnPrimaryAge !== undefined && tSwr.partnerPensionAccessAge !== undefined) {
+      swrMilestones.push({
+        plotAge: tSwr.partnerPensionAccessOnPrimaryAge,
+        label: `${tSwr.partnerNameLabel} Pension (${tSwr.partnerPensionAccessAge})`,
+        color: PAL.sky,
+      });
+    }
+    if (tSwr.partnerStatePensionOnPrimaryAge !== undefined && tSwr.partnerStatePensionAge !== undefined) {
+      swrMilestones.push({
+        plotAge: tSwr.partnerStatePensionOnPrimaryAge,
+        label: `${tSwr.partnerNameLabel} SPA (${tSwr.partnerStatePensionAge})`,
+        color: PAL.teal,
+      });
+    }
+  }
+  const visibleMilestones = swrMilestones
+    .filter((m) => m.plotAge >= minA && m.plotAge <= maxA)
+    .sort((a, b) => a.plotAge - b.plotAge);
+
+  // Auto-stagger pill rows so closely spaced primary & partner ages never overlap
+  const placedRowLastX: number[] = [];
+  visibleMilestones.forEach((m) => {
+    const mx = gx(m.plotAge);
+    ctx.save();
+    ctx.strokeStyle = m.color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(mx, top);
+    ctx.lineTo(mx, bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.font = 'bold 14px Consolas, monospace';
+    const pillW = Math.min(240, ctx.measureText(m.label).width + 22);
+    const pillX = Math.max(left + 4, Math.min(right - pillW - 4, mx - pillW / 2));
+    let rowIdx = 0;
+    while (rowIdx < placedRowLastX.length && placedRowLastX[rowIdx] > pillX - 10) {
+      rowIdx++;
+    }
+    placedRowLastX[rowIdx] = pillX + pillW;
+    const pillY = top + 6 + rowIdx * 34;
+
+    drawRoundedRect(ctx, pillX, pillY, pillW, 28, 7, 'rgba(11, 17, 32, 0.92)', m.color, 1.5);
+    ctx.fillStyle = m.color;
+    ctx.textAlign = 'center';
+    ctx.fillText(m.label, pillX + pillW / 2, pillY + 19, pillW - 12);
+    ctx.textAlign = 'left';
+    ctx.restore();
+  });
+
+  // Top-right Milestone Summary Strip for Primary & Partner
+  if (tSwr.isCouple && tSwr.partnerNameLabel && tSwr.partnerPensionAccessAge && tSwr.partnerStatePensionAge) {
+    const sumTxt = `${tSwr.primaryNameLabel}: Pen ${tSwr.pensionAccessAge} / SPA ${tSwr.statePensionAge}   ·   ${tSwr.partnerNameLabel}: Pen ${tSwr.partnerPensionAccessAge} / SPA ${tSwr.partnerStatePensionAge}`;
+    drawRoundedRect(ctx, 1130, 198, 690, 36, 9, 'rgba(11, 17, 32, 0.90)', '#384E78', 1.5);
+    ctx.font = 'bold 15px Consolas, monospace';
+    ctx.fillStyle = PAL.text;
+    ctx.textAlign = 'center';
+    ctx.fillText(sumTxt, 1475, 221, 668);
+    ctx.textAlign = 'left';
+  }
+
+  // X-axis age labels
+  const swrStep = Math.max(5, Math.round((maxA - minA) / 9));
+  for (let a = minA; a <= maxA; a += swrStep) {
+    ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(`Age ${a}`, gx(a) - 24, bottom + 34);
+  }
 
   // Legend
   ([

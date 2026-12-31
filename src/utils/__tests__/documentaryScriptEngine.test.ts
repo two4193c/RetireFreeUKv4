@@ -69,6 +69,11 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.telemetry.sankeySnapshot.totalFlow).toBeGreaterThan(0);
     expect(plan.telemetry.sankeyTimeline.length).toBeGreaterThan(1);
     expect(plan.telemetry.potBalanceRows.length).toBeGreaterThan(0);
+    expect(plan.telemetry.spendingTargetPhases.length).toBeGreaterThan(0);
+    expect(plan.telemetry.primaryNameLabel).toBe('Richard');
+    expect(plan.telemetry.partnerNameLabel).toBe('Natasha');
+    expect(plan.telemetry.partnerPensionAccessAge).toBeGreaterThanOrEqual(55);
+    expect(plan.telemetry.partnerStatePensionAge).toBeGreaterThanOrEqual(66);
     expect(plan.telemetry.spendingFanRows.length).toBeGreaterThan(0);
     expect(plan.chapters[0].narrationText).toContain('joint retirement briefing for Richard & Natasha');
     expect(plan.chapters.some((c) => c.kind === 'chart_optimiser')).toBe(true);
