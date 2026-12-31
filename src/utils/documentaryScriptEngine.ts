@@ -138,16 +138,18 @@ export interface TaxLsaTelemetry {
   lsaRemaining: number;
 }
 
+export interface SensitivityRowItem {
+  label: string;
+  category: string;
+  finalRealWealth: number;
+  deltaRealWealth: number;
+  firstShortfallAge: number | null;
+  status: 'Resilient' | 'Watch' | 'At Risk';
+}
+
 export interface SensitivityTelemetry {
   baselineFinalRealWealth: number;
-  rows: Array<{
-    label: string;
-    category: string;
-    finalRealWealth: number;
-    deltaRealWealth: number;
-    firstShortfallAge: number | null;
-    status: 'Resilient' | 'Watch' | 'At Risk';
-  }>;
+  rows: SensitivityRowItem[];
   byAgeCheckpoints: Array<{
     age: number;
     baselineRealWealth: number;
@@ -156,6 +158,11 @@ export interface SensitivityTelemetry {
     worstLabel: string;
     worstRealWealth: number;
     worstShortfallAge: number | null;
+  }>;
+  byAgeTables: Array<{
+    age: number;
+    baselineRealWealth: number;
+    rows: SensitivityRowItem[];
   }>;
 }
 
@@ -1226,42 +1233,62 @@ export function buildDocumentaryPlan(params: {
     lsaRemaining: lsaRemainingAtEnd,
   };
 
-  // --- 4e. What-If Sensitivity Stress Matrix (including Age 80 / 85 / 90 checkpoints) ---
-  let sensitivityData: SensitivityTelemetry = { baselineFinalRealWealth: endRealDeterministic, rows: [], byAgeCheckpoints: [] };
+  // --- 4e. What-If Sensitivity Stress Matrix (including Age 80 / 85 / 90 full tables & checkpoints) ---
+  let sensitivityData: SensitivityTelemetry = {
+    baselineFinalRealWealth: endRealDeterministic,
+    rows: [],
+    byAgeCheckpoints: [],
+    byAgeTables: [],
+  };
   try {
     const sens = computeSensitivityMatrix(profile, pots, projections);
     if (sens && sens.rows.length > 0) {
       const targetCheckpointAges = [80, 85, 90];
-      const byAgeCheckpoints = (sens.byAge || [])
-        .filter((tbl) => targetCheckpointAges.includes(tbl.age))
-        .sort((a, b) => a.age - b.age)
-        .map((tbl) => {
-          const resilientCount = tbl.rows.filter((r) => r.status === 'Resilient' || !r.firstShortfallAge).length;
-          const worstRow = tbl.rows.reduce(
-            (w, r) => (r.finalRealWealth < w.finalRealWealth ? r : w),
-            tbl.rows[0]
-          );
-          return {
-            age: tbl.age,
-            baselineRealWealth: Math.round(tbl.baselineRealWealth),
-            resilientCount,
-            totalCount: tbl.rows.length,
-            worstLabel: worstRow?.label || 'Lower Returns',
-            worstRealWealth: Math.round(worstRow?.finalRealWealth ?? 0),
-            worstShortfallAge: worstRow?.firstShortfallAge ?? null,
-          };
-        });
-      sensitivityData = {
-        baselineFinalRealWealth: Math.round(sens.baselineFinalRealWealth),
-        rows: sens.rows.slice(0, 7).map((r) => ({
+      const mapSensRows = (list: typeof sens.rows): SensitivityRowItem[] =>
+        list.slice(0, 7).map((r) => ({
           label: r.label,
           category: r.category,
           finalRealWealth: Math.round(r.finalRealWealth),
           deltaRealWealth: Math.round(r.deltaRealWealth),
           firstShortfallAge: r.firstShortfallAge,
           status: r.status,
+        }));
+
+      const checkpointTables = (sens.byAge || [])
+        .filter((tbl) => targetCheckpointAges.includes(tbl.age))
+        .sort((a, b) => a.age - b.age);
+
+      const byAgeCheckpoints = checkpointTables.map((tbl) => {
+        const resilientCount = tbl.rows.filter((r) => r.status === 'Resilient' || !r.firstShortfallAge).length;
+        const worstRow = tbl.rows.reduce(
+          (w, r) => (r.finalRealWealth < w.finalRealWealth ? r : w),
+          tbl.rows[0]
+        );
+        return {
+          age: tbl.age,
+          baselineRealWealth: Math.round(tbl.baselineRealWealth),
+          resilientCount,
+          totalCount: tbl.rows.length,
+          worstLabel: worstRow?.label || 'Lower Returns',
+          worstRealWealth: Math.round(worstRow?.finalRealWealth ?? 0),
+          worstShortfallAge: worstRow?.firstShortfallAge ?? null,
+        };
+      });
+
+      const byAgeTables = [
+        { age: horizonAge, baselineRealWealth: Math.round(sens.baselineFinalRealWealth), rows: mapSensRows(sens.rows) },
+        ...checkpointTables.map((tbl) => ({
+          age: tbl.age,
+          baselineRealWealth: Math.round(tbl.baselineRealWealth),
+          rows: mapSensRows(tbl.rows),
         })),
+      ];
+
+      sensitivityData = {
+        baselineFinalRealWealth: Math.round(sens.baselineFinalRealWealth),
+        rows: mapSensRows(sens.rows),
         byAgeCheckpoints,
+        byAgeTables,
       };
     }
   } catch {

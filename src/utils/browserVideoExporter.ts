@@ -2490,23 +2490,79 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
 
   const sens = plan.telemetry.sensitivityData;
   drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
-  ctx.font = 'bold 22px Consolas, monospace';
-  ctx.fillStyle = PAL.gold;
-  ctx.fillText(`BASELINE AGE ${plan.telemetry.horizonAge} REAL WEALTH (UNCUT SPENDING): ${fmtGbp(sens.baselineFinalRealWealth)}`, 112, 234);
 
-  const rows = sens.rows.slice(0, 7);
-  if (!rows.length) return;
-  const hasShortfallAtHorizon = rows.some((r) => r.status === 'At Risk' || r.firstShortfallAge !== null);
+  const baseRows = sens.rows.slice(0, 7);
+  if (!baseRows.length) return;
+  const hasShortfallAtHorizon = baseRows.some((r) => r.status === 'At Risk' || r.firstShortfallAge !== null);
+  const ageTables = hasShortfallAtHorizon && sens.byAgeTables.length > 1
+    ? sens.byAgeTables
+    : [{ age: plan.telemetry.horizonAge, baselineRealWealth: sens.baselineFinalRealWealth, rows: baseRows }];
+
+  // Synchronise active age table with the voiceover narrative:
+  // First 52% of chapter shows Horizon Age (as narrator introduces matrix & horizon shortfall),
+  // then steps cleanly through Age 80 -> Age 85 -> Age 90 right as narrator reads each age checkpoint!
+  let activeTableIdx = 0;
+  let localReveal = easeOutCubic(Math.min(1, p * 2.4));
+  if (ageTables.length > 1 && p >= 0.52) {
+    const subTablesCount = ageTables.length - 1;
+    const subProg = clamp01((p - 0.52) / 0.44);
+    const stepIdx = Math.min(subTablesCount - 1, Math.floor(subProg * subTablesCount));
+    activeTableIdx = 1 + stepIdx;
+    const withinStep = (subProg * subTablesCount) - stepIdx;
+    localReveal = easeOutCubic(Math.min(1, 0.35 + withinStep * 2.6));
+  }
+
+  const activeTable = ageTables[activeTableIdx];
+  const rows = activeTable.rows.slice(0, 7);
+  const activeSolventCount = rows.filter((r) => r.status === 'Resilient' || !r.firstShortfallAge).length;
+
+  // Header strip with active horizon baseline & Age Tabs (Horizon, Age 80, Age 85, Age 90)
+  ctx.font = 'bold 21px Consolas, monospace';
+  ctx.fillStyle = PAL.gold;
+  ctx.fillText(
+    `AGE ${activeTable.age} STRESS MATRIX · BASELINE: ${fmtGbp(activeTable.baselineRealWealth)} REAL (${activeSolventCount}/${rows.length} SOLVENT)`,
+    112,
+    230
+  );
+
+  if (ageTables.length > 1) {
+    let tabX = 1230;
+    ageTables.forEach((tbl, tIdx) => {
+      const isAct = tIdx === activeTableIdx;
+      const lbl = tIdx === 0 ? `HORIZON (${tbl.age})` : `AGE ${tbl.age}`;
+      const tw = tIdx === 0 ? 168 : 116;
+      drawRoundedRect(
+        ctx,
+        tabX,
+        204,
+        tw,
+        34,
+        8,
+        isAct ? 'rgba(245, 158, 11, 0.24)' : 'rgba(15, 23, 42, 0.85)',
+        isAct ? PAL.gold : '#334870',
+        isAct ? 2 : 1.2
+      );
+      ctx.font = 'bold 14px Consolas, monospace';
+      ctx.fillStyle = isAct ? PAL.goldLight : PAL.muted;
+      ctx.textAlign = 'center';
+      ctx.fillText(lbl, tabX + tw / 2, 226);
+      ctx.textAlign = 'left';
+      tabX += tw + 12;
+    });
+  }
+
   const checkpoints = hasShortfallAtHorizon ? (sens.byAgeCheckpoints || []).slice(0, 3) : [];
   const rowStep = checkpoints.length > 0 ? 74 : 88;
   const barH = checkpoints.length > 0 ? 30 : 38;
-  const maxVal = Math.max(250_000, sens.baselineFinalRealWealth, ...rows.map((r) => r.finalRealWealth)) * 1.12;
+  // Keep a consistent X-axis scale across all age tables so bars visibly shrink/grow cleanly
+  const allWealths = ageTables.flatMap((t) => [t.baselineRealWealth, ...t.rows.map((r) => r.finalRealWealth)]);
+  const maxVal = Math.max(250_000, ...allWealths) * 1.12;
   const barLeft = 570;
   const barMaxW = 910;
   const barsBottom = 264 + rows.length * rowStep;
 
-  // Baseline vertical reference line
-  const baseX = barLeft + (sens.baselineFinalRealWealth / maxVal) * barMaxW;
+  // Baseline vertical reference line for active age
+  const baseX = barLeft + (activeTable.baselineRealWealth / maxVal) * barMaxW;
   ctx.save();
   ctx.strokeStyle = PAL.gold;
   ctx.lineWidth = 2.5;
@@ -2519,7 +2575,7 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   ctx.restore();
 
   rows.forEach((r, idx) => {
-    const bp = easeOutCubic((p - idx * 0.07) * 2.7);
+    const bp = activeTableIdx === 0 ? easeOutCubic((p - idx * 0.05) * 2.9) : localReveal;
     const y = 268 + idx * rowStep;
     const col = r.status === 'Resilient' ? PAL.emerald : r.status === 'Watch' ? PAL.gold : PAL.rose;
 
@@ -2547,17 +2603,32 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
     ctx.textAlign = 'left';
   });
 
-  // When any stress test shows a shortfall at horizon, render Age 80 / 85 / 90 intermediate checkpoint cards
+  // Bottom Age 80 / 85 / 90 Checkpoint Cards (highlighting the currently narrated age!)
   if (checkpoints.length > 0) {
     const stripY = Math.min(804, barsBottom + 14);
     const cardW = 552;
     checkpoints.forEach((cp, idx) => {
       const cx = 112 + idx * (cardW + 26);
+      const isFocused = activeTable.age === cp.age;
       const cpCol = cp.resilientCount === cp.totalCount ? PAL.emerald : cp.resilientCount >= Math.ceil(cp.totalCount / 2) ? PAL.gold : PAL.rose;
-      drawRoundedRect(ctx, cx, stripY, cardW, 88, 12, '#0F182D', cpCol, 1.6);
+      drawRoundedRect(
+        ctx,
+        cx,
+        stripY,
+        cardW,
+        88,
+        12,
+        isFocused ? 'rgba(245, 158, 11, 0.14)' : '#0F182D',
+        isFocused ? PAL.gold : cpCol,
+        isFocused ? 2.6 : 1.5
+      );
       ctx.font = 'bold 15px Consolas, monospace';
-      ctx.fillStyle = cpCol;
-      ctx.fillText(`AGE ${cp.age} CHECKPOINT  ·  ${cp.resilientCount}/${cp.totalCount} SOLVENT`, cx + 18, stripY + 26);
+      ctx.fillStyle = isFocused ? PAL.goldLight : cpCol;
+      ctx.fillText(
+        `${isFocused ? '▶ ' : ''}AGE ${cp.age} CHECKPOINT  ·  ${cp.resilientCount}/${cp.totalCount} SOLVENT`,
+        cx + 18,
+        stripY + 26
+      );
       ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = PAL.text;
       ctx.fillText(`Base: ${fmtGbp(cp.baselineRealWealth)} Real`, cx + 18, stripY + 54);
@@ -2626,7 +2697,6 @@ const STATIC_CHART_THRESHOLD: Partial<Record<DocumentaryChapter['kind'], number>
   chart_p50_spending: 0.90,
   chart_severity: 0.80,
   chart_historic: 0.92,
-  chart_sensitivity: 0.82,
   chart_fan: 0.92,
   chart_survivor_iht: 0.84,
   chart_roadmap: 0.82,
