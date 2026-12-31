@@ -54,7 +54,7 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     });
 
     expect(plan.mode).toBe('full');
-    expect(plan.chapters.length).toBe(21);
+    expect(plan.chapters.length).toBe(22);
     expect(plan.telemetry.isCouple).toBe(true);
     expect(plan.telemetry.householdLabel).toBe('Richard & Natasha');
     expect(plan.telemetry.spokenTitle).toBe('Test Horizon Plan');
@@ -87,10 +87,13 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.chapters.some((c) => c.kind === 'chart_sensitivity')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_historic')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_survivor_iht')).toBe(true);
+    expect(plan.chapters.some((c) => c.kind === 'chart_roadmap')).toBe(true);
     expect(plan.telemetry.survivorIhtData.survivorScenarios.length).toBeGreaterThan(0);
+    expect(plan.telemetry.actionRoadmap.length).toBeGreaterThan(0);
+    expect(plan.chapters.find((c) => c.kind === 'chart_swr')?.takeaway).toBeTruthy();
     expect(plan.chapters.some((c) => c.kind === 'scene_closing')).toBe(true);
     expect(plan.chapters.find((c) => c.kind === 'chart_bridge')?.narrationText).toContain('runway');
-    expect(plan.chapters.find((c) => c.kind === 'chart_swr')?.narrationText).toContain('effective household tax rate');
+    expect(plan.chapters.find((c) => c.kind === 'chart_swr')?.narrationText).toContain('Economic Withdrawal Rate');
     expect(plan.chapters.find((c) => c.kind === 'chart_survivor_iht')?.narrationText).toContain('survivor stress testing');
     expect(plan.totalDurationSec).toBeGreaterThan(120);
   });
@@ -122,7 +125,7 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
       mode: 'executive',
       includedChapterIds: customIds,
     });
-    expect(DOCUMENTARY_CHAPTER_CATALOG.length).toBe(21);
+    expect(DOCUMENTARY_CHAPTER_CATALOG.length).toBe(22);
     expect(plan.chapters.map((c) => c.id)).toEqual(customIds);
   });
 

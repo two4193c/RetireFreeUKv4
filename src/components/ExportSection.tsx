@@ -166,7 +166,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setSelectedVideoChapters(DOCUMENTARY_CHAPTER_CATALOG.map((c) => c.id))}
               className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 font-semibold border border-slate-700 cursor-pointer"
             >
-              All (21)
+              All (22)
             </button>
             <button
               type="button"
@@ -218,7 +218,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setSelectedVideoChapters(DOCUMENTARY_CHAPTER_CATALOG.filter((c) => c.isChart).map((c) => c.id))}
               className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold border border-slate-700 cursor-pointer"
             >
-              Charts Only (16)
+              Charts Only (17)
             </button>
             <button
               type="button"
@@ -352,7 +352,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => applyVideoModePreset('full')}
               className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoMode === 'full' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
             >
-              Full (21 ch)
+              Full (22 ch)
             </button>
           </div>
           <button

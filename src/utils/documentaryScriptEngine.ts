@@ -15,7 +15,7 @@ import { getEffectiveRetirementAge } from './dateAgeUtils';
 import { getPensionAccessAge, getPartnerPensionAccessAge } from './ukTaxEngine';
 import { getProtectedCashBufferForAge } from './projectionEngine';
 import { computeCanonicalDecumulationTaxMetrics, computePlanInsights } from './planInsightsEngine';
-import { computeLiquidityRunway, computeSurvivorStressTests, computeSensitivityMatrix } from './planStressPlaybookEngine';
+import { computeLiquidityRunway, computeSurvivorStressTests, computeSensitivityMatrix, buildActionPlaybook } from './planStressPlaybookEngine';
 import { calculateIhtAtAge } from './ihtCalculator';
 import { calculateGiltLadder } from './giltLadderEngine';
 
@@ -51,6 +51,7 @@ export const DOCUMENTARY_CHAPTER_CATALOG: DocumentaryChapterCatalogItem[] = [
   { id: '09b_sensitivity_matrix', label: 'What-If Stress Matrix', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 21 },
   { id: '10_wealth_fan', label: 'Real Portfolio Wealth Fan', group: 'Horizon', inExecutive: true, isChart: true, estDurationSec: 22 },
   { id: '10b_survivor_iht', label: "Survivor Stress & Post-2027 IHT", group: 'Horizon', inExecutive: false, isChart: true, estDurationSec: 22 },
+  { id: '10c_action_roadmap', label: 'Year-by-Year Execution Roadmap', group: 'Horizon', inExecutive: false, isChart: true, estDurationSec: 20 },
   { id: '11_closing_horizon', label: 'Closing & Readiness Gate', group: 'Horizon', inExecutive: true, isChart: false, estDurationSec: 20 },
 ];
 
@@ -72,7 +73,8 @@ export type DocumentaryChapterKind =
   | 'chart_historic'
   | 'chart_sensitivity'
   | 'chart_fan'
-  | 'chart_survivor_iht';
+  | 'chart_survivor_iht'
+  | 'chart_roadmap';
 
 export type DocumentaryImageKey = 'sunrise' | 'bridge' | 'vault' | 'storm' | 'horizon';
 
@@ -83,6 +85,8 @@ export interface DocumentaryChapter {
   chapterLabel: string;
   title: string;
   subtitle: string;
+  takeaway?: string;
+  currencyBasis?: 'REAL' | 'NOMINAL' | 'BOTH';
   voiceRole: 'lead' | 'analyst';
   narrationText: string;
   captionLines: string[];
@@ -160,6 +164,7 @@ export interface SurvivorIhtTelemetry {
   iht: {
     horizonAge: number;
     grossEstateNominal: number;
+    grossEstateReal: number;
     pensionWealthNominal: number;
     nonPensionWealthNominal: number;
     propertyValueNominal: number;
@@ -168,8 +173,19 @@ export interface SurvivorIhtTelemetry {
     rnrbTaperLossNominal: number;
     rnrbStatusLabel: string;
     netIhtLiabilityNominal: number;
+    netIhtLiabilityReal: number;
     effectiveIhtRatePct: number;
   };
+}
+
+export interface RoadmapMilestoneItem {
+  year: number;
+  ukTaxYear: string;
+  ageLabel: string;
+  category: string;
+  owner: string;
+  action: string;
+  amountLabel: string;
 }
 
 export interface DocumentaryTelemetry {
@@ -191,6 +207,7 @@ export interface DocumentaryTelemetry {
   partnerPensionAccessOnPrimaryAge?: number;
   partnerStatePensionAge?: number;
   partnerStatePensionOnPrimaryAge?: number;
+  partnerAgeOffset?: number;
   horizonAge: number;
   bridgeYears: number;
   essentialFloorReal: number;
@@ -299,6 +316,7 @@ export interface DocumentaryTelemetry {
   taxLsaData: TaxLsaTelemetry;
   sensitivityData: SensitivityTelemetry;
   survivorIhtData: SurvivorIhtTelemetry;
+  actionRoadmap: RoadmapMilestoneItem[];
   spendingFanRows: Array<{
     age: number;
     p10: number;
@@ -489,6 +507,7 @@ export function buildDocumentaryPlan(params: {
     : (pName || 'your retirement plan');
 
   const partnerCurrentAge = isCouple ? (profile.partnerCurrentAge || currentAge) : undefined;
+  const partnerAgeOffset = isCouple && partnerCurrentAge !== undefined ? partnerCurrentAge - currentAge : undefined;
   const partnerPensionAccessAge = isCouple ? getPartnerPensionAccessAge(profile) : undefined;
   const partnerPensionAccessOnPrimaryAge =
     isCouple && partnerCurrentAge !== undefined && partnerPensionAccessAge !== undefined
@@ -838,6 +857,7 @@ export function buildDocumentaryPlan(params: {
     iht: {
       horizonAge,
       grossEstateNominal: Math.round(ihtAtHorizon.grossEstateValuation || 0),
+      grossEstateReal: Math.round((ihtAtHorizon.grossEstateValuation || 0) / endDeflator),
       pensionWealthNominal: Math.round(ihtAtHorizon.pensionWealth || 0),
       nonPensionWealthNominal: Math.round(ihtAtHorizon.grossNonPensionWealth || 0),
       propertyValueNominal: Math.round(ihtAtHorizon.grossPropertyValue || 0),
@@ -846,9 +866,29 @@ export function buildDocumentaryPlan(params: {
       rnrbTaperLossNominal: Math.round(ihtAtHorizon.rnrbTaperLoss || 0),
       rnrbStatusLabel: ihtAtHorizon.rnrbStatusLabel || 'Standard',
       netIhtLiabilityNominal: Math.round(ihtAtHorizon.netIhtLiability || 0),
+      netIhtLiabilityReal: Math.round((ihtAtHorizon.netIhtLiability || 0) / endDeflator),
       effectiveIhtRatePct: Number(parseFloat(String(ihtAtHorizon.effectiveIhtRate || '0')) || 0),
     },
   };
+
+  // --- 4f. Year-by-Year Execution Roadmap (from buildActionPlaybook) ---
+  let actionRoadmap: RoadmapMilestoneItem[] = [];
+  try {
+    const playbook = buildActionPlaybook(profile, projections);
+    if (Array.isArray(playbook) && playbook.length > 0) {
+      actionRoadmap = playbook.slice(0, 8).map((item) => ({
+        year: item.year,
+        ukTaxYear: item.ukTaxYear,
+        ageLabel: item.ageLabel,
+        category: item.category,
+        owner: item.owner,
+        action: item.action,
+        amountLabel: item.amountLabel,
+      }));
+    }
+  } catch {
+    // ignore playbook error
+  }
 
   // Top actionable strategic opportunity from Plan Insights engine
   let topOpportunityNote: string | undefined;
@@ -1160,6 +1200,7 @@ export function buildDocumentaryPlan(params: {
     partnerPensionAccessOnPrimaryAge,
     partnerStatePensionAge,
     partnerStatePensionOnPrimaryAge,
+    partnerAgeOffset,
     horizonAge,
     bridgeYears,
     essentialFloorReal,
@@ -1225,6 +1266,7 @@ export function buildDocumentaryPlan(params: {
     taxLsaData,
     sensitivityData,
     survivorIhtData,
+    actionRoadmap,
     spendingFanRows,
     externalChecks: validationReport.externalChecks.map((e) => ({ id: e.id, label: e.area })),
     projections,
@@ -1236,12 +1278,14 @@ export function buildDocumentaryPlan(params: {
   // Helper to size chapter duration cleanly for Executive (compact) vs Full (cinematic)
   const dur = (execSec: number, fullSec: number) => (mode === 'executive' ? execSec : fullSec);
 
+  const avgMonthlyReal = Math.round(baselineAvgSpend / 12);
+  const p50MonthlyReal = Math.round(p50RealSpend / 12);
   const retWhenStr = retirementDateLabel.toLowerCase().startsWith('age ')
     ? retirementDateLabel
     : `${retirementDateLabel} at age ${retirementAge}`;
   const openIntro = isCouple
-    ? `${spokenTitle}: a joint retirement briefing for ${householdLabel}. Together targeting ${retWhenStr}, launching a ${retirementHorizonYears}-year couple financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)} in combined household wealth — ${pensionSharePct}% held across pensions and ${accessibleSharePct}% in accessible wrappers — your joint plan targets ${phasesSummary}.${majorOutflowNote}${moveNote}`
-    : `${spokenTitle}: a retirement briefing for ${householdLabel}. Target retirement: ${retWhenStr}, launching a ${retirementHorizonYears}-year financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)} — ${pensionSharePct}% held in tax-advantaged pensions and ${accessibleSharePct}% in accessible wrappers — this plan targets ${phasesSummary}.${majorOutflowNote}${moveNote}`;
+    ? `${spokenTitle}: a joint retirement briefing for ${householdLabel}. Together targeting ${retWhenStr}, launching a ${retirementHorizonYears}-year couple financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)} in combined household wealth — ${pensionSharePct}% held across pensions and ${accessibleSharePct}% in accessible wrappers — your joint plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.${majorOutflowNote}${moveNote}`
+    : `${spokenTitle}: a retirement briefing for ${householdLabel}. Target retirement: ${retWhenStr}, launching a ${retirementHorizonYears}-year financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)} — ${pensionSharePct}% held in tax-advantaged pensions and ${accessibleSharePct}% in accessible wrappers — this plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.${majorOutflowNote}${moveNote}`;
   const openText = `${openIntro} Over the next few minutes, we examine whether the early liquidity bridge holds, how reliably the intended lifestyle survives severe markets, and where the biggest tax and estate levers sit.`;
 
   const survivalVerdictInsight = flexSurvivalPct >= 99 && trueUninterruptedPct < 50
@@ -1275,7 +1319,7 @@ export function buildDocumentaryPlan(params: {
     ? `By coordinating allowances and tax-free wrappers, the plan avoids forty-percent higher-rate Income Tax drag across retirement.`
     : `The projection crosses into higher-rate Income Tax in ${higherRateTaxYears} retirement years, signalling potential value in smoothing withdrawals or accelerating ISA funding.`;
   const vaultText = totalPclsReinvested > 0
-    ? `From age ${pensionAccessAge}, the drawdown engine unlocks the pension wrapper systematically: crystallising ${fmtMoneySpoken(totalGrossCrystallised)} in phased tranches and moving ${fmtMoneySpoken(totalPclsReinvested)} of tax-free cash straight into ISAs${isCouple ? ` — utilising both partners' annual twenty-thousand-pound ISA allowances, forty thousand pounds a year combined` : ''}. That transfer is an internal reallocation with zero wealth leakage — sheltering future compounding from Income Tax while keeping the Money Purchase Annual Allowance untouched during pure tax-free cash years. Subsequent withdrawals use tax-efficient UFPLS, finishing with ${fmtMoneyShort(lsaRemainingAtEnd)} of unused Lump Sum Allowance.${dbNote}`
+    ? `From age ${pensionAccessAge}, the drawdown strategy unlocks the pension wrapper systematically: crystallising ${fmtMoneySpoken(totalGrossCrystallised)} in phased tranches and moving ${fmtMoneySpoken(totalPclsReinvested)} of tax-free cash straight into ISAs${isCouple ? ` — utilising both partners' annual twenty-thousand-pound ISA allowances, forty thousand pounds a year combined` : ''}. That transfer is an internal reallocation with zero wealth leakage — sheltering future compounding from Income Tax while keeping the Money Purchase Annual Allowance untouched during pure tax-free cash years.${dbNote}`
     : `From age ${pensionAccessAge}, flexible pension drawdowns pair with tax-free ISA balances${isCouple ? ` across both partners' allowances` : ''} to keep annual taxable income tightly managed inside lower tax bands.${dbNote}`;
 
   const swrDropInsight = postSpaEconSwrPct < peakEconSwrPct - 0.5
@@ -1299,7 +1343,7 @@ export function buildDocumentaryPlan(params: {
             partnerStatePensionOnPrimaryAge < statePensionAge
           ? ` ${partnerNameLabel}'s State Pension starts first, and once ${primaryNameLabel}'s State Pension joins at age ${statePensionAge}, combined statutory inflation-linked income reaches ${fmtMoneyShort(statutoryFloorAtSpaReal)} a year in today's money — covering ${statutoryFloorCoveragePct}% of target spending before touching investments.`
           : ` By age ${fullJointSpaAge}, ${isCouple ? 'combined ' : ''}statutory inflation-linked pensions provide a guaranteed floor of ${fmtMoneyShort(statutoryFloorAtSpaReal)} a year in today's money — covering ${statutoryFloorCoveragePct}% of target spending before touching investments.`;
-  const swrText = `Separating internal pension-to-ISA transfers from genuine household spending prevents false withdrawal-rate spikes: the true Economic Withdrawal Rate peaks at ${peakEconSwrPct.toFixed(2)}%. ${swrDropInsight}${coupleMilestoneNote} Across the full retirement, the ${isCouple ? 'joint ' : ''}effective household tax rate averages just ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% (${fmtMoneyShort(telemetry.lifetimeTaxPaidNominal)} lifetime nominal tax). ${taxBandInsight}${staggeredFloorClause}`;
+  const swrText = `Separating internal pension-to-ISA transfers from genuine household spending prevents false withdrawal-rate spikes: the true Economic Withdrawal Rate peaks at ${peakEconSwrPct.toFixed(2)}%. ${swrDropInsight}${coupleMilestoneNote}${staggeredFloorClause}`;
 
   const stormText = `Straight-line projections hide the single greatest threat to early retirees: sequence-of-returns risk. Ten thousand fat-tailed Student-t simulations subject this plan to nineteen-seventies stagflation, dot-com bear markets, and deep early crashes across the entire ${retirementHorizonYears}-year horizon — measuring both solvency and lived lifestyle stability.`;
 
@@ -1340,7 +1384,11 @@ export function buildDocumentaryPlan(params: {
 
   const p50MinAgeRow = spendingFanRows.reduce((min, r) => (r.p50 < min.p50 ? r : min), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend });
   const p50MaxAgeRow = spendingFanRows.reduce((max, r) => (r.p50 > max.p50 ? r : max), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend });
-  const p50SpendText = `Finally, looking directly at lived lifestyle rather than just pot size: the P50 Real Annual Spending path — the fiftieth-percentile median expected trajectory across ten thousand simulations — tracks closely alongside your planned target, averaging ${fmtMoneyShort(p50RealSpend)} a year in today's money and ranging from ${fmtMoneyShort(p50MinAgeRow.p50)} at age ${p50MinAgeRow.age} to ${fmtMoneyShort(p50MaxAgeRow.p50)} at age ${p50MaxAgeRow.age}. Meanwhile the P10 to P90 confidence band shows how guardrails smoothly cushion bad markets while letting strong markets fund higher discretionary spending.`;
+  const p50SpendText = `Looking directly at lived lifestyle rather than just pot size: the P50 Real Annual Spending path — the fiftieth-percentile median expected trajectory across ten thousand simulations — delivers an average of ${fmtMoneyShort(p50RealSpend)} a year, or roughly £${p50MonthlyReal.toLocaleString()} a month after tax in today's money, ranging from ${fmtMoneyShort(p50MinAgeRow.p50)} at age ${p50MinAgeRow.age} to ${fmtMoneyShort(p50MaxAgeRow.p50)} at age ${p50MaxAgeRow.age}. Meanwhile the P10 to P90 confidence band shows how guardrails smoothly cushion bad markets while letting strong markets fund higher discretionary spending.`;
+
+  const roadmapText = actionRoadmap.length > 0
+    ? `Turning strategy into execution, here is ${isCouple ? `${householdLabel}'s` : 'your'} chronological action roadmap across ${actionRoadmap.length} key milestones — starting in ${actionRoadmap[0].year} with ${actionRoadmap[0].action.toLowerCase()}, and stepping cleanly through retirement, pension crystallisation, and State Pension commencement.`
+    : `Turning strategy into execution means sequencing pre-retirement contributions, bridge liquidity, pension access, and State Pension commencement in chronological order.`;
 
   const includeFullPool = mode === 'full' || (Array.isArray(includedChapterIds) && includedChapterIds.length > 0);
   const allChapters: DocumentaryChapter[] = [
@@ -1500,6 +1548,8 @@ export function buildDocumentaryPlan(params: {
       chapterLabel: 'CHAPTER III · WITHDRAWAL DISCIPLINE',
       title: 'Three-Series Withdrawal Rate Trajectory',
       subtitle: 'Economic SWR vs Gross Pension WR vs Net Consumption Funding',
+      takeaway: `Takeaway: True Economic SWR peaks at ${peakEconSwrPct.toFixed(2)}% and drops to ${postSpaEconSwrPct.toFixed(2)}% once ${isCouple ? `both State Pensions start (Age ${fullJointSpaAge})` : `State Pension starts (Age ${statePensionAge})`}.`,
+      currencyBasis: 'REAL',
       voiceRole: 'analyst',
       narrationText: swrText,
       captionLines: splitIntoCaptions(swrText),
@@ -1552,6 +1602,8 @@ export function buildDocumentaryPlan(params: {
             chapterLabel: 'CHAPTER V · 75 YEARS OF HISTORY',
             title: 'Historical Sequence Backtest (1950 – 2024)',
             subtitle: `Flexible (${telemetry.historicFlexSurvivalPct.toFixed(1)}%) vs Fixed (${telemetry.historicFixedSurvivalPct.toFixed(1)}%)`,
+            takeaway: `Takeaway: Flexible guardrails survive ${telemetry.historicFlexSurvivalPct.toFixed(1)}% of all 75 historical vintages (worst: ${worstHistoricYear}, ending ${fmtMoneyShort(worstHistoricFinalReal)} real).`,
+            currencyBasis: 'REAL' as const,
             voiceRole: 'analyst' as const,
             narrationText: histText,
             captionLines: splitIntoCaptions(histText),
@@ -1567,6 +1619,10 @@ export function buildDocumentaryPlan(params: {
             chapterLabel: 'CHAPTER V · WHAT-IF STRESS MATRIX',
             title: 'Single-Factor Stress Matrix (Constant Spending)',
             subtitle: `Impact of returns, inflation, tax freeze & benefit shocks on Age ${horizonAge} real wealth`,
+            takeaway: sensAtRiskCount === 0
+              ? `Takeaway: All ${sensitivityData.rows.length} single-factor shocks remain solvent to Age ${horizonAge} (toughest: ${worstSens.label} at ${fmtMoneyShort(worstSens.finalRealWealth)} real).`
+              : `Takeaway: ${worstSens.label} is the primary vulnerability (${worstSens.firstShortfallAge ? `shortfall Age ${worstSens.firstShortfallAge}` : `${fmtMoneyShort(worstSens.finalRealWealth)} real`}) — monitor closely.`,
+            currencyBasis: 'REAL' as const,
             voiceRole: 'analyst' as const,
             narrationText: sensitivityText,
             captionLines: splitIntoCaptions(sensitivityText),
@@ -1592,10 +1648,30 @@ export function buildDocumentaryPlan(params: {
             kind: 'chart_survivor_iht' as const,
             chapterLabel: 'CHAPTER VI · SURVIVOR & ESTATE RISK',
             title: isCouple ? "Widow's Tax Trap & Post-2027 Pension IHT" : 'Late-Life Resilience & Post-2027 Estate IHT',
-            subtitle: `First-death solvency stress & Age ${horizonAge} nominal estate / RNRB taper waterfall`,
+            subtitle: `First-death solvency stress & Age ${horizonAge} estate / RNRB taper waterfall (Real & Nominal)`,
+            takeaway: telemetry.ihtPayableNominal > 0
+              ? `Takeaway: Projected Age ${horizonAge} IHT of ${fmtMoneyShort(survivorIhtData.iht.netIhtLiabilityReal)} real (${fmtMoneyShort(survivorIhtData.iht.netIhtLiabilityNominal)} nominal) creates clear scope for earlier gifting or higher SPA spending.`
+              : `Takeaway: Projected Age ${horizonAge} estate stays cleanly within available IHT allowances.`,
+            currencyBasis: 'BOTH' as const,
             voiceRole: 'analyst' as const,
             narrationText: survivorIhtText,
             captionLines: splitIntoCaptions(survivorIhtText),
+            durationSec: 17,
+          },
+        ]
+      : []),
+    ...(includeFullPool && actionRoadmap.length > 0
+      ? [
+          {
+            id: '10c_action_roadmap',
+            kind: 'chart_roadmap' as const,
+            chapterLabel: 'CHAPTER VI · EXECUTION PLAYBOOK',
+            title: 'Year-by-Year Execution Roadmap',
+            subtitle: `Key dated actions from ${actionRoadmap[0].year} to ${actionRoadmap[actionRoadmap.length - 1].year}`,
+            takeaway: `Takeaway: Execute each milestone in tax-year order to lock in allowances, bridge liquidity, and pension timing.`,
+            voiceRole: 'lead' as const,
+            narrationText: roadmapText,
+            captionLines: splitIntoCaptions(roadmapText),
             durationSec: 17,
           },
         ]
