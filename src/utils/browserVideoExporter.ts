@@ -2094,6 +2094,235 @@ function drawSurvivorIhtFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   });
 }
 
+function drawStartingAssetsFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 1920, 1080);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+
+  const t = plan.telemetry;
+  const sa = t.startingAssetBreakdown;
+  const sweep = easeOutCubic(Math.min(1, p * 1.35));
+
+  // Left Panel: Starting Wrappers Breakdown
+  drawRoundedRect(ctx, 72, 185, 1020, 755, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText(`STARTING BALANCE SHEET · ${fmtGbp(t.startingTotalWealth)} TOTAL`, 112, 236);
+
+  const maxW = Math.max(50_000, ...sa.wrappers.map((w) => w.amount));
+  sa.wrappers.slice(0, 6).forEach((w, idx) => {
+    const bp = easeOutCubic((p - idx * 0.08) * 2.7);
+    const y = 286 + idx * 102;
+    const pct = t.startingTotalWealth > 0 ? (w.amount / t.startingTotalWealth) * 100 : 0;
+    ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(w.label, 112, y);
+
+    drawRoundedRect(ctx, 470, y - 20, 118, 24, 6, w.isLocked ? 'rgba(167,139,250,0.16)' : 'rgba(16,185,129,0.16)', w.isLocked ? PAL.violet : PAL.emerald, 1.2);
+    ctx.font = 'bold 12px Consolas, monospace';
+    ctx.fillStyle = w.isLocked ? PAL.violet : PAL.emerald;
+    ctx.textAlign = 'center';
+    ctx.fillText(w.isLocked ? 'LOCKED' : 'ACCESSIBLE', 529, y - 4);
+    ctx.textAlign = 'left';
+
+    ctx.font = 'bold 20px Consolas, monospace';
+    ctx.fillStyle = w.color;
+    ctx.textAlign = 'right';
+    ctx.fillText(`${fmtGbp(w.amount * bp)} (${pct.toFixed(1)}%)`, 1054, y);
+    ctx.textAlign = 'left';
+
+    drawRoundedRect(ctx, 112, y + 14, 942, 28, 8, '#1B2845');
+    const fw = Math.max(8, (w.amount / maxW) * 942 * bp);
+    drawRoundedRect(ctx, 112, y + 14, fw, 28, 8, w.color);
+  });
+
+  // Right Panel: Liquidity Split & Launchpad to Retirement
+  drawRoundedRect(ctx, 1124, 185, 724, 755, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText('LIQUIDITY SPLIT & RETIREMENT LAUNCHPAD', 1160, 236);
+
+  // Stacked Locked vs Accessible Bar
+  const penPct = t.pensionSharePct / 100;
+  const accPct = Math.max(0, 1 - penPct);
+  ctx.font = 'bold 17px Consolas, monospace';
+  ctx.fillStyle = PAL.muted;
+  ctx.fillText(`LOCKED PENSIONS (${t.pensionSharePct}%)   VS   ACCESSIBLE BRIDGE (${100 - t.pensionSharePct}%)`, 1160, 286);
+  drawRoundedRect(ctx, 1160, 304, 652, 42, 10, '#1B2845');
+  drawRoundedRect(ctx, 1160, 304, Math.max(10, 652 * penPct * sweep), 42, 10, PAL.violet);
+  const accW = Math.max(accPct > 0.01 ? 10 : 0, 652 * accPct * sweep);
+  if (accW > 0) drawRoundedRect(ctx, 1160 + 652 - accW, 304, accW, 42, 10, PAL.emerald);
+
+  const cards: Array<[string, string, string, string]> = [
+    ['STARTING TOTAL CAPITAL', fmtGbp(t.startingTotalWealth), `Age ${t.currentAge} · ${t.isCouple ? 'Combined couple assets' : 'Personal portfolio'}`, PAL.sky],
+    ['ACCESSIBLE BRIDGE POOL', fmtGbp(t.startingAccessibleWealth), `ISAs, Cash, GIA & Gilts before Age ${t.pensionAccessAge}`, PAL.emerald],
+    ['RETIREMENT-DAY REAL WEALTH', fmtGbp(sa.retirementDayRealWealth), sa.yearsToRetirement > 0 ? `+${fmtGbp(Math.max(0, sa.accumulationGrowthReal))} real growth over ${sa.yearsToRetirement} yr${sa.yearsToRetirement === 1 ? '' : 's'}` : 'Immediate retirement transition', PAL.gold],
+  ];
+  cards.forEach(([lbl, val, sub, col], idx) => {
+    const ep = easeOutCubic((p - 0.16 - idx * 0.10) * 2.7);
+    const cy = 384 + idx * 176 + (1 - ep) * 18;
+    drawRoundedRect(ctx, 1160, cy, 652, 152, 16, '#0F182D', col, 1.8);
+    ctx.font = 'bold 17px Consolas, monospace';
+    ctx.fillStyle = col;
+    ctx.fillText(lbl, 1188, cy + 38);
+    ctx.font = 'bold 42px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(val, 1188, cy + 96);
+    ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(sub, 1188, cy + 132);
+  });
+}
+
+function drawTaxLsaFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 1920, 1080);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+
+  const tx = plan.telemetry.taxLsaData;
+  const rows = tx.annualRows;
+
+  // Left Panel: Annual Real Income Tax Paid Bar Chart
+  drawRoundedRect(ctx, 72, 185, 1120, 755, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText("ANNUAL REAL INCOME TAX PAID (TODAY'S £)", 110, 236);
+  ctx.font = 'bold 19px Consolas, monospace';
+  ctx.fillStyle = PAL.emerald;
+  ctx.textAlign = 'right';
+  ctx.fillText(`Avg Effective Rate: ${plan.telemetry.effectiveRetirementTaxRatePct.toFixed(1)}%`, 1154, 236);
+  ctx.textAlign = 'left';
+
+  if (rows.length > 0) {
+    const left = 165;
+    const right = 1150;
+    const top = 278;
+    const bottom = 845;
+    const maxTax = Math.max(5_000, ...rows.map((r) => r.realTaxPaid)) * 1.15;
+    const bw = (right - left) / rows.length;
+    const sweep = easeInOut(Math.min(1, p * 1.25));
+
+    for (let i = 0; i <= 4; i++) {
+      const val = (maxTax * i) / 4;
+      const y = bottom - (val / maxTax) * (bottom - top);
+      ctx.strokeStyle = '#1E2D4A';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+      ctx.stroke();
+      ctx.font = '16px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PAL.muted;
+      ctx.fillText(fmtGbp(val), 88, y + 5);
+    }
+
+    for (let i = 0; i < rows.length; i++) {
+      const barProg = easeOutCubic((sweep * 1.15 - i / rows.length) * 6.5);
+      if (barProg <= 0.01) continue;
+      const r = rows[i];
+      const bx = left + i * bw;
+      const bh = (r.realTaxPaid / maxTax) * (bottom - top) * barProg;
+      ctx.fillStyle = r.effectiveRatePct > 16.5 ? PAL.rose : r.realTaxPaid <= 10 ? PAL.emerald : PAL.sky;
+      if (bh > 2) ctx.fillRect(bx + 2, bottom - bh, Math.max(3, bw - 4), bh);
+      if (i % 8 === 0 || i === rows.length - 1) {
+        ctx.font = '15px "Segoe UI", system-ui, sans-serif';
+        ctx.fillStyle = PAL.muted;
+        ctx.fillText(`${r.age}`, bx, bottom + 28);
+      }
+    }
+  }
+
+  // Right Panel: HMRC Lump Sum Allowance (£268,275) Gauge
+  drawRoundedRect(ctx, 1224, 185, 624, 755, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PAL.text;
+  ctx.fillText('HMRC LUMP SUM ALLOWANCE', 1260, 236);
+  ctx.font = '18px Consolas, monospace';
+  ctx.fillStyle = PAL.gold;
+  ctx.fillText(`Standard Allowance: £${tx.lsaLimit.toLocaleString()}`, 1260, 270);
+
+  const lsaItems: Array<[string, number, string]> = [
+    ['Scheduled PCLS (Tax-Free Cash)', tx.pclsUsed, PAL.indigo],
+    ['DB Pension Tax-Free Lump Sum', tx.dbLumpSumUsed, PAL.teal],
+    ['UFPLS 25% Tax-Free Element', tx.ufplsTaxFreeUsed, PAL.violet],
+    ['Remaining Unused LSA at Horizon', tx.lsaRemaining, PAL.emerald],
+  ];
+  lsaItems.forEach(([lbl, amt, col], idx) => {
+    const bp = easeOutCubic((p - 0.15 - idx * 0.09) * 2.7);
+    const pct = (amt / Math.max(1, tx.lsaLimit)) * 100;
+    const ly = 328 + idx * 142;
+    ctx.font = 'bold 19px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(lbl, 1260, ly);
+    ctx.font = 'bold 21px Consolas, monospace';
+    ctx.fillStyle = col;
+    ctx.fillText(`£${Math.round(amt * bp).toLocaleString()} (${pct.toFixed(1)}%)`, 1260, ly + 34);
+    drawRoundedRect(ctx, 1260, ly + 50, 552, 28, 8, '#1B2845');
+    const fw = Math.max(amt > 0 ? 10 : 0, (Math.min(tx.lsaLimit, amt) / tx.lsaLimit) * 552 * bp);
+    if (fw > 0) drawRoundedRect(ctx, 1260, ly + 50, fw, 28, 8, col);
+  });
+}
+
+function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 1920, 1080);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+
+  const sens = plan.telemetry.sensitivityData;
+  drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
+  ctx.font = 'bold 22px Consolas, monospace';
+  ctx.fillStyle = PAL.gold;
+  ctx.fillText(`BASELINE AGE ${plan.telemetry.horizonAge} REAL WEALTH (UNCUT SPENDING): ${fmtGbp(sens.baselineFinalRealWealth)}`, 112, 234);
+
+  const rows = sens.rows.slice(0, 7);
+  if (!rows.length) return;
+  const maxVal = Math.max(250_000, sens.baselineFinalRealWealth, ...rows.map((r) => r.finalRealWealth)) * 1.12;
+  const barLeft = 570;
+  const barMaxW = 910;
+
+  // Baseline vertical reference line
+  const baseX = barLeft + (sens.baselineFinalRealWealth / maxVal) * barMaxW;
+  ctx.save();
+  ctx.strokeStyle = PAL.gold;
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([8, 6]);
+  ctx.beginPath();
+  ctx.moveTo(baseX, 260);
+  ctx.lineTo(baseX, 905);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  rows.forEach((r, idx) => {
+    const bp = easeOutCubic((p - idx * 0.07) * 2.7);
+    const y = 278 + idx * 90;
+    const col = r.status === 'Resilient' ? PAL.emerald : r.status === 'Watch' ? PAL.gold : PAL.rose;
+
+    ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(r.label.slice(0, 36), 112, y + 26);
+    ctx.font = '14px Consolas, monospace';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(r.category.toUpperCase(), 112, y + 50);
+
+    drawRoundedRect(ctx, barLeft, y + 8, barMaxW, 38, 9, '#1B2845');
+    const fw = Math.max(r.finalRealWealth > 0 ? 10 : 0, (r.finalRealWealth / maxVal) * barMaxW * bp);
+    if (fw > 0) drawRoundedRect(ctx, barLeft, y + 8, fw, 38, 9, col);
+
+    const deltaSign = r.deltaRealWealth >= 0 ? '+' : '';
+    ctx.font = 'bold 19px Consolas, monospace';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(`${fmtGbp(r.finalRealWealth * bp)} (${deltaSign}${fmtGbp(r.deltaRealWealth)})`, barLeft + barMaxW + 20, y + 24);
+
+    drawRoundedRect(ctx, barLeft + barMaxW + 20, y + 34, 154, 24, 6, 'rgba(11,17,32,0.9)', col, 1.4);
+    ctx.font = 'bold 13px Consolas, monospace';
+    ctx.fillStyle = col;
+    ctx.textAlign = 'center';
+    ctx.fillText(r.firstShortfallAge ? `SHORTFALL ${r.firstShortfallAge}` : r.status.toUpperCase(), barLeft + barMaxW + 97, y + 50);
+    ctx.textAlign = 'left';
+  });
+}
+
 // Module-level cache of raw synthesised TTS audio bytes keyed by `${voiceRole}:${spokenText}`
 // Saves 100% of TTS network/WASM synthesis time on repeat exports or Executive <-> Full switches.
 const ttsAudioBytesCache = new Map<string, ArrayBuffer>();
@@ -2134,16 +2363,19 @@ function createZeroThrottleYield(): () => Promise<void> {
 
 // Chapters whose chart visuals settle cleanly after a sweep progress threshold (only progress bar + subtitles change afterwards)
 const STATIC_CHART_THRESHOLD: Partial<Record<DocumentaryChapter['kind'], number>> = {
+  chart_starting_assets: 0.78,
   chart_dashboard: 0.72,
   chart_bridge: 0.90,
   chart_optimiser: 0.78,
   chart_streamgraph: 0.88,
   chart_consumption_mix: 0.82,
   chart_pot_balances: 0.90,
+  chart_tax_lsa: 0.88,
   chart_swr: 0.90,
   chart_p50_spending: 0.90,
   chart_severity: 0.80,
   chart_historic: 0.92,
+  chart_sensitivity: 0.82,
   chart_fan: 0.92,
   chart_survivor_iht: 0.84,
 };
@@ -2858,16 +3090,19 @@ export async function exportDocumentaryVideoInBrowser(
         ctx.imageSmoothingQuality = 'high';
         ctx.scale(scaleFactor, scaleFactor);
         try {
-          if (chapter.kind === 'chart_dashboard') drawDashboardFrame(ctx, chapter, plan, 1, globalProg);
+          if (chapter.kind === 'chart_starting_assets') drawStartingAssetsFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_dashboard') drawDashboardFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_bridge') drawBridgeFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_optimiser') drawOptimiserFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_streamgraph') drawStreamgraphFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_consumption_mix') drawConsumptionMixFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_pot_balances') drawPotBalancesFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_tax_lsa') drawTaxLsaFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_swr') drawSwrFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_p50_spending') drawP50SpendingFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_severity') drawSeverityFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_historic') drawHistoricFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_sensitivity') drawSensitivityFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_fan') drawFanFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_survivor_iht') drawSurvivorIhtFrame(ctx, chapter, plan, 1, globalProg);
         } catch (frameErr) {
@@ -2892,6 +3127,8 @@ export async function exportDocumentaryVideoInBrowser(
       try {
         if (chapter.kind === 'scene' || chapter.kind === 'scene_closing') {
           drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg);
+        } else if (chapter.kind === 'chart_starting_assets') {
+          drawStartingAssetsFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_dashboard') {
           drawDashboardFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_bridge') {
@@ -2906,6 +3143,8 @@ export async function exportDocumentaryVideoInBrowser(
           drawSankeyFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_pot_balances') {
           drawPotBalancesFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_tax_lsa') {
+          drawTaxLsaFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_swr') {
           drawSwrFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_p50_spending') {
@@ -2914,6 +3153,8 @@ export async function exportDocumentaryVideoInBrowser(
           drawSeverityFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_historic') {
           drawHistoricFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_sensitivity') {
+          drawSensitivityFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_fan') {
           drawFanFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_survivor_iht') {
