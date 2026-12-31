@@ -35,6 +35,17 @@ export const EssentialFloorSplitCard: React.FC<EssentialFloorSplitCardProps> = (
       });
     }
   };
+
+  const essentialFloorInflationLinked = profile.essentialFloorInflationLinked !== false;
+
+  const handleToggleEssentialFloorInflationLinked = (linked: boolean) => {
+    if (onChange) {
+      onChange({
+        ...profile,
+        essentialFloorInflationLinked: linked,
+      });
+    }
+  };
   
   // --- Correct UserProfile field names per types.ts ---
   const statePensionAnnual = profile.includeStatePension ? (profile.statePensionAmountAnnual || 0) : 0;
@@ -104,6 +115,42 @@ export const EssentialFloorSplitCard: React.FC<EssentialFloorSplitCardProps> = (
           <span>65% (Standard Baseline)</span>
           <span>90% (High Fixed Costs)</span>
         </div>
+        {onChange && (
+          <div className="pt-2.5 mt-1 border-t border-slate-200/70 dark:border-slate-700/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Essential Floor Inflation Indexing</span>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                {essentialFloorInflationLinked
+                  ? 'Scales with CPI inflation each year to protect real purchasing power.'
+                  : 'Fixed in nominal £/yr (erodes in real terms as inflation compounds).'}
+              </p>
+            </div>
+            <div className="inline-flex rounded-xl bg-white dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-700 self-start sm:self-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => handleToggleEssentialFloorInflationLinked(true)}
+                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                  essentialFloorInflationLinked
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                CPI-Linked
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleEssentialFloorInflationLinked(false)}
+                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                  !essentialFloorInflationLinked
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                Fixed Nominal
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 2 Tiers Breakdown Cards */}

@@ -1,6 +1,6 @@
 import { UserProfile, InvestmentPots, YearProjection, UKTaxResult } from '../types';
 import { calculateUKTax, calculatePartnerUKTax, getPensionAccessAge, getPartnerPensionAccessAge } from './ukTaxEngine';
-import { getTargetIncomeForAge, getEssentialFloorForAge } from './projectionEngine';
+import { getTargetIncomeForAge, getEssentialFloorForAge, isEssentialFloorInflationLinked } from './projectionEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 import { DEFAULT_POTS, DEFAULT_PARTNER_POTS } from './defaultData';
 
@@ -173,7 +173,10 @@ export function computeCashFlowSankeyData(
 
     const isIndividualShare = isCouple && (activeViewMode === 'primary' || activeViewMode === 'partner');
     const effectiveEssentialFloor = isIndividualShare ? combinedEssentialFloor / 2 : combinedEssentialFloor;
-    const inflatedEssentialTarget = adjustInflation ? effectiveEssentialFloor : (effectiveEssentialFloor * inflationFactor);
+    const essentialLinked = isEssentialFloorInflationLinked(profile);
+    const inflatedEssentialTarget = essentialLinked
+      ? (adjustInflation ? effectiveEssentialFloor : (effectiveEssentialFloor * inflationFactor))
+      : (adjustInflation ? (effectiveEssentialFloor / Math.max(0.01, inflationFactor)) : effectiveEssentialFloor);
 
     const nodes: FlowNode[] = [];
     const links: FlowLink[] = [];
@@ -812,7 +815,10 @@ export function computeCashFlowSankeyData(
     // ==========================================
     const isIndividualShare = isCouple && (activeViewMode === 'primary' || activeViewMode === 'partner');
     const effectiveEssentialFloor = isIndividualShare ? combinedEssentialFloor / 2 : combinedEssentialFloor;
-    const inflatedEssentialTarget = adjustInflation ? effectiveEssentialFloor : (effectiveEssentialFloor * inflationFactor);
+    const essentialLinked = isEssentialFloorInflationLinked(profile);
+    const inflatedEssentialTarget = essentialLinked
+      ? (adjustInflation ? effectiveEssentialFloor : (effectiveEssentialFloor * inflationFactor))
+      : (adjustInflation ? (effectiveEssentialFloor / Math.max(0.01, inflationFactor)) : effectiveEssentialFloor);
 
     // Primary components
     const priStatePension = (p.primaryStatePensionReceived ?? p.statePensionReceived ?? 0) * scale;

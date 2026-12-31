@@ -154,6 +154,39 @@ export function getEssentialFloorForAge(profile: UserProfile, age: number): numb
   return Math.round((target * 0.65) / 500) * 500;
 }
 
+export function isEssentialFloorInflationLinked(profile: UserProfile): boolean {
+  return profile.essentialFloorInflationLinked !== false;
+}
+
+/**
+ * Returns the nominal Essential Spending Floor for a given age and inflation factor.
+ * Scales with inflationFactor when essentialFloorInflationLinked !== false (default);
+ * remains flat nominal £/yr when essentialFloorInflationLinked === false.
+ */
+export function getEssentialFloorNominalForAge(
+  profile: UserProfile,
+  age: number,
+  inflationFactor: number = 1
+): number {
+  const baseFloor = getEssentialFloorForAge(profile, age);
+  return isEssentialFloorInflationLinked(profile) ? baseFloor * inflationFactor : baseFloor;
+}
+
+/**
+ * Returns the Essential Spending Floor in today's real terms (base-year £).
+ * Preserves purchasing power when essentialFloorInflationLinked !== false (default);
+ * erodes by 1 / inflationFactor when fixed in nominal terms.
+ */
+export function getEssentialFloorRealForAge(
+  profile: UserProfile,
+  age: number,
+  inflationFactor: number = 1
+): number {
+  const baseFloor = getEssentialFloorForAge(profile, age);
+  if (isEssentialFloorInflationLinked(profile)) return baseFloor;
+  return inflationFactor > 0 ? baseFloor / inflationFactor : baseFloor;
+}
+
 /**
  * Returns the nominal protected Cash Savings reserve floor for a given age.
  * Unlike income phases, returns 0 when no configured age range covers `age`.
@@ -3876,7 +3909,7 @@ function parseAnnuityTypeConfig(type?: string) {
         const reservedCapForGk = getReservedFutureCapitalForGk(profile, age, inflationFactor, false);
         const totalWealthForGk = Math.max(0, rawWealthForGk - reservedCapForGk);
         const plannedBaseNominal = requiredNetIncomeTarget;
-        const essentialFloorNominal = getEssentialFloorForAge(profile, age) * incomeIncreaseFactor + decumMortgageService;
+        const essentialFloorNominal = getEssentialFloorNominalForAge(profile, age, incomeIncreaseFactor) + decumMortgageService;
         // Use permanent netGuaranteedIncomeSecured (excluding finite gilt ladder maturities & one-off PCLS)
         // so GK does not double-count the gilt ladder as both portfolio wealth AND external guaranteed income.
         const baseRealNeedForPhase = Math.max(0, plannedBaseNominal - netGuaranteedIncomeSecured) / Math.max(0.01, incomeIncreaseFactor);

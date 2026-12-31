@@ -622,6 +622,15 @@ export const SpendingPhasesCard: React.FC<SpendingPhasesCardProps> = ({
     });
   };
 
+  const isEssentialFloorInflationLinked = profile.essentialFloorInflationLinked !== false;
+
+  const handleEssentialFloorInflationLinkChange = (linked: boolean) => {
+    onChange({
+      ...profile,
+      essentialFloorInflationLinked: linked,
+    });
+  };
+
   const handleSetEssentialPercent = (pct: number) => {
     const calculated = Math.round(((currentTargetAnnual * (pct / 100)) / 500)) * 500;
     handleEssentialFloorChange(calculated);
@@ -812,7 +821,11 @@ export const SpendingPhasesCard: React.FC<SpendingPhasesCardProps> = ({
               <label className="text-xs font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
                 <span>Essential Income Floor</span>
-                {!isStudio && <span className="text-[10px] text-slate-400 font-normal">(In today's £)</span>}
+                {!isStudio && (
+                  <span className="text-[10px] text-slate-400 font-normal">
+                    {isEssentialFloorInflationLinked ? "(In today's £)" : '(Fixed nominal £)'}
+                  </span>
+                )}
               </label>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[11px] font-bold text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/70 px-2.5 py-1 rounded-xl border border-teal-200/70 dark:border-teal-800/70">
@@ -869,6 +882,47 @@ export const SpendingPhasesCard: React.FC<SpendingPhasesCardProps> = ({
                 <span>
                   Baseline non-negotiable living expenses (housing, utilities, food, council tax).
                 </span>
+              </p>
+            )}
+          </div>
+
+          {/* Essential Floor Inflation Link Option */}
+          <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                <TrendingUp className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                <span>Floor Inflation Indexing</span>
+              </label>
+              <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => handleEssentialFloorInflationLinkChange(true)}
+                  className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                    isEssentialFloorInflationLinked
+                      ? 'bg-teal-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  CPI-Linked
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleEssentialFloorInflationLinkChange(false)}
+                  className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                    !isEssentialFloorInflationLinked
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  Fixed Nominal
+                </button>
+              </div>
+            </div>
+            {!isStudio && (
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                {isEssentialFloorInflationLinked
+                  ? 'Essential floor rises with CPI inflation each year to preserve real purchasing power.'
+                  : 'Essential floor stays fixed in nominal £/yr (erodes in real terms as inflation compounds).'}
               </p>
             )}
           </div>

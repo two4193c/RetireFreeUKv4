@@ -2,7 +2,7 @@ import { UserProfile, InvestmentPots, TaxCalculationResult } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 import { parseTransferYear } from './potTransferUtils';
 import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, getTaxBandInflationMultiplier, calculateUKStampDuty, getDrawdownStrategyForAge } from './ukTaxEngine';
-import { getTargetIncomeForAge, getActualSpendingTargetForAge, getProtectedCashBufferForAge } from './projectionEngine';
+import { getTargetIncomeForAge, getActualSpendingTargetForAge, getProtectedCashBufferForAge, isEssentialFloorInflationLinked } from './projectionEngine';
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL, TRIPLE_LOCK_MIN_FLOOR, LISA_PENALTY_FREE_AGE, LISA_EARLY_WITHDRAWAL_PENALTY } from '../config/ukTaxRates';
 import { HISTORIC_MARKET_DATA, getHistoricSequence, HistoricYearData } from '../data/historicMarketData';
 import { getPotFeePercent } from './assetAllocation';
@@ -1840,9 +1840,12 @@ export function runHistoricModelingSimulation(
               : (netBasePortfolioNeed / anchorWealth);
           } else if (initialWithdrawalRate > 0 && rawTotalWealth > 0) {
             const netCurrentPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedForGk);
-            const rawFloor = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
+            const rawFloorBase = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
               ? profile.essentialRetirementIncomeAnnual
               : Math.round(baseSpendingTarget * 0.65);
+            const rawFloor = isEssentialFloorInflationLinked(profile)
+              ? rawFloorBase
+              : rawFloorBase / Math.max(0.01, incomeIncreaseFactor);
             const essentialFloor = Math.min(rawFloor, baseSpendingTarget);
             const floorMultiplier = baseSpendingTarget > 0 ? Math.min(1, essentialFloor / baseSpendingTarget) : undefined;
 
@@ -1876,9 +1879,12 @@ export function runHistoricModelingSimulation(
         let maxDrawdownIncomeTarget = baseIncomeTarget * gkMultiplier;
         let actualSpendingBase = baseSpendingTarget * gkMultiplier;
         if (profile.dynamicSpendingRules?.enabled && gkMultiplier < 1) {
-          const rawFloor = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
+          const rawFloorBase = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
             ? profile.essentialRetirementIncomeAnnual
             : Math.round(baseSpendingTarget * 0.65);
+          const rawFloor = isEssentialFloorInflationLinked(profile)
+            ? rawFloorBase
+            : rawFloorBase / Math.max(0.01, incomeIncreaseFactor);
           const essentialFloor = Math.min(rawFloor, baseSpendingTarget);
           if (baseSpendingTarget > 0 && actualSpendingBase < essentialFloor) {
             // Safety clamp if essential floor changed due to spending phase step-down

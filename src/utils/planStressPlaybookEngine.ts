@@ -1,6 +1,6 @@
 import { InvestmentPots, UserProfile, YearProjection } from '../types';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
-import { generateProjections, getProjectionEndAge } from './projectionEngine';
+import { generateProjections, getProjectionEndAge, isEssentialFloorInflationLinked } from './projectionEngine';
 import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLsdbaLimit, getPartnerLsdbaLimit } from './ukTaxEngine';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 
@@ -896,7 +896,9 @@ export function computeLiquidityRunway(
       matchingStage?.essentialIncomeFloor && matchingStage.essentialIncomeFloor > 0
         ? matchingStage.essentialIncomeFloor
         : baseEssentialReal;
-    const essentialNominalForAge = essentialRealForAge * Math.pow(1 + infRate, Math.max(0, p.age - currentAge));
+    const essentialNominalForAge = isEssentialFloorInflationLinked(profile)
+      ? essentialRealForAge * Math.pow(1 + infRate, Math.max(0, p.age - currentAge))
+      : essentialRealForAge;
     // Strictly separate statutory/contractual guaranteed income from health-assessed reviewable benefits (e.g. PIP)
     const statutoryGuaranteedIncome =
       (p.statePensionReceived || 0) +

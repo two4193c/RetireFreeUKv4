@@ -175,6 +175,7 @@ export const DEFAULT_PROFILE: UserProfile = {
   partnerAnnualAllowanceSchemePays: false,
   targetRetirementIncomeAnnual: 32000, // in today's money
   essentialRetirementIncomeAnnual: 20800, // Essential spending floor (65% of target)
+  essentialFloorInflationLinked: true,
   spendingPhases: {
     enabled: false,
     goGoEndAge: 74,
@@ -474,6 +475,7 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
     essentialRetirementIncomeAnnual: base.essentialRetirementIncomeAnnual !== undefined && base.essentialRetirementIncomeAnnual !== null && !isNaN(base.essentialRetirementIncomeAnnual)
       ? base.essentialRetirementIncomeAnnual
       : Math.round(((base.targetRetirementIncomeAnnual || 0) * 0.65) / 500) * 500,
+    essentialFloorInflationLinked: base.essentialFloorInflationLinked !== false,
     customTaxBands: {
       ...DEFAULT_CUSTOM_TAX_BANDS,
       ...(base.customTaxBands || {}),

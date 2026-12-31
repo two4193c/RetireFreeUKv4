@@ -2,7 +2,7 @@ import { UserProfile, InvestmentPots, TaxCalculationResult, MarketScenario, Mont
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 import { parseTransferYear } from './potTransferUtils';
 import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, getTaxBandInflationMultiplier, calculateUKStampDuty, getDrawdownStrategyForAge } from './ukTaxEngine';
-import { getTargetIncomeForAge, getActualSpendingTargetForAge, getProtectedCashBufferForAge } from './projectionEngine';
+import { getTargetIncomeForAge, getActualSpendingTargetForAge, getProtectedCashBufferForAge, isEssentialFloorInflationLinked } from './projectionEngine';
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT, LISA_ANNUAL_LIMIT, LISA_PENALTY_FREE_AGE, LISA_EARLY_WITHDRAWAL_PENALTY } from '../config/ukTaxRates';
 import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn, getPotAssetAllocation } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
@@ -2257,9 +2257,12 @@ function parseAnnuityTypeConfig(type?: string) {
               : (netPortfolioBaseNeed / anchorWealth);
           } else if (initialWithdrawalRate > 0 && rawTotalWealth > 0) {
             const currentNetPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedForGk);
-            const rawFloor = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
+            const rawFloorBase = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
               ? profile.essentialRetirementIncomeAnnual
               : Math.round(baseSpendingTarget * 0.65);
+            const rawFloor = isEssentialFloorInflationLinked(profile)
+              ? rawFloorBase
+              : rawFloorBase / Math.max(0.01, incomeIncreaseFactor);
             const essentialFloor = Math.min(rawFloor, baseSpendingTarget);
             const floorMultiplier = baseSpendingTarget > 0 ? Math.min(1, essentialFloor / baseSpendingTarget) : undefined;
 
@@ -2308,9 +2311,12 @@ function parseAnnuityTypeConfig(type?: string) {
         let maxDrawdownIncomeTarget = baseIncomeTarget * gkMultiplier;
         let actualSpendingBase = baseSpendingTarget * gkMultiplier;
         if (profile.dynamicSpendingRules?.enabled && gkMultiplier < 1) {
-          const rawFloor = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
+          const rawFloorBase = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
             ? profile.essentialRetirementIncomeAnnual
             : Math.round(baseSpendingTarget * 0.65);
+          const rawFloor = isEssentialFloorInflationLinked(profile)
+            ? rawFloorBase
+            : rawFloorBase / Math.max(0.01, incomeIncreaseFactor);
           const essentialFloor = Math.min(rawFloor, baseSpendingTarget);
           if (baseSpendingTarget > 0 && actualSpendingBase < essentialFloor) {
             // Safety clamp if essential floor changed due to spending phase step-down
@@ -3247,9 +3253,13 @@ function parseAnnuityTypeConfig(type?: string) {
     if (trackDynamicSpending && isRetired && simRealSpending && cutTriggerCounts && prosperityTriggerCounts && inflationSkipCounts && floorHitCounts) {
       const spendSorted = Array.from(simRealSpending[yr]).sort((a, b) => a - b);
       const baseSpendThisYr = getActualSpendingTargetForAge(profile, age);
-      const rawFloor = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
+      const rawFloorBase = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
         ? profile.essentialRetirementIncomeAnnual
         : Math.round(baseSpendThisYr * 0.65);
+      const detInfFactor = Math.pow(1 + (profile.expectedInflationRate ?? 2.5) / 100, yr);
+      const rawFloor = isEssentialFloorInflationLinked(profile)
+        ? rawFloorBase
+        : rawFloorBase / Math.max(0.01, detInfFactor);
       dynamicFields = {
         p10RealSpending: Math.round(getPercentile(spendSorted, 10)),
         p25RealSpending: Math.round(getPercentile(spendSorted, 25)),
