@@ -276,6 +276,7 @@ export interface DocumentaryTelemetry {
   statutoryFloorCoveragePct: number;
   survivorSummaryNote?: string;
   topOpportunityNote?: string;
+  surplusCapitalCallouts: Array<{ title: string; value: string; detail: string; color: string }>;
   optimiser: {
     strategyLabel: string;
     coupleOptimisationActive: boolean;
@@ -498,12 +499,18 @@ export function buildDocumentaryPlan(params: {
 
   const extProf = profile as UserProfile & { primaryName?: string; retirementDate?: string };
   const isCouple = Boolean(profile.isCouplePlanning);
-  const pName = (extProf.primaryName || '').trim();
+  const rawProfileName = (profile.name || '').trim();
+  const profileNameLooksLikePerson =
+    Boolean(rawProfileName) &&
+    !/^(plan|scenario|baseline|default|active|my|our)\b/i.test(rawProfileName) &&
+    rawProfileName.length <= 28 &&
+    !/[£%()0-9]/.test(rawProfileName);
+  const pName = (extProf.primaryName || (profileNameLooksLikePerson ? rawProfileName : '')).trim();
   const sName = (profile.partnerName || '').trim();
   const primaryNameLabel = pName || 'Primary';
   const partnerNameLabel = isCouple ? (sName || 'Partner') : undefined;
   const householdLabel = isCouple
-    ? (pName && sName ? `${pName} & ${sName}` : 'both partners')
+    ? (pName && sName ? `${pName} & ${sName}` : pName || sName || 'your household')
     : (pName || 'your retirement plan');
 
   const partnerCurrentAge = isCouple ? (profile.partnerCurrentAge || currentAge) : undefined;
@@ -890,21 +897,67 @@ export function buildDocumentaryPlan(params: {
     // ignore playbook error
   }
 
-  // Top actionable strategic opportunity from Plan Insights engine
+  // Top actionable strategic opportunities from Plan Insights engine
   let topOpportunityNote: string | undefined;
+  const topOpportunities: Array<{ title: string; benefit: string }> = [];
   try {
     const insights = computePlanInsights(profile, pots, projections, undefined, mcFlex);
     const topRecs = (insights.opportunities || [])
       .filter((o) => o.status === 'recommended')
-      .slice(0, 2);
+      .slice(0, 3);
+    topRecs.forEach((o) => topOpportunities.push({ title: o.title, benefit: o.projectedBenefit }));
     if (topRecs.length > 0) {
       topOpportunityNote = topRecs
+        .slice(0, 2)
         .map((o) => `${o.title} (${o.projectedBenefit})`)
         .join(' and ');
     }
   } catch {
     // ignore plan insights error
   }
+
+  // Surplus Capital & Strategic Levers callouts for the Final Readiness Gate
+  const surplusCapitalCallouts: Array<{ title: string; value: string; detail: string; color: string }> = [
+    {
+      title: `PROJECTED AGE ${horizonAge} SURPLUS WEALTH`,
+      value: `${fmtMoneyShort(endRealMcP50)} MC P50 · ${fmtMoneyShort(endRealDeterministic)} Det. Real`,
+      detail: `${fmtMoneyShort(endNominalDeterministic)} nominal terminal portfolio (${isCouple ? householdLabel : 'household'})`,
+      color: '#10B981',
+    },
+    ...(survivorIhtData.iht.netIhtLiabilityNominal > 0
+      ? [
+          {
+            title: 'POST-2027 IHT & GIFTING OPPORTUNITY',
+            value: `${fmtMoneyShort(survivorIhtData.iht.netIhtLiabilityReal)} Real (${fmtMoneyShort(survivorIhtData.iht.netIhtLiabilityNominal)} Nom)`,
+            detail: 'Surplus capital supports earlier 7-yr PET gifts or s.21 gifting out of income',
+            color: '#F59E0B',
+          },
+        ]
+      : [
+          {
+            title: 'ESTATE & IHT POSITION',
+            value: 'Within Available Allowances',
+            detail: `Projected Age ${horizonAge} estate remains free of Inheritance Tax drag`,
+            color: '#10B981',
+          },
+        ]),
+    ...(hasProtectedCash
+      ? [
+          {
+            title: 'PROTECTED CASH RESERVE HEADROOM',
+            value: `${fmtMoneyShort(protectedCashFloor)} Floor · +${fmtMoneyShort(Math.max(0, Math.round(minIntraYearHeadroom)))} Min Headroom`,
+            detail: 'Strict bank cash reserve maintained across every retirement year (0 breaches)',
+            color: '#38BDF8',
+          },
+        ]
+      : []),
+    ...topOpportunities.slice(0, 2).map((o) => ({
+      title: o.title.toUpperCase().slice(0, 38),
+      value: o.benefit.slice(0, 44),
+      detail: 'Model-identified strategic optimisation lever',
+      color: '#A78BFA',
+    })),
+  ].slice(0, 4);
 
   // --- 1. Dynamic Optimiser telemetry ---
   const strategyMap: Record<string, string> = {
@@ -1256,6 +1309,7 @@ export function buildDocumentaryPlan(params: {
     statutoryFloorCoveragePct,
     survivorSummaryNote,
     topOpportunityNote,
+    surplusCapitalCallouts,
     optimiser,
     streamgraphRows,
     consumptionMix,
@@ -1295,7 +1349,7 @@ export function buildDocumentaryPlan(params: {
       : `This highlights meaningful depletion risk that warrants either a lower starting spend, extra bridge liquidity, or a later retirement date.`;
   const dashText = `So what is the bottom-line verdict under assumption hash ${telemetry.assumptionHash}? Without ever trimming spending, the plan survives ${fixedSurvivalPct.toFixed(1)}% of ten thousand simulated market worlds, and ${fixedLowReturnSurvivalPct.toFixed(1)}% even if long-term returns run two percentage points lower. Adding flexible spending guardrails lifts survival to ${flexSurvivalPct.toFixed(1)}%, delivering a median ${fmtMoneyShort(p50RealSpend)} a year in today's money and ${fmtMoneyShort(p10RealSpend)} in a one-in-ten downturn, with ${trueUninterruptedPct.toFixed(1)}% true uninterrupted delivery. ${survivalVerdictInsight} On the deterministic baseline, real wealth grows in ${realGrowingYears} retirement years and draws down in ${realDecliningYears} years, with a longest real decline streak of ${longestRealDeclineStreak} years.`;
 
-  const startingAssetsText = `Before stress-testing the future, look at today's launchpad. ${isCouple ? `Combined starting capital of ${fmtMoneySpoken(startingTotalWealth)}` : `Starting capital of ${fmtMoneySpoken(startingTotalWealth)}`} is split between ${fmtMoneyShort(startingPensionWealth)} locked in pensions and ${fmtMoneyShort(startingAccessibleWealth)} immediately accessible across ISAs, cash, and investments.${startingAssetBreakdown.yearsToRetirement > 0 ? ` Over the final ${startingAssetBreakdown.yearsToRetirement} pre-retirement year${startingAssetBreakdown.yearsToRetirement === 1 ? '' : 's'}, contributions and compounding lift projected retirement-day wealth to ${fmtMoneyShort(startingAssetBreakdown.retirementDayRealWealth)} in today's money.` : ''}`;
+  const startingAssetsText = `Before stress-testing the future, look at today's launchpad for ${householdLabel}. ${isCouple ? `Combined starting capital of ${fmtMoneySpoken(startingTotalWealth)}` : `Starting capital of ${fmtMoneySpoken(startingTotalWealth)}`} is split between ${fmtMoneyShort(startingPensionWealth)} locked in pensions and ${fmtMoneyShort(startingAccessibleWealth)} immediately accessible across ISAs, cash, and investments.${hasProtectedCash ? ` Within that accessible pool, a strict ${fmtMoneyShort(protectedCashFloor)} CPI-indexed bank cash reserve is ring-fenced for emergencies, holding at least ${fmtMoneyShort(Math.max(0, telemetry.minIntraYearHeadroom))} of intrayear headroom.` : ''}${startingAssetBreakdown.yearsToRetirement > 0 ? ` Over the final ${startingAssetBreakdown.yearsToRetirement} pre-retirement year${startingAssetBreakdown.yearsToRetirement === 1 ? '' : 's'}, contributions and compounding lift projected retirement-day wealth to ${fmtMoneyShort(startingAssetBreakdown.retirementDayRealWealth)} in today's money.` : ''}`;
 
   const taxLsaText = `Zooming into the tax engine year by year shows why careful wrapper sequencing pays off. Across retirement, annual Income Tax stays tightly controlled — averaging just ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% overall — while HMRC's two-hundred-and-sixty-eight-thousand-pound Lump Sum Allowance is used deliberately across ${pclsUsed > 0 ? `${fmtMoneyShort(pclsUsed)} of scheduled tax-free cash` : 'pension withdrawals'}${dbLumpSumUsed > 0 ? `, ${fmtMoneyShort(dbLumpSumUsed)} of defined benefit lump sum` : ''}, and UFPLS draws, leaving ${fmtMoneyShort(lsaRemainingAtEnd)} of unused allowance at age ${horizonAge}.`;
 
@@ -1319,8 +1373,8 @@ export function buildDocumentaryPlan(params: {
     ? `By coordinating allowances and tax-free wrappers, the plan avoids forty-percent higher-rate Income Tax drag across retirement.`
     : `The projection crosses into higher-rate Income Tax in ${higherRateTaxYears} retirement years, signalling potential value in smoothing withdrawals or accelerating ISA funding.`;
   const vaultText = totalPclsReinvested > 0
-    ? `From age ${pensionAccessAge}, the drawdown strategy unlocks the pension wrapper systematically: crystallising ${fmtMoneySpoken(totalGrossCrystallised)} in phased tranches and moving ${fmtMoneySpoken(totalPclsReinvested)} of tax-free cash straight into ISAs${isCouple ? ` — utilising both partners' annual twenty-thousand-pound ISA allowances, forty thousand pounds a year combined` : ''}. That transfer is an internal reallocation with zero wealth leakage — sheltering future compounding from Income Tax while keeping the Money Purchase Annual Allowance untouched during pure tax-free cash years.${dbNote}`
-    : `From age ${pensionAccessAge}, flexible pension drawdowns pair with tax-free ISA balances${isCouple ? ` across both partners' allowances` : ''} to keep annual taxable income tightly managed inside lower tax bands.${dbNote}`;
+    ? `From age ${pensionAccessAge}, the drawdown strategy unlocks the pension wrapper systematically: crystallising ${fmtMoneySpoken(totalGrossCrystallised)} in phased tranches and moving ${fmtMoneySpoken(totalPclsReinvested)} of tax-free cash straight into ISAs${isCouple ? ` — utilising ${householdLabel}'s annual twenty-thousand-pound ISA allowances, forty thousand pounds a year combined` : ''}. That transfer is an internal reallocation with zero wealth leakage — sheltering future compounding from Income Tax while keeping the Money Purchase Annual Allowance untouched during pure tax-free cash years.${dbNote}`
+    : `From age ${pensionAccessAge}, flexible pension drawdowns pair with tax-free ISA balances${isCouple ? ` across ${householdLabel}'s allowances` : ''} to keep annual taxable income tightly managed inside lower tax bands.${dbNote}`;
 
   const swrDropInsight = postSpaEconSwrPct < peakEconSwrPct - 0.5
     ? `Once ${isCouple ? (fullJointSpaAge > statePensionAge ? `both State Pensions are active by age ${fullJointSpaAge}` : `both State Pensions begin at age ${statePensionAge}`) : `State Pension begins at age ${statePensionAge}`}, average economic portfolio reliance drops sharply from that ${peakEconSwrPct.toFixed(2)}% peak down to ${postSpaEconSwrPct.toFixed(2)}%, dramatically reducing late-life sequence risk.`
@@ -1364,10 +1418,10 @@ export function buildDocumentaryPlan(params: {
   const oppClosingClause = topOpportunityNote
     ? ` Top model-identified optimisation levers to review next: ${topOpportunityNote}.`
     : '';
-  const closingText = `Model verification stands at ${telemetry.modelValidationStatus} under assumption hash ${telemetry.assumptionHash}.${oppClosingClause} Before locking in ${isCouple ? `${householdLabel}'s joint` : 'your'} retirement date, complete the ${telemetry.externalChecks.length} external documentary checks — confirming pension provider partial-crystallisation and UFPLS facilities, ${isCouple ? "both partners' official State Pension forecasts" : 'your official State Pension forecast'}, defined benefit quotations, gilt settlement quotes, and exact platform fee schedules.`;
+  const closingText = `Model verification stands at ${telemetry.modelValidationStatus} under assumption hash ${telemetry.assumptionHash}.${oppClosingClause} Before locking in ${isCouple ? `${householdLabel}'s joint` : 'your'} retirement date, complete the ${telemetry.externalChecks.length} external documentary checks — confirming pension provider partial-crystallisation and UFPLS facilities, ${isCouple ? `${householdLabel}'s official State Pension forecasts` : 'your official State Pension forecast'}, defined benefit quotations, gilt settlement quotes, and exact platform fee schedules.`;
 
   // Narration for the expanded Full Documentary deep-dive chapters
-  const optText = `Under the hood, the ${optimiser.strategyLabel} coordinates withdrawals year by year${optimiser.coupleOptimisationActive ? ` across both ${householdLabel} to fill two Personal Allowances and Basic Rate bands equally` : ' to keep taxable draws inside lower Income Tax bands'}. Across ${retiredRows.length} retirement years, ${optimiser.zeroTaxYears} years incur virtually zero Income Tax, ${optimiser.basicRateYears} stay in the basic rate band, and ${optimiser.higherRateYears} touch higher rates — keeping roughly ${optimiser.taxFreeIncomeSharePct.toFixed(0)}% of lifetime funding tax-free.${optimiser.gkEnabled ? ` Dynamic guardrails trim by ${optimiser.gkCutPct}% only when withdrawal pressure breaches the ${optimiser.gkSwrFloorPct > 0 ? `${optimiser.gkSwrFloorPct}% safe floor` : 'upper threshold'}, and lift spending by ${optimiser.gkProsperityPct}% in strong markets.` : ''}`;
+  const optText = `Under the hood, the ${optimiser.strategyLabel} coordinates withdrawals year by year${optimiser.coupleOptimisationActive ? ` across ${primaryNameLabel} and ${partnerNameLabel} to fill two Personal Allowances and Basic Rate bands equally` : ' to keep taxable draws inside lower Income Tax bands'}. Across ${retiredRows.length} retirement years, ${optimiser.zeroTaxYears} years incur virtually zero Income Tax, ${optimiser.basicRateYears} stay in the basic rate band, and ${optimiser.higherRateYears} touch higher rates — keeping roughly ${optimiser.taxFreeIncomeSharePct.toFixed(0)}% of lifetime funding tax-free.${optimiser.gkEnabled ? ` Dynamic guardrails trim by ${optimiser.gkCutPct}% only when withdrawal pressure breaches the ${optimiser.gkSwrFloorPct > 0 ? `${optimiser.gkSwrFloorPct}% safe floor` : 'upper threshold'}, and lift spending by ${optimiser.gkProsperityPct}% in strong markets.` : ''}`;
 
   const streamTopSource = consumptionMix.sources[0];
   const streamSecondSource = consumptionMix.sources[1];

@@ -94,6 +94,9 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.chapters.some((c) => c.kind === 'scene_closing')).toBe(true);
     expect(plan.chapters.find((c) => c.kind === 'chart_bridge')?.narrationText).toContain('runway');
     expect(plan.chapters.find((c) => c.kind === 'chart_swr')?.narrationText).toContain('Economic Withdrawal Rate');
+    expect(plan.chapters.find((c) => c.kind === 'chart_optimiser')?.narrationText).not.toMatch(/\bboth both\b/i);
+    expect(plan.chapters.find((c) => c.kind === 'chart_optimiser')?.narrationText).toContain('Richard and Natasha');
+    expect(plan.telemetry.surplusCapitalCallouts.length).toBeGreaterThan(0);
     expect(plan.chapters.find((c) => c.kind === 'chart_survivor_iht')?.narrationText).toContain('survivor stress testing');
     expect(plan.totalDurationSec).toBeGreaterThan(120);
   });

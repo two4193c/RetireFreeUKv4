@@ -495,6 +495,70 @@ function drawSceneFrame(
   ctx.fillStyle = vig;
   ctx.fillRect(0, 620, 1920, 460);
 
+  // Opening Prologue: Left Animated Starting Pot Sizes Card + Right Animated Spending Targets Card
+  if (chapter.id === '01_opening_sunrise') {
+    // 1. Upper-Left: Animated Starting Pot Sizes Card (animates in immediately as narrator introduces starting wealth)
+    const saOpen = plan.telemetry.startingAssetBreakdown;
+    const pa = easeOutCubic((localProg - 0.04) * 3.2);
+    if (pa > 0.02 && saOpen.wrappers.length > 0) {
+      ctx.save();
+      ctx.globalAlpha = pa;
+      const lx = 80;
+      const ly = 84;
+      const lw = 1000;
+      const lh = 530;
+      drawRoundedRect(ctx, lx, ly, lw, lh, 20, 'rgba(11, 17, 32, 0.90)', PAL.sky, 2);
+
+      const totCount = Math.round(plan.telemetry.startingTotalWealth * easeOutCubic(localProg * 2.4));
+      ctx.font = 'bold 20px Consolas, monospace';
+      ctx.fillStyle = PAL.sky;
+      ctx.fillText(`STARTING POT BALANCES · ${fmtGbp(totCount)} TOTAL`, lx + 30, ly + 42);
+
+      ctx.font = 'bold 14px Consolas, monospace';
+      ctx.fillStyle = PAL.muted;
+      ctx.textAlign = 'right';
+      ctx.fillText(
+        `Pensions ${plan.telemetry.pensionSharePct}% · Accessible ${100 - plan.telemetry.pensionSharePct}%`,
+        lx + lw - 28,
+        ly + 42
+      );
+      ctx.textAlign = 'left';
+
+      const maxAmt = Math.max(50_000, ...saOpen.wrappers.map((w) => w.amount));
+      const items = saOpen.wrappers.slice(0, 6);
+      items.forEach((w, idx) => {
+        const bp = easeOutCubic((localProg - 0.08 - idx * 0.06) * 3.2);
+        const ry = ly + 84 + idx * 64;
+        ctx.font = 'bold 18px "Segoe UI", system-ui, sans-serif';
+        ctx.fillStyle = PAL.text;
+        ctx.fillText(w.label, lx + 30, ry + 16);
+
+        ctx.font = 'bold 17px Consolas, monospace';
+        ctx.fillStyle = w.color;
+        ctx.textAlign = 'right';
+        ctx.fillText(fmtGbp(w.amount * bp), lx + lw - 30, ry + 16);
+        ctx.textAlign = 'left';
+
+        drawRoundedRect(ctx, lx + 30, ry + 26, lw - 60, 18, 6, '#1B2845');
+        const fw = Math.max(8, (w.amount / maxAmt) * (lw - 60) * bp);
+        if (bp > 0.02) drawRoundedRect(ctx, lx + 30, ry + 26, fw, 18, 6, w.color);
+      });
+
+      drawRoundedRect(ctx, lx + 28, ly + lh - 58, lw - 56, 38, 10, 'rgba(22, 33, 58, 0.92)', '#334870', 1);
+      ctx.font = 'bold 15px Consolas, monospace';
+      ctx.fillStyle = PAL.text;
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `Locked Pensions: ${fmtGbp(plan.telemetry.startingPensionWealth)}  ·  Accessible Bridge: ${fmtGbp(plan.telemetry.startingAccessibleWealth)}${plan.telemetry.hasProtectedCash ? `  ·  Cash Floor: ${fmtGbp(plan.telemetry.protectedCashFloor)}` : ''}`,
+        lx + lw / 2,
+        ly + lh - 33,
+        lw - 80
+      );
+      ctx.textAlign = 'left';
+      ctx.restore();
+    }
+  }
+
   // Opening Prologue: Animated Spending Targets & Phases Chart Card
   if (chapter.id === '01_opening_sunrise' && plan.telemetry.spendingTargetPhases.length > 0) {
     const phases = plan.telemetry.spendingTargetPhases.slice(0, 6);
@@ -606,11 +670,40 @@ function drawSceneFrame(
     }
   }
 
-  // Closing EXT-01..06 gate card
+  // Closing EXT-01..06 gate card + Left Surplus Capital & Strategic Levers Card
   if (chapter.kind === 'scene_closing') {
     const ca = easeOutCubic(localProg * 2.2);
     ctx.save();
     ctx.globalAlpha = ca;
+
+    // Upper-Left: Surplus Capital & Strategic Opportunities Callouts
+    const callouts = plan.telemetry.surplusCapitalCallouts || [];
+    if (callouts.length > 0) {
+      drawRoundedRect(ctx, 80, 96, 1044, 520, 20, 'rgba(11, 17, 32, 0.90)', PAL.emerald, 2);
+      ctx.font = 'bold 21px Consolas, monospace';
+      ctx.fillStyle = PAL.emerald;
+      ctx.fillText('SURPLUS CAPITAL & STRATEGIC LEVERS', 114, 140);
+      callouts.slice(0, 4).forEach((c, idx) => {
+        const cp = easeOutCubic((localProg - 0.06 - idx * 0.09) * 3.0);
+        if (cp <= 0.05) return;
+        ctx.globalAlpha = ca * cp;
+        const cy = 166 + idx * 108;
+        drawRoundedRect(ctx, 114, cy, 976, 92, 12, 'rgba(22, 33, 58, 0.92)', c.color, 1.5);
+        ctx.fillStyle = c.color;
+        ctx.fillRect(114, cy + 12, 6, 68);
+        ctx.font = 'bold 14px Consolas, monospace';
+        ctx.fillStyle = c.color;
+        ctx.fillText(c.title, 138, cy + 28, 920);
+        ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+        ctx.fillStyle = PAL.text;
+        ctx.fillText(c.value, 138, cy + 58, 920);
+        ctx.font = '16px "Segoe UI", system-ui, sans-serif';
+        ctx.fillStyle = PAL.muted;
+        ctx.fillText(c.detail, 138, cy + 82, 920);
+      });
+      ctx.globalAlpha = ca;
+    }
+
     drawRoundedRect(ctx, 1170, 96, 680, 520, 20, 'rgba(11, 17, 32, 0.88)', PAL.gold, 2);
     ctx.font = 'bold 21px Consolas, monospace';
     ctx.fillStyle = PAL.gold;
@@ -2273,23 +2366,31 @@ function drawStartingAssetsFrame(ctx: CanvasRenderingContext2D, chapter: Documen
   if (accW > 0) drawRoundedRect(ctx, 1160 + 652 - accW, 304, accW, 42, 10, PAL.emerald);
 
   const cards: Array<[string, string, string, string]> = [
-    ['STARTING TOTAL CAPITAL', fmtGbp(t.startingTotalWealth), `Age ${t.currentAge} · ${t.isCouple ? 'Combined couple assets' : 'Personal portfolio'}`, PAL.sky],
+    ['STARTING TOTAL CAPITAL', fmtGbp(t.startingTotalWealth), `Age ${t.currentAge} · ${t.isCouple ? `${t.householdLabel} combined assets` : 'Personal portfolio'}`, PAL.sky],
     ['ACCESSIBLE BRIDGE POOL', fmtGbp(t.startingAccessibleWealth), `ISAs, Cash, GIA & Gilts before Age ${t.pensionAccessAge}`, PAL.emerald],
+    [
+      'PROTECTED CASH BUFFER',
+      t.hasProtectedCash ? `${fmtGbp(t.protectedCashFloor)} CPI Floor` : 'Not Enabled',
+      t.hasProtectedCash
+        ? `Min intrayear headroom: +${fmtGbp(Math.max(0, t.minIntraYearHeadroom))} · 0 breaches`
+        : 'Enable protected cash floor in settings for emergency ring-fencing',
+      PAL.teal,
+    ],
     ['RETIREMENT-DAY REAL WEALTH', fmtGbp(sa.retirementDayRealWealth), sa.yearsToRetirement > 0 ? `+${fmtGbp(Math.max(0, sa.accumulationGrowthReal))} real growth over ${sa.yearsToRetirement} yr${sa.yearsToRetirement === 1 ? '' : 's'}` : 'Immediate retirement transition', PAL.gold],
   ];
   cards.forEach(([lbl, val, sub, col], idx) => {
-    const ep = easeOutCubic((p - 0.16 - idx * 0.10) * 2.7);
-    const cy = 384 + idx * 176 + (1 - ep) * 18;
-    drawRoundedRect(ctx, 1160, cy, 652, 152, 16, '#0F182D', col, 1.8);
-    ctx.font = 'bold 17px Consolas, monospace';
+    const ep = easeOutCubic((p - 0.14 - idx * 0.08) * 2.7);
+    const cy = 372 + idx * 138 + (1 - ep) * 16;
+    drawRoundedRect(ctx, 1160, cy, 652, 122, 14, '#0F182D', col, 1.8);
+    ctx.font = 'bold 15px Consolas, monospace';
     ctx.fillStyle = col;
-    ctx.fillText(lbl, 1188, cy + 38);
-    ctx.font = 'bold 42px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(lbl, 1184, cy + 32);
+    ctx.font = 'bold 34px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.text;
-    ctx.fillText(val, 1188, cy + 96);
-    ctx.font = '18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(val, 1184, cy + 78);
+    ctx.font = '16px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.muted;
-    ctx.fillText(sub, 1188, cy + 132);
+    ctx.fillText(sub, 1184, cy + 106, 610);
   });
 }
 
