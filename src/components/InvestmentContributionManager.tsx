@@ -494,17 +494,18 @@ export const InvestmentContributionManager: React.FC<InvestmentContributionManag
               </select>
             </div>
 
-            {/* SIPP: Net vs Gross */}
+            {/* SIPP: Net vs Gross vs Ltd Company / Employer Direct */}
             {editItem.targetPot === 'sipp' && (
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300">SIPP Contribution Basis</label>
                 <select
                   value={editItem.sippContributionType || 'net'}
-                  onChange={(e) => updateDraft({ sippContributionType: e.target.value as 'net' | 'gross' })}
+                  onChange={(e) => updateDraft({ sippContributionType: e.target.value as 'net' | 'gross' | 'employer' })}
                   className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer"
                 >
-                  <option value="net">Net (Out of Pocket Paid)</option>
-                  <option value="gross">Gross (Total added to SIPP)</option>
+                  <option value="net">Personal Net (Out of Pocket + 25% Relief)</option>
+                  <option value="gross">Personal Gross (Includes 20% Relief)</option>
+                  <option value="employer">Ltd Company / Employer Direct (Gross)</option>
                 </select>
               </div>
             )}
@@ -629,7 +630,11 @@ export const InvestmentContributionManager: React.FC<InvestmentContributionManag
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
                   {editItem.targetPot === 'sipp'
-                    ? editItem.sippContributionType === 'gross' ? 'Gross SIPP Amount (£)' : 'Net Out-of-Pocket Amount (£)'
+                    ? editItem.sippContributionType === 'employer'
+                      ? 'Company / Employer Gross SIPP Amount (£)'
+                      : editItem.sippContributionType === 'gross'
+                        ? 'Gross SIPP Amount (£)'
+                        : 'Net Out-of-Pocket Amount (£)'
                     : 'Gross Amount (£)'}
                 </label>
                 <div className="relative">
@@ -651,35 +656,70 @@ export const InvestmentContributionManager: React.FC<InvestmentContributionManag
 
           {/* SIPP Tax Relief Panel (read-only info) */}
           {editItem.targetPot === 'sipp' && (editItem.grossAmount || 0) > 0 && (
-            <div className="p-3.5 bg-primary-50/80 dark:bg-primary-950/40 rounded-xl border border-primary-200/80 dark:border-primary-800/60 space-y-2 text-xs">
-              <div className="flex items-center justify-between font-bold text-primary-950 dark:text-primary-100">
-                <span className="flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-primary-600 dark:text-primary-400 shrink-0" />
-                  UK Pension Tax Relief Breakdown
-                </span>
-                <span className="bg-primary-200/90 dark:bg-primary-900/90 text-primary-900 dark:text-primary-100 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider">+25% HMRC Relief</span>
+            editItem.sippContributionType === 'employer' ? (
+              <div className="p-3.5 bg-emerald-50/80 dark:bg-emerald-950/40 rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 space-y-2 text-xs">
+                <div className="flex items-center justify-between font-bold text-emerald-950 dark:text-emerald-100 flex-wrap gap-1">
+                  <span className="flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    Ltd Company / Employer Direct SIPP (HMRC Rules)
+                  </span>
+                  <span className="bg-emerald-200/90 dark:bg-emerald-900/90 text-emerald-900 dark:text-emerald-100 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider">CT Deductible · No Salary Cap</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 pt-1.5 border-t border-emerald-200/60 dark:border-emerald-800/60">
+                  <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                    <div className="text-[10px] text-slate-500 font-bold uppercase">Company Pays</div>
+                    <div className="text-emerald-700 dark:text-emerald-300 font-black text-sm mt-0.5">
+                      £{Math.round(editItem.grossAmount || 0).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                    <div className="text-[10px] text-slate-500 font-bold uppercase">Personal Outlay</div>
+                    <div className="text-slate-700 dark:text-slate-300 font-black text-sm mt-0.5">
+                      £0 (0% RAS)
+                    </div>
+                  </div>
+                  <div className="bg-emerald-600 text-white p-2.5 rounded-lg shadow-2xs">
+                    <div className="text-[10px] text-emerald-100 font-bold uppercase">Gross in SIPP</div>
+                    <div className="font-black text-sm mt-0.5">
+                      £{Math.round(editItem.grossAmount || 0).toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+                <p className="text-[10px] text-emerald-800 dark:text-emerald-300 leading-snug">
+                  Paid directly by your company: exempt from the 100% relevant UK earnings cap, does not reduce personal take-home pay or claim personal RAS relief, and counts toward your £60,000 Annual Allowance.
+                </p>
               </div>
-              <div className="grid grid-cols-3 gap-2 pt-1.5 border-t border-primary-200/60 dark:border-primary-800/60">
-                <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-primary-200 dark:border-primary-800">
-                  <div className="text-[10px] text-slate-500 font-bold uppercase">Net Paid</div>
-                  <div className="text-primary-700 dark:text-primary-300 font-black text-sm mt-0.5">
-                    £{editItem.sippContributionType === 'gross' ? Math.round((editItem.grossAmount || 0) * 0.80).toLocaleString() : Math.round(editItem.grossAmount || 0).toLocaleString()}
-                  </div>
+            ) : (
+              <div className="p-3.5 bg-primary-50/80 dark:bg-primary-950/40 rounded-xl border border-primary-200/80 dark:border-primary-800/60 space-y-2 text-xs">
+                <div className="flex items-center justify-between font-bold text-primary-950 dark:text-primary-100">
+                  <span className="flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-primary-600 dark:text-primary-400 shrink-0" />
+                    UK Pension Tax Relief Breakdown
+                  </span>
+                  <span className="bg-primary-200/90 dark:bg-primary-900/90 text-primary-900 dark:text-primary-100 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider">+25% HMRC Relief</span>
                 </div>
-                <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-primary-200 dark:border-primary-800">
-                  <div className="text-[10px] text-primary-600 font-bold uppercase">+ 20% Relief</div>
-                  <div className="text-primary-600 font-black text-sm mt-0.5">
-                    +£{editItem.sippContributionType === 'gross' ? Math.round((editItem.grossAmount || 0) * 0.20).toLocaleString() : Math.round((editItem.grossAmount || 0) * 0.25).toLocaleString()}
+                <div className="grid grid-cols-3 gap-2 pt-1.5 border-t border-primary-200/60 dark:border-primary-800/60">
+                  <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-primary-200 dark:border-primary-800">
+                    <div className="text-[10px] text-slate-500 font-bold uppercase">Net Paid</div>
+                    <div className="text-primary-700 dark:text-primary-300 font-black text-sm mt-0.5">
+                      £{editItem.sippContributionType === 'gross' ? Math.round((editItem.grossAmount || 0) * 0.80).toLocaleString() : Math.round(editItem.grossAmount || 0).toLocaleString()}
+                    </div>
                   </div>
-                </div>
-                <div className="bg-primary-600 text-white p-2.5 rounded-lg shadow-2xs">
-                  <div className="text-[10px] text-primary-100 font-bold uppercase">Gross in SIPP</div>
-                  <div className="font-black text-sm mt-0.5">
-                    £{editItem.sippContributionType === 'gross' ? Math.round(editItem.grossAmount || 0).toLocaleString() : Math.round((editItem.grossAmount || 0) * 1.25).toLocaleString()}
+                  <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-primary-200 dark:border-primary-800">
+                    <div className="text-[10px] text-primary-600 font-bold uppercase">+ 20% Relief</div>
+                    <div className="text-primary-600 font-black text-sm mt-0.5">
+                      +£{editItem.sippContributionType === 'gross' ? Math.round((editItem.grossAmount || 0) * 0.20).toLocaleString() : Math.round((editItem.grossAmount || 0) * 0.25).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="bg-primary-600 text-white p-2.5 rounded-lg shadow-2xs">
+                    <div className="text-[10px] text-primary-100 font-bold uppercase">Gross in SIPP</div>
+                    <div className="font-black text-sm mt-0.5">
+                      £{editItem.sippContributionType === 'gross' ? Math.round(editItem.grossAmount || 0).toLocaleString() : Math.round((editItem.grossAmount || 0) * 1.25).toLocaleString()}
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            )
           )}
 
           {/* Enabled toggle */}

@@ -177,7 +177,7 @@ export const AccumulationLedgerCard: React.FC<AccumulationLedgerCardProps> = ({
           grossAnnual = monthlyAmt * 12;
         } else if (c.targetPot === 'sipp') {
           monthlyAmt = c.grossAmount || 0;
-          if (c.sippContributionType === 'gross') {
+          if (c.sippContributionType === 'gross' || c.sippContributionType === 'employer') {
             grossAnnual = monthlyAmt * 12;
           } else {
             grossAnnual = monthlyAmt * 1.25 * 12;
@@ -187,7 +187,7 @@ export const AccumulationLedgerCard: React.FC<AccumulationLedgerCardProps> = ({
           grossAnnual = monthlyAmt * 12;
         }
       } else {
-        if (c.targetPot === 'sipp' && c.sippContributionType !== 'gross') {
+        if (c.targetPot === 'sipp' && c.sippContributionType !== 'gross' && c.sippContributionType !== 'employer') {
           grossAnnual = (c.grossAmount || 0) * 1.25;
         }
       }
@@ -197,7 +197,13 @@ export const AccumulationLedgerCard: React.FC<AccumulationLedgerCardProps> = ({
       let itemDescription = c.description;
 
       if (c.targetPot === 'sipp' && grossAnnual > 0) {
-        if (isMonthly) {
+        if (c.sippContributionType === 'employer') {
+          taxRelief = 0;
+          const amtLabel = isMonthly ? `£${c.grossAmount}/mo` : `£${(c.grossAmount || 0).toLocaleString()}`;
+          itemDescription = itemDescription
+            ? `${itemDescription} (Ltd Co / Employer direct gross: ${amtLabel} — CT deductible, 0% personal RAS relief)`
+            : `Ltd Co / Employer direct gross SIPP: ${amtLabel} (CT deductible, exempt from 100% salary cap)`;
+        } else if (isMonthly) {
           if (c.sippContributionType === 'gross') {
             taxRelief = grossAnnual * 0.20;
             const netMo = Math.round((c.grossAmount || 0) * 0.80);

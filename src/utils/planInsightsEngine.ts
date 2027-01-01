@@ -687,7 +687,7 @@ export function computePlanInsights(
     // Calculate total ongoing partner annual pension contributions
     const partnerSippMonthly = profile.partnerPots?.sippMonthlyContribution || 0;
     const partnerSippType = cleanPartnerPots.sippContributionType || 'net';
-    const partnerSippAnnualGross = partnerSippType === 'gross'
+    const partnerSippAnnualGross = (partnerSippType === 'gross' || partnerSippType === 'employer')
       ? partnerSippMonthly * 12
       : partnerSippMonthly * 1.25 * 12;
 
@@ -707,7 +707,7 @@ export function computePlanInsights(
       .filter((c) => c.enabled && c.owner === 'partner' && (c.targetPot === 'sipp' || c.targetPot === 'workplace_pension') && c.frequency === 'regular_monthly')
       .reduce((sum, c) => {
         const baseAmt = c.frequency === 'regular_monthly' ? (c.grossAmount || 0) * 12 : (c.grossAmount || 0);
-        const grossAmt = c.targetPot === 'sipp' && (c as any).sippContributionType !== 'gross' ? baseAmt * 1.25 : baseAmt;
+        const grossAmt = c.targetPot === 'sipp' && c.sippContributionType !== 'gross' && c.sippContributionType !== 'employer' ? baseAmt * 1.25 : baseAmt;
         return sum + grossAmt;
       }, 0);
 

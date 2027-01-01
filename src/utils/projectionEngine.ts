@@ -1509,7 +1509,9 @@ function parseAnnuityTypeConfig(type?: string) {
               priOneOffDcContribThisYear += gross;
             }
           } else if (contrib.targetPot === 'sipp') {
-            const sippGross = computeSippAdditionWithRelief(gross, contrib.sippContributionType === 'gross', isPartner);
+            const sippGross = contrib.sippContributionType === 'employer'
+              ? gross
+              : computeSippAdditionWithRelief(gross, contrib.sippContributionType === 'gross', isPartner);
             if (isPartner) {
               partnerPensionPot += sippGross;
               partnerUncrystallisedPot += sippGross;

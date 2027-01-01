@@ -893,7 +893,7 @@ export function getProjectedPensionAtTakeAge(
             if (contrib.targetPot === 'workplace_pension') {
               pensionPot += gross;
             } else if (contrib.targetPot === 'sipp') {
-              const sippGross = contrib.sippContributionType === 'gross' ? gross : gross * 1.25;
+              const sippGross = (contrib.sippContributionType === 'gross' || contrib.sippContributionType === 'employer') ? gross : gross * 1.25;
               pensionPot += sippGross;
             }
           }
@@ -1167,6 +1167,7 @@ export function calculateUKTax(
   let oneOffWorkplacePensionGross = 0;
   let oneOffSippGross = 0;
   let oneOffSippNet = 0;
+  let oneOffEmployerSippAnnual = 0;
   let oneOffSsIsa = 0;
   let oneOffCashIsa = 0;
   let oneOffLisa = 0;
@@ -1177,6 +1178,7 @@ export function calculateUKTax(
   let regularEmployerMatchAnnual = 0;
   let regularSippNetAnnual = 0;
   let regularSippGrossAnnual = 0;
+  let regularEmployerSippAnnual = 0;
   let regularSsIsaAnnual = 0;
   let regularCashIsaAnnual = 0;
   let regularLisaAnnual = 0;
@@ -1211,7 +1213,10 @@ export function calculateUKTax(
           }
         } else if (c.targetPot === 'sipp') {
           const rawAmt = (c.grossAmount || 0) * 12;
-          if (c.sippContributionType === 'gross') {
+          if (c.sippContributionType === 'employer') {
+            // Ltd Company / Employer direct gross SIPP: 0% personal RAS relief, £0 personal outlay, exempt from 100% salary cap, counts toward £60k AA
+            regularEmployerSippAnnual += rawAmt;
+          } else if (c.sippContributionType === 'gross') {
             regularSippGrossAnnual += rawAmt;
             regularSippNetAnnual += rawAmt * 0.8;
           } else {
@@ -1240,7 +1245,10 @@ export function calculateUKTax(
           oneOffWorkplacePensionGross += rawAmt;
           break;
         case 'sipp':
-          if (c.sippContributionType === 'gross') {
+          if (c.sippContributionType === 'employer') {
+            // Ltd Company / Employer direct gross lump sum into SIPP
+            oneOffEmployerSippAnnual += rawAmt;
+          } else if (c.sippContributionType === 'gross') {
             oneOffSippGross += rawAmt;
             oneOffSippNet += rawAmt * 0.8;
           } else {
@@ -1337,7 +1345,7 @@ export function calculateUKTax(
     }
   });
 
-  const totalOneOffPensionGross = oneOffWorkplacePensionGross + oneOffSippGross;
+  const totalOneOffPensionGross = oneOffWorkplacePensionGross + oneOffSippGross + oneOffEmployerSippAnnual;
   const totalOneOffIsaGross = oneOffSsIsa + oneOffCashIsa + oneOffLisa;
 
   // Check which pots have active regular monthly contributions defined in profile.oneOffContributions
@@ -1378,7 +1386,9 @@ export function calculateUKTax(
   // Include baseline pot monthly contributions if pre-retirement (and add to any active regular contributions)
   if (currentEvalAge < ownerRetireAge) {
     const rawBaselineSippAnnual = (pots.sippMonthlyContribution || 0) * 12;
-    if (pots.sippContributionType === 'gross') {
+    if (pots.sippContributionType === 'employer') {
+      regularEmployerSippAnnual += rawBaselineSippAnnual;
+    } else if (pots.sippContributionType === 'gross') {
       regularSippGrossAnnual += rawBaselineSippAnnual;
       regularSippNetAnnual += rawBaselineSippAnnual * 0.8;
     } else {
@@ -1393,6 +1403,12 @@ export function calculateUKTax(
     regularGiaAnnual += (pots.giaMonthlyContribution || 0) * 12;
     regularCashSavingsAnnual += (pots.cashSavingsMonthlyContribution || 0) * 12;
   }
+
+  // Fold Ltd Company / Employer direct SIPP contributions into employerMatchAnnual so they:
+  // - Count 100% gross toward pot growth, £60k Annual Allowance & Adjusted Income
+  // - Do NOT deduct from personal take-home pay or generate personal RAS/higher-rate relief
+  // - Are EXEMPT from the 100% relevant UK earnings cap (HMRC Finance Act 2004)
+  employerMatchAnnual += regularEmployerSippAnnual + oneOffEmployerSippAnnual;
 
   const sippNetAnnual = regularSippNetAnnual + oneOffSippNet;
   const grossSippAnnual = regularSippGrossAnnual + oneOffSippGross;
@@ -1921,8 +1937,8 @@ export function calculateUKTax(
 
   // PCLS, LSA, LSDBA & NMPA calculations
   const totalCurrentPension = pots.workplacePensionBalance + pots.sippBalance;
-  // Use regular pension contributions for ongoing annual projections (including any salary sacrifice employer NI pass-through)
-  const annualPensionContributionTotal = workplaceEmployeeAnnual + (regularEmployerMatchAnnual + employerNiRebateRegularAnnual + (!hasWorkplaceInActive && currentEvalAge < ownerRetireAge ? grossSalary * ((pots.employerMatchPercentage || 0) / 100) : 0)) + regularSippGrossAnnual;
+  // Use regular pension contributions for ongoing annual projections (including any salary sacrifice employer NI pass-through & Ltd Co direct SIPP)
+  const annualPensionContributionTotal = workplaceEmployeeAnnual + (regularEmployerMatchAnnual + regularEmployerSippAnnual + employerNiRebateRegularAnnual + (!hasWorkplaceInActive && currentEvalAge < ownerRetireAge ? grossSalary * ((pots.employerMatchPercentage || 0) / 100) : 0)) + regularSippGrossAnnual;
   const projectedPensionAtAccessAge = getProjectedPensionAtAccessAge(profile, pots, annualPensionContributionTotal);
   const { maxTaxFreeCash: maxTaxFreeCashCurrentBalance } = calculateMaxPcls(totalCurrentPension, profile);
   const { maxTaxFreeCash: maxTaxFreeCashAtAccessAge } = calculateMaxPcls(projectedPensionAtAccessAge, profile);
@@ -1975,11 +1991,11 @@ export function calculateUKTax(
         return grossSalary * (((c.employeePercent ?? 5) + (c.employerPercent ?? 3)) / 100);
       }
       const rawAnnual = (c.grossAmount || 0) * 12;
-      return c.sippContributionType === 'gross' ? rawAnnual : rawAnnual * 1.25;
+      return (c.sippContributionType === 'gross' || c.sippContributionType === 'employer') ? rawAnnual : rawAnnual * 1.25;
     }
     const rawAmt = c.grossAmount || 0;
     if (c.targetPot === 'sipp') {
-      return c.sippContributionType === 'gross' ? rawAmt : rawAmt * 1.25;
+      return (c.sippContributionType === 'gross' || c.sippContributionType === 'employer') ? rawAmt : rawAmt * 1.25;
     }
     return rawAmt;
   };

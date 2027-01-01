@@ -180,6 +180,8 @@ export type InvestmentPotType =
 
 export type ContributionFrequency = 'one_off' | 'regular_monthly';
 
+export type SippContributionType = 'net' | 'gross' | 'employer';
+
 export interface OneOffContribution {
   id: string;
   name: string; // e.g. "Workplace Pension", "SIPP Monthly", "Workplace Bonus", "Property Sale"
@@ -200,8 +202,10 @@ export interface OneOffContribution {
   employeeMonthlyAmount?: number; // e.g. £250
   employerMonthlyAmount?: number; // e.g. £150
   
-  // For SIPP Pension Contributions (Net out-of-pocket vs Gross into pot):
-  sippContributionType?: 'net' | 'gross'; // 'net' (out of pocket + 25% tax relief) or 'gross' (total into pension)
+  // For SIPP Pension Contributions:
+  // 'net' (personal out-of-pocket + 25% RAS relief), 'gross' (personal gross incl. 20% RAS relief),
+  // or 'employer' (Ltd Company / Employer direct gross: 0% personal RAS relief, exempt from 100% salary cap, counts toward £60k AA)
+  sippContributionType?: SippContributionType;
 
   inflationLinked?: boolean;
   enabled: boolean;
@@ -786,7 +790,7 @@ export interface InvestmentPots {
   employerMatchPercentage: number; // Employer matching %
   sippBalance: number;
   sippMonthlyContribution: number;
-  sippContributionType?: 'net' | 'gross'; // 'net' (out-of-pocket + 25% tax relief) or 'gross' (total in pot)
+  sippContributionType?: SippContributionType; // 'net' (personal +25% relief), 'gross' (personal gross), or 'employer' (Ltd Co direct gross)
 
   // ISA Pots
   stocksAndSharesIsaBalance: number;

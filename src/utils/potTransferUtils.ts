@@ -159,8 +159,8 @@ export function getProjectedPotBalance(
   } else if (potType === 'sipp') {
     balance = selectedPots.sippBalance || 0;
     const rawSipp = selectedPots.sippMonthlyContribution || 0;
-    // SIPP personal net contribution receives +25% basic rate tax relief unless entered as gross
-    baselineMonthlyContrib = selectedPots.sippContributionType === 'gross' ? rawSipp : rawSipp * 1.25;
+    // SIPP personal net contribution receives +25% basic rate tax relief unless entered as gross or employer direct
+    baselineMonthlyContrib = (selectedPots.sippContributionType === 'gross' || selectedPots.sippContributionType === 'employer') ? rawSipp : rawSipp * 1.25;
   } else if (potType === 'stocks_and_shares_isa') {
     balance = selectedPots.stocksAndSharesIsaBalance || 0;
     baselineMonthlyContrib = selectedPots.stocksAndSharesIsaMonthlyContribution || 0;
@@ -244,7 +244,7 @@ export function getProjectedPotBalance(
         if (match) {
           if (!isTgtMo || cDay <= tgtDay) {
             let gross = c.grossAmount || 0;
-            if (c.targetPot === 'sipp' && c.sippContributionType !== 'gross') {
+            if (c.targetPot === 'sipp' && c.sippContributionType !== 'gross' && c.sippContributionType !== 'employer') {
               gross *= 1.25;
             } else if (c.targetPot === 'lisa') {
               const evalAge = ownerBaseAge + (yr - currentYear);
@@ -349,7 +349,7 @@ export function getProjectedPotBalance(
               monthly = (salary * (((c.employeePercent ?? 5) + (c.employerPercent ?? 3)) / 100)) / 12;
             }
           } else if (c.targetPot === 'sipp') {
-            if (c.sippContributionType !== 'gross') {
+            if (c.sippContributionType !== 'gross' && c.sippContributionType !== 'employer') {
               monthly *= 1.25;
             }
           } else if (c.targetPot === 'lisa') {

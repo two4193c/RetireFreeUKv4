@@ -1303,7 +1303,7 @@ function parseAnnuityTypeConfig(type?: string) {
               addProRata('pension', gross, isPartner);
             } else if (contrib.targetPot === 'sipp') {
               let sippGross = gross;
-              if (contrib.sippContributionType !== 'gross' && ownerAge < 75) {
+              if (contrib.sippContributionType !== 'gross' && contrib.sippContributionType !== 'employer' && ownerAge < 75) {
                 const reliefEligibleNet = ownerIsRetired ? Math.min(gross, 2880) : gross;
                 sippGross = gross + reliefEligibleNet * 0.25;
               }

@@ -222,7 +222,7 @@ function computeAnnualContributionForPot(
         }
       } else if (targetPot === 'sipp') {
         const rawAmt = (c.grossAmount || 0) * 12;
-        totalFromRegular += c.sippContributionType === 'gross' ? rawAmt : rawAmt * 1.25;
+        totalFromRegular += (c.sippContributionType === 'gross' || c.sippContributionType === 'employer') ? rawAmt : rawAmt * 1.25;
       } else {
         totalFromRegular += (c.grossAmount || 0) * 12;
       }
@@ -252,7 +252,7 @@ function computeAnnualContributionForPot(
         const monthly = currentPots.sippMonthlyContribution || 0;
         const type = currentPots.sippContributionType || 'net';
         const annualRaw = monthly * 12;
-        baselineFromPot = type === 'gross' ? annualRaw : annualRaw * 1.25;
+        baselineFromPot = (type === 'gross' || type === 'employer') ? annualRaw : annualRaw * 1.25;
         break;
       }
       case 'stocks_and_shares_isa':
@@ -791,7 +791,7 @@ export async function generateFormulaExcelWorkbook(
           }
         } else if (key === 'sipp') {
           const rawM = c.grossAmount || 0;
-          mAmt = c.sippContributionType === 'gross' ? rawM : Math.round(rawM * 1.25);
+          mAmt = (c.sippContributionType === 'gross' || c.sippContributionType === 'employer') ? rawM : Math.round(rawM * 1.25);
         }
         regRows.push({
           name: c.name || `${label} Item`,
@@ -836,7 +836,7 @@ export async function generateFormulaExcelWorkbook(
             }
           } else if (key === 'sipp') {
             const rawM = c.grossAmount || 0;
-            mAmt = c.sippContributionType === 'gross' ? rawM : Math.round(rawM * 1.25);
+            mAmt = (c.sippContributionType === 'gross' || c.sippContributionType === 'employer') ? rawM : Math.round(rawM * 1.25);
           }
           regRows.push({
             name: c.name || `${label} Item (Partner)`,

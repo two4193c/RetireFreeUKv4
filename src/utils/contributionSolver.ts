@@ -124,7 +124,7 @@ export function solveContributionIncrease(
           }
         } else if (c.targetPot === 'sipp') {
           const rawAnnual = (c.grossAmount || 0) * 12;
-          oneOffRegSippGrossAnnual += c.sippContributionType === 'gross' ? rawAnnual : rawAnnual * 1.25;
+          oneOffRegSippGrossAnnual += (c.sippContributionType === 'gross' || c.sippContributionType === 'employer') ? rawAnnual : rawAnnual * 1.25;
         }
       }
     } else if (isCurrentTaxYearContribution(c, currentAge, currentAge, currentCalYear)) {
@@ -133,7 +133,7 @@ export function solveContributionIncrease(
         if (c.targetPot === 'workplace_pension') {
           oneOffCurrYrWorkplaceAnnual += rawAmt;
         } else if (c.targetPot === 'sipp') {
-          oneOffCurrYrSippGrossAnnual += c.sippContributionType === 'gross' ? rawAmt : rawAmt * 1.25;
+          oneOffCurrYrSippGrossAnnual += (c.sippContributionType === 'gross' || c.sippContributionType === 'employer') ? rawAmt : rawAmt * 1.25;
         }
       }
     }
@@ -149,7 +149,7 @@ export function solveContributionIncrease(
         : (activePots.workplacePensionMonthlyEmployee || 0));
 
   const existingWorkplaceGrossAnnual = baseWorkplaceMonthly * 12 + oneOffRegWorkplaceAnnual + oneOffCurrYrWorkplaceAnnual;
-  const potsSippGrossAnnual = (activePots.sippMonthlyContribution || 0) * 12 * (activePots.sippContributionType === 'gross' ? 1 : 1.25);
+  const potsSippGrossAnnual = (activePots.sippMonthlyContribution || 0) * 12 * ((activePots.sippContributionType === 'gross' || activePots.sippContributionType === 'employer') ? 1 : 1.25);
   const existingSippGrossAnnual = potsSippGrossAnnual + oneOffRegSippGrossAnnual + oneOffCurrYrSippGrossAnnual;
 
   // ISA limit headroom calculation:
@@ -182,7 +182,7 @@ export function solveContributionIncrease(
 
   function buildTestPots(potType: 'sipp' | 'isa' | 'workplace', monthlyGrossAmount: number): InvestmentPots {
     const sippPotDelta = potType === 'sipp'
-      ? (activePots.sippContributionType === 'gross' ? monthlyGrossAmount : monthlyGrossAmount / 1.25)
+      ? ((activePots.sippContributionType === 'gross' || activePots.sippContributionType === 'employer') ? monthlyGrossAmount : monthlyGrossAmount / 1.25)
       : 0;
     return {
       ...activePots,
@@ -348,7 +348,7 @@ export function solveContributionIncrease(
     // For SIPP: respects sippContributionType ('gross' vs default 'net' out-of-pocket).
     // For ISA and Workplace: the pot field IS the gross amount.
     const monthlyPotFieldValue = potType === 'sipp'
-      ? (activePots.sippContributionType === 'gross' ? monthlyGross : Math.round(monthlyGross / 1.25))
+      ? ((activePots.sippContributionType === 'gross' || activePots.sippContributionType === 'employer') ? monthlyGross : Math.round(monthlyGross / 1.25))
       : monthlyGross;
 
     // Projected retirement pot at target retirement age

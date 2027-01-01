@@ -1039,7 +1039,9 @@ export function runHistoricModelingSimulation(
             if (contrib.targetPot === 'workplace_pension') {
               addProRata("pension", gross, isPartner);
             } else if (contrib.targetPot === 'sipp') {
-              const sippGross = computeSippGrossWithEligibility(gross, isPartner, contrib.sippContributionType === 'gross');
+              const sippGross = contrib.sippContributionType === 'employer'
+                ? gross
+                : computeSippGrossWithEligibility(gross, isPartner, contrib.sippContributionType === 'gross');
               addProRata("pension", sippGross, isPartner);
             } else if (contrib.targetPot === 'stocks_and_shares_isa' || contrib.targetPot === 'cash_isa') {
               depositToIsaWithCap(gross, isPartner, false, undefined, true, contrib.targetPot === 'cash_isa' ? 'cash_isa' : 'ss_isa');

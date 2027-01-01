@@ -674,11 +674,11 @@ export function getPlanContributionsInfo(
   if (sippRegular.length > 0) {
     sippRegular.forEach((c) => {
       const raw = (c.grossAmount || 0) * 12;
-      sippAnnual += c.sippContributionType === 'gross' ? raw : raw * 1.25;
+      sippAnnual += (c.sippContributionType === 'gross' || c.sippContributionType === 'employer') ? raw : raw * 1.25;
     });
   } else if (targetPots && targetPots.sippMonthlyContribution) {
     const rawSipp = (targetPots.sippMonthlyContribution || 0) * 12;
-    sippAnnual = targetPots.sippContributionType === 'gross' ? rawSipp : rawSipp * 1.25;
+    sippAnnual = (targetPots.sippContributionType === 'gross' || targetPots.sippContributionType === 'employer') ? rawSipp : rawSipp * 1.25;
   }
 
   employeeWorkplaceAnnual = Math.round(employeeWorkplaceAnnual);
