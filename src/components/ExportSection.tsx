@@ -20,7 +20,7 @@ import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngi
 import { parseAndValidateImportJson, MAX_IMPORT_FILE_BYTES } from '../utils/importValidation';
 import { formatCsvRow } from '../utils/csvUtils';
 import { DOCUMENTARY_CHAPTER_CATALOG } from '../utils/documentaryScriptEngine';
-import type { DocumentaryLeadVoiceId } from '../utils/browserVideoExporter';
+import type { DocumentaryLeadVoiceId, DocumentaryAnalystVoiceId } from '../utils/browserVideoExporter';
 import {
   computeCashFlowSankeyData,
   computeSankeyLayout,
@@ -71,7 +71,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const [videoSubtitles, setVideoSubtitles] = useState(true);
   const [videoAmbientScore, setVideoAmbientScore] = useState(true);
   const [videoVoiceCommentary, setVideoVoiceCommentary] = useState(true);
-  const [videoLeadVoice, setVideoLeadVoice] = useState<DocumentaryLeadVoiceId>('en_GB-northern_english_male-medium');
+  const [videoLeadVoice, setVideoLeadVoice] = useState<DocumentaryLeadVoiceId>('en_US-hfc_male-medium');
+  const [videoAnalystVoice, setVideoAnalystVoice] = useState<DocumentaryAnalystVoiceId>('en_GB-cori-medium');
   const [videoProgress, setVideoProgress] = useState<{
     chapterIndex: number;
     totalChapters: number;
@@ -447,22 +448,42 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
             <span>Voice Commentary</span>
           </label>
           {videoVoiceCommentary && (
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider">Male Voice:</span>
-              <select
-                value={videoLeadVoice}
-                disabled={isExportingVideo}
-                onChange={(e) => setVideoLeadVoice(e.target.value as DocumentaryLeadVoiceId)}
-                className="px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-100 text-[11px] font-medium focus:outline-none focus:border-amber-500 cursor-pointer"
-                title="Choose the neural voice used for the male host narration"
-              >
-                <option value="en_GB-northern_english_male-medium">UK Northern Male (Default)</option>
-                <option value="en_US-ryan-high">Broadcast Male (Ryan HQ)</option>
-                <option value="en_US-joe-medium">Deep Male (Joe)</option>
-                <option value="en_US-hfc_male-medium">Studio Male (HFC)</option>
-                <option value="en_GB-alan-medium">UK Alan (Previous)</option>
-              </select>
-            </div>
+            <>
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider">Male Voice:</span>
+                <select
+                  value={videoLeadVoice}
+                  disabled={isExportingVideo}
+                  onChange={(e) => setVideoLeadVoice(e.target.value as DocumentaryLeadVoiceId)}
+                  className="px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-100 text-[11px] font-medium focus:outline-none focus:border-amber-500 cursor-pointer"
+                  title="Choose the neural voice used for the male host narration"
+                >
+                  <option value="en_US-hfc_male-medium">Studio Male (HFC) (Default)</option>
+                  <option value="en_GB-northern_english_male-medium">UK Northern Male</option>
+                  <option value="en_US-ryan-high">Broadcast Male (Ryan HQ)</option>
+                  <option value="en_US-joe-medium">Deep Male (Joe)</option>
+                  <option value="en_GB-alan-medium">UK Alan (Original)</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider">Female Voice:</span>
+                <select
+                  value={videoAnalystVoice}
+                  disabled={isExportingVideo}
+                  onChange={(e) => setVideoAnalystVoice(e.target.value as DocumentaryAnalystVoiceId)}
+                  className="px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-100 text-[11px] font-medium focus:outline-none focus:border-amber-500 cursor-pointer"
+                  title="Choose the neural voice used for the female analyst narration"
+                >
+                  <option value="en_GB-cori-medium">UK Cori (Default)</option>
+                  <option value="en_GB-cori-high">UK Cori (HQ)</option>
+                  <option value="en_GB-jenny_dioco-medium">UK Jenny</option>
+                  <option value="en_GB-alba-medium">UK Alba (Scottish)</option>
+                  <option value="en_US-hfc_female-medium">Studio Female (HFC)</option>
+                  <option value="en_US-lessac-high">Broadcast Female (Lessac HQ)</option>
+                  <option value="en_US-amy-medium">Warm Female (Amy)</option>
+                </select>
+              </div>
+            </>
           )}
           <div className="flex items-center gap-1.5 ml-auto">
             <span className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider">Title:</span>
@@ -624,6 +645,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         includeAmbientScore: videoAmbientScore,
         includeVoiceCommentary: videoVoiceCommentary,
         leadVoiceId: videoLeadVoice,
+        analystVoiceId: videoAnalystVoice,
         audioContext: unlockedAudioCtx,
         signal: controller.signal,
         onProgress: (info) => setVideoProgress(info),

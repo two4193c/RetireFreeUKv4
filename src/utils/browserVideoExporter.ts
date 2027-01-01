@@ -17,11 +17,30 @@ export type DocumentaryLeadVoiceId =
   | 'en_US-hfc_male-medium';
 
 export const DOCUMENTARY_LEAD_VOICES: ReadonlyArray<{ id: DocumentaryLeadVoiceId; label: string }> = [
-  { id: 'en_GB-northern_english_male-medium', label: 'UK Northern Male (Default)' },
+  { id: 'en_US-hfc_male-medium', label: 'Studio Male (HFC) (Default)' },
+  { id: 'en_GB-northern_english_male-medium', label: 'UK Northern Male' },
   { id: 'en_US-ryan-high', label: 'Broadcast Male (Ryan HQ)' },
   { id: 'en_US-joe-medium', label: 'Deep Male (Joe)' },
-  { id: 'en_US-hfc_male-medium', label: 'Studio Male (HFC)' },
   { id: 'en_GB-alan-medium', label: 'UK Alan (Original)' },
+];
+
+export type DocumentaryAnalystVoiceId =
+  | 'en_GB-cori-medium'
+  | 'en_GB-cori-high'
+  | 'en_GB-jenny_dioco-medium'
+  | 'en_GB-alba-medium'
+  | 'en_US-hfc_female-medium'
+  | 'en_US-lessac-high'
+  | 'en_US-amy-medium';
+
+export const DOCUMENTARY_ANALYST_VOICES: ReadonlyArray<{ id: DocumentaryAnalystVoiceId; label: string }> = [
+  { id: 'en_GB-cori-medium', label: 'UK Cori (Default)' },
+  { id: 'en_GB-cori-high', label: 'UK Cori (HQ)' },
+  { id: 'en_GB-jenny_dioco-medium', label: 'UK Jenny' },
+  { id: 'en_GB-alba-medium', label: 'UK Alba (Scottish)' },
+  { id: 'en_US-hfc_female-medium', label: 'Studio Female (HFC)' },
+  { id: 'en_US-lessac-high', label: 'Broadcast Female (Lessac HQ)' },
+  { id: 'en_US-amy-medium', label: 'Warm Female (Amy)' },
 ];
 
 export interface VideoExportOptions {
@@ -32,6 +51,7 @@ export interface VideoExportOptions {
   includeAmbientScore?: boolean;
   includeVoiceCommentary?: boolean;
   leadVoiceId?: DocumentaryLeadVoiceId;
+  analystVoiceId?: DocumentaryAnalystVoiceId;
   speakLivePreview?: boolean;
   /** Optional AudioContext created synchronously inside the user click handler to guarantee unlocked audio */
   audioContext?: AudioContext | null;
@@ -2797,8 +2817,13 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
 const ttsAudioBytesCache = new Map<string, ArrayBuffer>();
 const MAX_TTS_CACHE_ENTRIES = 64;
 
-function getTtsCacheKey(ch: DocumentaryChapter, leadVoiceId: DocumentaryLeadVoiceId): string {
-  return `${leadVoiceId}:${ch.voiceRole}:${formatTextForSpeech(ch.narrationText)}`;
+function getTtsCacheKey(
+  ch: DocumentaryChapter,
+  leadVoiceId: DocumentaryLeadVoiceId,
+  analystVoiceId: DocumentaryAnalystVoiceId
+): string {
+  const activeVoice = ch.voiceRole === 'analyst' ? analystVoiceId : leadVoiceId;
+  return `${activeVoice}:${ch.voiceRole}:${formatTextForSpeech(ch.narrationText)}`;
 }
 
 function storeTtsCache(key: string, bytes: ArrayBuffer) {
@@ -2854,16 +2879,17 @@ async function synthesizeViaBrowserWasmTts(
   audioCtx: AudioContext,
   chapters: DocumentaryChapter[],
   leadVoiceId: DocumentaryLeadVoiceId,
+  analystVoiceId: DocumentaryAnalystVoiceId,
   signal?: AbortSignal,
   onProgress?: VideoExportOptions['onProgress']
 ): Promise<Array<AudioBuffer | null>> {
   try {
     const tts = await import('@diffusionstudio/vits-web');
-    const leadVoice: DocumentaryLeadVoiceId = leadVoiceId || 'en_GB-northern_english_male-medium';
-    const analystVoice = 'en_GB-cori-medium' as const;
+    const leadVoice: DocumentaryLeadVoiceId = leadVoiceId || 'en_US-hfc_male-medium';
+    const analystVoice: DocumentaryAnalystVoiceId = analystVoiceId || 'en_GB-cori-medium';
     const storedVoices = await tts.stored();
 
-    const ensureVoice = async (vid: DocumentaryLeadVoiceId | typeof analystVoice, label: string): Promise<boolean> => {
+    const ensureVoice = async (vid: DocumentaryLeadVoiceId | DocumentaryAnalystVoiceId, label: string): Promise<boolean> => {
       if (storedVoices.includes(vid)) return true;
       try {
         onProgress?.({
@@ -2898,7 +2924,7 @@ async function synthesizeViaBrowserWasmTts(
     const buffers: Array<AudioBuffer | null> = [];
     for (let i = 0; i < chapters.length; i++) {
       if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
-      const cacheKey = getTtsCacheKey(chapters[i], leadVoice);
+      const cacheKey = getTtsCacheKey(chapters[i], leadVoice, analystVoice);
       const cachedBytes = ttsAudioBytesCache.get(cacheKey);
       if (cachedBytes) {
         try {
@@ -2940,6 +2966,7 @@ async function fetchChapterVoiceBuffers(
   audioCtx: AudioContext,
   chapters: DocumentaryChapter[],
   leadVoiceId: DocumentaryLeadVoiceId,
+  analystVoiceId: DocumentaryAnalystVoiceId,
   signal?: AbortSignal,
   onProgress?: VideoExportOptions['onProgress']
 ): Promise<Array<AudioBuffer | null>> {
@@ -2949,13 +2976,13 @@ async function fetchChapterVoiceBuffers(
   const results: Array<AudioBuffer | null> = new Array(chapters.length).fill(null);
   const missingIndices: number[] = [];
   for (let i = 0; i < chapters.length; i++) {
-    const cached = ttsAudioBytesCache.get(getTtsCacheKey(chapters[i], leadVoiceId));
+    const cached = ttsAudioBytesCache.get(getTtsCacheKey(chapters[i], leadVoiceId, analystVoiceId));
     if (cached) {
       try {
         results[i] = await audioCtx.decodeAudioData(cached.slice(0));
         continue;
       } catch {
-        ttsAudioBytesCache.delete(getTtsCacheKey(chapters[i], leadVoiceId));
+        ttsAudioBytesCache.delete(getTtsCacheKey(chapters[i], leadVoiceId, analystVoiceId));
       }
     }
     missingIndices.push(i);
@@ -2977,7 +3004,7 @@ async function fetchChapterVoiceBuffers(
       const ctype = resp.headers.get('content-type') || '';
       if (!ctype.includes('audio/')) return null;
       const arrBuf = await resp.arrayBuffer();
-      storeTtsCache(getTtsCacheKey(ch, leadVoiceId), arrBuf);
+      storeTtsCache(getTtsCacheKey(ch, leadVoiceId, analystVoiceId), arrBuf);
       return await audioCtx.decodeAudioData(arrBuf.slice(0));
     } catch {
       return null;
@@ -3010,7 +3037,7 @@ async function fetchChapterVoiceBuffers(
   }
 
   // 2. 100% In-Browser WebAssembly Neural TTS (@diffusionstudio/vits-web) — zero backend required
-  return synthesizeViaBrowserWasmTts(audioCtx, chapters, leadVoiceId, signal, onProgress);
+  return synthesizeViaBrowserWasmTts(audioCtx, chapters, leadVoiceId, analystVoiceId, signal, onProgress);
 }
 
 function buildMasterWebAudioTrack(
@@ -3438,8 +3465,9 @@ export async function exportDocumentaryVideoInBrowser(
         percent: 5,
         stage: 'voice',
       });
-      const selectedLeadVoice: DocumentaryLeadVoiceId = options.leadVoiceId || 'en_GB-northern_english_male-medium';
-      voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, selectedLeadVoice, signal, onProgress);
+      const selectedLeadVoice: DocumentaryLeadVoiceId = options.leadVoiceId || 'en_US-hfc_male-medium';
+      const selectedAnalystVoice: DocumentaryAnalystVoiceId = options.analystVoiceId || 'en_GB-cori-medium';
+      voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, selectedLeadVoice, selectedAnalystVoice, signal, onProgress);
     }
   }
 
