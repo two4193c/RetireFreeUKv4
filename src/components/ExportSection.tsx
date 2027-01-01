@@ -149,8 +149,8 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   );
   const estVideoMbps = videoQualityPreset === 'share' ? 2.95 : videoQualityPreset === '720p' ? 6.15 : 10.15;
   const estVideoSizeMb = Math.max(1, Math.round((estVideoDurationSec * estVideoMbps) / 8));
-  const estRenderFactor = videoQualityPreset === 'share' ? 0.14 : videoQualityPreset === '720p' ? 0.22 : 0.42;
-  const estRenderSec = Math.max(5, Math.round(estVideoDurationSec * estRenderFactor + (videoVoiceCommentary ? selectedCatalogItems.length * 0.7 : 0)));
+  const estRenderFactor = videoQualityPreset === 'share' ? 0.10 : videoQualityPreset === '720p' ? 0.13 : 0.28;
+  const estRenderSec = Math.max(4, Math.round(estVideoDurationSec * estRenderFactor + (videoVoiceCommentary ? selectedCatalogItems.length * 0.45 : 0)));
   const fmtDurShort = (sec: number) => {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -394,7 +394,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setVideoQualityPreset('720p')}
               className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === '720p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
             >
-              720p Fast
+              720p Fast (24fps)
             </button>
             <button
               type="button"
@@ -584,10 +584,12 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
     const controller = new AbortController();
     videoAbortRef.current = controller;
     try {
-      const [{ buildDocumentaryPlan }, { exportDocumentaryVideoInBrowser }] = await Promise.all([
+      const [{ buildDocumentaryPlan }, { exportDocumentaryVideoInBrowser, warmDocumentaryAssets }] = await Promise.all([
         import('../utils/documentaryScriptEngine'),
         import('../utils/browserVideoExporter'),
       ]);
+      // Overlap Stage 1 telemetry with scene image + WASM TTS module preloading
+      warmDocumentaryAssets(videoVoiceCommentary);
       const vidTax = taxResult || calculateUKTax(profile, pots);
       const vidProj = projections && projections.length > 0 ? projections : generateProjections(profile, pots, vidTax);
       const horizonAgeVid = getProjectionEndAge(profile);
@@ -652,7 +654,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       handedOffAudioCtx = true;
       const result = await exportDocumentaryVideoInBrowser(docPlan, {
         resolution: videoQualityPreset === '1080p' ? '1080p' : '720p',
-        fps: videoQualityPreset === 'share' ? 24 : 30,
+        fps: videoQualityPreset === '1080p' ? 30 : 24,
         bitrateMbps: videoQualityPreset === 'share' ? 2.8 : videoQualityPreset === '720p' ? 6.0 : 10.0,
         includeSubtitles: videoSubtitles,
         includeAmbientScore: videoAmbientScore,

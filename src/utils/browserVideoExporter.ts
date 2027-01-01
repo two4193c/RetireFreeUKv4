@@ -2864,6 +2864,105 @@ function storeTtsCache(key: string, bytes: ArrayBuffer) {
   ttsAudioCacheBytes += bytes.byteLength;
 }
 
+// Persistent IndexedDB cache for synthesised TTS audio (40 MB LRU) — survives page reloads & resolution switches
+const TTS_IDB_NAME = 'retirefree_tts_cache_v1';
+const TTS_IDB_STORE = 'audio';
+const TTS_IDB_MAX_BYTES = 40 * 1024 * 1024;
+let ttsIdbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openTtsIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (ttsIdbPromise) return ttsIdbPromise;
+  ttsIdbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(TTS_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(TTS_IDB_STORE)) {
+          db.createObjectStore(TTS_IDB_STORE, { keyPath: 'key' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return ttsIdbPromise;
+}
+
+async function idbGetTts(key: string): Promise<ArrayBuffer | null> {
+  try {
+    const db = await openTtsIdb();
+    if (!db) return null;
+    return await new Promise<ArrayBuffer | null>((resolve) => {
+      const tx = db.transaction(TTS_IDB_STORE, 'readonly');
+      const req = tx.objectStore(TTS_IDB_STORE).get(key);
+      req.onsuccess = () => {
+        const row = req.result as { key: string; bytes: ArrayBuffer; ts: number } | undefined;
+        resolve(row?.bytes instanceof ArrayBuffer ? row.bytes : null);
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function idbPutTts(key: string, bytes: ArrayBuffer): Promise<void> {
+  try {
+    const db = await openTtsIdb();
+    if (!db) return;
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(TTS_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(TTS_IDB_STORE);
+      store.put({ key, bytes, size: bytes.byteLength, ts: Date.now() });
+      // Prune oldest entries if cache exceeds 40 MB
+      const allReq = store.getAll();
+      allReq.onsuccess = () => {
+        const rows = (allReq.result as Array<{ key: string; size?: number; bytes?: ArrayBuffer; ts?: number }>) || [];
+        let total = rows.reduce((s, r) => s + (r.size ?? r.bytes?.byteLength ?? 0), 0);
+        if (total > TTS_IDB_MAX_BYTES) {
+          rows.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+          for (const r of rows) {
+            if (total <= TTS_IDB_MAX_BYTES * 0.85) break;
+            if (r.key === key) continue;
+            store.delete(r.key);
+            total -= r.size ?? r.bytes?.byteLength ?? 0;
+          }
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore storage quota / private-mode errors
+  }
+}
+
+/**
+ * Warms the WASM TTS module, IndexedDB cache, and scene image HTTP cache in parallel
+ * while Stage 1 Monte Carlo telemetry is still running.
+ */
+export function warmDocumentaryAssets(
+  includeVoiceCommentary: boolean = true
+): void {
+  if (typeof window === 'undefined') return;
+  openTtsIdb().catch(() => {});
+  if (includeVoiceCommentary) {
+    import('@diffusionstudio/vits-web').catch(() => {});
+  }
+  (Object.values(IMAGE_FILES) as string[]).forEach((relPath) => {
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.src = resolveDocumentaryImageUrl(relPath);
+    } catch {
+      // ignore
+    }
+  });
+}
+
 /**
  * Yields cleanly to the browser event loop via MessageChannel, which Chrome does NOT
  * throttle to 1,000ms in backgrounded tabs (unlike setTimeout(0)).
@@ -2901,22 +3000,22 @@ function createZeroThrottleYield(): { yieldFrame: () => Promise<void>; close: ()
 
 // Chapters whose chart visuals settle cleanly after a sweep progress threshold (only progress bar + subtitles change afterwards)
 const STATIC_CHART_THRESHOLD: Partial<Record<DocumentaryChapter['kind'], number>> = {
-  chart_starting_assets: 0.78,
-  chart_dashboard: 0.72,
-  chart_bridge: 0.90,
-  chart_optimiser: 0.78,
-  chart_streamgraph: 0.88,
-  chart_consumption_mix: 0.82,
-  chart_pot_balances: 0.90,
-  chart_tax_lsa: 0.88,
-  chart_swr: 0.90,
-  chart_p50_spending: 0.90,
-  chart_severity: 0.80,
-  chart_historic: 0.92,
-  chart_fan: 0.92,
-  chart_survivor_iht: 0.84,
-  chart_roadmap: 0.82,
-  disclaimer: 0.58,
+  chart_starting_assets: 0.65,
+  chart_dashboard: 0.60,
+  chart_bridge: 0.78,
+  chart_optimiser: 0.66,
+  chart_streamgraph: 0.76,
+  chart_consumption_mix: 0.68,
+  chart_pot_balances: 0.78,
+  chart_tax_lsa: 0.75,
+  chart_swr: 0.78,
+  chart_p50_spending: 0.78,
+  chart_severity: 0.66,
+  chart_historic: 0.80,
+  chart_fan: 0.80,
+  chart_survivor_iht: 0.72,
+  chart_roadmap: 0.70,
+  disclaimer: 0.50,
 };
 
 async function synthesizeViaBrowserWasmTts(
@@ -2961,44 +3060,76 @@ async function synthesizeViaBrowserWasmTts(
       }
     };
 
-    await ensureVoice(leadVoice, 'Host');
-    const hasAnalystVoice = chapters.some((c) => c.voiceRole === 'analyst')
-      ? await ensureVoice(analystVoice, 'Analyst')
-      : false;
+    const needsAnalyst = chapters.some((c) => c.voiceRole === 'analyst');
+    const [, hasAnalystVoice] = await Promise.all([
+      ensureVoice(leadVoice, 'Host'),
+      needsAnalyst ? ensureVoice(analystVoice, 'Analyst') : Promise.resolve(false),
+    ]);
 
-    const buffers: Array<AudioBuffer | null> = [];
+    const buffers: Array<AudioBuffer | null> = new Array(chapters.length).fill(null);
+    const hostIndices: number[] = [];
+    const analystIndices: number[] = [];
+    let completedCount = 0;
+
+    // Pre-hydrate from memory or IndexedDB cache first
     for (let i = 0; i < chapters.length; i++) {
       if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
       const cacheKey = getTtsCacheKey(chapters[i], leadVoice, analystVoice);
-      const cachedBytes = getTtsCacheEntry(cacheKey);
+      let cachedBytes = getTtsCacheEntry(cacheKey);
+      if (!cachedBytes) {
+        const idbBytes = await idbGetTts(cacheKey);
+        if (idbBytes) {
+          storeTtsCache(cacheKey, idbBytes);
+          cachedBytes = idbBytes;
+        }
+      }
       if (cachedBytes) {
         try {
-          buffers.push(await audioCtx.decodeAudioData(cachedBytes.slice(0)));
+          buffers[i] = await audioCtx.decodeAudioData(cachedBytes.slice(0));
+          completedCount++;
           continue;
         } catch {
           deleteTtsCacheEntry(cacheKey);
         }
       }
-      onProgress?.({
-        chapterIndex: i + 1,
-        totalChapters: chapters.length,
-        chapterTitle: `Synthesising voiceover (${i + 1}/${chapters.length}): ${chapters[i].title}`,
-        percent: Math.min(28, 18 + Math.round(((i + 1) / Math.max(1, chapters.length)) * 10)),
-        stage: 'voice',
-      });
-      try {
-        const cleanText = formatTextForSpeech(chapters[i].narrationText);
-        const voiceId = chapters[i].voiceRole === 'analyst' && hasAnalystVoice ? analystVoice : leadVoice;
-        const wavBlob = await tts.predict({ text: cleanText, voiceId });
-        const arrBuf = await wavBlob.arrayBuffer();
-        storeTtsCache(cacheKey, arrBuf);
-        const decoded = await audioCtx.decodeAudioData(arrBuf.slice(0));
-        buffers.push(decoded);
-      } catch (chapterErr) {
-        console.warn(`Browser WASM TTS failed for chapter ${i + 1}:`, chapterErr);
-        buffers.push(null);
+      if (chapters[i].voiceRole === 'analyst' && hasAnalystVoice) {
+        analystIndices.push(i);
+      } else {
+        hostIndices.push(i);
       }
     }
+
+    // Synthesise Host & Analyst voices in 2 parallel model lanes (up to ~2x faster cold start)
+    const runVoiceLane = async (indices: number[], voiceId: DocumentaryLeadVoiceId | DocumentaryAnalystVoiceId) => {
+      for (const i of indices) {
+        if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
+        const cacheKey = getTtsCacheKey(chapters[i], leadVoice, analystVoice);
+        try {
+          const cleanText = formatTextForSpeech(chapters[i].narrationText);
+          const wavBlob = await tts.predict({ text: cleanText, voiceId });
+          const arrBuf = await wavBlob.arrayBuffer();
+          storeTtsCache(cacheKey, arrBuf);
+          idbPutTts(cacheKey, arrBuf).catch(() => {});
+          buffers[i] = await audioCtx.decodeAudioData(arrBuf.slice(0));
+        } catch (chapterErr) {
+          console.warn(`Browser WASM TTS failed for chapter ${i + 1}:`, chapterErr);
+          buffers[i] = null;
+        }
+        completedCount++;
+        onProgress?.({
+          chapterIndex: completedCount,
+          totalChapters: chapters.length,
+          chapterTitle: `Synthesising voiceover (${completedCount}/${chapters.length}): ${chapters[i].title}`,
+          percent: Math.min(28, 18 + Math.round((completedCount / Math.max(1, chapters.length)) * 10)),
+          stage: 'voice',
+        });
+      }
+    };
+
+    await Promise.all([
+      runVoiceLane(hostIndices, leadVoice),
+      runVoiceLane(analystIndices, analystVoice),
+    ]);
     return buffers;
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
@@ -3017,12 +3148,19 @@ async function fetchChapterVoiceBuffers(
 ): Promise<Array<AudioBuffer | null>> {
   if (chapters.length === 0) return [];
 
-  // 0. Check in-memory TTS cache first — instant decode when chapters are unchanged
+  // 0. Check in-memory & persistent IndexedDB TTS caches first — instant decode when chapters are unchanged
   const results: Array<AudioBuffer | null> = new Array(chapters.length).fill(null);
   const missingIndices: number[] = [];
   for (let i = 0; i < chapters.length; i++) {
     const cacheKey = getTtsCacheKey(chapters[i], leadVoiceId, analystVoiceId);
-    const cached = getTtsCacheEntry(cacheKey);
+    let cached = getTtsCacheEntry(cacheKey);
+    if (!cached) {
+      const idbBytes = await idbGetTts(cacheKey);
+      if (idbBytes) {
+        storeTtsCache(cacheKey, idbBytes);
+        cached = idbBytes;
+      }
+    }
     if (cached) {
       try {
         results[i] = await audioCtx.decodeAudioData(cached.slice(0));
@@ -3050,7 +3188,9 @@ async function fetchChapterVoiceBuffers(
       const ctype = resp.headers.get('content-type') || '';
       if (!ctype.includes('audio/')) return null;
       const arrBuf = await resp.arrayBuffer();
-      storeTtsCache(getTtsCacheKey(ch, leadVoiceId, analystVoiceId), arrBuf);
+      const apiCacheKey = getTtsCacheKey(ch, leadVoiceId, analystVoiceId);
+      storeTtsCache(apiCacheKey, arrBuf);
+      idbPutTts(apiCacheKey, arrBuf).catch(() => {});
       return await audioCtx.decodeAudioData(arrBuf.slice(0));
     } catch (err) {
       if (signal?.aborted || (err as Error)?.name === 'AbortError') throw err;
@@ -3163,13 +3303,13 @@ function buildMasterWebAudioTrack(
 async function renderOfflineMasterAudio(
   totalDurationSec: number,
   includeAmbientScore: boolean,
-  voiceTimeline: Array<{ startSec: number; buffer: AudioBuffer | null }>
+  voiceTimeline: Array<{ startSec: number; buffer: AudioBuffer | null }>,
+  sampleRate: 32000 | 44100 | 48000 = 44100
 ): Promise<AudioBuffer | null> {
   if (typeof OfflineAudioContext === 'undefined') return null;
   const hasAnyVoice = voiceTimeline.some((v) => v.buffer !== null);
   if (!includeAmbientScore && !hasAnyVoice) return null;
 
-  const sampleRate = 48000;
   const totalSamples = Math.max(sampleRate, Math.ceil((totalDurationSec + 0.25) * sampleRate));
   const offline = new OfflineAudioContext(2, totalSamples, sampleRate);
 
@@ -3284,7 +3424,9 @@ async function encodeOfflineAudioChunks(
       },
     });
 
+    let audioZeroThrottle: { yieldFrame: () => Promise<void>; close: () => void } | null = null;
     try {
+      audioZeroThrottle = createZeroThrottleYield();
       audioEncoder.configure({
         codec: cand.webCodec,
         sampleRate: mixedAudio.sampleRate,
@@ -3314,8 +3456,8 @@ async function encodeOfflineAudioChunks(
         });
         audioEncoder.encode(audioData);
         audioData.close();
-        if (audioEncoder.encodeQueueSize > 32) {
-          await new Promise((r) => setTimeout(r, 4));
+        while (audioEncoder.encodeQueueSize > 32) {
+          await audioZeroThrottle.yieldFrame();
         }
       }
       await audioEncoder.flush();
@@ -3327,6 +3469,7 @@ async function encodeOfflineAudioChunks(
       if ((err as Error)?.name === 'AbortError') throw err;
       console.warn(`[WebCodecs AudioEncoder] ${cand.webCodec} (${cand.bitrate}bps) failed, trying next codec:`, err);
     } finally {
+      audioZeroThrottle?.close();
       try {
         audioEncoder.close();
       } catch {
@@ -3344,7 +3487,11 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   fps: number;
   bitrateMbps?: number;
   totalDurationSec: number;
-  renderAt: (elapsedSec: number, frameMeta?: { currentFrame: number; totalFrames: number; etaSeconds?: number }) => void;
+  renderAt: (
+    elapsedSec: number,
+    frameMeta?: { currentFrame: number; totalFrames: number; etaSeconds?: number },
+    prevStaticKey?: string | null
+  ) => { reused: boolean; staticReuseKey: string | null };
   preEncodedAudio: PreEncodedAudioTrack | null;
   hardwareAcceleration?: HardwareAcceleration;
   signal?: AbortSignal;
@@ -3374,8 +3521,11 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   ];
   let chosenVideoConfig: VideoEncoderConfig | null = null;
   for (const cand of codecCandidates) {
-    // Try quality VBR first, then minimal config
+    // Prefer low-latency hardware mode for maximum encode speed, then quality VBR, then minimal config
     const configs: VideoEncoderConfig[] = [
+      ...(hardwareAcceleration === 'prefer-hardware'
+        ? [{ codec: cand, width, height, bitrate, framerate: fps, hardwareAcceleration, bitrateMode: 'variable' as const, latencyMode: 'realtime' as const }]
+        : []),
       { codec: cand, width, height, bitrate, framerate: fps, hardwareAcceleration, bitrateMode: 'variable', latencyMode: 'quality' },
       { codec: cand, width, height, bitrate, framerate: fps, hardwareAcceleration },
     ];
@@ -3419,19 +3569,22 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   videoEncoder.configure(chosenVideoConfig);
 
   let zeroThrottle: { yieldFrame: () => Promise<void>; close: () => void } | null = null;
+  let cachedStaticVideoFrame: VideoFrame | null = null;
+  let prevStaticKey: string | null = null;
   try {
-    // 1. Mux pre-encoded 48kHz stereo audio track cleanly
+    // 1. Mux pre-encoded stereo audio track cleanly
     if (preEncodedAudio) {
       for (const item of preEncodedAudio.chunks) {
         muxer.addAudioChunk(item.chunk, item.meta);
       }
     }
 
-    // 2. Deterministically render & encode every single frame at exact CFR
+    // 2. Deterministically render & encode every single frame at exact CFR (with zero-copy VideoFrame reuse on static holds)
     zeroThrottle = createZeroThrottleYield();
     const { yieldFrame } = zeroThrottle;
     const totalFrames = Math.max(1, Math.ceil(totalDurationSec * fps));
     const frameDurUs = Math.round(1_000_000 / fps);
+    const keyFrameInterval = fps * 4;
     const encodeStartPerf = performance.now();
     for (let f = 0; f < totalFrames; f++) {
       if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
@@ -3444,18 +3597,39 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
         const fpsRate = f / Math.max(0.05, wallSec);
         etaSeconds = Math.max(0, Math.round((totalFrames - f) / Math.max(1, fpsRate)));
       }
-      renderAt(elapsedSec, { currentFrame: f + 1, totalFrames, etaSeconds });
-      const frame = new VideoFrame(canvas, {
-        timestamp: Math.round((f * 1_000_000) / fps),
-        duration: frameDurUs,
-      });
-      videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
+      const renderRes = renderAt(elapsedSec, { currentFrame: f + 1, totalFrames, etaSeconds }, prevStaticKey);
+      const timestamp = Math.round((f * 1_000_000) / fps);
+      let frame: VideoFrame;
+      if (renderRes.reused && cachedStaticVideoFrame) {
+        try {
+          frame = new VideoFrame(cachedStaticVideoFrame, { timestamp, duration: frameDurUs });
+        } catch {
+          frame = new VideoFrame(canvas, { timestamp, duration: frameDurUs });
+        }
+      } else {
+        frame = new VideoFrame(canvas, { timestamp, duration: frameDurUs });
+        if (cachedStaticVideoFrame) {
+          cachedStaticVideoFrame.close();
+          cachedStaticVideoFrame = null;
+        }
+        if (renderRes.staticReuseKey !== null) {
+          try {
+            cachedStaticVideoFrame = frame.clone();
+            prevStaticKey = renderRes.staticReuseKey;
+          } catch {
+            prevStaticKey = null;
+          }
+        } else {
+          prevStaticKey = null;
+        }
+      }
+      videoEncoder.encode(frame, { keyFrame: f % keyFrameInterval === 0 });
       frame.close();
 
       while (videoEncoder.encodeQueueSize > 20) {
         await yieldFrame();
       }
-      if (f % 12 === 0) {
+      if (f % 16 === 0) {
         await yieldFrame();
       }
     }
@@ -3465,6 +3639,14 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
     muxer.finalize();
     return new Blob([target.buffer], { type: 'video/mp4' });
   } finally {
+    if (cachedStaticVideoFrame) {
+      try {
+        cachedStaticVideoFrame.close();
+      } catch {
+        // ignore
+      }
+      cachedStaticVideoFrame = null;
+    }
     zeroThrottle?.close();
     try {
       videoEncoder.close();
@@ -3555,7 +3737,7 @@ export async function exportDocumentaryVideoInBrowser(
   let outH = resolution === '1080p' ? 1080 : 720;
   canvas.width = outW;
   canvas.height = outH;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('Unable to acquire 2D canvas context.');
   let scaleFactor = outW / 1920;
 
@@ -3597,9 +3779,32 @@ export async function exportDocumentaryVideoInBrowser(
   let lastReportedPct = -1;
   let lastReportedChapter = -1;
 
-  const renderAt = (elapsedSec: number, frameMeta?: { currentFrame: number; totalFrames: number; etaSeconds?: number }) => {
+  const getActiveSubtitleStateKey = (cues: CaptionCue[], chElapsedSec: number): string => {
+    if (!includeSubtitles || !cues.length) return 'none';
+    const firstStart = cues[0].startSec;
+    const lastEnd = cues[cues.length - 1].endSec;
+    const appearSec = Math.max(0, firstStart - 0.12);
+    const holdEndSec = lastEnd + 0.45;
+    if (chElapsedSec < appearSec || chElapsedSec > holdEndSec + 0.25) return 'off';
+    // During 0.18s fade-in or 0.25s fade-out, subtitle alpha animates per-frame -> do not reuse
+    if (chElapsedSec < appearSec + 0.18 || chElapsedSec > holdEndSec) return `fade:${Math.round(chElapsedSec * 30)}`;
+    let activeIdx = 0;
+    for (let i = 0; i < cues.length; i++) {
+      if (chElapsedSec >= cues[i].startSec - 0.04) activeIdx = i;
+      else break;
+    }
+    return `cue:${activeIdx}`;
+  };
+
+  const renderAt = (
+    elapsedSec: number,
+    frameMeta?: { currentFrame: number; totalFrames: number; etaSeconds?: number },
+    prevStaticKey?: string | null
+  ): { reused: boolean; staticReuseKey: string | null } => {
     const globalProg = clamp01(elapsedSec / Math.max(0.1, totalDurationSec));
     const { index, chapter, chapterElapsedSec, localProg } = getChapterAtElapsed(elapsedSec);
+    let staticReuseKey: string | null = null;
+    let reused = false;
 
     if (lastRenderedChapterIdx >= 0 && index !== lastRenderedChapterIdx && prevCtx) {
       prevCtx.clearRect(0, 0, outW, outH);
@@ -3629,19 +3834,29 @@ export async function exportDocumentaryVideoInBrowser(
     const inXfade = xfadeElapsed >= 0 && xfadeElapsed < XFADE_SEC;
 
     if (staticThresh !== undefined && localProg >= staticThresh && !inXfade && staticChartCtx) {
+      const subKey = getActiveSubtitleStateKey(chapterCaptionCues[index] || [], chapterElapsedSec);
+      const progBucket = Math.floor(globalProg * 384);
+      const candidateKey = subKey.startsWith('fade:') ? null : `${index}:${subKey}:${progBucket}`;
       if (staticCachedChapterIdx === index) {
-        // Fast path: blit cached finished chart bitmap and only redraw bottom progress bar + subtitles
-        ctx.drawImage(staticChartCanvas, 0, 0);
-        ctx.save();
-        ctx.scale(scaleFactor, scaleFactor);
-        ctx.fillStyle = '#162036';
-        ctx.fillRect(0, 1072, 1920, 8);
-        ctx.fillStyle = PAL.gold;
-        ctx.fillRect(0, 1072, Math.round(1920 * globalProg), 8);
-        if (includeSubtitles) {
-          drawSubtitles(ctx, chapterCaptionCues[index] || [], chapterElapsedSec);
+        if (candidateKey !== null && prevStaticKey === candidateKey) {
+          // Zero-copy fast path: identical static chart + identical subtitle + identical progress bucket -> skip canvas blit
+          reused = true;
+          staticReuseKey = candidateKey;
+        } else {
+          // Fast path: blit cached finished chart bitmap and only redraw bottom progress bar + subtitles
+          ctx.drawImage(staticChartCanvas, 0, 0);
+          ctx.save();
+          ctx.scale(scaleFactor, scaleFactor);
+          ctx.fillStyle = '#162036';
+          ctx.fillRect(0, 1072, 1920, 8);
+          ctx.fillStyle = PAL.gold;
+          ctx.fillRect(0, 1072, Math.round(1920 * globalProg), 8);
+          if (includeSubtitles) {
+            drawSubtitles(ctx, chapterCaptionCues[index] || [], chapterElapsedSec);
+          }
+          ctx.restore();
+          staticReuseKey = candidateKey;
         }
-        ctx.restore();
       } else {
         // Render finished chart once without subtitles, cache it, then draw subtitles on top
         ctx.save();
@@ -3760,17 +3975,19 @@ export async function exportDocumentaryVideoInBrowser(
         etaSeconds: frameMeta?.etaSeconds,
       });
     }
+    return { reused, staticReuseKey };
   };
 
   const voiceChaptersCount = voiceBuffers.filter((b) => b !== null).length;
 
-  // PRIMARY PATH: Deterministic 30.000fps Constant-Frame-Rate WebCodecs H.264/AAC MP4 (zero dropped frames, works even in background tabs!)
+  // PRIMARY PATH: Deterministic Constant-Frame-Rate WebCodecs H.264/AAC MP4 (zero dropped frames, works even in background tabs!)
   // Automatically retries software OpenH264 and 720p step-down before ever falling back to real-time MediaRecorder.
   let webCodecsError: string | undefined;
   if (typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined') {
     let preEncodedAudio: PreEncodedAudioTrack | null = null;
     try {
-      const mixedAudio = await renderOfflineMasterAudio(totalDurationSec, includeAmbientScore, voiceTimeline);
+      const audioSampleRate = resolution === '1080p' ? 44100 : 32000;
+      const mixedAudio = await renderOfflineMasterAudio(totalDurationSec, includeAmbientScore, voiceTimeline, audioSampleRate);
       preEncodedAudio = await encodeOfflineAudioChunks(mixedAudio, signal);
     } catch (audioMixErr) {
       if ((audioMixErr as Error)?.name === 'AbortError') throw audioMixErr;
