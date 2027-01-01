@@ -111,6 +111,7 @@ export function buildIndividualIsaSubscriptionLedger(
       const sAge = c.startAge ?? oCur;
       const eAge = Math.min(c.endAge ?? (oRet - 1), oRet - 1);
       for (let a = sAge; a <= eAge; a++) {
+        if (isLisa && a >= 50) continue;
         const y = baseYr + Math.max(0, a - oCur);
         const acc = getAcc(`${y}/${String(y + 1).slice(-2)}`, member);
         const ann = (c.grossAmount || 0) * 12;
@@ -140,22 +141,60 @@ export function buildIndividualIsaSubscriptionLedger(
     }
   }
 
-  // 4. Crystallisation Tranche PCLS -> ISA
-  for (const tr of (profile.crystallisationTranches || []).filter((x) => x.enabled !== false)) {
-    const r = rows.find((p) => p.age === tr.age);
-    const actPcls = Math.round((r?.primaryCrystallisedThisYear ?? 0) * ((tr.pclsPercent ?? 25) / 100));
-    if (actPcls <= 0) continue;
-    const y = baseYr + Math.max(0, tr.age - currentAge);
-    const ty = `${y}/${String(y + 1).slice(-2)}`;
-    let rem = actPcls;
-    for (const s of tr.splits || []) {
-      const amt = Math.min(rem, s.mode === 'percentage' ? Math.round((s.value / 100) * actPcls) : s.value);
-      rem -= amt;
-      if (amt <= 0) continue;
-      if (s.pot === 'stocks_and_shares_isa' || s.pot === 'cash_isa') getAcc(ty, 'Primary').pclsToIsa += amt;
-      if (s.pot === 'partner_stocks_and_shares_isa' || s.pot === 'partner_cash_isa') getAcc(ty, 'Partner').pclsToIsa += amt;
+  // 4. Crystallisation Tranche PCLS -> ISA (Primary + Partner, recurring-aware, pro-rated per age to prevent double-counting)
+  const auditTranchesForOwner = (isPartnerOwner: boolean) => {
+    const ownerTranches = (
+      isPartnerOwner
+        ? (profile.partnerCrystallisationTranches && profile.partnerCrystallisationTranches.length > 0
+            ? profile.partnerCrystallisationTranches
+            : (profile.crystallisationTranches || []).filter((x) => x.owner === 'partner'))
+        : (profile.crystallisationTranches || []).filter((x) => (x.owner || 'primary') !== 'partner')
+    ).filter((x) => x.enabled !== false);
+    const byAge = new Map<number, typeof ownerTranches>();
+    for (const tr of ownerTranches) {
+      const startAge = tr.age;
+      const endAge = tr.frequency === 'recurring' ? Math.max(tr.age, tr.endAge ?? tr.age) : tr.age;
+      for (let a = startAge; a <= endAge; a++) {
+        const list = byAge.get(a) || [];
+        list.push(tr);
+        byAge.set(a, list);
+      }
     }
-  }
+    const partnerAgeDelta = partnerCurrentAge - currentAge;
+    const oCur = isPartnerOwner ? partnerCurrentAge : currentAge;
+    const defaultMember: 'Primary' | 'Partner' = isPartnerOwner ? 'Partner' : 'Primary';
+    for (const [ownerAge, tranchesAtAge] of byAge.entries()) {
+      const r = isPartnerOwner
+        ? rows.find((p) => p.age + partnerAgeDelta === ownerAge)
+        : rows.find((p) => p.age === ownerAge);
+      const executedCryst = isPartnerOwner ? (r?.partnerCrystallisedThisYear ?? 0) : (r?.primaryCrystallisedThisYear ?? 0);
+      if (executedCryst <= 0) continue;
+      const totalPlannedAtAge = tranchesAtAge.reduce((sum, t) => sum + Math.max(0, t.amount || 0), 0);
+      const y = baseYr + Math.max(0, ownerAge - oCur);
+      const ty = `${y}/${String(y + 1).slice(-2)}`;
+      for (const tr of tranchesAtAge) {
+        const shareCryst = totalPlannedAtAge > 0
+          ? executedCryst * (Math.max(0, tr.amount || 0) / totalPlannedAtAge)
+          : executedCryst / tranchesAtAge.length;
+        const actPcls = Math.round(shareCryst * ((tr.pclsPercent ?? 25) / 100));
+        if (actPcls <= 0) continue;
+        if (tr.splits && tr.splits.length > 0) {
+          let rem = actPcls;
+          for (const s of tr.splits) {
+            const amt = Math.min(rem, s.mode === 'percentage' ? Math.round((s.value / 100) * actPcls) : s.value);
+            rem -= amt;
+            if (amt <= 0) continue;
+            if (s.pot === 'stocks_and_shares_isa' || s.pot === 'cash_isa') getAcc(ty, defaultMember).pclsToIsa += amt;
+            if (s.pot === 'partner_stocks_and_shares_isa' || s.pot === 'partner_cash_isa') getAcc(ty, 'Partner').pclsToIsa += amt;
+          }
+        } else if (tr.targetPot === 'stocks_and_shares_isa' || tr.targetPot === 'cash_isa') {
+          getAcc(ty, defaultMember).pclsToIsa += actPcls;
+        }
+      }
+    }
+  };
+  auditTranchesForOwner(false);
+  if (profile.isCouplePlanning) auditTranchesForOwner(true);
 
   return Array.from(map.values())
     .map((a) => {
@@ -554,6 +593,7 @@ export function runPlanAuditAssertions(
       const sAge = c.startAge ?? oCur;
       const eAge = Math.min(c.endAge ?? (oRet - 1), oRet - 1);
       for (let a = sAge; a <= eAge; a++) {
+        if (isLisa && a >= 50) continue;
         const y = baseYr + Math.max(0, a - oCur);
         addIsa(`${y}/${String(y + 1).slice(-2)}`, owner, (c.grossAmount || 0) * 12, isLisa);
       }
@@ -573,21 +613,59 @@ export function runPlanAuditAssertions(
       addIsa(`${tyStart}/${String(tyStart + 1).slice(-2)}`, owner, t.amount || 0, t.destinationPot === 'lisa');
     }
   }
-  for (const tr of (profile.crystallisationTranches || []).filter((x) => x.enabled !== false)) {
-    const r = rows.find((p) => p.age === tr.age);
-    const actPcls = Math.round((r?.primaryCrystallisedThisYear ?? 0) * ((tr.pclsPercent ?? 25) / 100));
-    if (actPcls <= 0) continue;
-    const y = baseYr + Math.max(0, tr.age - currentAge);
-    const ty = `${y}/${String(y + 1).slice(-2)}`;
-    let rem = actPcls;
-    for (const s of tr.splits || []) {
-      const amt = Math.min(rem, s.mode === 'percentage' ? Math.round((s.value / 100) * actPcls) : s.value);
-      rem -= amt;
-      if (amt <= 0) continue;
-      if (s.pot === 'stocks_and_shares_isa' || s.pot === 'cash_isa') addIsa(ty, 'Primary', amt, false);
-      if (s.pot === 'partner_stocks_and_shares_isa' || s.pot === 'partner_cash_isa') addIsa(ty, 'Partner', amt, false);
+  const auditTranchesA3 = (isPartnerOwner: boolean) => {
+    const ownerTranches = (
+      isPartnerOwner
+        ? (profile.partnerCrystallisationTranches && profile.partnerCrystallisationTranches.length > 0
+            ? profile.partnerCrystallisationTranches
+            : (profile.crystallisationTranches || []).filter((x) => x.owner === 'partner'))
+        : (profile.crystallisationTranches || []).filter((x) => (x.owner || 'primary') !== 'partner')
+    ).filter((x) => x.enabled !== false);
+    const byAge = new Map<number, typeof ownerTranches>();
+    for (const tr of ownerTranches) {
+      const startAge = tr.age;
+      const endAge = tr.frequency === 'recurring' ? Math.max(tr.age, tr.endAge ?? tr.age) : tr.age;
+      for (let a = startAge; a <= endAge; a++) {
+        const list = byAge.get(a) || [];
+        list.push(tr);
+        byAge.set(a, list);
+      }
     }
-  }
+    const partnerAgeDelta = partnerCurrentAge - currentAge;
+    const oCur = isPartnerOwner ? partnerCurrentAge : currentAge;
+    const defaultOwner = isPartnerOwner ? 'Partner' : 'Primary';
+    for (const [ownerAge, tranchesAtAge] of byAge.entries()) {
+      const r = isPartnerOwner
+        ? rows.find((p) => p.age + partnerAgeDelta === ownerAge)
+        : rows.find((p) => p.age === ownerAge);
+      const executedCryst = isPartnerOwner ? (r?.partnerCrystallisedThisYear ?? 0) : (r?.primaryCrystallisedThisYear ?? 0);
+      if (executedCryst <= 0) continue;
+      const totalPlannedAtAge = tranchesAtAge.reduce((sum, t) => sum + Math.max(0, t.amount || 0), 0);
+      const y = baseYr + Math.max(0, ownerAge - oCur);
+      const ty = `${y}/${String(y + 1).slice(-2)}`;
+      for (const tr of tranchesAtAge) {
+        const shareCryst = totalPlannedAtAge > 0
+          ? executedCryst * (Math.max(0, tr.amount || 0) / totalPlannedAtAge)
+          : executedCryst / tranchesAtAge.length;
+        const actPcls = Math.round(shareCryst * ((tr.pclsPercent ?? 25) / 100));
+        if (actPcls <= 0) continue;
+        if (tr.splits && tr.splits.length > 0) {
+          let rem = actPcls;
+          for (const s of tr.splits) {
+            const amt = Math.min(rem, s.mode === 'percentage' ? Math.round((s.value / 100) * actPcls) : s.value);
+            rem -= amt;
+            if (amt <= 0) continue;
+            if (s.pot === 'stocks_and_shares_isa' || s.pot === 'cash_isa') addIsa(ty, defaultOwner, amt, false);
+            if (s.pot === 'partner_stocks_and_shares_isa' || s.pot === 'partner_cash_isa') addIsa(ty, 'Partner', amt, false);
+          }
+        } else if (tr.targetPot === 'stocks_and_shares_isa' || tr.targetPot === 'cash_isa') {
+          addIsa(ty, defaultOwner, actPcls, false);
+        }
+      }
+    }
+  };
+  auditTranchesA3(false);
+  if (profile.isCouplePlanning) auditTranchesA3(true);
   let maxIsaUsed = 0;
   let breachIsaKey = '';
   for (const [k, v] of isaUsage.entries()) {

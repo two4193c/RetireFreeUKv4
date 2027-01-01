@@ -1,8 +1,8 @@
 import { UserProfile, InvestmentPots, TaxCalculationResult } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 import { parseTransferYear } from './potTransferUtils';
-import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, getTaxBandInflationMultiplier, calculateUKStampDuty, getDrawdownStrategyForAge } from './ukTaxEngine';
-import { getTargetIncomeForAge, getActualSpendingTargetForAge, getProtectedCashBufferForAge, isEssentialFloorInflationLinked } from './projectionEngine';
+import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, computeRegularEmployeePensionNetOutgoings, getTaxBandInflationMultiplier, calculateUKStampDuty, getDrawdownStrategyForAge } from './ukTaxEngine';
+import { getTargetIncomeForAge, getActualSpendingTargetForAge, getEssentialFloorForAge, getProtectedCashBufferForAge, isEssentialFloorInflationLinked } from './projectionEngine';
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL, TRIPLE_LOCK_MIN_FLOOR, LISA_PENALTY_FREE_AGE, LISA_EARLY_WITHDRAWAL_PENALTY } from '../config/ukTaxRates';
 import { HISTORIC_MARKET_DATA, getHistoricSequence, HistoricYearData } from '../data/historicMarketData';
 import { getPotFeePercent } from './assetAllocation';
@@ -1797,7 +1797,19 @@ export function runHistoricModelingSimulation(
         const isScotPri = profile.taxRegion === 'scotland';
         const isScotPart = (profile.partnerTaxRegion || profile.taxRegion) === 'scotland';
 
-        const { tax: priGiTax } = computeIncomeTaxOnAmount(primaryGuaranteedIncome / inflMultGI, isScotPri, profile.customTaxBands);
+        const transGrossPayHist = primaryTransitionWorkFrac > 0 ? (taxEvalProfile.grossAnnualSalary || 0) * primaryTransitionWorkFrac : 0;
+        const transSalarySacHist = primaryTransitionWorkFrac > 0 && primaryTaxThisYr
+          ? Math.max(0, (taxEvalProfile.grossAnnualSalary || 0) - (primaryTaxThisYr.effectiveGrossIncomeAfterSacrifice ?? (taxEvalProfile.grossAnnualSalary || 0))) * primaryTransitionWorkFrac
+          : 0;
+        const h1TaxablePayHist = primaryTransitionWorkFrac > 0 ? Math.max(0, transGrossPayHist - transSalarySacHist) : 0;
+
+        const priGiTax = h1TaxablePayHist > 0
+          ? Math.max(
+              0,
+              computeIncomeTaxOnAmount((h1TaxablePayHist + primaryGuaranteedIncome) / inflMultGI, isScotPri, profile.customTaxBands).tax -
+              computeIncomeTaxOnAmount(h1TaxablePayHist / inflMultGI, isScotPri, profile.customTaxBands).tax
+            )
+          : computeIncomeTaxOnAmount(primaryGuaranteedIncome / inflMultGI, isScotPri, profile.customTaxBands).tax;
         let partGiTax = 0;
         if (profile.isCouplePlanning && !partnerDead && partnerGuaranteedIncome > 0) {
           const { tax: partTotalTax } = computeIncomeTaxOnAmount((partnerWorkingGrossSalary + partnerGuaranteedIncome) / inflMultGI, isScotPart, profile.customTaxBands);
@@ -1842,9 +1854,7 @@ export function runHistoricModelingSimulation(
               : (netBasePortfolioNeed / anchorWealth);
           } else if (initialWithdrawalRate > 0 && rawTotalWealth > 0) {
             const netCurrentPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedForGk);
-            const rawFloorBase = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
-              ? profile.essentialRetirementIncomeAnnual
-              : Math.round(baseSpendingTarget * 0.65);
+            const rawFloorBase = getEssentialFloorForAge(profile, age);
             const rawFloor = isEssentialFloorInflationLinked(profile)
               ? rawFloorBase
               : rawFloorBase / Math.max(0.01, incomeIncreaseFactor);
@@ -1881,9 +1891,7 @@ export function runHistoricModelingSimulation(
         let maxDrawdownIncomeTarget = baseIncomeTarget * gkMultiplier;
         let actualSpendingBase = baseSpendingTarget * gkMultiplier;
         if (profile.dynamicSpendingRules?.enabled && gkMultiplier < 1) {
-          const rawFloorBase = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
-            ? profile.essentialRetirementIncomeAnnual
-            : Math.round(baseSpendingTarget * 0.65);
+          const rawFloorBase = getEssentialFloorForAge(profile, age);
           const rawFloor = isEssentialFloorInflationLinked(profile)
             ? rawFloorBase
             : rawFloorBase / Math.max(0.01, incomeIncreaseFactor);
@@ -1964,13 +1972,14 @@ export function runHistoricModelingSimulation(
           if (priGiaC > 0) addProRata('cashGia', priGiaC * (1 + cashGiaReturnRate / 2), false, 'gia');
           if (priCashSavC > 0) addProRata('cashGia', priCashSavC * (1 + cashSavingsReturnRate / 2), false, 'cash_savings');
 
+          const priPenNetOut = computeRegularEmployeePensionNetOutgoings(priHistTaxProfile, taxEvalPrimaryPots, priHistTaxEvalAge) * primaryTransitionWorkFrac;
           const trueAnnTakeHome = Math.max(
             0,
             (primaryTaxThisYr.effectiveGrossIncomeAfterSacrifice ?? (taxEvalProfile.grossAnnualSalary || 0)) -
               (primaryTaxThisYr.totalIncomeTax || 0) -
               (primaryTaxThisYr.totalNationalInsurance || 0)
           );
-          const h1Disp = Math.max(0, trueAnnTakeHome * primaryTransitionWorkFrac - (primaryRegularIsaAnnual + priCashGiaC));
+          const h1Disp = Math.max(0, trueAnnTakeHome * primaryTransitionWorkFrac - (primaryRegularIsaAnnual + priCashGiaC + priPenNetOut));
           transLivingFundedHist = Math.min(fullRequiredNetIncomeTarget * primaryTransitionWorkFrac, h1Disp);
           const h1CashSurp = Math.max(0, h1Disp - transLivingFundedHist);
           if (h1CashSurp > 0) {
@@ -2024,7 +2033,7 @@ export function runHistoricModelingSimulation(
 
           // Include intra-year cumulative taxable pension draws (and working partner salary) so tax bands never reset
           const alreadyTaxable = owner === 'primary'
-            ? (primaryGuaranteedIncome + primaryTaxableDrawnThisYear)
+            ? (h1TaxablePayHist + primaryGuaranteedIncome + primaryTaxableDrawnThisYear)
             : (partnerWorkingGrossSalary + partnerGuaranteedIncome + partnerTaxableDrawnThisYear);
 
           const { tax: totalTax } = computeIncomeTaxOnAmount((alreadyTaxable + taxable) / inflMult, isScottish, profile.customTaxBands);
@@ -2125,7 +2134,7 @@ export function runHistoricModelingSimulation(
             const scotIntThresh = cEnabled && cb.scotIntermediateThreshold != null ? cb.scotIntermediateThreshold : SCOT_INTERMEDIATE_THRESHOLD;
 
             const incomeAlready = isPrimary
-              ? (primaryGuaranteedIncome + primaryTaxableDrawnThisYear)
+              ? (h1TaxablePayHist + primaryGuaranteedIncome + primaryTaxableDrawnThisYear)
               : (partnerWorkingGrossSalary + partnerGuaranteedIncome + partnerTaxableDrawnThisYear);
             const paRoom = Math.max(0, singlePersonalAllowance - incomeAlready);
 
@@ -2176,7 +2185,7 @@ export function runHistoricModelingSimulation(
             if (hasAccess && curPBr > 0 && remaining > 0) {
               const basicRateLimit = singlePersonalAllowance + ((isScot ? scotIntThresh : rukBasicThresh) * inflMult);
               const incomeAlready2 = isPrimary
-                ? (primaryGuaranteedIncome + primaryTaxableDrawnThisYear)
+                ? (h1TaxablePayHist + primaryGuaranteedIncome + primaryTaxableDrawnThisYear)
                 : (partnerWorkingGrossSalary + partnerGuaranteedIncome + partnerTaxableDrawnThisYear);
               const brRoom = Math.max(0, basicRateLimit - incomeAlready2);
               if (brRoom > 0) {
@@ -2246,7 +2255,7 @@ export function runHistoricModelingSimulation(
             }
 
             const incomeAlready = isPrimary
-              ? (primaryGuaranteedIncome + primaryTaxableDrawnThisYear)
+              ? (h1TaxablePayHist + primaryGuaranteedIncome + primaryTaxableDrawnThisYear)
               : (partnerWorkingGrossSalary + partnerGuaranteedIncome + partnerTaxableDrawnThisYear);
             const room = Math.max(0, thresholdGross - incomeAlready);
 
@@ -2459,7 +2468,7 @@ export function runHistoricModelingSimulation(
           };
 
           // Step 1: Both spouses' 0% Personal Allowance pension rooms (equalized, capped at remainingNeeded)
-          const priPaRoom = Math.max(0, singlePAJoint - (primaryGuaranteedIncome + primaryTaxableDrawnThisYear));
+          const priPaRoom = Math.max(0, singlePAJoint - (h1TaxablePayHist + primaryGuaranteedIncome + primaryTaxableDrawnThisYear));
           const partPaRoom = Math.max(0, singlePAJoint - (partnerWorkingGrossSalary + partnerGuaranteedIncome + partnerTaxableDrawnThisYear));
           const priRemLsa1 = Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn);
           const partRemLsa1 = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn);
@@ -2473,7 +2482,7 @@ export function runHistoricModelingSimulation(
 
           // Step 2: Both spouses' 20% Basic Rate pension ceilings (equalized before either hits 40% Higher Rate)
           if (jointRem > 0) {
-            const priBrRoom = Math.max(0, priBasicLimit - (primaryGuaranteedIncome + primaryTaxableDrawnThisYear));
+            const priBrRoom = Math.max(0, priBasicLimit - (h1TaxablePayHist + primaryGuaranteedIncome + primaryTaxableDrawnThisYear));
             const partBrRoom = Math.max(0, partBasicLimit - (partnerWorkingGrossSalary + partnerGuaranteedIncome + partnerTaxableDrawnThisYear));
             const priRemLsa2 = Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn);
             const partRemLsa2 = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn);

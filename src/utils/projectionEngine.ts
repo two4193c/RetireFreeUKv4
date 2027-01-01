@@ -14,6 +14,7 @@ import {
   getPartnerLsaLimit,
   getLsaLimit,
   computeIncomeTaxOnAmount,
+  computeRegularEmployeePensionNetOutgoings,
   getDrawdownStrategyForAge,
   getTaxBandInflationMultiplier,
   getEffectiveTaxBandFreezeMode,
@@ -1352,7 +1353,7 @@ function parseAnnuityTypeConfig(type?: string) {
       !partnerPclsTaken &&
       partnerAge >= partnerLumpSumTakeAge &&
       partnerCanAccessPension &&
-      partnerPensionPot > 0 &&
+      partnerUncrystallisedPot > 0 &&
       !annuityPurchasedPartner &&
       (profile.partnerPclsLumpSumPercent ?? 25) > 0
     ) {
@@ -1361,18 +1362,18 @@ function parseAnnuityTypeConfig(type?: string) {
         .filter((db) => db.owner === 'partner' && (db.startAge || 65) > partnerAge && db.taxFreeLumpSum > 0)
         .reduce((sum, db) => sum + db.taxFreeLumpSum, 0);
       const remainingLsa = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn - pendingPartnerDbLumpSum);
-      const partnerPclsAmount = Math.min(partnerPensionPot * partnerLumpSumPercent, remainingLsa);
+      const partnerPclsAmount = Math.min(partnerUncrystallisedPot * partnerLumpSumPercent, remainingLsa);
       
-      const crystallisedTotal = Math.min(partnerPensionPot, partnerPclsAmount * 4);
+      const crystallisedTotal = Math.min(partnerUncrystallisedPot, partnerPclsAmount * 4);
       const crystallisedDrawdownRemaining = Math.max(0, crystallisedTotal - partnerPclsAmount);
 
       partnerCrystallisedPot += crystallisedDrawdownRemaining;
-      partnerUncrystallisedPot = Math.max(0, partnerPensionPot - crystallisedTotal);
+      partnerUncrystallisedPot = Math.max(0, partnerUncrystallisedPot - crystallisedTotal);
       partnerCumulativeTaxFreeDrawn += partnerPclsAmount;
       partnerCrystallisedThisYear += crystallisedTotal;
       partnerPclsDrawnThisYear += partnerPclsAmount;
 
-      partnerPensionPot -= partnerPclsAmount;
+      partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
 
       // Add Partner PCLS into Partner's chosen target pots / splits (enforcing annual ISA allowance)
       const partnerAlloc = allocateLumpSumToPots(partnerPclsAmount, profile.partnerLumpSumTargetPot, profile.partnerLumpSumSplits);
@@ -3911,7 +3912,10 @@ function parseAnnuityTypeConfig(type?: string) {
         const reservedCapForGk = getReservedFutureCapitalForGk(profile, age, inflationFactor, false);
         const totalWealthForGk = Math.max(0, rawWealthForGk - reservedCapForGk);
         const plannedBaseNominal = requiredNetIncomeTarget;
-        const essentialFloorNominal = getEssentialFloorNominalForAge(profile, age, incomeIncreaseFactor) + decumMortgageService;
+        const essentialFloorNominal = Math.min(
+          getEssentialFloorNominalForAge(profile, age, incomeIncreaseFactor) + decumMortgageService,
+          plannedBaseNominal
+        );
         // Use permanent netGuaranteedIncomeSecured (excluding finite gilt ladder maturities & one-off PCLS)
         // so GK does not double-count the gilt ladder as both portfolio wealth AND external guaranteed income.
         const baseRealNeedForPhase = Math.max(0, plannedBaseNominal - netGuaranteedIncomeSecured) / Math.max(0.01, incomeIncreaseFactor);
@@ -3998,8 +4002,11 @@ function parseAnnuityTypeConfig(type?: string) {
           (primaryTaxThisYr.totalNationalInsurance || 0)
       );
       const transNetTakeHome = primaryTransitionWorkFrac > 0 ? transTrueAnnualTakeHome * primaryTransitionWorkFrac : 0;
+      const transPensionNetOutgoings = primaryTransitionWorkFrac > 0
+        ? computeRegularEmployeePensionNetOutgoings(priTaxProfileForYr, taxEvalPrimaryPots, priTaxEvalAge) * primaryTransitionWorkFrac
+        : 0;
       const transPostTaxRegSaved = primaryTransitionWorkFrac > 0
-        ? primarySsIsaContribThisYr + primaryCashIsaContribThisYr + primaryRegLisaContrib * primaryTransitionWorkFrac + primaryGiaContribThisYr + primaryCashSavingsContribThisYr
+        ? primarySsIsaContribThisYr + primaryCashIsaContribThisYr + primaryRegLisaContrib * primaryTransitionWorkFrac + primaryGiaContribThisYr + primaryCashSavingsContribThisYr + transPensionNetOutgoings
         : 0;
       const transDisposableSalary = Math.max(0, transNetTakeHome - transPostTaxRegSaved);
       const transLivingFundedBySalary = primaryTransitionWorkFrac > 0
@@ -4847,8 +4854,14 @@ function parseAnnuityTypeConfig(type?: string) {
       // P2-3: Use currentBandInflMult (honours 'frozen' and 'until_year' 2031 fiscal drag policies)
       // P1-6: Pool Cash Savings Interest + Taxable Gilt Coupons into ONE HMRC PSA & Starting Rate
       const bandMult = Math.max(1e-9, currentBandInflMult);
+      const psaPaBase = profile.customTaxBands?.enabled && profile.customTaxBands.personalAllowance != null
+        ? profile.customTaxBands.personalAllowance
+        : PERSONAL_ALLOWANCE;
+      const psaPaTaperThresh = profile.customTaxBands?.enabled && profile.customTaxBands.paTaperThreshold != null
+        ? profile.customTaxBands.paTaperThreshold
+        : PA_TAPER_THRESHOLD;
       const getPA = (income: number) =>
-        Math.max(0, PERSONAL_ALLOWANCE - (income > PA_TAPER_THRESHOLD ? Math.floor((income - PA_TAPER_THRESHOLD) / 2) : 0));
+        Math.max(0, psaPaBase - (income > psaPaTaperThresh ? Math.floor((income - psaPaTaperThresh) / 2) : 0));
 
       const priTaxableIncBand = (h1TaxablePay + primaryTaxableGuaranteed + priDrawTaxable) / bandMult;
       const priCashIntBand = Math.max(0, primaryCashGrowth) / bandMult;

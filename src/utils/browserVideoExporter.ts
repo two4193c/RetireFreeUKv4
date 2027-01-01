@@ -220,7 +220,8 @@ function drawHeader(
   chapter: DocumentaryChapter,
   hash: string,
   globalProg: number,
-  householdBadge?: string
+  householdBadge?: string,
+  modelValidationStatus?: 'PASS' | 'FAIL' | string
 ) {
   ctx.fillStyle = '#0D1426';
   ctx.fillRect(0, 0, 1920, 148);
@@ -282,10 +283,11 @@ function drawHeader(
   ctx.fillText(chapter.subtitle, 98, 132, 1430);
 
   // Verified Hash Badge
-  drawRoundedRect(ctx, 1560, 22, 296, 74, 12, '#121E38', '#384E78', 2);
+  const isModelPass = modelValidationStatus !== 'FAIL';
+  drawRoundedRect(ctx, 1560, 22, 296, 74, 12, '#121E38', isModelPass ? '#384E78' : PAL.rose, 2);
   ctx.font = 'bold 16px "Segoe UI", system-ui, sans-serif';
-  ctx.fillStyle = PAL.emerald;
-  ctx.fillText('RETIRE FREE UK v4 · GREEN', 1580, 48);
+  ctx.fillStyle = isModelPass ? PAL.emerald : PAL.rose;
+  ctx.fillText(isModelPass ? 'RETIRE FREE UK v4 · GREEN' : 'RETIRE FREE UK v4 · AUDIT FAIL', 1580, 48);
   ctx.font = 'bold 20px Consolas, monospace';
   ctx.fillStyle = PAL.text;
   ctx.fillText(`HASH: ${hash}`, 1580, 78);
@@ -810,7 +812,7 @@ function drawDisclaimerFrame(
 ) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const cards: Array<{ num: string; title: string; color: string; lines: string[] }> = [
     {
@@ -918,7 +920,7 @@ function drawDisclaimerFrame(
 function drawDashboardFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const t = plan.telemetry;
   const cards: Array<[string, string, string, string, number]> = [
@@ -961,7 +963,7 @@ function drawDashboardFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryC
 function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const t = plan.telemetry;
   const endBridgeAge = Math.max(t.retirementAge + 5, t.pensionAccessAge);
@@ -1088,7 +1090,7 @@ function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
 function drawSwrFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const proj = plan.telemetry.projections;
   const ret = proj.filter((r) => r.isRetired);
@@ -1280,7 +1282,7 @@ function drawSwrFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
 function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const s = plan.telemetry.severityBuckets;
   const r = plan.telemetry.recovery;
@@ -1358,7 +1360,7 @@ function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
 function drawHistoricFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const t = plan.telemetry;
   const panels: Array<[string, typeof t.historicFlexRuns, number, number, number]> = [
@@ -1410,7 +1412,7 @@ function drawHistoricFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
 function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const pcts = plan.telemetry.mcAgePercentiles;
   const proj = plan.telemetry.projections;
@@ -1544,7 +1546,7 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
 function drawOptimiserFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const t = plan.telemetry;
   const opt = t.optimiser;
@@ -1634,7 +1636,7 @@ function drawOptimiserFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryC
 function drawStreamgraphFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const rows = plan.telemetry.streamgraphRows;
   drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
@@ -1752,7 +1754,7 @@ function drawStreamgraphFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
 function drawConsumptionMixFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const mix = plan.telemetry.consumptionMix;
   const sweep = easeOutCubic(Math.min(1, p * 1.35));
@@ -1838,7 +1840,7 @@ function drawConsumptionMixFrame(ctx: CanvasRenderingContext2D, chapter: Documen
 function drawSankeyFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const timeline = plan.telemetry.sankeyTimeline;
   drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
@@ -2026,7 +2028,7 @@ function drawSankeyFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
 function drawPotBalancesFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const rows = plan.telemetry.potBalanceRows;
   drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
@@ -2165,7 +2167,7 @@ function drawPotBalancesFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
 function drawP50SpendingFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const rows = plan.telemetry.spendingFanRows;
   drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
@@ -2303,7 +2305,7 @@ function drawP50SpendingFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
 function drawSurvivorIhtFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const data = plan.telemetry.survivorIhtData;
   const iht = data.iht;
@@ -2407,7 +2409,7 @@ function drawSurvivorIhtFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
 function drawRoadmapFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const items = plan.telemetry.actionRoadmap.slice(0, 8);
   drawRoundedRect(ctx, 72, 185, 1776, 710, 18, PAL.card, PAL.border, 2);
@@ -2476,7 +2478,7 @@ function drawRoadmapFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCha
 function drawStartingAssetsFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const t = plan.telemetry;
   const sa = t.startingAssetBreakdown;
@@ -2564,7 +2566,7 @@ function drawStartingAssetsFrame(ctx: CanvasRenderingContext2D, chapter: Documen
 function drawTaxLsaFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const tx = plan.telemetry.taxLsaData;
   const rows = tx.annualRows;
@@ -2653,7 +2655,7 @@ function drawTaxLsaFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
 function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan));
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
 
   const sens = plan.telemetry.sensitivityData;
   drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
@@ -2816,6 +2818,8 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
 // Saves 100% of TTS network/WASM synthesis time on repeat exports or Executive <-> Full switches.
 const ttsAudioBytesCache = new Map<string, ArrayBuffer>();
 const MAX_TTS_CACHE_ENTRIES = 64;
+const MAX_TTS_CACHE_BYTES = 25 * 1024 * 1024; // 25 MB LRU byte cap
+let ttsAudioCacheBytes = 0;
 
 function getTtsCacheKey(
   ch: DocumentaryChapter,
@@ -2826,19 +2830,45 @@ function getTtsCacheKey(
   return `${activeVoice}:${ch.voiceRole}:${formatTextForSpeech(ch.narrationText)}`;
 }
 
+function deleteTtsCacheEntry(key: string) {
+  const existing = ttsAudioBytesCache.get(key);
+  if (existing) {
+    ttsAudioCacheBytes = Math.max(0, ttsAudioCacheBytes - existing.byteLength);
+    ttsAudioBytesCache.delete(key);
+  }
+}
+
+function getTtsCacheEntry(key: string): ArrayBuffer | undefined {
+  const existing = ttsAudioBytesCache.get(key);
+  if (!existing) return undefined;
+  // Refresh LRU recency order
+  ttsAudioBytesCache.delete(key);
+  ttsAudioBytesCache.set(key, existing);
+  return existing;
+}
+
 function storeTtsCache(key: string, bytes: ArrayBuffer) {
-  if (ttsAudioBytesCache.size >= MAX_TTS_CACHE_ENTRIES) {
+  if (bytes.byteLength > MAX_TTS_CACHE_BYTES) return;
+  if (ttsAudioBytesCache.has(key)) {
+    deleteTtsCacheEntry(key);
+  }
+  while (
+    ttsAudioBytesCache.size >= MAX_TTS_CACHE_ENTRIES ||
+    (ttsAudioCacheBytes + bytes.byteLength > MAX_TTS_CACHE_BYTES && ttsAudioBytesCache.size > 0)
+  ) {
     const oldest = ttsAudioBytesCache.keys().next().value;
-    if (oldest !== undefined) ttsAudioBytesCache.delete(oldest);
+    if (oldest === undefined) break;
+    deleteTtsCacheEntry(oldest);
   }
   ttsAudioBytesCache.set(key, bytes);
+  ttsAudioCacheBytes += bytes.byteLength;
 }
 
 /**
  * Yields cleanly to the browser event loop via MessageChannel, which Chrome does NOT
  * throttle to 1,000ms in backgrounded tabs (unlike setTimeout(0)).
  */
-function createZeroThrottleYield(): () => Promise<void> {
+function createZeroThrottleYield(): { yieldFrame: () => Promise<void>; close: () => void } {
   if (typeof MessageChannel !== 'undefined') {
     const channel = new MessageChannel();
     const queue: Array<() => void> = [];
@@ -2846,13 +2876,27 @@ function createZeroThrottleYield(): () => Promise<void> {
       const fn = queue.shift();
       fn?.();
     };
-    return () =>
-      new Promise<void>((resolve) => {
-        queue.push(resolve);
-        channel.port2.postMessage(0);
-      });
+    return {
+      yieldFrame: () =>
+        new Promise<void>((resolve) => {
+          queue.push(resolve);
+          channel.port2.postMessage(0);
+        }),
+      close: () => {
+        try {
+          channel.port1.onmessage = null;
+          channel.port1.close();
+          channel.port2.close();
+        } catch {
+          // ignore
+        }
+      },
+    };
   }
-  return () => new Promise((r) => setTimeout(r, 0));
+  return {
+    yieldFrame: () => new Promise((r) => setTimeout(r, 0)),
+    close: () => {},
+  };
 }
 
 // Chapters whose chart visuals settle cleanly after a sweep progress threshold (only progress bar + subtitles change afterwards)
@@ -2883,6 +2927,7 @@ async function synthesizeViaBrowserWasmTts(
   signal?: AbortSignal,
   onProgress?: VideoExportOptions['onProgress']
 ): Promise<Array<AudioBuffer | null>> {
+  if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
   try {
     const tts = await import('@diffusionstudio/vits-web');
     const leadVoice: DocumentaryLeadVoiceId = leadVoiceId || 'en_US-hfc_male-medium';
@@ -2925,13 +2970,13 @@ async function synthesizeViaBrowserWasmTts(
     for (let i = 0; i < chapters.length; i++) {
       if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
       const cacheKey = getTtsCacheKey(chapters[i], leadVoice, analystVoice);
-      const cachedBytes = ttsAudioBytesCache.get(cacheKey);
+      const cachedBytes = getTtsCacheEntry(cacheKey);
       if (cachedBytes) {
         try {
           buffers.push(await audioCtx.decodeAudioData(cachedBytes.slice(0)));
           continue;
         } catch {
-          ttsAudioBytesCache.delete(cacheKey);
+          deleteTtsCacheEntry(cacheKey);
         }
       }
       onProgress?.({
@@ -2976,13 +3021,14 @@ async function fetchChapterVoiceBuffers(
   const results: Array<AudioBuffer | null> = new Array(chapters.length).fill(null);
   const missingIndices: number[] = [];
   for (let i = 0; i < chapters.length; i++) {
-    const cached = ttsAudioBytesCache.get(getTtsCacheKey(chapters[i], leadVoiceId, analystVoiceId));
+    const cacheKey = getTtsCacheKey(chapters[i], leadVoiceId, analystVoiceId);
+    const cached = getTtsCacheEntry(cacheKey);
     if (cached) {
       try {
         results[i] = await audioCtx.decodeAudioData(cached.slice(0));
         continue;
       } catch {
-        ttsAudioBytesCache.delete(getTtsCacheKey(chapters[i], leadVoiceId, analystVoiceId));
+        deleteTtsCacheEntry(cacheKey);
       }
     }
     missingIndices.push(i);
@@ -3006,7 +3052,8 @@ async function fetchChapterVoiceBuffers(
       const arrBuf = await resp.arrayBuffer();
       storeTtsCache(getTtsCacheKey(ch, leadVoiceId, analystVoiceId), arrBuf);
       return await audioCtx.decodeAudioData(arrBuf.slice(0));
-    } catch {
+    } catch (err) {
+      if (signal?.aborted || (err as Error)?.name === 'AbortError') throw err;
       return null;
     }
   };
@@ -3371,6 +3418,7 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
   });
   videoEncoder.configure(chosenVideoConfig);
 
+  let zeroThrottle: { yieldFrame: () => Promise<void>; close: () => void } | null = null;
   try {
     // 1. Mux pre-encoded 48kHz stereo audio track cleanly
     if (preEncodedAudio) {
@@ -3380,7 +3428,8 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
     }
 
     // 2. Deterministically render & encode every single frame at exact CFR
-    const yieldFrame = createZeroThrottleYield();
+    zeroThrottle = createZeroThrottleYield();
+    const { yieldFrame } = zeroThrottle;
     const totalFrames = Math.max(1, Math.ceil(totalDurationSec * fps));
     const frameDurUs = Math.round(1_000_000 / fps);
     const encodeStartPerf = performance.now();
@@ -3416,6 +3465,7 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
     muxer.finalize();
     return new Blob([target.buffer], { type: 'video/mp4' });
   } finally {
+    zeroThrottle?.close();
     try {
       videoEncoder.close();
     } catch {
@@ -3446,30 +3496,38 @@ export async function exportDocumentaryVideoInBrowser(
 
   // Reuse pre-unlocked AudioContext (created inside click gesture) or create one and resume it
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  let audioCtx: AudioContext | null = null;
-  let voiceBuffers: Array<AudioBuffer | null> = plan.chapters.map(() => null);
-  if (includeAmbientScore || includeVoiceCommentary) {
-    audioCtx = preUnlockedCtx || (AudioCtx ? new AudioCtx() : null);
-    if (audioCtx && audioCtx.state === 'suspended') {
-      try {
-        await audioCtx.resume();
-      } catch {
-        // ignore
+  const audioCtx: AudioContext | null =
+    includeAmbientScore || includeVoiceCommentary
+      ? preUnlockedCtx || (AudioCtx ? new AudioCtx() : null)
+      : null;
+
+  let canvas: HTMLCanvasElement | null = null;
+  let prevFrameCanvas: HTMLCanvasElement | null = null;
+  let staticChartCanvas: HTMLCanvasElement | null = null;
+
+  try {
+    let voiceBuffers: Array<AudioBuffer | null> = plan.chapters.map(() => null);
+    if (audioCtx) {
+      if (audioCtx.state === 'suspended') {
+        try {
+          await audioCtx.resume();
+        } catch {
+          // ignore
+        }
+      }
+      if (includeVoiceCommentary) {
+        onProgress?.({
+          chapterIndex: 0,
+          totalChapters: plan.chapters.length,
+          chapterTitle: 'Synthesising British neural voice commentary…',
+          percent: 5,
+          stage: 'voice',
+        });
+        const selectedLeadVoice: DocumentaryLeadVoiceId = options.leadVoiceId || 'en_US-hfc_male-medium';
+        const selectedAnalystVoice: DocumentaryAnalystVoiceId = options.analystVoiceId || 'en_GB-cori-medium';
+        voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, selectedLeadVoice, selectedAnalystVoice, signal, onProgress);
       }
     }
-    if (audioCtx && includeVoiceCommentary) {
-      onProgress?.({
-        chapterIndex: 0,
-        totalChapters: plan.chapters.length,
-        chapterTitle: 'Synthesising British neural voice commentary…',
-        percent: 5,
-        stage: 'voice',
-      });
-      const selectedLeadVoice: DocumentaryLeadVoiceId = options.leadVoiceId || 'en_US-hfc_male-medium';
-      const selectedAnalystVoice: DocumentaryAnalystVoiceId = options.analystVoiceId || 'en_GB-cori-medium';
-      voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, selectedLeadVoice, selectedAnalystVoice, signal, onProgress);
-    }
-  }
 
   // Sync each chapter duration to its actual voiceover length when voice audio is present
   const VOICE_PRE_ROLL_SEC = 0.65;
@@ -3492,7 +3550,7 @@ export async function exportDocumentaryVideoInBrowser(
     cursorSec += ch.durationSec;
   });
 
-  const canvas = document.createElement('canvas');
+  canvas = document.createElement('canvas');
   let outW = resolution === '1080p' ? 1920 : 1280;
   let outH = resolution === '1080p' ? 1080 : 720;
   canvas.width = outW;
@@ -3522,12 +3580,12 @@ export async function exportDocumentaryVideoInBrowser(
   };
 
   // Offscreen canvas for silky 0.55s crossfades between chapters
-  const prevFrameCanvas = document.createElement('canvas');
+  prevFrameCanvas = document.createElement('canvas');
   prevFrameCanvas.width = outW;
   prevFrameCanvas.height = outH;
   const prevCtx = prevFrameCanvas.getContext('2d');
   // Offscreen cache for static completed chart frames (only progress bar + subtitles redraw afterwards)
-  const staticChartCanvas = document.createElement('canvas');
+  staticChartCanvas = document.createElement('canvas');
   staticChartCanvas.width = outW;
   staticChartCanvas.height = outH;
   const staticChartCtx = staticChartCanvas.getContext('2d');
@@ -3770,11 +3828,6 @@ export async function exportDocumentaryVideoInBrowser(
           signal,
         });
         if (mp4Blob && mp4Blob.size > 0) {
-          try {
-            audioCtx?.close();
-          } catch {
-            // ignore
-          }
           return {
             blob: mp4Blob,
             mimeType: 'video/mp4',
@@ -3828,9 +3881,16 @@ export async function exportDocumentaryVideoInBrowser(
     if (e.data && e.data.size > 0) chunks.push(e.data);
   };
 
+  let recorderError: Error | null = null;
+  let rejectRenderLoop: ((err: Error) => void) | null = null;
   const stopped = new Promise<void>((resolve, reject) => {
     recorder.onstop = () => resolve();
-    recorder.onerror = () => reject(new Error('MediaRecorder encoding failed.'));
+    recorder.onerror = () => {
+      const err = new Error('MediaRecorder encoding failed.');
+      recorderError = err;
+      rejectRenderLoop?.(err);
+      reject(err);
+    };
   });
 
   // Paint frame 0 before starting MediaRecorder so the stream starts with a valid keyframe
@@ -3846,8 +3906,23 @@ export async function exportDocumentaryVideoInBrowser(
   try {
     await new Promise<void>((resolve, reject) => {
       let done = false;
+      rejectRenderLoop = (err: Error) => {
+        if (done) return;
+        done = true;
+        reject(err);
+      };
+      if (recorderError) {
+        done = true;
+        reject(recorderError);
+        return;
+      }
       const step = () => {
         if (done) return;
+        if (recorderError) {
+          done = true;
+          reject(recorderError);
+          return;
+        }
         if (signal?.aborted) {
           done = true;
           reject(new DOMException('Video export cancelled by user.', 'AbortError'));
@@ -3871,6 +3946,11 @@ export async function exportDocumentaryVideoInBrowser(
       // Fallback: only fires if rAF is throttled (>120ms gap when tab is backgrounded)
       fallbackIntervalId = setInterval(() => {
         if (done) return;
+        if (recorderError) {
+          done = true;
+          reject(recorderError);
+          return;
+        }
         const now = performance.now();
         if (now - lastRenderPerfMs > 120) {
           if (signal?.aborted) {
@@ -3898,11 +3978,35 @@ export async function exportDocumentaryVideoInBrowser(
       }
       await new Promise((r) => setTimeout(r, 250));
     }
+  } catch (renderErr) {
+    stopped.catch(() => {});
+    throw renderErr;
   } finally {
+    rejectRenderLoop = null;
     if (rafId !== null) cancelAnimationFrame(rafId);
     if (fallbackIntervalId !== null) clearInterval(fallbackIntervalId);
-    if (recorder.state !== 'inactive') recorder.stop();
+    if (recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        // ignore
+      }
+    }
     audioTrackObj?.stop();
+    combinedStream.getTracks().forEach((t) => {
+      try {
+        t.stop();
+      } catch {
+        // ignore
+      }
+    });
+    canvasStream.getTracks().forEach((t) => {
+      try {
+        t.stop();
+      } catch {
+        // ignore
+      }
+    });
     if (speakLivePreview && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -3922,4 +4026,27 @@ export async function exportDocumentaryVideoInBrowser(
     vttSubtitles,
     webCodecsError,
   };
+  } finally {
+    if (audioCtx && audioCtx.state !== 'closed') {
+      audioCtx.close().catch(() => {});
+    }
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    if (prevFrameCanvas) {
+      prevFrameCanvas.width = 0;
+      prevFrameCanvas.height = 0;
+    }
+    if (staticChartCanvas) {
+      staticChartCanvas.width = 0;
+      staticChartCanvas.height = 0;
+    }
+    Object.values(images).forEach((surf) => {
+      if (surf instanceof HTMLCanvasElement) {
+        surf.width = 0;
+        surf.height = 0;
+      }
+    });
+  }
 }

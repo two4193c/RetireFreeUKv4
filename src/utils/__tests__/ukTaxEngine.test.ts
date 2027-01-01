@@ -555,7 +555,7 @@ describe('ukTaxEngine - PCLS Recycling', () => {
           enabled: true,
           owner: 'primary',
           frequency: 'one_off',
-          date: '2026-06-01',
+          date: `${new Date().getFullYear()}-06-01`,
           targetPot: 'sipp',
           sippContributionType: 'gross',
           grossAmount: 50000

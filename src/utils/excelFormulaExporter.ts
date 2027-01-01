@@ -43,6 +43,19 @@ import { getEffectiveRetirementAge } from './dateAgeUtils';
 import { calculateGiltLadder } from './giltLadderEngine';
 import { runPlanAuditAssertions, buildModelValidationReport, buildExportIntegrityCertificate, buildIndividualIsaSubscriptionLedger } from './planAuditAssertions';
 import { getProtectedCashBufferForAge, getProjectionEndAge } from './projectionEngine';
+
+/**
+ * Neutralizes spreadsheet formula/DDE injection prefixes (=, +, -, @, tab, CR)
+ * on user-controlled text cells while leaving plain numeric strings untouched.
+ */
+function sanitizeExcelText(val: string): string {
+  const s = String(val ?? '');
+  if (!s) return s;
+  if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s.trim())) {
+    return `'${s}`;
+  }
+  return s;
+}
 import { getPrimaryTransitionBiologicalAge } from './simulationKernel';
 import { runMonteCarloSimulation, MonteCarloResult } from './monteCarloEngine';
 import { calculateUKTax } from './ukTaxEngine';
@@ -414,7 +427,7 @@ export async function generateFormulaExcelWorkbook(
   // Row 1: Title Banner
   const titleRow = wsInputs.getRow(1);
   titleRow.height = 32;
-  titleRow.getCell(1).value = `RETIREFREE UK - MASTER INPUTS & SETUP (${planName || 'Current Plan'})`;
+  titleRow.getCell(1).value = sanitizeExcelText(`RETIREFREE UK - MASTER INPUTS & SETUP (${planName || 'Current Plan'})`);
   titleRow.getCell(1).font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
   titleRow.getCell(1).fill = darkSlateFill;
   titleRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
@@ -869,7 +882,7 @@ export async function generateFormulaExcelWorkbook(
   regRows.forEach((r) => {
     const nextR = sec2RowIdx;
     wsRegContrib.addRow([
-      r.name,
+      sanitizeExcelText(r.name),
       r.ownerStr,
       r.potLabel,
       r.startAge,
@@ -943,7 +956,7 @@ export async function generateFormulaExcelWorkbook(
       const amt = db.annualIncome || 0;
       totalFixedAnnualIncome += amt;
       wsFixed.addRow([
-        db.name || `Defined Benefit Pension (${cOwner})`,
+        sanitizeExcelText(db.name || `Defined Benefit Pension (${cOwner})`),
         cOwner,
         db.startAge || 60,
         db.endAge || 120,
@@ -957,7 +970,7 @@ export async function generateFormulaExcelWorkbook(
       const amt = fs.annualAmount || 0;
       totalFixedAnnualIncome += amt;
       wsFixed.addRow([
-        fs.name || `Fixed Income Stream (${cOwner})`,
+        sanitizeExcelText(fs.name || `Fixed Income Stream (${cOwner})`),
         cOwner,
         fs.startAge || 60,
         fs.endAge || 120,
@@ -971,18 +984,20 @@ export async function generateFormulaExcelWorkbook(
     wsFixed.addRow(['Defined Benefit Pension (PARTNER)', 'PARTNER', 60, 120, 0, 'No active partner DB pension', 'Taxable']);
   }
 
-  // Pre-fill extra empty template rows up to Row 25
+  // Pre-fill extra empty template rows up to at least Row 25 (dynamically expanded if >22 items)
   const currentFixedRows = wsFixed.lastRow!.number;
-  for (let r = currentFixedRows + 1; r <= 25; r++) {
+  const lastFixedRow = Math.max(25, currentFixedRows);
+  for (let r = currentFixedRows + 1; r <= lastFixedRow; r++) {
     wsFixed.addRow(['Extra Fixed Income / Rental (Optional)', 'YOU', 99, 120, 0, 'User Added Custom Stream', 'Taxable']);
   }
 
   // Summary total row
-  wsFixed.addRow(['TOTAL FIXED ANNUAL INCOME', '', '', '', { formula: 'SUM(E4:E25)', result: totalFixedAnnualIncome }, 'All Active Fixed Streams', '']);
+  const fixedTotRowNum = lastFixedRow + 1;
+  wsFixed.addRow(['TOTAL FIXED ANNUAL INCOME', '', '', '', { formula: `SUM(E4:E${lastFixedRow})`, result: totalFixedAnnualIncome }, 'All Active Fixed Streams', '']);
   const fixedTotRow = wsFixed.lastRow!;
   fixedTotRow.font = fontBold;
 
-  for (let r = 4; r <= 26; r++) {
+  for (let r = 4; r <= fixedTotRowNum; r++) {
     const row = wsFixed.getRow(r);
     row.getCell(3).numFmt = '0';
     row.getCell(4).numFmt = '0';
@@ -990,7 +1005,7 @@ export async function generateFormulaExcelWorkbook(
     row.eachCell((cell) => { cell.border = borderThin; });
   }
 
-  // Section 2 on Fixed Income sheet: UK Gilt Ladder Schedule (Rows 28-49, isolated from Fixed Income rows 4:25)
+  // Section 2 on Fixed Income sheet: UK Gilt Ladder Schedule (dynamically positioned below Fixed Income rows)
   const priGiltSummary = profile.giltLadderConfig?.enabled
     ? calculateGiltLadder({ ...profile.giltLadderConfig, owner: 'primary' }, profile, pots)
     : null;
@@ -1010,17 +1025,19 @@ export async function generateFormulaExcelWorkbook(
     ['isa', 'stocks_and_shares_isa', 'cash_isa'].includes(profile.partnerGiltLadderConfig.fundingSource || 'isa')
   );
 
-  wsFixed.addRow([]); // Row 27 Blank
-  wsFixed.addRow(['UK GILT LADDER SCHEDULE — PURCHASE COST, MATURITIES & UNMATURED ASSET VALUE', '', '', '', '', '', '', '', '']); // Row 28
-  const giltSecRow = wsFixed.getRow(28);
+  wsFixed.addRow([]); // Blank separator row (lastFixedRow + 2)
+  const giltSecRowNum = lastFixedRow + 3;
+  wsFixed.addRow(['UK GILT LADDER SCHEDULE — PURCHASE COST, MATURITIES & UNMATURED ASSET VALUE', '', '', '', '', '', '', '', '']);
+  const giltSecRow = wsFixed.getRow(giltSecRowNum);
   giltSecRow.height = 24;
   giltSecRow.eachCell((cell) => {
     cell.fill = blueFill;
     cell.font = fontWhiteBold;
     cell.alignment = { vertical: 'middle', horizontal: 'left' };
   });
-  wsFixed.mergeCells('A28:I28');
+  wsFixed.mergeCells(`A${giltSecRowNum}:I${giltSecRowNum}`);
 
+  const giltHdrRowNum = lastFixedRow + 4;
   wsFixed.addRow([
     'Owner',
     'Gilt Security & ISIN',
@@ -1031,8 +1048,8 @@ export async function generateFormulaExcelWorkbook(
     'Maturing Principal (£)',
     'Coupon Income (£)',
     'Total Net Payout (£)',
-  ]); // Row 29
-  const giltHdrRow = wsFixed.getRow(29);
+  ]);
+  const giltHdrRow = wsFixed.getRow(giltHdrRowNum);
   giltHdrRow.height = 24;
   giltHdrRow.eachCell((cell) => {
     cell.fill = darkSlateFill;
@@ -1040,6 +1057,7 @@ export async function generateFormulaExcelWorkbook(
     cell.alignment = { vertical: 'middle', horizontal: 'center' };
   });
 
+  const giltStartRow = lastFixedRow + 5;
   const excelCurYear = new Date().getFullYear();
   let totalGiltCost = 0;
   let totalGiltPrincipal = 0;
@@ -1060,7 +1078,7 @@ export async function generateFormulaExcelWorkbook(
       totalGiltPayout += payout;
       wsFixed.addRow([
         'YOU',
-        `${rg.giltName || 'UK Gilt'} (${rg.isin || 'Short-Dated'})`,
+        sanitizeExcelText(`${rg.giltName || 'UK Gilt'} (${rg.isin || 'Short-Dated'})`),
         rg.age,
         rg.year,
         priPurchaseYear,
@@ -1085,7 +1103,7 @@ export async function generateFormulaExcelWorkbook(
       totalGiltPayout += payout;
       wsFixed.addRow([
         'PARTNER',
-        `${rg.giltName || 'Partner UK Gilt'} (${rg.isin || 'Short-Dated'})`,
+        sanitizeExcelText(`${rg.giltName || 'Partner UK Gilt'} (${rg.isin || 'Short-Dated'})`),
         rg.age,
         rg.year,
         partPurchaseYear,
@@ -1097,9 +1115,9 @@ export async function generateFormulaExcelWorkbook(
     });
   }
 
-  // Pad Gilt Ladder rows to at least Row 48 so SUMIFS range $30:$lastGiltRow supports >19 rungs dynamically
+  // Pad Gilt Ladder rows to at least 19 rungs so SUMIFS range $giltStartRow:$lastGiltRow supports >19 rungs dynamically
   const curGiltRows = wsFixed.lastRow!.number;
-  const lastGiltRow = Math.max(48, curGiltRows);
+  const lastGiltRow = Math.max(giltStartRow + 18, curGiltRows);
   for (let r = curGiltRows + 1; r <= lastGiltRow; r++) {
     wsFixed.addRow(['YOU', 'Optional Gilt Rung', 0, 2099, 2099, 0, 0, 0, 0]);
   }
@@ -1110,14 +1128,14 @@ export async function generateFormulaExcelWorkbook(
     '',
     '',
     '',
-    { formula: `SUM(F30:F${lastGiltRow})`, result: totalGiltCost },
-    { formula: `SUM(G30:G${lastGiltRow})`, result: totalGiltPrincipal },
-    { formula: `SUM(H30:H${lastGiltRow})`, result: totalGiltCoupons },
-    { formula: `SUM(I30:I${lastGiltRow})`, result: totalGiltPayout },
+    { formula: `SUM(F${giltStartRow}:F${lastGiltRow})`, result: totalGiltCost },
+    { formula: `SUM(G${giltStartRow}:G${lastGiltRow})`, result: totalGiltPrincipal },
+    { formula: `SUM(H${giltStartRow}:H${lastGiltRow})`, result: totalGiltCoupons },
+    { formula: `SUM(I${giltStartRow}:I${lastGiltRow})`, result: totalGiltPayout },
   ]);
   const giltTotRow = wsFixed.getRow(giltTotRowNum);
   giltTotRow.font = fontBold;
-  for (let r = 30; r <= giltTotRowNum; r++) {
+  for (let r = giltStartRow; r <= giltTotRowNum; r++) {
     const row = wsFixed.getRow(r);
     row.getCell(3).numFmt = '0';
     row.getCell(4).numFmt = '0';
@@ -1198,7 +1216,7 @@ export async function generateFormulaExcelWorkbook(
 
       const nextR = wsOneOff.lastRow!.number + 1;
       wsOneOff.addRow([
-        c.name || 'One-Off Contribution',
+        sanitizeExcelText(c.name || 'One-Off Contribution'),
         cOwner,
         cat,
         cYear,
@@ -1212,28 +1230,30 @@ export async function generateFormulaExcelWorkbook(
     wsOneOff.addRow(['No active one-off contributions', 'YOU', 'DC Pensions', 2099, 0, 0, 0, 'none']);
   }
 
-  // Pre-fill extra empty template rows up to Row 50
+  // Pre-fill extra empty template rows up to at least Row 50 (dynamically expanded if >47 items)
   const currentOneOffRows = wsOneOff.lastRow!.number;
-  for (let r = currentOneOffRows + 1; r <= 50; r++) {
+  const lastOneOffRow = Math.max(50, currentOneOffRows);
+  for (let r = currentOneOffRows + 1; r <= lastOneOffRow; r++) {
     const nextR = r;
     wsOneOff.addRow(['Extra Lump Sum Item (Optional)', 'YOU', 'DC Pensions', 2099, 0, 0, { formula: `E${nextR}+F${nextR}`, result: 0 }, 'none']);
   }
 
-  // Row 51: Summary Total Row
+  // Summary Total Row
+  const oneOffTotRowNum = lastOneOffRow + 1;
   wsOneOff.addRow([
     'TOTAL ONE-OFF CONTRIBUTIONS',
     '',
     '',
     '',
-    { formula: 'SUM(E4:E50)', result: sumOneOffE },
-    { formula: 'SUM(F4:F50)', result: sumOneOffF },
-    { formula: 'SUM(G4:G50)', result: sumOneOffG },
+    { formula: `SUM(E4:E${lastOneOffRow})`, result: sumOneOffE },
+    { formula: `SUM(F4:F${lastOneOffRow})`, result: sumOneOffF },
+    { formula: `SUM(G4:G${lastOneOffRow})`, result: sumOneOffG },
     ''
   ]);
   const oneOffTotRow = wsOneOff.lastRow!;
   oneOffTotRow.font = fontBold;
 
-  for (let r = 4; r <= 51; r++) {
+  for (let r = 4; r <= oneOffTotRowNum; r++) {
     const row = wsOneOff.getRow(r);
     row.getCell(4).numFmt = '0';
     row.getCell(5).numFmt = '£#,##0';
@@ -1324,7 +1344,7 @@ export async function generateFormulaExcelWorkbook(
       const targetRowNum = wsTransfers.lastRow!.number + 1;
 
       wsTransfers.addRow([
-        t.name || 'Pot Transfer',
+        sanitizeExcelText(t.name || 'Pot Transfer'),
         srcStr,
         dstStr,
         tYear,
@@ -1343,14 +1363,16 @@ export async function generateFormulaExcelWorkbook(
     wsTransfers.addRow(['No active pot transfers', 'N/A', 'N/A', 2099, 'N/A', 'N/A', 0, 0, 0, 'YOU', 'none', 'YOU', 'none']);
   }
 
-  // Pre-fill extra empty template rows up to Row 50
+  // Pre-fill extra empty template rows up to at least Row 50 (dynamically expanded if >47 items)
   const currentTransferRows = wsTransfers.lastRow!.number;
-  for (let r = currentTransferRows + 1; r <= 50; r++) {
+  const lastTransferRow = Math.max(50, currentTransferRows);
+  for (let r = currentTransferRows + 1; r <= lastTransferRow; r++) {
     const nextR = r;
     wsTransfers.addRow(['Extra Transfer Item (Optional)', 'YOU - Cash Savings', 'YOU - SIPP', 2099, 'Cash & GIA', 'DC Pensions', 0, 0, { formula: `G${nextR}+H${nextR}`, result: 0 }, 'YOU', 'cash_savings', 'YOU', 'sipp']);
   }
 
-  // Row 51: Summary Total Row
+  // Summary Total Row
+  const transfersTotRowNum = lastTransferRow + 1;
   wsTransfers.addRow([
     'TOTAL POT TRANSFERS',
     '',
@@ -1358,9 +1380,9 @@ export async function generateFormulaExcelWorkbook(
     '',
     '',
     '',
-    { formula: 'SUM(G4:G50)', result: sumTrG },
-    { formula: 'SUM(H4:H50)', result: sumTrH },
-    { formula: 'SUM(I4:I50)', result: sumTrI },
+    { formula: `SUM(G4:G${lastTransferRow})`, result: sumTrG },
+    { formula: `SUM(H4:H${lastTransferRow})`, result: sumTrH },
+    { formula: `SUM(I4:I${lastTransferRow})`, result: sumTrI },
     '',
     '',
     '',
@@ -1369,7 +1391,7 @@ export async function generateFormulaExcelWorkbook(
   const transfersTotRow = wsTransfers.lastRow!;
   transfersTotRow.font = fontBold;
 
-  for (let r = 4; r <= 51; r++) {
+  for (let r = 4; r <= transfersTotRowNum; r++) {
     const row = wsTransfers.getRow(r);
     row.getCell(4).numFmt = '0';
     row.getCell(7).numFmt = '£#,##0';
@@ -2666,9 +2688,9 @@ export async function generateFormulaExcelWorkbook(
     const cHouseholdRegular = `O${contribRowNum}+U${contribRowNum}`;
 
     // Capital Flow Summaries from One-Offs and Pot Transfers
-    const cOneOffInflow = `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$D$4:$D$50, A${contribRowNum})`;
-    const cTransferOutflow = `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$D$4:$D$50, A${contribRowNum})`;
-    const cTransferInflow = `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$D$4:$D$50, A${contribRowNum})`;
+    const cOneOffInflow = `SUMIFS('One-Off Contributions'!$G$4:$G$${lastOneOffRow}, 'One-Off Contributions'!$D$4:$D$${lastOneOffRow}, A${contribRowNum})`;
+    const cTransferOutflow = `SUMIFS('Pot Transfers'!$G$4:$G$${lastTransferRow}, 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${contribRowNum})`;
+    const cTransferInflow = `SUMIFS('Pot Transfers'!$I$4:$I$${lastTransferRow}, 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${contribRowNum})`;
     const cNetCapitalInflow = `V${contribRowNum}+W${contribRowNum}-X${contribRowNum}+Y${contribRowNum}`;
 
     // Compute exact dynamic results for this year (respecting pre-retirement & split-year transition cutoff):
@@ -2886,11 +2908,11 @@ export async function generateFormulaExcelWorkbook(
       ? `IF(C${rowNum}>='Inputs & Setup'!$C$7, 'Inputs & Setup'!$C$8 * ((1 + 'Settings'!$B$44)^(${idx})), 0)`
       : '0';
 
-    const dbYouFormula = `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * ('Fixed Income'!$G$4:$G$25="Taxable") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((B${rowNum}-'Fixed Income'!$C$4:$C$25)*(B${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * ('Fixed Income'!$G$4:$G$25="Taxable") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))`;
-    const dbPartnerFormula = isCouple ? `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="PARTNER") * ('Fixed Income'!$G$4:$G$25="Taxable") * (C${rowNum}>='Fixed Income'!$C$4:$C$25) * (C${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((C${rowNum}-'Fixed Income'!$C$4:$C$25)*(C${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="PARTNER") * ('Fixed Income'!$G$4:$G$25="Taxable") * (C${rowNum}>='Fixed Income'!$C$4:$C$25) * (C${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))` : '0';
+    const dbYouFormula = `SUMPRODUCT(('Fixed Income'!$E$4:$E$${lastFixedRow}) * ('Fixed Income'!$B$4:$B$${lastFixedRow}="YOU") * ('Fixed Income'!$G$4:$G$${lastFixedRow}="Taxable") * (B${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow}) * (B${rowNum}<='Fixed Income'!$D$4:$D$${lastFixedRow}) * ('Fixed Income'!$F$4:$F$${lastFixedRow}="CPI Indexed") * ((1+'Settings'!$B$11)^((B${rowNum}-'Fixed Income'!$C$4:$C$${lastFixedRow})*(B${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow})))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$${lastFixedRow}) * ('Fixed Income'!$B$4:$B$${lastFixedRow}="YOU") * ('Fixed Income'!$G$4:$G$${lastFixedRow}="Taxable") * (B${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow}) * (B${rowNum}<='Fixed Income'!$D$4:$D$${lastFixedRow}) * ('Fixed Income'!$F$4:$F$${lastFixedRow}<>"CPI Indexed"))`;
+    const dbPartnerFormula = isCouple ? `SUMPRODUCT(('Fixed Income'!$E$4:$E$${lastFixedRow}) * ('Fixed Income'!$B$4:$B$${lastFixedRow}="PARTNER") * ('Fixed Income'!$G$4:$G$${lastFixedRow}="Taxable") * (C${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow}) * (C${rowNum}<='Fixed Income'!$D$4:$D$${lastFixedRow}) * ('Fixed Income'!$F$4:$F$${lastFixedRow}="CPI Indexed") * ((1+'Settings'!$B$11)^((C${rowNum}-'Fixed Income'!$C$4:$C$${lastFixedRow})*(C${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow})))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$${lastFixedRow}) * ('Fixed Income'!$B$4:$B$${lastFixedRow}="PARTNER") * ('Fixed Income'!$G$4:$G$${lastFixedRow}="Taxable") * (C${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow}) * (C${rowNum}<='Fixed Income'!$D$4:$D$${lastFixedRow}) * ('Fixed Income'!$F$4:$F$${lastFixedRow}<>"CPI Indexed"))` : '0';
 
-    const taxFreeFixedYouFormula = `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * ('Fixed Income'!$G$4:$G$25="Tax-Free") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((B${rowNum}-'Fixed Income'!$C$4:$C$25)*(B${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="YOU") * ('Fixed Income'!$G$4:$G$25="Tax-Free") * (B${rowNum}>='Fixed Income'!$C$4:$C$25) * (B${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))`;
-    const taxFreeFixedPartnerFormula = isCouple ? `SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="PARTNER") * ('Fixed Income'!$G$4:$G$25="Tax-Free") * (C${rowNum}>='Fixed Income'!$C$4:$C$25) * (C${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25="CPI Indexed") * ((1+'Settings'!$B$11)^((C${rowNum}-'Fixed Income'!$C$4:$C$25)*(C${rowNum}>='Fixed Income'!$C$4:$C$25)))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$25) * ('Fixed Income'!$B$4:$B$25="PARTNER") * ('Fixed Income'!$G$4:$G$25="Tax-Free") * (C${rowNum}>='Fixed Income'!$C$4:$C$25) * (C${rowNum}<='Fixed Income'!$D$4:$D$25) * ('Fixed Income'!$F$4:$F$25<>"CPI Indexed"))` : '0';
+    const taxFreeFixedYouFormula = `SUMPRODUCT(('Fixed Income'!$E$4:$E$${lastFixedRow}) * ('Fixed Income'!$B$4:$B$${lastFixedRow}="YOU") * ('Fixed Income'!$G$4:$G$${lastFixedRow}="Tax-Free") * (B${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow}) * (B${rowNum}<='Fixed Income'!$D$4:$D$${lastFixedRow}) * ('Fixed Income'!$F$4:$F$${lastFixedRow}="CPI Indexed") * ((1+'Settings'!$B$11)^((B${rowNum}-'Fixed Income'!$C$4:$C$${lastFixedRow})*(B${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow})))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$${lastFixedRow}) * ('Fixed Income'!$B$4:$B$${lastFixedRow}="YOU") * ('Fixed Income'!$G$4:$G$${lastFixedRow}="Tax-Free") * (B${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow}) * (B${rowNum}<='Fixed Income'!$D$4:$D$${lastFixedRow}) * ('Fixed Income'!$F$4:$F$${lastFixedRow}<>"CPI Indexed"))`;
+    const taxFreeFixedPartnerFormula = isCouple ? `SUMPRODUCT(('Fixed Income'!$E$4:$E$${lastFixedRow}) * ('Fixed Income'!$B$4:$B$${lastFixedRow}="PARTNER") * ('Fixed Income'!$G$4:$G$${lastFixedRow}="Tax-Free") * (C${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow}) * (C${rowNum}<='Fixed Income'!$D$4:$D$${lastFixedRow}) * ('Fixed Income'!$F$4:$F$${lastFixedRow}="CPI Indexed") * ((1+'Settings'!$B$11)^((C${rowNum}-'Fixed Income'!$C$4:$C$${lastFixedRow})*(C${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow})))) + SUMPRODUCT(('Fixed Income'!$E$4:$E$${lastFixedRow}) * ('Fixed Income'!$B$4:$B$${lastFixedRow}="PARTNER") * ('Fixed Income'!$G$4:$G$${lastFixedRow}="Tax-Free") * (C${rowNum}>='Fixed Income'!$C$4:$C$${lastFixedRow}) * (C${rowNum}<='Fixed Income'!$D$4:$D$${lastFixedRow}) * ('Fixed Income'!$F$4:$F$${lastFixedRow}<>"CPI Indexed"))` : '0';
 
     // Previous Pot Balances
     const prevUncrystYouRef = idx === 0 ? initPensionYou : `X${prevRowNum}`;
@@ -2915,24 +2937,24 @@ export async function generateFormulaExcelWorkbook(
     const spentLumpSumYouFormula = `SUMIFS('Tax Free Lump Sums'!$M$4:$M$${pclsEndRow}, 'Tax Free Lump Sums'!$A$4:$A$${pclsEndRow}, "YOU", 'Tax Free Lump Sums'!$D$4:$D$${pclsEndRow}, A${rowNum})`;
     const spentLumpSumPartnerFormula = isCouple ? `SUMIFS('Tax Free Lump Sums'!$M$4:$M$${pclsEndRow}, 'Tax Free Lump Sums'!$A$4:$A$${pclsEndRow}, "PARTNER", 'Tax Free Lump Sums'!$D$4:$D$${pclsEndRow}, A${rowNum})` : '0';
 
-    // Live UK Gilt Ladder formulas referencing 'Fixed Income'!$A$30:$I$${lastGiltRow} (when enabled)
+    // Live UK Gilt Ladder formulas referencing 'Fixed Income'!$A$${giltStartRow}:$I$${lastGiltRow} (when enabled)
     const giltPayoutYouFormula = hasAnyGiltLadder
-      ? `SUMIFS('Fixed Income'!$I$30:$I$${lastGiltRow}, 'Fixed Income'!$A$30:$A$${lastGiltRow}, "YOU", 'Fixed Income'!$D$30:$D$${lastGiltRow}, A${rowNum})`
+      ? `SUMIFS('Fixed Income'!$I$${giltStartRow}:$I$${lastGiltRow}, 'Fixed Income'!$A$${giltStartRow}:$A$${lastGiltRow}, "YOU", 'Fixed Income'!$D$${giltStartRow}:$D$${lastGiltRow}, A${rowNum})`
       : '0';
     const giltPayoutPartnerFormula = (hasAnyGiltLadder && isCouple)
-      ? `SUMIFS('Fixed Income'!$I$30:$I$${lastGiltRow}, 'Fixed Income'!$A$30:$A$${lastGiltRow}, "PARTNER", 'Fixed Income'!$D$30:$D$${lastGiltRow}, A${rowNum})`
+      ? `SUMIFS('Fixed Income'!$I$${giltStartRow}:$I$${lastGiltRow}, 'Fixed Income'!$A$${giltStartRow}:$A$${lastGiltRow}, "PARTNER", 'Fixed Income'!$D$${giltStartRow}:$D$${lastGiltRow}, A${rowNum})`
       : '0';
     const giltPurchaseYouFormula = hasAnyGiltLadder
-      ? `SUMIFS('Fixed Income'!$F$30:$F$${lastGiltRow}, 'Fixed Income'!$A$30:$A$${lastGiltRow}, "YOU", 'Fixed Income'!$E$30:$E$${lastGiltRow}, A${rowNum})`
+      ? `SUMIFS('Fixed Income'!$F$${giltStartRow}:$F$${lastGiltRow}, 'Fixed Income'!$A$${giltStartRow}:$A$${lastGiltRow}, "YOU", 'Fixed Income'!$E$${giltStartRow}:$E$${lastGiltRow}, A${rowNum})`
       : '0';
     const giltPurchasePartnerFormula = (hasAnyGiltLadder && isCouple)
-      ? `SUMIFS('Fixed Income'!$F$30:$F$${lastGiltRow}, 'Fixed Income'!$A$30:$A$${lastGiltRow}, "PARTNER", 'Fixed Income'!$E$30:$E$${lastGiltRow}, A${rowNum})`
+      ? `SUMIFS('Fixed Income'!$F$${giltStartRow}:$F$${lastGiltRow}, 'Fixed Income'!$A$${giltStartRow}:$A$${lastGiltRow}, "PARTNER", 'Fixed Income'!$E$${giltStartRow}:$E$${lastGiltRow}, A${rowNum})`
       : '0';
     const unmaturedGiltYouFormula = hasAnyGiltLadder
-      ? `SUMIFS('Fixed Income'!$F$30:$F$${lastGiltRow}, 'Fixed Income'!$A$30:$A$${lastGiltRow}, "YOU", 'Fixed Income'!$E$30:$E$${lastGiltRow}, "<="&A${rowNum}, 'Fixed Income'!$D$30:$D$${lastGiltRow}, ">"&A${rowNum})`
+      ? `SUMIFS('Fixed Income'!$F$${giltStartRow}:$F$${lastGiltRow}, 'Fixed Income'!$A$${giltStartRow}:$A$${lastGiltRow}, "YOU", 'Fixed Income'!$E$${giltStartRow}:$E$${lastGiltRow}, "<="&A${rowNum}, 'Fixed Income'!$D$${giltStartRow}:$D$${lastGiltRow}, ">"&A${rowNum})`
       : '0';
     const unmaturedGiltPartnerFormula = (hasAnyGiltLadder && isCouple)
-      ? `SUMIFS('Fixed Income'!$F$30:$F$${lastGiltRow}, 'Fixed Income'!$A$30:$A$${lastGiltRow}, "PARTNER", 'Fixed Income'!$E$30:$E$${lastGiltRow}, "<="&A${rowNum}, 'Fixed Income'!$D$30:$D$${lastGiltRow}, ">"&A${rowNum})`
+      ? `SUMIFS('Fixed Income'!$F$${giltStartRow}:$F$${lastGiltRow}, 'Fixed Income'!$A$${giltStartRow}:$A$${lastGiltRow}, "PARTNER", 'Fixed Income'!$E$${giltStartRow}:$E$${lastGiltRow}, "<="&A${rowNum}, 'Fixed Income'!$D$${giltStartRow}:$D$${lastGiltRow}, ">"&A${rowNum})`
       : '0';
 
     const ageYouVal = (profile.currentAge || 50) + idx;
@@ -3188,29 +3210,29 @@ export async function generateFormulaExcelWorkbook(
     const householdNetIncomeFormula = `U${rowNum} + V${rowNum}`;
 
     // One-Off Contributions & Pot Transfers across ALL 3 pot categories (DC Pensions, ISAs, Cash & GIA)
-    const pInYou = `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "DC Pensions", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "YOU")`;
-    const pTrInYou = `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "DC Pensions", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "YOU")`;
-    const pTrOutYou = `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "DC Pensions", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "YOU")`;
+    const pInYou = `SUMIFS('One-Off Contributions'!$G$4:$G$${lastOneOffRow}, 'One-Off Contributions'!$C$4:$C$${lastOneOffRow}, "DC Pensions", 'One-Off Contributions'!$D$4:$D$${lastOneOffRow}, A${rowNum}, 'One-Off Contributions'!$B$4:$B$${lastOneOffRow}, "YOU")`;
+    const pTrInYou = `SUMIFS('Pot Transfers'!$I$4:$I$${lastTransferRow}, 'Pot Transfers'!$F$4:$F$${lastTransferRow}, "DC Pensions", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$L$4:$L$${lastTransferRow}, "YOU")`;
+    const pTrOutYou = `SUMIFS('Pot Transfers'!$G$4:$G$${lastTransferRow}, 'Pot Transfers'!$E$4:$E$${lastTransferRow}, "DC Pensions", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$J$4:$J$${lastTransferRow}, "YOU")`;
 
-    const isaInYou = `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "ISAs", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "YOU")`;
-    const isaTrInYou = `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "ISAs", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "YOU")`;
-    const isaTrOutYou = `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "ISAs", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "YOU")`;
+    const isaInYou = `SUMIFS('One-Off Contributions'!$G$4:$G$${lastOneOffRow}, 'One-Off Contributions'!$C$4:$C$${lastOneOffRow}, "ISAs", 'One-Off Contributions'!$D$4:$D$${lastOneOffRow}, A${rowNum}, 'One-Off Contributions'!$B$4:$B$${lastOneOffRow}, "YOU")`;
+    const isaTrInYou = `SUMIFS('Pot Transfers'!$I$4:$I$${lastTransferRow}, 'Pot Transfers'!$F$4:$F$${lastTransferRow}, "ISAs", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$L$4:$L$${lastTransferRow}, "YOU")`;
+    const isaTrOutYou = `SUMIFS('Pot Transfers'!$G$4:$G$${lastTransferRow}, 'Pot Transfers'!$E$4:$E$${lastTransferRow}, "ISAs", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$J$4:$J$${lastTransferRow}, "YOU")`;
 
-    const cashInYou = `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "Cash & GIA", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "YOU")`;
-    const cashTrInYou = `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "Cash & GIA", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "YOU")`;
-    const cashTrOutYou = `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "Cash & GIA", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "YOU")`;
+    const cashInYou = `SUMIFS('One-Off Contributions'!$G$4:$G$${lastOneOffRow}, 'One-Off Contributions'!$C$4:$C$${lastOneOffRow}, "Cash & GIA", 'One-Off Contributions'!$D$4:$D$${lastOneOffRow}, A${rowNum}, 'One-Off Contributions'!$B$4:$B$${lastOneOffRow}, "YOU")`;
+    const cashTrInYou = `SUMIFS('Pot Transfers'!$I$4:$I$${lastTransferRow}, 'Pot Transfers'!$F$4:$F$${lastTransferRow}, "Cash & GIA", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$L$4:$L$${lastTransferRow}, "YOU")`;
+    const cashTrOutYou = `SUMIFS('Pot Transfers'!$G$4:$G$${lastTransferRow}, 'Pot Transfers'!$E$4:$E$${lastTransferRow}, "Cash & GIA", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$J$4:$J$${lastTransferRow}, "YOU")`;
 
-    const pInPartner = isCouple ? `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "DC Pensions", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "PARTNER")` : '0';
-    const pTrInPartner = isCouple ? `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "DC Pensions", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "PARTNER")` : '0';
-    const pTrOutPartner = isCouple ? `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "DC Pensions", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "PARTNER")` : '0';
+    const pInPartner = isCouple ? `SUMIFS('One-Off Contributions'!$G$4:$G$${lastOneOffRow}, 'One-Off Contributions'!$C$4:$C$${lastOneOffRow}, "DC Pensions", 'One-Off Contributions'!$D$4:$D$${lastOneOffRow}, A${rowNum}, 'One-Off Contributions'!$B$4:$B$${lastOneOffRow}, "PARTNER")` : '0';
+    const pTrInPartner = isCouple ? `SUMIFS('Pot Transfers'!$I$4:$I$${lastTransferRow}, 'Pot Transfers'!$F$4:$F$${lastTransferRow}, "DC Pensions", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$L$4:$L$${lastTransferRow}, "PARTNER")` : '0';
+    const pTrOutPartner = isCouple ? `SUMIFS('Pot Transfers'!$G$4:$G$${lastTransferRow}, 'Pot Transfers'!$E$4:$E$${lastTransferRow}, "DC Pensions", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$J$4:$J$${lastTransferRow}, "PARTNER")` : '0';
 
-    const isaInPartner = isCouple ? `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "ISAs", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "PARTNER")` : '0';
-    const isaTrInPartner = isCouple ? `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "ISAs", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "PARTNER")` : '0';
-    const isaTrOutPartner = isCouple ? `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "ISAs", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "PARTNER")` : '0';
+    const isaInPartner = isCouple ? `SUMIFS('One-Off Contributions'!$G$4:$G$${lastOneOffRow}, 'One-Off Contributions'!$C$4:$C$${lastOneOffRow}, "ISAs", 'One-Off Contributions'!$D$4:$D$${lastOneOffRow}, A${rowNum}, 'One-Off Contributions'!$B$4:$B$${lastOneOffRow}, "PARTNER")` : '0';
+    const isaTrInPartner = isCouple ? `SUMIFS('Pot Transfers'!$I$4:$I$${lastTransferRow}, 'Pot Transfers'!$F$4:$F$${lastTransferRow}, "ISAs", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$L$4:$L$${lastTransferRow}, "PARTNER")` : '0';
+    const isaTrOutPartner = isCouple ? `SUMIFS('Pot Transfers'!$G$4:$G$${lastTransferRow}, 'Pot Transfers'!$E$4:$E$${lastTransferRow}, "ISAs", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$J$4:$J$${lastTransferRow}, "PARTNER")` : '0';
 
-    const cashInPartner = isCouple ? `SUMIFS('One-Off Contributions'!$G$4:$G$50, 'One-Off Contributions'!$C$4:$C$50, "Cash & GIA", 'One-Off Contributions'!$D$4:$D$50, A${rowNum}, 'One-Off Contributions'!$B$4:$B$50, "PARTNER")` : '0';
-    const cashTrInPartner = isCouple ? `SUMIFS('Pot Transfers'!$I$4:$I$50, 'Pot Transfers'!$F$4:$F$50, "Cash & GIA", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$L$4:$L$50, "PARTNER")` : '0';
-    const cashTrOutPartner = isCouple ? `SUMIFS('Pot Transfers'!$G$4:$G$50, 'Pot Transfers'!$E$4:$E$50, "Cash & GIA", 'Pot Transfers'!$D$4:$D$50, A${rowNum}, 'Pot Transfers'!$J$4:$J$50, "PARTNER")` : '0';
+    const cashInPartner = isCouple ? `SUMIFS('One-Off Contributions'!$G$4:$G$${lastOneOffRow}, 'One-Off Contributions'!$C$4:$C$${lastOneOffRow}, "Cash & GIA", 'One-Off Contributions'!$D$4:$D$${lastOneOffRow}, A${rowNum}, 'One-Off Contributions'!$B$4:$B$${lastOneOffRow}, "PARTNER")` : '0';
+    const cashTrInPartner = isCouple ? `SUMIFS('Pot Transfers'!$I$4:$I$${lastTransferRow}, 'Pot Transfers'!$F$4:$F$${lastTransferRow}, "Cash & GIA", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$L$4:$L$${lastTransferRow}, "PARTNER")` : '0';
+    const cashTrOutPartner = isCouple ? `SUMIFS('Pot Transfers'!$G$4:$G$${lastTransferRow}, 'Pot Transfers'!$E$4:$E$${lastTransferRow}, "Cash & GIA", 'Pot Transfers'!$D$4:$D$${lastTransferRow}, A${rowNum}, 'Pot Transfers'!$J$4:$J$${lastTransferRow}, "PARTNER")` : '0';
 
     const pclsToIsaYou = `SUMIFS('Tax Free Lump Sums'!$K$4:$K$${pclsEndRow}, 'Tax Free Lump Sums'!$D$4:$D$${pclsEndRow}, A${rowNum}, 'Tax Free Lump Sums'!$A$4:$A$${pclsEndRow}, "YOU")`;
     const pclsToCashYou = `SUMIFS('Tax Free Lump Sums'!$L$4:$L$${pclsEndRow}, 'Tax Free Lump Sums'!$D$4:$D$${pclsEndRow}, A${rowNum}, 'Tax Free Lump Sums'!$A$4:$A$${pclsEndRow}, "YOU")`;
@@ -3386,7 +3408,7 @@ export async function generateFormulaExcelWorkbook(
   // Title Banner
   const settingsTitle = wsSettings.getRow(1);
   settingsTitle.height = 32;
-  settingsTitle.getCell(1).value = `RETIREFREE UK - MACRO ASSUMPTIONS & TAX SETTINGS (${planName || 'Current Plan'})`;
+  settingsTitle.getCell(1).value = sanitizeExcelText(`RETIREFREE UK - MACRO ASSUMPTIONS & TAX SETTINGS (${planName || 'Current Plan'})`);
   settingsTitle.getCell(1).font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
   settingsTitle.getCell(1).fill = darkSlateFill;
   settingsTitle.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };

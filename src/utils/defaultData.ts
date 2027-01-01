@@ -383,12 +383,20 @@ export function sanitizePots(
   defaultFallback: InvestmentPots = DEFAULT_POTS
 ): InvestmentPots {
   if (!pots || typeof pots !== 'object') return { ...defaultFallback };
-  const safeNum = (val: unknown, fb: number): number => {
+  const safeNonNeg = (val: unknown, fb: number): number => {
     const raw = val ?? fb;
     const n = Number(raw);
-    return Number.isFinite(n) ? n : 0;
+    return Number.isFinite(n) ? Math.max(0, n) : Math.max(0, fb);
   };
-  const sippType = pots.sippContributionType ?? defaultFallback.sippContributionType;
+  const VALID_SIPP_TYPES = ['net', 'gross', 'employer'] as const;
+  const rawSippType = pots.sippContributionType ?? defaultFallback.sippContributionType;
+  const sippType: InvestmentPots['sippContributionType'] =
+    typeof rawSippType === 'string' && (VALID_SIPP_TYPES as readonly string[]).includes(rawSippType)
+      ? (rawSippType as InvestmentPots['sippContributionType'])
+      : 'net';
+  const rawEmpType = pots.workplacePensionMonthlyEmployeeType ?? defaultFallback.workplacePensionMonthlyEmployeeType;
+  const workplaceEmpType: 'percent' | 'fixed' =
+    rawEmpType === 'fixed' || rawEmpType === 'percent' ? rawEmpType : 'percent';
   const rawSubs = Array.isArray(pots.subAccounts)
     ? pots.subAccounts
         .filter((s): s is PotSubAccount => Boolean(s && typeof s === 'object' && s.potType in POT_TYPE_TO_BALANCE_FIELD))
@@ -396,56 +404,93 @@ export function sanitizePots(
           id: typeof s.id === 'string' && s.id.trim() ? s.id : `sub_${s.potType}_${idx}`,
           potType: s.potType,
           name: typeof s.name === 'string' && s.name.trim() ? s.name : `Account ${idx + 1}`,
-          balance: Math.max(0, safeNum(s.balance, 0)),
+          balance: safeNonNeg(s.balance, 0),
         }))
     : undefined;
 
   const basePots: InvestmentPots = {
-    workplacePensionBalance: safeNum(pots.workplacePensionBalance, defaultFallback.workplacePensionBalance),
-    workplacePensionMonthlyEmployee: safeNum(pots.workplacePensionMonthlyEmployee, defaultFallback.workplacePensionMonthlyEmployee),
-    workplacePensionMonthlyEmployeeType: pots.workplacePensionMonthlyEmployeeType || defaultFallback.workplacePensionMonthlyEmployeeType || 'percent',
-    employerMatchPercentage: safeNum(pots.employerMatchPercentage, defaultFallback.employerMatchPercentage),
-    sippBalance: safeNum(pots.sippBalance, defaultFallback.sippBalance),
-    sippMonthlyContribution: safeNum(pots.sippMonthlyContribution, defaultFallback.sippMonthlyContribution),
-    ...(sippType ? { sippContributionType: sippType } : {}),
-    stocksAndSharesIsaBalance: safeNum(pots.stocksAndSharesIsaBalance, defaultFallback.stocksAndSharesIsaBalance),
-    stocksAndSharesIsaMonthlyContribution: safeNum(pots.stocksAndSharesIsaMonthlyContribution, defaultFallback.stocksAndSharesIsaMonthlyContribution),
-    cashIsaBalance: safeNum(pots.cashIsaBalance, defaultFallback.cashIsaBalance),
-    cashIsaMonthlyContribution: safeNum(pots.cashIsaMonthlyContribution, defaultFallback.cashIsaMonthlyContribution),
-    lisaBalance: safeNum(pots.lisaBalance, defaultFallback.lisaBalance),
-    lisaMonthlyContribution: safeNum(pots.lisaMonthlyContribution, defaultFallback.lisaMonthlyContribution),
-    giaBalance: safeNum(pots.giaBalance, defaultFallback.giaBalance),
-    giaMonthlyContribution: safeNum(pots.giaMonthlyContribution, defaultFallback.giaMonthlyContribution),
-    cashSavingsBalance: safeNum(pots.cashSavingsBalance, defaultFallback.cashSavingsBalance),
-    cashSavingsMonthlyContribution: safeNum(pots.cashSavingsMonthlyContribution, defaultFallback.cashSavingsMonthlyContribution),
-    premiumBondsBalance: safeNum(pots.premiumBondsBalance, defaultFallback.premiumBondsBalance ?? 0),
-    premiumBondsMonthlyContribution: safeNum(pots.premiumBondsMonthlyContribution, defaultFallback.premiumBondsMonthlyContribution ?? 0),
+    workplacePensionBalance: safeNonNeg(pots.workplacePensionBalance, defaultFallback.workplacePensionBalance),
+    workplacePensionMonthlyEmployee: safeNonNeg(pots.workplacePensionMonthlyEmployee, defaultFallback.workplacePensionMonthlyEmployee),
+    workplacePensionMonthlyEmployeeType: workplaceEmpType,
+    employerMatchPercentage: safeNonNeg(pots.employerMatchPercentage, defaultFallback.employerMatchPercentage),
+    sippBalance: safeNonNeg(pots.sippBalance, defaultFallback.sippBalance),
+    sippMonthlyContribution: safeNonNeg(pots.sippMonthlyContribution, defaultFallback.sippMonthlyContribution),
+    sippContributionType: sippType,
+    stocksAndSharesIsaBalance: safeNonNeg(pots.stocksAndSharesIsaBalance, defaultFallback.stocksAndSharesIsaBalance),
+    stocksAndSharesIsaMonthlyContribution: safeNonNeg(pots.stocksAndSharesIsaMonthlyContribution, defaultFallback.stocksAndSharesIsaMonthlyContribution),
+    cashIsaBalance: safeNonNeg(pots.cashIsaBalance, defaultFallback.cashIsaBalance),
+    cashIsaMonthlyContribution: safeNonNeg(pots.cashIsaMonthlyContribution, defaultFallback.cashIsaMonthlyContribution),
+    lisaBalance: safeNonNeg(pots.lisaBalance, defaultFallback.lisaBalance),
+    lisaMonthlyContribution: safeNonNeg(pots.lisaMonthlyContribution, defaultFallback.lisaMonthlyContribution),
+    giaBalance: safeNonNeg(pots.giaBalance, defaultFallback.giaBalance),
+    giaMonthlyContribution: safeNonNeg(pots.giaMonthlyContribution, defaultFallback.giaMonthlyContribution),
+    cashSavingsBalance: safeNonNeg(pots.cashSavingsBalance, defaultFallback.cashSavingsBalance),
+    cashSavingsMonthlyContribution: safeNonNeg(pots.cashSavingsMonthlyContribution, defaultFallback.cashSavingsMonthlyContribution),
+    premiumBondsBalance: safeNonNeg(pots.premiumBondsBalance, defaultFallback.premiumBondsBalance ?? 0),
+    premiumBondsMonthlyContribution: safeNonNeg(pots.premiumBondsMonthlyContribution, defaultFallback.premiumBondsMonthlyContribution ?? 0),
     ...(rawSubs && rawSubs.length > 0 ? { subAccounts: rawSubs } : {}),
   };
   return syncPotTotalsFromSubAccounts(basePots);
+}
+
+function finiteNum(val: unknown, fallback: number, min?: number, max?: number): number {
+  const n = val === null || val === undefined || val === '' ? NaN : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  let res = n;
+  if (min !== undefined && res < min) res = min;
+  if (max !== undefined && res > max) res = max;
+  return res;
 }
 
 export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProfile {
   const base = { ...DEFAULT_PROFILE, ...(profile || {}) };
 
   // Migrate legacy partnerRetirementAge -> partnerTargetRetirementAge
-  const partnerTargetRetirementAge =
-    profile?.partnerTargetRetirementAge ??
-    profile?.partnerRetirementAge ??
-    DEFAULT_PROFILE.partnerTargetRetirementAge;
+  const partnerTargetRetirementAge = finiteNum(
+    profile?.partnerTargetRetirementAge ?? profile?.partnerRetirementAge,
+    DEFAULT_PROFILE.partnerTargetRetirementAge ?? DEFAULT_PROFILE.targetRetirementAge,
+    18,
+    110
+  );
 
   // Calculate State Pension dynamically from qualifying years (max 35 years = £12,547.60, min 10 years required)
-  const fullSpPrimary = base.fullStatePensionAmount ?? 12547.60;
-  const qYears = base.qualifyingYears ?? 35;
+  const fullSpPrimary = finiteNum(base.fullStatePensionAmount, 12547.60, 0);
+  const qYears = finiteNum(base.qualifyingYears, 35, 0, 50);
   const computedSp = qYears >= 10 ? Math.round((Math.min(35, Math.max(0, qYears)) / 35) * fullSpPrimary * 100) / 100 : 0;
 
-  const fullSpPartner = base.partnerFullStatePensionAmount ?? 12547.60;
-  const partnerQYears = base.partnerQualifyingYears ?? 35;
+  const fullSpPartner = finiteNum(base.partnerFullStatePensionAmount, 12547.60, 0);
+  const partnerQYears = finiteNum(base.partnerQualifyingYears, 35, 0, 50);
   const computedPartnerSp = partnerQYears >= 10 ? Math.round((Math.min(35, Math.max(0, partnerQYears)) / 35) * fullSpPartner * 100) / 100 : 0;
 
   const tripleLockVal = base.enableTripleLock ?? true;
-  const safeCurrentAge = Number.isFinite(Number(base.currentAge)) ? Number(base.currentAge) : DEFAULT_PROFILE.currentAge;
-  const rawLifeExp = Number.isFinite(Number(base.lifeExpectancyAge)) ? Number(base.lifeExpectancyAge) : (DEFAULT_PROFILE.lifeExpectancyAge ?? 95);
+  const safeCurrentAge = finiteNum(base.currentAge, DEFAULT_PROFILE.currentAge, 18, 110);
+  const safeTargetRetirementAge = finiteNum(base.targetRetirementAge, DEFAULT_PROFILE.targetRetirementAge, 18, 110);
+  const safeGrossAnnualSalary = finiteNum(base.grossAnnualSalary, DEFAULT_PROFILE.grossAnnualSalary, 0);
+  const safePartnerGrossAnnualSalary = finiteNum(base.partnerGrossAnnualSalary, DEFAULT_PROFILE.partnerGrossAnnualSalary ?? 0, 0);
+  const safeTargetRetirementIncomeAnnual = finiteNum(base.targetRetirementIncomeAnnual, DEFAULT_PROFILE.targetRetirementIncomeAnnual, 0);
+  const safeEssentialRetirementIncomeAnnual =
+    base.essentialRetirementIncomeAnnual !== undefined &&
+    base.essentialRetirementIncomeAnnual !== null &&
+    Number.isFinite(Number(base.essentialRetirementIncomeAnnual))
+      ? Math.max(0, Number(base.essentialRetirementIncomeAnnual))
+      : Math.round((safeTargetRetirementIncomeAnnual * 0.65) / 500) * 500;
+  const safeExpectedInflationRate = finiteNum(base.expectedInflationRate, DEFAULT_PROFILE.expectedInflationRate, -5, 25);
+  const safeExpectedInvestmentReturn = finiteNum(base.expectedInvestmentReturn, DEFAULT_PROFILE.expectedInvestmentReturn, -50, 100);
+  const safePostRetirementReturn = finiteNum(
+    base.postRetirementReturn,
+    DEFAULT_PROFILE.postRetirementReturn ?? safeExpectedInvestmentReturn,
+    -50,
+    100
+  );
+  const safeStatePensionAge = finiteNum(base.statePensionAge, DEFAULT_PROFILE.statePensionAge, 55, 80);
+  const safePartnerStatePensionAge = finiteNum(
+    base.partnerStatePensionAge,
+    DEFAULT_PROFILE.partnerStatePensionAge ?? DEFAULT_PROFILE.statePensionAge,
+    55,
+    80
+  );
+  const safePclsLumpSumPercent = finiteNum(base.pclsLumpSumPercent, DEFAULT_PROFILE.pclsLumpSumPercent ?? 25, 0, 100);
+  const rawLifeExp = finiteNum(base.lifeExpectancyAge, DEFAULT_PROFILE.lifeExpectancyAge ?? 95, 19, 115);
   const clampedLifeExpectancyAge = Math.max(safeCurrentAge + 1, Math.min(115, rawLifeExp));
 
   const rawMcSims =
@@ -458,24 +503,33 @@ export function sanitizeProfile(profile?: Partial<UserProfile> | null): UserProf
 
   return {
     ...base,
+    currentAge: safeCurrentAge,
+    targetRetirementAge: safeTargetRetirementAge,
+    grossAnnualSalary: safeGrossAnnualSalary,
+    partnerGrossAnnualSalary: safePartnerGrossAnnualSalary,
+    targetRetirementIncomeAnnual: safeTargetRetirementIncomeAnnual,
+    expectedInflationRate: safeExpectedInflationRate,
+    expectedInvestmentReturn: safeExpectedInvestmentReturn,
+    postRetirementReturn: safePostRetirementReturn,
+    statePensionAge: safeStatePensionAge,
+    partnerStatePensionAge: safePartnerStatePensionAge,
+    pclsLumpSumPercent: safePclsLumpSumPercent,
     lifeExpectancyAge: clampedLifeExpectancyAge,
     partnerTargetRetirementAge,
     enableTripleLock: tripleLockVal,
     partnerEnableTripleLock: base.partnerEnableTripleLock ?? tripleLockVal,
     qualifyingYears: qYears,
     fullStatePensionAmount: fullSpPrimary,
-    statePensionAmountAnnual: qYears < 10 ? 0 : (profile?.statePensionAmountAnnual !== undefined ? profile.statePensionAmountAnnual : computedSp),
+    statePensionAmountAnnual: qYears < 10 ? 0 : (profile?.statePensionAmountAnnual !== undefined ? finiteNum(profile.statePensionAmountAnnual, computedSp, 0) : computedSp),
     partnerQualifyingYears: partnerQYears,
     partnerFullStatePensionAmount: fullSpPartner,
-    partnerStatePensionAmountAnnual: partnerQYears < 10 ? 0 : (profile?.partnerStatePensionAmountAnnual !== undefined ? profile.partnerStatePensionAmountAnnual : computedPartnerSp),
+    partnerStatePensionAmountAnnual: partnerQYears < 10 ? 0 : (profile?.partnerStatePensionAmountAnnual !== undefined ? finiteNum(profile.partnerStatePensionAmountAnnual, computedPartnerSp, 0) : computedPartnerSp),
     partnerPots: sanitizePots(base.partnerPots, DEFAULT_PARTNER_POTS),
     partnerWorkplacePensionBalance: base.partnerWorkplacePensionBalance ?? (base.partnerPots?.workplacePensionBalance ?? 0),
     partnerSippBalance: base.partnerSippBalance ?? (base.partnerPots?.sippBalance ?? 0),
     partnerIsaBalance: base.partnerIsaBalance ?? (base.partnerPots?.stocksAndSharesIsaBalance ?? 0),
-    essentialRetirementIncomeAnnual: base.essentialRetirementIncomeAnnual !== undefined && base.essentialRetirementIncomeAnnual !== null && !isNaN(base.essentialRetirementIncomeAnnual)
-      ? base.essentialRetirementIncomeAnnual
-      : Math.round(((base.targetRetirementIncomeAnnual || 0) * 0.65) / 500) * 500,
-    essentialFloorInflationLinked: base.essentialFloorInflationLinked !== false,
+    essentialRetirementIncomeAnnual: safeEssentialRetirementIncomeAnnual,
+    essentialFloorInflationLinked: base.essentialFloorInflationLinked !== false && String(base.essentialFloorInflationLinked) !== 'false',
     customTaxBands: {
       ...DEFAULT_CUSTOM_TAX_BANDS,
       ...(base.customTaxBands || {}),

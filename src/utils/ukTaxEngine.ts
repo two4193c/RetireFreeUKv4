@@ -1,6 +1,6 @@
 import { UserProfile, InvestmentPots, TaxCalculationResult, LumpSumTargetPot, LumpSumSplit, YearProjection, DrawdownStrategy } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
-import { parseTransferYear, parseTransferTaxYear } from './potTransferUtils';
+import { parseTransferTaxYear } from './potTransferUtils';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
 import {
   PERSONAL_ALLOWANCE,
@@ -648,10 +648,16 @@ export function buildLsaAudit(
       let rem = priAvailableDcCap;
       let total = 0;
       for (const t of priTranches) {
-        const raw = Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100));
-        const capped = Math.min(raw, rem);
-        rem = Math.max(0, rem - capped);
-        total += capped;
+        const occurrences =
+          t.frequency === 'recurring'
+            ? Math.max(1, (t.endAge ?? t.age) - t.age + 1)
+            : 1;
+        for (let occ = 0; occ < occurrences; occ++) {
+          const raw = Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100));
+          const capped = Math.min(raw, rem);
+          rem = Math.max(0, rem - capped);
+          total += capped;
+        }
       }
       priScheduledDcPcls = total;
       priRemainingUnusedHeadroom = Math.max(0, priAvailableDcCap - priScheduledDcPcls);
@@ -691,21 +697,46 @@ export function buildLsaAudit(
   const partRawPcls = Math.round(partPensionAtTake * (partPcls.pclsPercent / 100));
   const partAvailableDcCap = partPcls.remainingLsaForDc;
 
-  const partTranches = (profile.crystallisationTranches || []).filter(
-    (t) => t.enabled !== false && t.owner === 'partner'
-  );
+  const partTranches = (
+    profile.partnerCrystallisationTranches && profile.partnerCrystallisationTranches.length > 0
+      ? profile.partnerCrystallisationTranches
+      : (profile.crystallisationTranches || []).filter((t) => t.owner === 'partner')
+  ).filter((t) => t.enabled !== false);
   const partIsPhased = partMode === 'phased_tranches' && partTranches.length > 0;
   let partScheduledDcPcls = partPcls.maxDcPcls;
+  let partRemainingUnusedHeadroom = Math.max(0, partAvailableDcCap - partScheduledDcPcls);
   if (partIsPhased) {
-    let rem = partAvailableDcCap;
-    let total = 0;
-    for (const t of partTranches) {
-      const raw = Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100));
-      const capped = Math.min(raw, rem);
-      rem = Math.max(0, rem - capped);
-      total += capped;
+    const execPartRows = projections.filter((p) => (p.partnerCrystallisedThisYear || 0) > 10);
+    if (execPartRows.length > 0) {
+      const pclsPct = (profile.partnerPclsLumpSumPercent ?? 25) / 100;
+      const rawExecPcls = execPartRows.reduce(
+        (sum, p) => sum + Math.round((p.partnerCrystallisedThisYear || 0) * pclsPct),
+        0
+      );
+      partScheduledDcPcls = Math.min(partAvailableDcCap, rawExecPcls);
+      const lastExec = execPartRows[execPartRows.length - 1];
+      partRemainingUnusedHeadroom =
+        lastExec.partnerLsaRemaining !== undefined
+          ? Math.max(0, Math.round(lastExec.partnerLsaRemaining))
+          : Math.max(0, partAvailableDcCap - partScheduledDcPcls);
+    } else {
+      let rem = partAvailableDcCap;
+      let total = 0;
+      for (const t of partTranches) {
+        const occurrences =
+          t.frequency === 'recurring'
+            ? Math.max(1, (t.endAge ?? t.age) - t.age + 1)
+            : 1;
+        for (let occ = 0; occ < occurrences; occ++) {
+          const raw = Math.round((t.amount || 0) * ((t.pclsPercent ?? 25) / 100));
+          const capped = Math.min(raw, rem);
+          rem = Math.max(0, rem - capped);
+          total += capped;
+        }
+      }
+      partScheduledDcPcls = total;
+      partRemainingUnusedHeadroom = Math.max(0, partAvailableDcCap - partScheduledDcPcls);
     }
-    partScheduledDcPcls = total;
   }
 
   return {
@@ -718,7 +749,7 @@ export function buildLsaAudit(
       availableDcCap: partAvailableDcCap,
       isPhased: partIsPhased,
       scheduledDcPcls: partScheduledDcPcls,
-      remainingUnusedHeadroom: Math.max(0, partAvailableDcCap - partScheduledDcPcls),
+      remainingUnusedHeadroom: partRemainingUnusedHeadroom,
     },
   };
 }
@@ -1300,7 +1331,7 @@ export function calculateUKTax(
   activeTransfers.forEach((t) => {
     let tYear: number | undefined;
     if (t.transferDate) {
-      tYear = parseTransferYear(t.transferDate);
+      tYear = parseTransferTaxYear(t.transferDate);
     } else if (t.transferAge !== undefined && t.transferAge > 0) {
       tYear = currentCalYear + (t.transferAge - ownerCurrentAge);
     }
@@ -1525,7 +1556,7 @@ export function calculateUKTax(
   // Handle Salary Sacrifice
   let employerNiRebateRegularAnnual = 0;
   if (profile.pensionContributionMethod === 'salary_sacrifice') {
-    effectiveGross = Math.max(0, gross - totalWorkplacePensionGross);
+    effectiveGross = Math.max(0, gross - niReliefEligibleSacrifice);
     
     // Calculate NI savings on salary sacrificed (0 if at or over State Pension Age)
     if (!isAtOrOverSpaForNi) {
@@ -1567,7 +1598,7 @@ export function calculateUKTax(
   // Under salary sacrifice, workplace contributions are employer contributions (uncapped by relevant earnings,
   // subject only to Annual Allowance), so post-sacrifice salary caps any personal SIPP contributions.
   const postSacrificeSalary = profile.pensionContributionMethod === 'salary_sacrifice'
-    ? Math.max(0, grossSalary - totalWorkplacePensionGross)
+    ? Math.max(0, grossSalary - niReliefEligibleSacrifice)
     : grossSalary;
   const eligibleEarnings = Math.max(3600, postSacrificeSalary);
 
@@ -1576,9 +1607,12 @@ export function calculateUKTax(
   let relievableRasGross = 0;
 
   if (profile.pensionContributionMethod === 'salary_sacrifice') {
-    relievableWorkplaceNetPayGross = totalWorkplacePensionGross; // Employer contribution via sacrifice
-    relievableSippGross = Math.min(grossSippAnnual, eligibleEarnings);
-    relievableRasGross = relievableSippGross;
+    relievableWorkplaceNetPayGross = niReliefEligibleSacrifice; // Employer contribution via sacrifice (capped at grossSalary, excluding pot transfers)
+    const excessWorkplacePersonalGross = Math.max(0, totalWorkplacePensionGross - niReliefEligibleSacrifice);
+    const relievableExcessWorkplace = Math.min(excessWorkplacePersonalGross, eligibleEarnings);
+    const remainingEarningsForSipp = Math.max(0, eligibleEarnings - relievableExcessWorkplace);
+    relievableSippGross = Math.min(grossSippAnnual, remainingEarningsForSipp);
+    relievableRasGross = relievableExcessWorkplace + relievableSippGross;
   } else if (profile.pensionContributionMethod === 'net_pay') {
     relievableWorkplaceNetPayGross = Math.min(totalWorkplacePensionGross, eligibleEarnings);
     const remainingEarningsForSipp = Math.max(0, eligibleEarnings - relievableWorkplaceNetPayGross);
@@ -1698,14 +1732,14 @@ export function calculateUKTax(
       rem -= b1;
 
       if (rem > 0) {
-        // Basic band extended by RAS
-        const basicWidth = (scotBasicThresh - scotStarterThresh) + grossRasToExtendBand;
-        const b2 = Math.min(rem, basicWidth);
+        // Basic band is NOT extended by RAS in Scotland (ITA 2007 s.192(4) extends the Intermediate Rate band)
+        const b2 = Math.min(rem, scotBasicThresh - scotStarterThresh);
         totalIncomeTax += b2 * scotBasicRate;
         rem -= b2;
       }
       if (rem > 0) {
-        const b3 = Math.min(rem, scotIntThresh - scotBasicThresh);
+        // Intermediate Rate band extended by gross RAS contributions (ITA 2007 s.192(4))
+        const b3 = Math.min(rem, (scotIntThresh - scotBasicThresh) + grossRasToExtendBand);
         totalIncomeTax += b3 * scotIntRate;
         rem -= b3;
       }
@@ -1729,7 +1763,7 @@ export function calculateUKTax(
       else if (is60PercentTaxTrap) marginalTaxRate = (scotAdvRate * 100) * 1.5; // 67.5% PA clawback
       else if (taxable > (scotHigherThresh + grossRasToExtendBand)) marginalTaxRate = scotAdvRate * 100;
       else if (taxable > (scotIntThresh + grossRasToExtendBand)) marginalTaxRate = scotHigherRate * 100;
-      else if (taxable > (scotBasicThresh + grossRasToExtendBand)) marginalTaxRate = scotIntRate * 100;
+      else if (taxable > scotBasicThresh) marginalTaxRate = scotIntRate * 100;
       else if (taxable > scotStarterThresh) marginalTaxRate = scotBasicRate * 100;
       else marginalTaxRate = scotStarterRate * 100;
     }
@@ -1825,13 +1859,18 @@ export function calculateUKTax(
 
   // Allowances & Pension Cap Checks (postSacrificeSalary & eligibleEarnings computed above per FA 2004 s.190)
 
-  // Threshold Income Test (£200,000): Taxable earnings minus member pension contributions
-  const thresholdIncome = Math.max(0, gross - totalWorkplacePensionGross - grossSippAnnual);
+  // Threshold Income Test (£200,000): Under FA 2004 s.228ZA(5), post-8 July 2015 salary sacrifice
+  // does NOT reduce Threshold Income; only non-salary-sacrifice member contributions & personal SIPP do.
+  const thresholdWorkplaceDeduction = profile.pensionContributionMethod === 'salary_sacrifice'
+    ? 0
+    : totalWorkplacePensionGross;
+  const thresholdIncome = Math.max(0, gross - thresholdWorkplaceDeduction - grossSippAnnual);
   
   // Adjusted Income Test (£260,000): Threshold Income plus all employer/member pension contributions.
   // HMRC rule: SIPP contributions (grossSippAnnual) reduce threshold income but must be added back
   // to adjustedIncome - member pension contributions must NOT reduce Adjusted Income.
-  const adjustedIncome = thresholdIncome + totalWorkplacePensionGross + grossSippAnnual + employerMatchAnnual;
+  // Under salary sacrifice, totalWorkplacePensionGross is already inside gross/thresholdIncome, so avoid double-counting.
+  const adjustedIncome = thresholdIncome + thresholdWorkplaceDeduction + grossSippAnnual + employerMatchAnnual;
 
   const hasTriggeredMpaa = isPartner ? profile.partnerHasTriggeredMpaa : profile.hasTriggeredMpaa;
   const carryForward = isPartner ? (profile.partnerCarryForwardAllowance || 0) : (profile.carryForwardAllowance || 0);
@@ -1859,7 +1898,7 @@ export function calculateUKTax(
   // ONLY employee/personal contributions are capped by 100% of earnings. Both share the AA.
   // Under salary sacrifice, the employee's contribution is treated as an employer contribution.
   const eligibleEmployeePensionGross = profile.pensionContributionMethod === 'salary_sacrifice'
-    ? grossSippAnnual
+    ? (Math.max(0, totalWorkplacePensionGross - niReliefEligibleSacrifice) + grossSippAnnual)
     : totalEmployeePensionGross;
   const exceedsEligibleIncome = eligibleEmployeePensionGross > eligibleEarnings;
   const actualPensionAllowance = pensionAnnualAllowanceLimit;
@@ -1879,12 +1918,12 @@ export function calculateUKTax(
         taxAcc += b1 * scotStarterRate;
         rem -= b1;
         if (rem > 0) {
-          const b2 = Math.min(rem, (scotBasicThresh - scotStarterThresh) + grossRasToExtendBand);
+          const b2 = Math.min(rem, scotBasicThresh - scotStarterThresh);
           taxAcc += b2 * scotBasicRate;
           rem -= b2;
         }
         if (rem > 0) {
-          const b3 = Math.min(rem, scotIntThresh - scotBasicThresh);
+          const b3 = Math.min(rem, (scotIntThresh - scotBasicThresh) + grossRasToExtendBand);
           taxAcc += b3 * scotIntRate;
           rem -= b3;
         }
@@ -1940,8 +1979,12 @@ export function calculateUKTax(
   // Use regular pension contributions for ongoing annual projections (including any salary sacrifice employer NI pass-through & Ltd Co direct SIPP)
   const annualPensionContributionTotal = workplaceEmployeeAnnual + (regularEmployerMatchAnnual + regularEmployerSippAnnual + employerNiRebateRegularAnnual + (!hasWorkplaceInActive && currentEvalAge < ownerRetireAge ? grossSalary * ((pots.employerMatchPercentage || 0) / 100) : 0)) + regularSippGrossAnnual;
   const projectedPensionAtAccessAge = getProjectedPensionAtAccessAge(profile, pots, annualPensionContributionTotal);
-  const { maxTaxFreeCash: maxTaxFreeCashCurrentBalance } = calculateMaxPcls(totalCurrentPension, profile);
-  const { maxTaxFreeCash: maxTaxFreeCashAtAccessAge } = calculateMaxPcls(projectedPensionAtAccessAge, profile);
+  const { maxTaxFreeCash: maxTaxFreeCashCurrentBalance } = isPartner
+    ? calculatePartnerMaxPcls(totalCurrentPension, profile)
+    : calculateMaxPcls(totalCurrentPension, profile);
+  const { maxTaxFreeCash: maxTaxFreeCashAtAccessAge } = isPartner
+    ? calculatePartnerMaxPcls(projectedPensionAtAccessAge, profile)
+    : calculateMaxPcls(projectedPensionAtAccessAge, profile);
   const lsaLimit = isPartner && profile.partnerLsaProtectionType ? getPartnerLsaLimit(profile) : getLsaLimit(profile);
   const lsdbaLimit = isPartner && profile.partnerLsaProtectionType ? getPartnerLsdbaLimit(profile) : getLsdbaLimit(profile);
   const nmpaStatus = evaluateNmpaStatus(profile, isPartner);
@@ -2032,7 +2075,7 @@ export function calculateUKTax(
       if (t.transferAge !== undefined && t.transferAge > 0) {
         tAge = t.transferAge;
       } else if (t.transferDate) {
-        const tYear = parseTransferYear(t.transferDate);
+        const tYear = parseTransferTaxYear(t.transferDate);
         if (tYear !== undefined && !isNaN(tYear)) {
           tAge = ownerCurrentAge + (tYear - currentCalYear);
         }
@@ -2571,6 +2614,101 @@ export function calculateUKStampDuty(propertyValue: number, isSecondHome: boolea
   }
 
   return tax;
+}
+
+/**
+ * Computes annual out-of-pocket regular personal pension deductions from post-sacrifice take-home pay
+ * for split-year retirement transitions (FIN-03):
+ * - Non-salary-sacrifice employee workplace pension: 100% for net_pay, 80% for relief_at_source, 0% for salary_sacrifice
+ * - Regular personal SIPP net contribution (excluding employer/Ltd Co direct SIPP and excluding pot transfers)
+ */
+export function computeRegularEmployeePensionNetOutgoings(
+  profile: UserProfile,
+  pots: InvestmentPots,
+  evalAge?: number,
+  isPartner: boolean = false
+): number {
+  const ownerTarget = isPartner ? 'partner' : 'primary';
+  const ownerCurrentAge = profile.currentAge || 35;
+  const ownerRetireAge = getEffectiveRetirementAge(profile, isPartner);
+  const currentEvalAge = evalAge ?? ownerCurrentAge;
+  if (currentEvalAge >= ownerRetireAge) return 0;
+
+  const grossSalary = profile.grossAnnualSalary || 0;
+  const activeContributions = (profile.oneOffContributions || []).filter((c) => {
+    if (!c.enabled || c.frequency !== 'regular_monthly') return false;
+    const owner = c.owner || 'primary';
+    if (owner === 'partner' && !profile.isCouplePlanning) return false;
+    return owner === ownerTarget;
+  });
+
+  let workplaceEmployeeAnnual = 0;
+  let regularSippNetAnnual = 0;
+  let hasWorkplaceInActive = false;
+
+  for (const c of activeContributions) {
+    let startAge = c.startAge;
+    if (startAge === undefined && c.date && c.date.trim() !== '') {
+      const parts = c.date.split('-');
+      if (parts.length >= 1) {
+        const year = parseInt(parts[0], 10);
+        if (!isNaN(year)) {
+          startAge = ownerCurrentAge + (year - new Date().getFullYear());
+        }
+      }
+    }
+    const effectiveStartAge = startAge ?? ownerCurrentAge;
+    const effectiveEndAge = c.endAge ?? ownerRetireAge;
+    if (currentEvalAge < effectiveStartAge || currentEvalAge > effectiveEndAge) continue;
+
+    if (c.targetPot === 'workplace_pension') {
+      hasWorkplaceInActive = true;
+      if (c.workplaceContributionType === 'fixed') {
+        workplaceEmployeeAnnual += (c.employeeMonthlyAmount ?? c.grossAmount ?? 0) * 12;
+      } else {
+        workplaceEmployeeAnnual += grossSalary * ((c.employeePercent ?? 5) / 100);
+      }
+    } else if (c.targetPot === 'sipp') {
+      const rawAmt = (c.grossAmount || 0) * 12;
+      if (c.sippContributionType === 'employer') {
+        // Employer / Ltd Co direct SIPP has £0 personal cash outlay
+      } else if (c.sippContributionType === 'gross') {
+        regularSippNetAnnual += rawAmt * 0.8;
+      } else {
+        regularSippNetAnnual += rawAmt;
+      }
+    }
+  }
+
+  if (!hasWorkplaceInActive) {
+    if (pots.workplacePensionMonthlyEmployeeType === 'percent') {
+      workplaceEmployeeAnnual += grossSalary * ((pots.workplacePensionMonthlyEmployee || 0) / 100);
+    } else {
+      workplaceEmployeeAnnual += (pots.workplacePensionMonthlyEmployee || 0) * 12;
+    }
+  } else if (pots.workplacePensionMonthlyEmployeeType === 'fixed' && (pots.workplacePensionMonthlyEmployee || 0) > 0) {
+    workplaceEmployeeAnnual += (pots.workplacePensionMonthlyEmployee || 0) * 12;
+  }
+
+  const rawBaselineSippAnnual = (pots.sippMonthlyContribution || 0) * 12;
+  if (pots.sippContributionType === 'employer') {
+    // Employer / Ltd Co direct SIPP has £0 personal cash outlay
+  } else if (pots.sippContributionType === 'gross') {
+    regularSippNetAnnual += rawBaselineSippAnnual * 0.8;
+  } else {
+    regularSippNetAnnual += rawBaselineSippAnnual;
+  }
+
+  const method = isPartner
+    ? (profile.partnerPensionContributionMethod || profile.pensionContributionMethod)
+    : profile.pensionContributionMethod;
+  const workplaceNetOutgoings = method === 'net_pay'
+    ? workplaceEmployeeAnnual
+    : method === 'relief_at_source'
+      ? workplaceEmployeeAnnual * 0.80
+      : 0;
+
+  return Math.max(0, workplaceNetOutgoings + regularSippNetAnnual);
 }
 
 

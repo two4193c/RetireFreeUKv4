@@ -200,8 +200,10 @@ export function getEffectiveRetirementAge(
     const [retY, retM, retD] = dateStr.split('-').map(Number);
     if (!isNaN(retY) && !isNaN(retM) && !isNaN(retD)) {
       const retTaxYearStart = retM > 4 || (retM === 4 && retD >= 6) ? retY : retY - 1;
-      const curTaxYearStart = getUkTaxYearStart(now);
-      const taxYearAlignedAge = curAge + Math.max(0, retTaxYearStart - curTaxYearStart);
+      // Align with projectionEngine's calendar-year row axis (year = now.getFullYear() + (age - curAge))
+      // so Jan 1 – Apr 5 dates do not shift retirement 1 year late.
+      const curCalendarYear = now.getFullYear();
+      const taxYearAlignedAge = curAge + Math.max(0, retTaxYearStart - curCalendarYear);
       return Math.max(18, Math.min(100, Math.floor(taxYearAlignedAge)));
     }
   }

@@ -61,9 +61,10 @@ describe('projectionEngine missing areas', () => {
   });
 
   it('One-off contribution scheduling logic', () => {
+    const baseYear = new Date().getFullYear();
     const profile: any = {
       ...DEFAULT_PROFILE,
-      planStartYear: 2026,
+      planStartYear: baseYear,
       currentAge: 50,
       targetRetirementAge: 60,
       oneOffContributions: [
@@ -74,7 +75,7 @@ describe('projectionEngine missing areas', () => {
           targetPot: 'sipp',
           frequency: 'one_off',
           grossAmount: 10000,
-          date: '2028-01-01',
+          date: `${baseYear + 2}-01-01`,
           enabled: true
         }
       ]

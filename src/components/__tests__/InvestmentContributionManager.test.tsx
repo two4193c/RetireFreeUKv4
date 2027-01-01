@@ -266,7 +266,7 @@ describe('InvestmentContributionManager', () => {
     expect(screen.getByText('£313')).toBeInTheDocument();
 
     // Switch basis to gross
-    const basisSelect = screen.getByDisplayValue('Net (Out of Pocket Paid)');
+    const basisSelect = screen.getByDisplayValue('Personal Net (Out of Pocket + 25% Relief)');
     fireEvent.change(basisSelect, { target: { value: 'gross' } });
 
     // For gross 250: Net Paid 200, +20% relief 50, Gross in SIPP 250

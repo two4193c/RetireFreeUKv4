@@ -1435,7 +1435,7 @@ export function buildDocumentaryPlan(params: {
 
   const startingAssetsText = `Before stress-testing the future, look at today's launchpad for ${householdLabel}. ${isCouple ? `Combined starting capital of ${fmtMoneySpoken(startingTotalWealth)}` : `Starting capital of ${fmtMoneySpoken(startingTotalWealth)}`} is split between ${fmtMoneyShort(startingPensionWealth)} locked in pensions and ${fmtMoneyShort(startingAccessibleWealth)} immediately accessible across ISAs, cash, and investments.${hasProtectedCash ? ` Within that accessible pool, a strict ${fmtMoneyShort(protectedCashFloor)} CPI-indexed bank cash reserve is ring-fenced for emergencies, holding at least ${fmtMoneyShort(Math.max(0, telemetry.minIntraYearHeadroom))} of intrayear headroom.` : ''}${startingAssetBreakdown.yearsToRetirement > 0 ? ` Over the final ${startingAssetBreakdown.yearsToRetirement} pre-retirement year${startingAssetBreakdown.yearsToRetirement === 1 ? '' : 's'}, contributions and compounding lift projected retirement-day wealth to ${fmtMoneyShort(startingAssetBreakdown.retirementDayRealWealth)} in today's money.` : ''}`;
 
-  const taxLsaText = `Zooming into the tax engine year by year shows why careful wrapper sequencing pays off. Across retirement, annual Income Tax stays tightly controlled — averaging just ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% overall — while HMRC's two-hundred-and-sixty-eight-thousand-pound Lump Sum Allowance is used deliberately across ${pclsUsed > 0 ? `${fmtMoneyShort(pclsUsed)} of scheduled tax-free cash` : 'pension withdrawals'}${dbLumpSumUsed > 0 ? `, ${fmtMoneyShort(dbLumpSumUsed)} of defined benefit lump sum` : ''}, and UFPLS draws, leaving ${fmtMoneyShort(lsaRemainingAtEnd)} of unused allowance at age ${horizonAge}.`;
+  const taxLsaText = `Zooming into the tax engine year by year shows why careful wrapper sequencing pays off. Across retirement, annual Income Tax stays tightly controlled — averaging just ${telemetry.effectiveRetirementTaxRatePct.toFixed(1)}% overall — while HMRC's £${Math.round(taxLsaData.lsaLimit).toLocaleString()} Lump Sum Allowance is used deliberately across ${pclsUsed > 0 ? `${fmtMoneyShort(pclsUsed)} of scheduled tax-free cash` : 'pension withdrawals'}${dbLumpSumUsed > 0 ? `, ${fmtMoneyShort(dbLumpSumUsed)} of defined benefit lump sum` : ''}, and UFPLS draws, leaving ${fmtMoneyShort(lsaRemainingAtEnd)} of unused allowance at age ${horizonAge}.`;
 
   const worstSens = sensitivityData.rows.reduce(
     (w, r) => (r.finalRealWealth < w.finalRealWealth ? r : w),
@@ -1678,7 +1678,7 @@ export function buildDocumentaryPlan(params: {
             kind: 'chart_tax_lsa' as const,
             chapterLabel: 'CHAPTER III · TAX & LSA AUDIT',
             title: 'Annual Tax-Efficiency & Lump Sum Allowance',
-            subtitle: `Annual real Income Tax trajectory & £268,275 HMRC Lump Sum Allowance gauge`,
+            subtitle: `Annual real Income Tax trajectory & £${Math.round(taxLsaData.lsaLimit).toLocaleString()} HMRC Lump Sum Allowance gauge`,
             voiceRole: 'analyst' as const,
             narrationText: taxLsaText,
             captionLines: splitIntoCaptions(taxLsaText),
@@ -1853,7 +1853,12 @@ export function buildDocumentaryPlan(params: {
     Array.isArray(includedChapterIds) && includedChapterIds.length > 0
       ? allChapters.filter((c) => includedChapterIds.includes(c.id))
       : allChapters;
-  const chaptersOut = finalChapters.length > 0 ? finalChapters : allChapters;
+  const baseChaptersOut = finalChapters.length > 0 ? finalChapters : allChapters;
+  const disclaimerChapter = allChapters.find((c) => c.id === '12_disclaimer');
+  const chaptersOut =
+    disclaimerChapter && !baseChaptersOut.some((c) => c.id === '12_disclaimer')
+      ? [...baseChaptersOut, disclaimerChapter]
+      : baseChaptersOut;
   const totalDurationSec = chaptersOut.reduce((s, c) => s + c.durationSec, 0);
 
   return {

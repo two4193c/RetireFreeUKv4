@@ -154,7 +154,12 @@ export function computeCashFlowSankeyData(
 
     const priEmpPension = (priTax.employeePensionContributionsAnnual || 0) * accumScale;
     const priEmprPension = (priTax.employerPensionContributionsAnnual || 0) * accumScale;
-    const priPensionTotal = priEmpPension + priEmprPension;
+    const priHmrcRelief = (priTax.pensionBasicRateTaxRelief || 0) * accumScale;
+    const priSippTopUp = Math.min(
+      Math.max(0, (priTax.totalPensionContributionsAnnual || 0) * accumScale - (priEmpPension + priEmprPension)),
+      priHmrcRelief
+    );
+    const priPensionTotal = priEmpPension + priEmprPension + priSippTopUp;
     const priIsaContribs = (priTax.totalIsaContributionsAnnual || 0) * accumScale;
     const priCashGiaContribs = (priTax.totalCashGiaContributionsAnnual || 0) * accumScale;
     const priIncomeTax = (priTax.totalIncomeTax || 0) * accumScale;
@@ -164,7 +169,12 @@ export function computeCashFlowSankeyData(
 
     const partEmpPension = (partTax?.employeePensionContributionsAnnual || 0) * accumScale;
     const partEmprPension = (partTax?.employerPensionContributionsAnnual || 0) * accumScale;
-    const partPensionTotal = partEmpPension + partEmprPension;
+    const partHmrcRelief = (partTax?.pensionBasicRateTaxRelief || 0) * accumScale;
+    const partSippTopUp = Math.min(
+      Math.max(0, (partTax?.totalPensionContributionsAnnual || 0) * accumScale - (partEmpPension + partEmprPension)),
+      partHmrcRelief
+    );
+    const partPensionTotal = partEmpPension + partEmprPension + partSippTopUp;
     const partIsaContribs = (partTax?.totalIsaContributionsAnnual || 0) * accumScale;
     const partCashGiaContribs = (partTax?.totalCashGiaContributionsAnnual || 0) * accumScale;
     const partIncomeTax = (partTax ? partTax.totalIncomeTax : 0) * accumScale;
@@ -582,9 +592,8 @@ export function computeCashFlowSankeyData(
 
     // Combined or Single accumulation
     const curSalary = activeViewMode === 'partner' ? partSalary : activeViewMode === 'primary' ? priSalary : totalSalary;
-    const curEmpPension = activeViewMode === 'partner' ? partEmpPension : activeViewMode === 'primary' ? priEmpPension : (priEmpPension + partEmpPension);
     const curEmprPension = activeViewMode === 'partner' ? partEmprPension : activeViewMode === 'primary' ? priEmprPension : (priEmprPension + partEmprPension);
-    const curPensionContribs = curEmpPension + curEmprPension;
+    const curPensionContribs = activeViewMode === 'partner' ? partPensionTotal : activeViewMode === 'primary' ? priPensionTotal : (priPensionTotal + partPensionTotal);
     const curIsaContribs = activeViewMode === 'partner' ? partIsaContribs : activeViewMode === 'primary' ? priIsaContribs : (priIsaContribs + partIsaContribs);
     const curCashGiaContribs = activeViewMode === 'partner' ? partCashGiaContribs : activeViewMode === 'primary' ? priCashGiaContribs : (priCashGiaContribs + partCashGiaContribs);
     const curIncomeTax = activeViewMode === 'partner' ? partIncomeTax : activeViewMode === 'primary' ? priIncomeTax : (priIncomeTax + partIncomeTax);

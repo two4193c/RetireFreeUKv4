@@ -54,7 +54,7 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     });
 
     expect(plan.mode).toBe('full');
-    expect(plan.chapters.length).toBe(22);
+    expect(plan.chapters.length).toBe(23);
     expect(plan.telemetry.isCouple).toBe(true);
     expect(plan.telemetry.householdLabel).toBe('Richard & Natasha');
     expect(plan.telemetry.spokenTitle).toBe('Test Horizon Plan');
@@ -134,8 +134,9 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
       mode: 'executive',
       includedChapterIds: customIds,
     });
-    expect(DOCUMENTARY_CHAPTER_CATALOG.length).toBe(22);
-    expect(plan.chapters.map((c) => c.id)).toEqual(customIds);
+    expect(DOCUMENTARY_CHAPTER_CATALOG.length).toBe(23);
+    // 12_disclaimer is always appended for regulatory compliance
+    expect(plan.chapters.map((c) => c.id)).toEqual([...customIds, '12_disclaimer']);
   });
 
   it('clearly narrates the two-step statutory floor when partner State Pension starts a year after primary SPA', () => {

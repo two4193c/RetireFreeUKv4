@@ -683,8 +683,8 @@ export function computeSurvivorStressTests(
         oneOffContributions: [],
         potTransfers: [],
         decumulationLifeEvents: (profile.decumulationLifeEvents || [])
-          .filter((e) => e.enabled !== false && e.age > deathAgePrimary)
-          .map((e) => ({ ...e, owner: 'primary' as const, age: e.age + ageDelta })),
+          .filter((e) => e.enabled !== false && (e.owner === 'partner' ? e.age > survivorAgeAtDeath : e.age > deathAgePrimary))
+          .map((e) => ({ ...e, owner: 'primary' as const, age: e.owner === 'partner' ? e.age : e.age + ageDelta })),
         giltLadderConfig: undefined,
         partnerGiltLadderConfig: undefined,
         drawdownPhases: undefined,

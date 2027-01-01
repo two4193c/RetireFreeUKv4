@@ -94,7 +94,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   } | null>(null);
   const [exportSuccessMsg, setExportSuccessMsg] = useState<string | null>(null);
   const [exportErrorMsg, setExportErrorMsg] = useState<string | null>(null);
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showExportSuccess = (msg: string, durationMs = 4000) => {
+    setExportSuccessMsg(msg);
+    if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    successTimerRef.current = setTimeout(() => {
+      setExportSuccessMsg(null);
+      successTimerRef.current = null;
+    }, durationMs);
+  };
 
   const showExportError = (msg: string) => {
     setExportErrorMsg(msg);
@@ -104,6 +114,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
 
   useEffect(() => {
     return () => {
+      if (successTimerRef.current) clearTimeout(successTimerRef.current);
       if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
       if (videoAbortRef.current) videoAbortRef.current.abort();
     };
@@ -567,6 +578,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
     if (unlockedAudioCtx && unlockedAudioCtx.state === 'suspended') {
       unlockedAudioCtx.resume().catch(() => {});
     }
+    let handedOffAudioCtx = false;
     setIsExportingVideo(true);
     setVideoProgress({ chapterIndex: 0, totalChapters: selectedVideoChapters.length, chapterTitle: 'Running stochastic & historic telemetry…', percent: 2, stage: 'telemetry' });
     const controller = new AbortController();
@@ -637,6 +649,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         customTitle: videoCustomTitle.trim() || undefined,
       });
 
+      handedOffAudioCtx = true;
       const result = await exportDocumentaryVideoInBrowser(docPlan, {
         resolution: videoQualityPreset === '1080p' ? '1080p' : '720p',
         fps: videoQualityPreset === 'share' ? 24 : 30,
@@ -667,14 +680,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const encLabel = result.encoderUsed === 'webcodecs'
         ? `${result.resolutionUsed} ${result.fpsUsed}fps CFR (${sizeMb} MB)`
         : `MediaRecorder fallback${result.webCodecsError ? ` (${result.webCodecsError})` : ''}`;
-      setExportSuccessMsg(`Documentary video (.${result.extension}, ${encLabel}, ${Math.round(result.durationSec)}s, ${voiceNote}) exported!`);
-      setTimeout(() => setExportSuccessMsg(null), 6500);
+      showExportSuccess(`Documentary video (.${result.extension}, ${encLabel}, ${Math.round(result.durationSec)}s, ${voiceNote}) exported!`, 6500);
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
         console.error('Video Export Error:', err);
         showExportError(err instanceof Error ? err.message : 'Unable to export documentary video in this browser.');
       }
     } finally {
+      if (unlockedAudioCtx && !handedOffAudioCtx && unlockedAudioCtx.state !== 'closed') {
+        unlockedAudioCtx.close().catch(() => {});
+      }
       setIsExportingVideo(false);
       setVideoProgress(null);
       videoAbortRef.current = null;
@@ -859,8 +874,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
 
-      setExportSuccessMsg('Projections exported to CSV successfully!');
-      setTimeout(() => setExportSuccessMsg(null), 4000);
+      showExportSuccess('Projections exported to CSV successfully!', 4000);
     } catch (err) {
       console.error('CSV Export Error:', err);
       showExportError('Error exporting CSV data.');
@@ -910,11 +924,11 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
 
-      setExportSuccessMsg('Formula Spreadsheet (.xlsx) exported successfully!');
-      setTimeout(() => setExportSuccessMsg(null), 4000);
+      showExportSuccess('Formula Spreadsheet (.xlsx) exported successfully!', 4000);
     } catch (err) {
       console.error('Excel Formula Export Error:', err);
       showExportError('Failed to generate Excel formula spreadsheet.');
+      if (successTimerRef.current) clearTimeout(successTimerRef.current);
       setExportSuccessMsg(null);
     } finally {
       setIsExportingExcel(false);
@@ -924,8 +938,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   // Ultra-Professional Multi-Page PDF Report Export Handler
   const handleExportPdfReport = async () => {
     if (!projections || projections.length === 0) {
-      setExportSuccessMsg('No projections available to export.');
-      setTimeout(() => setExportSuccessMsg(null), 3000);
+      showExportSuccess('No projections available to export.', 3000);
       return;
     }
 
@@ -13693,8 +13706,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       // Save PDF safely using fileNameSlug
       doc.save(`${appName.replace(/\s+/g, '_')}_PDF_Report_${fileNameSlug}.pdf`);
 
-      setExportSuccessMsg('Professional PDF Report generated & downloaded!');
-      setTimeout(() => setExportSuccessMsg(null), 4000);
+      showExportSuccess('Professional PDF Report generated & downloaded!', 4000);
     } catch (err) {
       console.error('PDF Report Export Error:', err);
       showExportError('Error generating PDF Report. Please check console.');
@@ -13921,8 +13933,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                   downloadAnchor.click();
                   downloadAnchor.remove();
                   URL.revokeObjectURL(url);
-                  setExportSuccessMsg('Settings exported to JSON backup file!');
-                  setTimeout(() => setExportSuccessMsg(null), 4000);
+                  showExportSuccess('Settings exported to JSON backup file!', 4000);
                 }}
                 className="flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs px-2.5 py-2 rounded-xl transition-all shadow-sm cursor-pointer"
               >
@@ -13947,6 +13958,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                       return;
                     }
                     const reader = new FileReader();
+                    reader.onerror = () => {
+                      showExportError('Failed to read JSON settings file.');
+                    };
                     reader.onload = (evt) => {
                       try {
                         const content = evt.target?.result as string;
@@ -13961,7 +13975,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                           imported = parsed;
                         } else if (parsed && Array.isArray(parsed.scenarios)) {
                           imported = parsed.scenarios;
-                        } else if (parsed && parsed.profile && parsed.pots) {
+                        } else if (parsed && parsed.profile) {
                           imported = [parsed];
                         }
                         if (imported.length > 0 && onImportScenarios) {
@@ -14143,8 +14157,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                 downloadAnchor.click();
                 downloadAnchor.remove();
                 URL.revokeObjectURL(url);
-                setExportSuccessMsg('Settings exported to JSON backup file!');
-                setTimeout(() => setExportSuccessMsg(null), 4000);
+                showExportSuccess('Settings exported to JSON backup file!', 4000);
               }}
               className="flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs px-2.5 py-2 rounded-xl transition-all shadow-sm cursor-pointer"
             >
@@ -14169,6 +14182,9 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                     return;
                   }
                   const reader = new FileReader();
+                  reader.onerror = () => {
+                    showExportError('Failed to read JSON settings file.');
+                  };
                   reader.onload = (evt) => {
                     try {
                       const content = evt.target?.result as string;
@@ -14183,7 +14199,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                         imported = parsed;
                       } else if (parsed && Array.isArray(parsed.scenarios)) {
                         imported = parsed.scenarios;
-                      } else if (parsed && parsed.profile && parsed.pots) {
+                      } else if (parsed && parsed.profile) {
                         imported = [parsed];
                       }
                       if (imported.length > 0 && onImportScenarios) {

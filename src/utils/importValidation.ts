@@ -5,6 +5,7 @@
  */
 
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_IMPORT_SCENARIOS = 50;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -102,6 +103,12 @@ export function parseAndValidateImportJson(
     (item.pots === undefined || isPlainObject(item.pots));
 
   if (Array.isArray(parsed)) {
+    if (parsed.length > MAX_IMPORT_SCENARIOS) {
+      return {
+        ok: false,
+        error: `Import file contains too many scenarios (${parsed.length}). Maximum allowed is ${MAX_IMPORT_SCENARIOS}.`,
+      };
+    }
     const allValid = parsed.length > 0 && parsed.every(isValidScenarioItem);
     if (!allValid) {
       return {
@@ -125,6 +132,12 @@ export function parseAndValidateImportJson(
 
   if (hasScenariosArray) {
     const scenarios = obj.scenarios as unknown[];
+    if (scenarios.length > MAX_IMPORT_SCENARIOS) {
+      return {
+        ok: false,
+        error: `Import file contains too many scenarios (${scenarios.length}). Maximum allowed is ${MAX_IMPORT_SCENARIOS}.`,
+      };
+    }
     if (scenarios.length === 0 || !scenarios.every(isValidScenarioItem)) {
       return {
         ok: false,

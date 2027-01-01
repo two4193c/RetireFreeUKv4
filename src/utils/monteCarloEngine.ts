@@ -1,8 +1,8 @@
 import { UserProfile, InvestmentPots, TaxCalculationResult, MarketScenario, MonteCarloParams } from '../types';
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, ZERO_POTS, sanitizePots } from './defaultData';
 import { parseTransferYear } from './potTransferUtils';
-import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, getTaxBandInflationMultiplier, calculateUKStampDuty, getDrawdownStrategyForAge } from './ukTaxEngine';
-import { getTargetIncomeForAge, getActualSpendingTargetForAge, getProtectedCashBufferForAge, isEssentialFloorInflationLinked } from './projectionEngine';
+import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit, getPartnerLsaLimit, getLumpSumTakeAge, getPartnerLumpSumTakeAge, calculateUKTax, calculatePartnerUKTax, allocateLumpSumToPots, computeIncomeTaxOnAmount, computeRegularEmployeePensionNetOutgoings, getTaxBandInflationMultiplier, calculateUKStampDuty, getDrawdownStrategyForAge } from './ukTaxEngine';
+import { getTargetIncomeForAge, getActualSpendingTargetForAge, getEssentialFloorForAge, getProtectedCashBufferForAge, isEssentialFloorInflationLinked } from './projectionEngine';
 import { SCOT_INTERMEDIATE_THRESHOLD, RUK_BASIC_THRESHOLD, SCOT_HIGHER_THRESHOLD, RUK_ADDITIONAL_THRESHOLD, STATE_PENSION_FULL_ANNUAL, ISA_ANNUAL_LIMIT, LISA_ANNUAL_LIMIT, LISA_PENALTY_FREE_AGE, LISA_EARLY_WITHDRAWAL_PENALTY } from '../config/ukTaxRates';
 import { getEffectiveAccumulationReturn, getEffectiveDecumulationReturn, getPotAssetAllocation } from './assetAllocation';
 import { computeMortgageSchedule } from './mortgageEngine';
@@ -2202,7 +2202,15 @@ function parseAnnuityTypeConfig(type?: string) {
           return tax * safeInfl;
         };
 
-        const priBaseTax = computeIncomeTax(primaryTaxableGuaranteed, inflMult, isScottishTax);
+        const transGrossPayMc = primaryTransitionWorkFrac > 0 ? (taxEvalProfile.grossAnnualSalary || 0) * primaryTransitionWorkFrac : 0;
+        const transSalarySacMc = primaryTransitionWorkFrac > 0 && primaryTaxThisYr
+          ? Math.max(0, (taxEvalProfile.grossAnnualSalary || 0) - (primaryTaxThisYr.effectiveGrossIncomeAfterSacrifice ?? (taxEvalProfile.grossAnnualSalary || 0))) * primaryTransitionWorkFrac
+          : 0;
+        const h1TaxablePayMc = primaryTransitionWorkFrac > 0 ? Math.max(0, transGrossPayMc - transSalarySacMc) : 0;
+
+        const priBaseTax = h1TaxablePayMc > 0
+          ? Math.max(0, computeIncomeTax(h1TaxablePayMc + primaryTaxableGuaranteed, inflMult, isScottishTax) - computeIncomeTax(h1TaxablePayMc, inflMult, isScottishTax))
+          : computeIncomeTax(primaryTaxableGuaranteed, inflMult, isScottishTax);
         const partNonSalaryTax = profile.isCouplePlanning && !partnerDead
           ? Math.max(0, computeIncomeTax(partnerTaxableGuaranteed, inflMult, isPartnerScottishTax) - computeIncomeTax(partnerWorkingGrossSalary, inflMult, isPartnerScottishTax))
           : 0;
@@ -2257,9 +2265,7 @@ function parseAnnuityTypeConfig(type?: string) {
               : (netPortfolioBaseNeed / anchorWealth);
           } else if (initialWithdrawalRate > 0 && rawTotalWealth > 0) {
             const currentNetPortfolioNeed = Math.max(0, (nominalBaseTarget * gkMultiplier) - netGuaranteedForGk);
-            const rawFloorBase = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
-              ? profile.essentialRetirementIncomeAnnual
-              : Math.round(baseSpendingTarget * 0.65);
+            const rawFloorBase = getEssentialFloorForAge(profile, age);
             const rawFloor = isEssentialFloorInflationLinked(profile)
               ? rawFloorBase
               : rawFloorBase / Math.max(0.01, incomeIncreaseFactor);
@@ -2311,9 +2317,7 @@ function parseAnnuityTypeConfig(type?: string) {
         let maxDrawdownIncomeTarget = baseIncomeTarget * gkMultiplier;
         let actualSpendingBase = baseSpendingTarget * gkMultiplier;
         if (profile.dynamicSpendingRules?.enabled && gkMultiplier < 1) {
-          const rawFloorBase = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
-            ? profile.essentialRetirementIncomeAnnual
-            : Math.round(baseSpendingTarget * 0.65);
+          const rawFloorBase = getEssentialFloorForAge(profile, age);
           const rawFloor = isEssentialFloorInflationLinked(profile)
             ? rawFloorBase
             : rawFloorBase / Math.max(0.01, incomeIncreaseFactor);
@@ -2373,26 +2377,29 @@ function parseAnnuityTypeConfig(type?: string) {
         let transLivingFundedMc = 0;
         if (primaryTransitionWorkFrac > 0 && primaryTaxThisYr) {
           const priPenC = (primaryTaxThisYr.regularPensionContributionsAnnual ?? primaryTaxThisYr.totalPensionContributionsAnnual) * primaryTransitionWorkFrac;
-          const priSsIsaC = (primaryTaxThisYr.regularSsIsaContributionsAnnual ?? primaryTaxThisYr.regularIsaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
-          const priCashIsaC = (primaryTaxThisYr.regularCashIsaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
           const priLisaC = (primaryTaxThisYr.regularLisaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
-          const priLisaB = (age >= 18 && age < 50) ? Math.min(priLisaC, lisaLimit) * 0.25 : 0;
+          const priLisaOpeningBlocked = age >= 40 && age < 50 && primaryLisaPot <= 0 && priLisaC > 0;
+          const priSsIsaC = ((primaryTaxThisYr.regularSsIsaContributionsAnnual ?? primaryTaxThisYr.regularIsaContributionsAnnual ?? 0) * primaryTransitionWorkFrac) + (priLisaOpeningBlocked ? priLisaC : 0);
+          const priCashIsaC = (primaryTaxThisYr.regularCashIsaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
+          const priLisaActualC = priLisaOpeningBlocked ? 0 : priLisaC;
+          const priLisaB = (age >= 18 && age < 50 && !priLisaOpeningBlocked) ? Math.min(priLisaActualC, lisaLimit) * 0.25 : 0;
           const priGiaC = (primaryTaxThisYr.regularGiaContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
           const priCashSavC = (primaryTaxThisYr.regularCashSavingsContributionsAnnual ?? 0) * primaryTransitionWorkFrac;
           if (priPenC > 0) addProRata('pension', priPenC * (1 + randomReturn * 0.5), false);
           if (priSsIsaC > 0) addProRata('isa', priSsIsaC * (1 + randomReturn * 0.5), false, 'ss_isa');
-          if (priLisaC + priLisaB > 0) addProRata('isa', (priLisaC + priLisaB) * (1 + randomReturn * 0.5), false, 'lisa');
+          if (priLisaActualC + priLisaB > 0) addProRata('isa', (priLisaActualC + priLisaB) * (1 + randomReturn * 0.5), false, 'lisa');
           if (priCashIsaC > 0) addProRata('isa', priCashIsaC * (1 + cashIsaReturnRate * 0.5), false, 'cash_isa');
           if (priGiaC > 0) addProRata('cashGia', priGiaC * (1 + randomReturn * 0.5), false, 'gia');
           if (priCashSavC > 0) addProRata('cashGia', priCashSavC * (1 + cashYield * 0.5), false, 'cash_savings');
 
+          const priPenNetOut = computeRegularEmployeePensionNetOutgoings(priMcTaxProfile, taxEvalPrimaryPots, priMcTaxEvalAge) * primaryTransitionWorkFrac;
           const trueAnnTakeHome = Math.max(
             0,
             (primaryTaxThisYr.effectiveGrossIncomeAfterSacrifice ?? (taxEvalProfile.grossAnnualSalary || 0)) -
               (primaryTaxThisYr.totalIncomeTax || 0) -
               (primaryTaxThisYr.totalNationalInsurance || 0)
           );
-          const h1Disp = Math.max(0, trueAnnTakeHome * primaryTransitionWorkFrac - (priSsIsaC + priCashIsaC + priLisaC + priGiaC + priCashSavC));
+          const h1Disp = Math.max(0, trueAnnTakeHome * primaryTransitionWorkFrac - (priSsIsaC + priCashIsaC + priLisaActualC + priGiaC + priCashSavC + priPenNetOut));
           transLivingFundedMc = Math.min(fullRequiredNetIncomeTarget * primaryTransitionWorkFrac, h1Disp);
           const h1CashSurp = Math.max(0, h1Disp - transLivingFundedMc);
           if (h1CashSurp > 0) {
@@ -2471,7 +2478,7 @@ function parseAnnuityTypeConfig(type?: string) {
           const remLsa = Math.max(0, (isPrimary ? maxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
           const taxFree = Math.min(fromUncryst * 0.25, remLsa);
           const taxableDrawdown = grossDraw - taxFree;
-          const guaranteedTaxable = isPrimary ? primaryTaxableGuaranteed : partnerTaxableGuaranteed;
+          const guaranteedTaxable = isPrimary ? (primaryTaxableGuaranteed + h1TaxablePayMc) : partnerTaxableGuaranteed;
           const previousDraws = isPrimary ? primaryTaxableDrawnThisYear : partnerTaxableDrawnThisYear;
           const totalTaxable = guaranteedTaxable + previousDraws + taxableDrawdown;
           const isScot = isPrimary ? isScottishTax : isPartnerScottishTax;
@@ -2668,7 +2675,7 @@ function parseAnnuityTypeConfig(type?: string) {
               return cryst + uncrystWithPcls + (remTaxable - maxTaxableWithPcls);
             };
 
-            const incomeAlready = (isPrimary ? primaryTaxableGuaranteed : partnerTaxableGuaranteed) + (isPrimary ? primaryTaxableDrawnThisYear : partnerTaxableDrawnThisYear);
+            const incomeAlready = (isPrimary ? (primaryTaxableGuaranteed + h1TaxablePayMc) : partnerTaxableGuaranteed) + (isPrimary ? primaryTaxableDrawnThisYear : partnerTaxableDrawnThisYear);
             const remLsa = Math.max(0, (isPrimary ? maxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
             const crystPot = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
             const uncrystPot = isPrimary ? primaryUncrystallisedPot : partnerUncrystallisedPot;
@@ -2689,7 +2696,7 @@ function parseAnnuityTypeConfig(type?: string) {
               const curPBr = isPrimary ? primaryPensionPot : partnerPensionPot;
               if (hasAccess && curPBr > 0 && remaining > 0) {
                 const basicRateLimit = singlePersonalAllowance + ((isScot ? scotIntThresh : rukBasicThresh) * bandInflMult);
-                const incomeAlready2 = (isPrimary ? primaryTaxableGuaranteed : partnerTaxableGuaranteed) + (isPrimary ? primaryTaxableDrawnThisYear : partnerTaxableDrawnThisYear);
+                const incomeAlready2 = (isPrimary ? (primaryTaxableGuaranteed + h1TaxablePayMc) : partnerTaxableGuaranteed) + (isPrimary ? primaryTaxableDrawnThisYear : partnerTaxableDrawnThisYear);
                 const brRoom = Math.max(0, basicRateLimit - incomeAlready2);
                 if (brRoom > 0) {
                   const crystPot2 = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
@@ -2907,7 +2914,7 @@ function parseAnnuityTypeConfig(type?: string) {
           };
 
           // Step 1: Both spouses' 0% Personal Allowance pension rooms (equalized, capped at remainingNeeded)
-          const priPaRoom = Math.max(0, singlePAJoint - (primaryTaxableGuaranteed + primaryTaxableDrawnThisYear));
+          const priPaRoom = Math.max(0, singlePAJoint - (primaryTaxableGuaranteed + h1TaxablePayMc + primaryTaxableDrawnThisYear));
           const partPaRoom = Math.max(0, singlePAJoint - (partnerTaxableGuaranteed + partnerTaxableDrawnThisYear));
           const priRemLsa1 = Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn);
           const partRemLsa1 = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn);
@@ -2921,7 +2928,7 @@ function parseAnnuityTypeConfig(type?: string) {
 
           // Step 2: Both spouses' 20% Basic Rate pension ceilings (equalized before either hits 40% Higher Rate)
           if (jointRem > 0) {
-            const priBrRoom = Math.max(0, priBasicLimit - (primaryTaxableGuaranteed + primaryTaxableDrawnThisYear));
+            const priBrRoom = Math.max(0, priBasicLimit - (primaryTaxableGuaranteed + h1TaxablePayMc + primaryTaxableDrawnThisYear));
             const partBrRoom = Math.max(0, partBasicLimit - (partnerTaxableGuaranteed + partnerTaxableDrawnThisYear));
             const priRemLsa2 = Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn);
             const partRemLsa2 = Math.max(0, partnerMaxLsa - partnerCumulativeTaxFreeDrawn);
@@ -3253,9 +3260,7 @@ function parseAnnuityTypeConfig(type?: string) {
     if (trackDynamicSpending && isRetired && simRealSpending && cutTriggerCounts && prosperityTriggerCounts && inflationSkipCounts && floorHitCounts) {
       const spendSorted = Array.from(simRealSpending[yr]).sort((a, b) => a - b);
       const baseSpendThisYr = getActualSpendingTargetForAge(profile, age);
-      const rawFloorBase = (profile.essentialRetirementIncomeAnnual !== undefined && profile.essentialRetirementIncomeAnnual !== null && profile.essentialRetirementIncomeAnnual >= 0)
-        ? profile.essentialRetirementIncomeAnnual
-        : Math.round(baseSpendThisYr * 0.65);
+      const rawFloorBase = getEssentialFloorForAge(profile, age);
       const detInfFactor = Math.pow(1 + (profile.expectedInflationRate ?? 2.5) / 100, yr);
       const rawFloor = isEssentialFloorInflationLinked(profile)
         ? rawFloorBase
