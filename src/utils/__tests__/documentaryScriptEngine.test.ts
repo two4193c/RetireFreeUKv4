@@ -172,7 +172,7 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     });
     const swrNarration = plan.chapters.find((c) => c.kind === 'chart_swr')?.narrationText || '';
     expect(swrNarration).toContain("Richard's State Pension lifts statutory inflation-linked income");
-    expect(swrNarration).toContain("a year later at Richard's age 68, Natasha's State Pension joins in");
+    expect(swrNarration).toMatch(/a year later in \d{4}, at Richard's age 68, Natasha's State Pension joins in/);
     expect(plan.telemetry.statutoryFloorAtSpaReal).toBeGreaterThan(20000);
   });
 });
