@@ -45,10 +45,10 @@ export const DOCUMENTARY_CHAPTER_CATALOG: DocumentaryChapterCatalogItem[] = [
   { id: '05g_tax_lsa', label: 'Annual Tax & Lump Sum Allowance', group: 'Tax & Cash Flows', inExecutive: false, isChart: true, estDurationSec: 20 },
   { id: '06_swr_chart', label: 'Three-Series Withdrawal Rate', group: 'Tax & Cash Flows', inExecutive: true, isChart: true, estDurationSec: 25 },
   { id: '07_storm_scene', label: 'Stochastic Stress Scene', group: 'Risk & History', inExecutive: false, isChart: false, estDurationSec: 15 },
-  { id: '07b_p50_real_spending', label: 'P50 Real Annual Spending Path', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 22 },
-  { id: '08_severity_chart', label: 'Spending-Cut Severity & Recovery', group: 'Risk & History', inExecutive: true, isChart: true, estDurationSec: 25 },
+  { id: '07b_p50_real_spending', label: 'P50 Real Annual Spending Path', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 28 },
+  { id: '08_severity_chart', label: 'Spending-Cut Severity & Recovery', group: 'Risk & History', inExecutive: true, isChart: true, estDurationSec: 30 },
   { id: '09_historic_chart', label: '75-Year Historical Backtest', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 24 },
-  { id: '09b_sensitivity_matrix', label: 'What-If Stress Matrix', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 21 },
+  { id: '09b_sensitivity_matrix', label: 'What-If Stress Matrix', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 26 },
   { id: '10_wealth_fan', label: 'Real Portfolio Wealth Fan', group: 'Horizon', inExecutive: true, isChart: true, estDurationSec: 22 },
   { id: '10b_survivor_iht', label: "Survivor Stress & Post-2027 IHT", group: 'Horizon', inExecutive: false, isChart: true, estDurationSec: 22 },
   { id: '10c_action_roadmap', label: 'Year-by-Year Execution Roadmap', group: 'Horizon', inExecutive: false, isChart: true, estDurationSec: 20 },
@@ -1285,7 +1285,7 @@ export function buildDocumentaryPlan(params: {
   try {
     const sens = computeSensitivityMatrix(profile, pots, projections);
     if (sens && sens.rows.length > 0) {
-      const targetCheckpointAges = [80, 85, 90];
+      const targetCheckpointAges = [80, 85, 90, 95, 100].filter((a) => a <= horizonAge);
       const mapSensRows = (list: typeof sens.rows): SensitivityRowItem[] =>
         list.slice(0, 7).map((r) => ({
           label: r.label,
@@ -1300,7 +1300,22 @@ export function buildDocumentaryPlan(params: {
         .filter((tbl) => targetCheckpointAges.includes(tbl.age))
         .sort((a, b) => a.age - b.age);
 
-      const byAgeCheckpoints = checkpointTables.map((tbl) => {
+      // Ensure chronological progression starting at Age 80 and working up to horizonAge (e.g. 80 -> 85 -> 90 -> 95 -> 100)
+      const byAgeTables = checkpointTables.map((tbl) => ({
+        age: tbl.age,
+        baselineRealWealth: Math.round(tbl.baselineRealWealth),
+        rows: mapSensRows(tbl.rows),
+      }));
+      if (!byAgeTables.some((t) => t.age === horizonAge)) {
+        byAgeTables.push({
+          age: horizonAge,
+          baselineRealWealth: Math.round(sens.baselineFinalRealWealth),
+          rows: mapSensRows(sens.rows),
+        });
+        byAgeTables.sort((a, b) => a.age - b.age);
+      }
+
+      const byAgeCheckpoints = byAgeTables.map((tbl) => {
         const resilientCount = tbl.rows.filter((r) => r.status === 'Resilient' || !r.firstShortfallAge).length;
         const worstRow = tbl.rows.reduce(
           (w, r) => (r.finalRealWealth < w.finalRealWealth ? r : w),
@@ -1308,7 +1323,7 @@ export function buildDocumentaryPlan(params: {
         );
         return {
           age: tbl.age,
-          baselineRealWealth: Math.round(tbl.baselineRealWealth),
+          baselineRealWealth: tbl.baselineRealWealth,
           resilientCount,
           totalCount: tbl.rows.length,
           worstLabel: worstRow?.label || 'Lower Returns',
@@ -1316,15 +1331,6 @@ export function buildDocumentaryPlan(params: {
           worstShortfallAge: worstRow?.firstShortfallAge ?? null,
         };
       });
-
-      const byAgeTables = [
-        { age: horizonAge, baselineRealWealth: Math.round(sens.baselineFinalRealWealth), rows: mapSensRows(sens.rows) },
-        ...checkpointTables.map((tbl) => ({
-          age: tbl.age,
-          baselineRealWealth: Math.round(tbl.baselineRealWealth),
-          rows: mapSensRows(tbl.rows),
-        })),
-      ];
 
       sensitivityData = {
         baselineFinalRealWealth: Math.round(sens.baselineFinalRealWealth),
@@ -1489,13 +1495,23 @@ export function buildDocumentaryPlan(params: {
     sensitivityData.rows[0] || { label: 'Lower Returns', finalRealWealth: endRealDeterministic, deltaRealWealth: 0, firstShortfallAge: null, status: 'Resilient' as const }
   );
   const sensAtRiskCount = sensitivityData.rows.filter((r) => r.status === 'At Risk' || r.firstShortfallAge !== null).length;
-  const ageCheckpointNarration =
-    sensAtRiskCount > 0 && sensitivityData.byAgeCheckpoints.length > 0
-      ? ` Checking earlier longevity horizons: ${sensitivityData.byAgeCheckpoints
-          .map((cp) => `at age ${cp.age}, ${cp.resilientCount} of ${cp.totalCount} stress tests stay solvent with baseline wealth at ${fmtMoneyShort(cp.baselineRealWealth)} real`)
+  const earlierCheckpoints = sensitivityData.byAgeCheckpoints.filter((cp) => cp.age < horizonAge);
+  const firstSensAge = sensitivityData.byAgeCheckpoints[0]?.age ?? horizonAge;
+  const ageProgressionNarration =
+    earlierCheckpoints.length > 0
+      ? ` Stepping chronologically from age ${firstSensAge} toward age ${horizonAge}: ${earlierCheckpoints
+          .map((cp, idx) =>
+            idx === 0
+              ? `at age ${cp.age}, ${cp.resilientCount} of ${cp.totalCount} stress tests remain solvent with baseline wealth at ${fmtMoneyShort(cp.baselineRealWealth)} real`
+              : `at age ${cp.age}, ${cp.resilientCount} of ${cp.totalCount} stay solvent at ${fmtMoneyShort(cp.baselineRealWealth)}`
+          )
           .join('; ')}.`
       : '';
-  const sensitivityText = `Beyond historical sequences, this What-If Stress Matrix isolates individual headwinds at constant uncut spending — testing sustained lower returns, higher inflation, frozen tax bands, and benefit changes. ${sensAtRiskCount === 0 ? `Every single tested shock stays solvent to age ${horizonAge}, with the toughest headwind — ${worstSens.label} — still finishing at ${fmtMoneyShort(worstSens.finalRealWealth)} real.` : `At age ${horizonAge}, the toughest headwind is ${worstSens.label}, which trims terminal real wealth by ${fmtMoneyShort(Math.abs(worstSens.deltaRealWealth))}${worstSens.firstShortfallAge ? ` and triggers a shortfall around age ${worstSens.firstShortfallAge}` : ''}.${ageCheckpointNarration}`}`;
+  const horizonVerdictNarration =
+    sensAtRiskCount === 0
+      ? ` By age ${horizonAge}, every single tested shock remains solvent, with the toughest headwind — ${worstSens.label} — still finishing at ${fmtMoneyShort(worstSens.finalRealWealth)} real.`
+      : ` By age ${horizonAge}, ${sensitivityData.rows.length - sensAtRiskCount} of ${sensitivityData.rows.length} tests stay solvent, while the toughest headwind — ${worstSens.label} — trims terminal real wealth by ${fmtMoneyShort(Math.abs(worstSens.deltaRealWealth))}${worstSens.firstShortfallAge ? ` and triggers a shortfall around age ${worstSens.firstShortfallAge}` : ''}.`;
+  const sensitivityText = `Beyond historical sequences, this What-If Stress Matrix isolates individual headwinds at constant uncut spending — testing sustained lower returns, higher inflation, frozen tax bands, and benefit changes.${ageProgressionNarration}${horizonVerdictNarration}`;
 
   const retAccessibleReal = (() => {
     const rr = projections.find((r) => r.age === retirementAge);
@@ -1547,10 +1563,28 @@ export function buildDocumentaryPlan(params: {
 
   const stormText = `Straight-line projections hide the single greatest threat to early retirees: sequence-of-returns risk. Ten thousand fat-tailed Student-t simulations subject this plan to nineteen-seventies stagflation, dot-com bear markets, and deep early crashes across the entire ${retirementHorizonYears}-year horizon — measuring both solvency and lived lifestyle stability.`;
 
-  const essentialDownsideInsight = essentialFloorReal > 0 && p10RealSpend > essentialFloorReal
-    ? `Even in a one-in-ten adverse market path, median annual spending of ${fmtMoneyShort(p10RealSpend)} still sits comfortably above the ${fmtMoneyShort(essentialFloorReal)} essential floor.`
-    : '';
-  const sevText = `Looking at lifestyle impact across ten thousand paths: ${severityBuckets.noMaterial.toFixed(1)}% require no material cut, ${(severityBuckets.mild + severityBuckets.moderate).toFixed(1)}% need only modest trims under ten percent, and ${materialCutPct.toFixed(1)}% experience a deeper temporary reduction. Guardrail cuts last a median of ${recovery.medianDurationYrs} years, with ${recovery.recoveryPct.toFixed(1)}% of cut episodes recovering back to full target spending and an average lifetime shortfall of ${fmtMoneyShort(recovery.avgShortfallReal)} in today's money. ${essentialDownsideInsight}${reviewableBenefitAnnualReal > 0 ? ` Importantly, ${fmtMoneyShort(reviewableBenefitAnnualReal)} a year of tax-free reviewable benefit income is excluded from the statutory floor and must be treated as a reviewable buffer rather than a lifelong guarantee.` : ''}`;
+  const essentialDownsideInsight = essentialFloorReal > 0 && p10RealSpend >= essentialFloorReal + 1000
+    ? `Even in a one-in-ten adverse market path, annual spending of ${fmtMoneyShort(p10RealSpend)} still sits comfortably above the ${fmtMoneyShort(essentialFloorReal)} essential floor.`
+    : essentialFloorReal > 0 && p10RealSpend >= essentialFloorReal
+      ? `Even in a one-in-ten adverse market path, annual spending holds at ${fmtMoneyShort(p10RealSpend)}, right on your ${fmtMoneyShort(essentialFloorReal)} essential floor.`
+      : '';
+  const underTenCutPct = Number((severityBuckets.noMaterial + severityBuckets.mild + severityBuckets.moderate).toFixed(1));
+  const overTenCutPct = Number((severityBuckets.significant + severityBuckets.severe).toFixed(1));
+  const severeTierTail = severityBuckets.severe >= 25
+    ? 'at their tightest point'
+    : 'during severe market downturns';
+  const severityDistributionSummary = overTenCutPct >= 20
+    ? `In plain terms, ${underTenCutPct.toFixed(1)}% of simulations stay within a ten percent belt-tightening, while ${overTenCutPct.toFixed(1)}% require deeper temporary flexibility above ten percent — making discretionary spending headroom essential.`
+    : `Taken together, ${underTenCutPct.toFixed(1)}% of all simulations stay within a ten percent trim, leaving only ${overTenCutPct.toFixed(1)}% needing deeper temporary reductions.`;
+  const avgShortfallPerYearReal = Math.round(recovery.avgShortfallReal / Math.max(1, retirementHorizonYears));
+  const shortfallMeaningClause = recovery.avgShortfallReal > 0
+    ? ` and an average cumulative lifetime shortfall of ${fmtMoneyShort(recovery.avgShortfallReal)} in today's money — meaning the total of all temporary guardrail trims summed across the full ${retirementHorizonYears}-year retirement, not a single-year loss or running out of cash, averaging roughly ${fmtMoneyShort(avgShortfallPerYearReal)} a year in deferred discretionary spending.`
+    : ` with virtually zero cumulative lifetime shortfall across the ${retirementHorizonYears}-year retirement.`;
+  const severityRecoveryClause = recovery.medianDurationYrs > 0
+    ? `When cuts do occur, they last a median of ${recovery.medianDurationYrs} year${recovery.medianDurationYrs === 1 ? '' : 's'} — stretching to ${recovery.p90StreakYrs} year${recovery.p90StreakYrs === 1 ? '' : 's'} in a one-in-ten prolonged downturn — with ${recovery.recoveryPct.toFixed(1)}% of cut episodes recovering back to full target spending${shortfallMeaningClause}`
+    : `With ${recovery.recoveryPct.toFixed(1)}% recovery and a median cut duration of zero years, lifestyle disruption is minimal${shortfallMeaningClause}`;
+  const sevTakeaway = `Takeaway: ${underTenCutPct.toFixed(1)}% stay within ≤10% trim (${severityBuckets.significant.toFixed(1)}% in 10–20%, ${severityBuckets.severe.toFixed(1)}% >20%); ${recovery.recoveryPct.toFixed(1)}% recover (median ${recovery.medianDurationYrs} yr).`;
+  const sevText = `Breaking down worst-year lifestyle impact across ten thousand simulations into all five mutually exclusive cut tiers: ${severityBuckets.noMaterial.toFixed(1)}% require no material cut under half a percent; ${severityBuckets.mild.toFixed(1)}% see only a mild trim of half to five percent; ${severityBuckets.moderate.toFixed(1)}% face a moderate cut of five to ten percent; ${severityBuckets.significant.toFixed(1)}% experience a significant temporary cut of ten to twenty percent; and ${severityBuckets.severe.toFixed(1)}% enter a severe reduction above twenty percent ${severeTierTail}. ${severityDistributionSummary} ${severityRecoveryClause} ${essentialDownsideInsight} Under a permanent two-percent lower return stress with fixed spending, survival holds at ${fixedLowReturnSurvivalPct.toFixed(1)}%.${reviewableBenefitAnnualReal > 0 ? ` Importantly, ${fmtMoneyShort(reviewableBenefitAnnualReal)} a year of tax-free reviewable benefit income is excluded from the statutory floor and must be treated as a reviewable buffer rather than a lifelong guarantee.` : ''}`;
 
   const histText = `Stress-testing against real market history from 1950 to 2024 separates the ${telemetry.historicObservedCount} complete historically observed retirements from circularly extended sequences. Under flexible guardrails, ${telemetry.historicFlexSurvivalPct.toFixed(1)}% of all seventy-five start years survive, with a historical median terminal wealth of ${fmtMoneyShort(telemetry.historicFlexMedianReal)} real — even the toughest ${worstHistoricYear} stagflation vintage ends at ${fmtMoneyShort(worstHistoricFinalReal)} real. Under rigid uncut spending, survival is ${telemetry.historicFixedSurvivalPct.toFixed(1)}% overall (${fixedHistFailCount} failure${fixedHistFailCount === 1 ? '' : 's'}) and ${telemetry.historicObservedFixedPct.toFixed(1)}% across the fully observed historical windows.`;
 
@@ -1590,9 +1624,59 @@ export function buildDocumentaryPlan(params: {
   const endPotRow = potBalanceRows[potBalanceRows.length - 1] || { pensions: 0, isa: 0, bankCash: 0, giaPremiumBonds: 0, gilts: 0, totalReal: endRealDeterministic, totalNominal: endNominalDeterministic };
   const potBalText = `Tracking deterministic ${isCouple ? 'combined couple ' : ''}pot balances over time in today's money reveals how each wrapper carries its share of the ${retirementHorizonYears}-year plan. ${hasGiltsInPlan ? 'Accessible cash, gilts, and ISAs' : 'Accessible ISAs and cash'} absorb early retirement spending while pensions continue compounding${totalPclsReinvested > 0 ? '; then tax-free cash transfers rebuild ISA reserves in the late fifties' : '; then flexible pension drawdowns join from age ' + pensionAccessAge}. By age ${horizonAge}, deterministic real wealth reaches ${fmtMoneyShort(endPotRow.totalReal)} — split between ${fmtMoneyShort(endPotRow.pensions)} in pensions, ${fmtMoneyShort(endPotRow.isa)} in ISAs, and ${fmtMoneyShort(endPotRow.bankCash + endPotRow.giaPremiumBonds)} in cash, GIA, and Premium Bonds.`;
 
-  const p50MinAgeRow = spendingFanRows.reduce((min, r) => (r.p50 < min.p50 ? r : min), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend });
-  const p50MaxAgeRow = spendingFanRows.reduce((max, r) => (r.p50 > max.p50 ? r : max), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend });
-  const p50SpendText = `Looking directly at lived lifestyle rather than just pot size: the P50 Real Annual Spending path — the fiftieth-percentile median expected trajectory across ten thousand simulations — delivers an average of ${fmtMoneyShort(p50RealSpend)} a year, or roughly £${p50MonthlyReal.toLocaleString()} a month after tax in today's money, ranging from ${fmtMoneyShort(p50MinAgeRow.p50)} at age ${p50MinAgeRow.age} to ${fmtMoneyShort(p50MaxAgeRow.p50)} at age ${p50MaxAgeRow.age}. Meanwhile the P10 to P90 confidence band shows how guardrails smoothly cushion bad markets while letting strong markets fund higher discretionary spending.`;
+  const p50MinAgeRow = spendingFanRows.reduce((min, r) => (r.p50 < min.p50 ? r : min), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend, target: baselineAvgSpend, essentialFloor: essentialFloorReal });
+  const p50MaxAgeRow = spendingFanRows.reduce((max, r) => (r.p50 > max.p50 ? r : max), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend, target: baselineAvgSpend, essentialFloor: essentialFloorReal });
+  const p50AvgTargetReal = spendingFanRows.length > 0
+    ? Math.round(spendingFanRows.reduce((sum, r) => sum + r.target, 0) / spendingFanRows.length)
+    : Math.round(baselineAvgSpend);
+
+  const belowTargetRows = spendingFanRows.filter((r) => r.target > 0 && r.p50 < r.target * 0.97);
+  const aboveTargetRows = spendingFanRows.filter((r) => r.target > 0 && r.p50 > r.target * 1.03);
+  const maxDipRow = belowTargetRows.reduce<typeof spendingFanRows[0] | null>(
+    (worst, r) => (!worst || (r.p50 - r.target) / r.target < (worst.p50 - worst.target) / worst.target ? r : worst),
+    null
+  );
+  const maxSurgeRow = aboveTargetRows.reduce<typeof spendingFanRows[0] | null>(
+    (best, r) => (!best || (r.p50 - r.target) / r.target > (best.p50 - best.target) / best.target ? r : best),
+    null
+  );
+  const firstAboveRow = aboveTargetRows[0] ?? null;
+  const maxDipPct = maxDipRow && maxDipRow.target > 0 ? Math.round(((maxDipRow.target - maxDipRow.p50) / maxDipRow.target) * 100) : 0;
+  const maxSurgePct = maxSurgeRow && maxSurgeRow.target > 0 ? Math.round(((maxSurgeRow.p50 - maxSurgeRow.target) / maxSurgeRow.target) * 100) : 0;
+  const guardrailsActive = Boolean(profile.dynamicSpendingRules?.enabled);
+
+  let p50DivergenceCommentary = '';
+  let p50Takeaway = `Takeaway: P50 median spending averages ${fmtMoneyShort(p50RealSpend)}/yr (£${p50MonthlyReal.toLocaleString()}/mo real) vs ${fmtMoneyShort(p50AvgTargetReal)}/yr planned target.`;
+
+  if (maxDipRow && maxSurgeRow) {
+    p50DivergenceCommentary =
+      ` Watch closely where the emerald P50 line diverges from the dashed gold planned target. ` +
+      `First, P50 dips below target around age ${maxDipRow.age} — delivering ${fmtMoneyShort(maxDipRow.p50)} versus the ${fmtMoneyShort(maxDipRow.target)} plan, a ${maxDipPct}% trim. ` +
+      `That downward gap means that even in a typical market, early sequence pressure triggers ${guardrailsActive ? 'dynamic guardrail trims or skipped inflation rises' : 'portfolio draw pressure'} to protect long-term solvency before guaranteed pensions arrive. ` +
+      `Then, from age ${firstAboveRow!.age} onward, the emerald P50 path climbs cleanly above the gold target, peaking at ${fmtMoneyShort(maxSurgeRow.p50)} versus ${fmtMoneyShort(maxSurgeRow.target)} at age ${maxSurgeRow.age} — ${maxSurgePct}% above plan. ` +
+      `That upward divergence means compounding has outpaced withdrawals${guardrailsActive ? ' and triggered Guyton-Klinger prosperity raises' : ''}, unlocking real discretionary surplus you can spend, gift earlier, or retain as legacy.`;
+    p50Takeaway = `Takeaway: P50 dips −${maxDipPct}% at age ${maxDipRow.age} (guardrail protection), then rises +${maxSurgePct}% above target by age ${maxSurgeRow.age} (prosperity surplus).`;
+  } else if (maxSurgeRow) {
+    p50DivergenceCommentary =
+      ` Notice how the emerald P50 line pulls steadily above the dashed gold planned target from age ${firstAboveRow!.age}, reaching ${fmtMoneyShort(maxSurgeRow.p50)} versus ${fmtMoneyShort(maxSurgeRow.target)} by age ${maxSurgeRow.age} — ${maxSurgePct}% above plan. ` +
+      `When the median expected path diverges above your planned target, it means typical market growth comfortably outpaces withdrawals${guardrailsActive ? ', triggering prosperity guardrails' : ''}: your plan has built-in headroom to fund higher discretionary lifestyle spending, earlier family gifting, or a larger estate without jeopardising security.`;
+    p50Takeaway = `Takeaway: P50 rises +${maxSurgePct}% above planned target by age ${maxSurgeRow.age} — typical markets unlock discretionary prosperity surplus.`;
+  } else if (maxDipRow) {
+    const floorReassurance = essentialFloorReal > 0 && maxDipRow.p50 >= essentialFloorReal
+      ? ` Reassuringly, even at that low point, median spending remains above your ${fmtMoneyShort(essentialFloorReal)} essential floor.`
+      : '';
+    p50DivergenceCommentary =
+      ` Notice where the emerald P50 line diverges below the dashed gold planned target — most clearly around age ${maxDipRow.age} at ${fmtMoneyShort(maxDipRow.p50)} versus the ${fmtMoneyShort(maxDipRow.target)} target, a ${maxDipPct}% shortfall. ` +
+      `When the median expected path sits below your planned target, it signals that the headline spending plan is stretched: even in an average market, ${guardrailsActive ? 'guardrails must trim discretionary spending or skip inflation adjustments' : 'the portfolio cannot sustain the full real target'} to keep the plan solvent.${floorReassurance}`;
+    p50Takeaway = `Takeaway: P50 dips −${maxDipPct}% below target at age ${maxDipRow.age} — headline budget relies on guardrail trims even in median markets.`;
+  } else {
+    p50DivergenceCommentary =
+      ` Notice how tightly the emerald P50 line tracks the dashed gold planned target across the entire retirement horizon. ` +
+      `When the median path stays aligned with target, it means your planned budget is well calibrated to expected market returns — neither forcing routine guardrail cuts in typical markets nor leaving large amounts of unspent lifestyle on the table.`;
+    p50Takeaway = `Takeaway: P50 median spending closely tracks the ${fmtMoneyShort(p50AvgTargetReal)}/yr planned target throughout retirement.`;
+  }
+
+  const p50SpendText = `Looking directly at lived lifestyle rather than just pot size: the P50 Real Annual Spending path — the fiftieth-percentile median expected trajectory across ten thousand simulations — delivers an average of ${fmtMoneyShort(p50RealSpend)} a year, or roughly £${p50MonthlyReal.toLocaleString()} a month after tax in today's money, ranging from ${fmtMoneyShort(p50MinAgeRow.p50)} at age ${p50MinAgeRow.age} to ${fmtMoneyShort(p50MaxAgeRow.p50)} at age ${p50MaxAgeRow.age}.${p50DivergenceCommentary} Meanwhile the wider P10 to P90 confidence band shows how guardrails smoothly cushion bad markets while letting strong markets fund higher discretionary spending.`;
 
   const firstRoadmapActionClean = actionRoadmap[0]?.action.replace(/^Fund:\s*/i, '').replace(/\s*\([^)]*\)/g, '').trim().toLowerCase() || '';
   const roadmapText = actionRoadmap.length > 0
@@ -1785,10 +1869,12 @@ export function buildDocumentaryPlan(params: {
             chapterLabel: 'CHAPTER IV · MEDIAN EXPECTED PATH',
             title: 'P50 Real Annual Spending (50th Percentile)',
             subtitle: "Median expected lifestyle path vs Target Spending & P10–P90 bands (Today's £)",
+            takeaway: p50Takeaway,
+            currencyBasis: 'REAL' as const,
             voiceRole: 'analyst' as const,
             narrationText: p50SpendText,
             captionLines: splitIntoCaptions(p50SpendText),
-            durationSec: 17,
+            durationSec: 26,
           },
         ]
       : []),
@@ -1798,10 +1884,12 @@ export function buildDocumentaryPlan(params: {
       chapterLabel: 'CHAPTER IV · LIFESTYLE RISK',
       title: 'Spending-Reduction Severity & Recovery',
       subtitle: 'Mutually exclusive worst-year reductions across 10,000 paths',
+      takeaway: sevTakeaway,
+      currencyBasis: 'REAL',
       voiceRole: 'analyst',
       narrationText: sevText,
       captionLines: splitIntoCaptions(sevText),
-      durationSec: dur(14, 19),
+      durationSec: dur(22, 28),
     },
     ...(includeFullPool && histFlexRuns.length > 0
       ? [
@@ -1827,7 +1915,7 @@ export function buildDocumentaryPlan(params: {
             kind: 'chart_sensitivity' as const,
             chapterLabel: 'CHAPTER V · WHAT-IF STRESS MATRIX',
             title: 'Single-Factor Stress Matrix (Constant Spending)',
-            subtitle: `Impact of returns, inflation, tax freeze & benefit shocks on Age ${horizonAge} real wealth`,
+            subtitle: `Impact of returns, inflation, tax freeze & benefit shocks from Age ${firstSensAge} to Age ${horizonAge}`,
             takeaway: sensAtRiskCount === 0
               ? `Takeaway: All ${sensitivityData.rows.length} single-factor shocks remain solvent to Age ${horizonAge} (toughest: ${worstSens.label} at ${fmtMoneyShort(worstSens.finalRealWealth)} real).`
               : `Takeaway: ${worstSens.label} is the primary vulnerability (${worstSens.firstShortfallAge ? `shortfall Age ${worstSens.firstShortfallAge}` : `${fmtMoneyShort(worstSens.finalRealWealth)} real`}) — monitor closely.`,
@@ -1835,7 +1923,7 @@ export function buildDocumentaryPlan(params: {
             voiceRole: 'analyst' as const,
             narrationText: sensitivityText,
             captionLines: splitIntoCaptions(sensitivityText),
-            durationSec: 17,
+            durationSec: 25,
           },
         ]
       : []),

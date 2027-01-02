@@ -2275,16 +2275,19 @@ function drawP50SpendingFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
     ctx.fillText(fmtDualAge(plan, a), gx(a) - 24, bottom + 36);
   }
 
-  // Top-right KPI Summary Box (with monthly after-tax equivalent)
+  // Top-right KPI Summary Box (with monthly after-tax equivalent & Target divergence)
   if (p > 0.35) {
     const p50Mo = Math.round(plan.telemetry.p50RealSpend / 12);
-    drawRoundedRect(ctx, 1170, 206, 635, 92, 14, 'rgba(11, 17, 32, 0.94)', PAL.emerald, 2);
+    const avgTarget = rows.length > 0 ? Math.round(rows.reduce((s, r) => s + r.target, 0) / rows.length) : plan.telemetry.p50RealSpend;
+    const deltaPct = avgTarget > 0 ? Math.round(((plan.telemetry.p50RealSpend - avgTarget) / avgTarget) * 100) : 0;
+    const deltaLabel = deltaPct > 2 ? `+${deltaPct}% vs Target` : deltaPct < -2 ? `${deltaPct}% vs Target` : 'Aligned w/ Target';
+    drawRoundedRect(ctx, 1130, 204, 675, 96, 14, 'rgba(11, 17, 32, 0.94)', PAL.emerald, 2);
     ctx.font = 'bold 16px Consolas, monospace';
     ctx.fillStyle = PAL.emerald;
-    ctx.fillText('P50 REAL ANNUAL SPENDING (MEDIAN EXPECTED PATH)', 1194, 236);
-    ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`P50 MEDIAN PATH vs PLANNED TARGET (${deltaLabel.toUpperCase()})`, 1152, 234, 635);
+    ctx.font = 'bold 22px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.text;
-    ctx.fillText(`Avg P50: ${fmtGbp(plan.telemetry.p50RealSpend)}/yr (£${p50Mo.toLocaleString()}/mo)  |  Uninterrupted: ${plan.telemetry.trueUninterruptedPct.toFixed(1)}%`, 1194, 276, 590);
+    ctx.fillText(`Avg P50: ${fmtGbp(plan.telemetry.p50RealSpend)}/yr (£${p50Mo.toLocaleString()}/mo)  |  Target: ${fmtGbp(avgTarget)}/yr`, 1152, 276, 635);
   }
 
   // Bottom Legend
@@ -2662,30 +2665,41 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
 
   const baseRows = sens.rows.slice(0, 7);
   if (!baseRows.length) return;
-  const hasShortfallAtHorizon = baseRows.some((r) => r.status === 'At Risk' || r.firstShortfallAge !== null);
-  const ageTables = hasShortfallAtHorizon && sens.byAgeTables.length > 1
+  const ageTables = sens.byAgeTables.length > 0
     ? sens.byAgeTables
     : [{ age: plan.telemetry.horizonAge, baselineRealWealth: sens.baselineFinalRealWealth, rows: baseRows }];
 
-  // Synchronise active age table with the voiceover narrative:
-  // First 52% of chapter shows Horizon Age (as narrator introduces matrix & horizon shortfall),
-  // then steps cleanly through Age 80 -> Age 85 -> Age 90 right as narrator reads each age checkpoint!
+  // Synchronise active age table chronologically from Age 80 -> 85 -> 90 -> 95 -> Horizon (100)
+  // First segment holds Age 80 during intro + Age 80 narration, middle ages step evenly,
+  // and final segment holds Horizon Age (100) for the closing verdict.
   let activeTableIdx = 0;
   let localReveal = easeOutCubic(Math.min(1, p * 2.4));
-  if (ageTables.length > 1 && p >= 0.52) {
-    const subTablesCount = ageTables.length - 1;
-    const subProg = clamp01((p - 0.52) / 0.44);
-    const stepIdx = Math.min(subTablesCount - 1, Math.floor(subProg * subTablesCount));
-    activeTableIdx = 1 + stepIdx;
-    const withinStep = (subProg * subTablesCount) - stepIdx;
-    localReveal = easeOutCubic(Math.min(1, 0.35 + withinStep * 2.6));
+  if (ageTables.length > 1) {
+    const n = ageTables.length;
+    const firstEnd = n >= 4 ? 0.30 : 0.42;
+    const lastStart = n >= 4 ? 0.76 : 0.68;
+    if (p < firstEnd) {
+      activeTableIdx = 0;
+      localReveal = easeOutCubic(Math.min(1, p / Math.max(0.08, firstEnd * 0.55)));
+    } else if (p >= lastStart) {
+      activeTableIdx = n - 1;
+      const within = (p - lastStart) / Math.max(0.05, 1 - lastStart);
+      localReveal = easeOutCubic(Math.min(1, 0.35 + within * 2.6));
+    } else if (n > 2) {
+      const midCount = n - 2;
+      const midProg = clamp01((p - firstEnd) / Math.max(0.05, lastStart - firstEnd));
+      const midIdx = Math.min(midCount - 1, Math.floor(midProg * midCount));
+      activeTableIdx = 1 + midIdx;
+      const withinStep = (midProg * midCount) - midIdx;
+      localReveal = easeOutCubic(Math.min(1, 0.35 + withinStep * 2.6));
+    }
   }
 
   const activeTable = ageTables[activeTableIdx];
   const rows = activeTable.rows.slice(0, 7);
   const activeSolventCount = rows.filter((r) => r.status === 'Resilient' || !r.firstShortfallAge).length;
 
-  // Header strip with active horizon baseline & Age Tabs (Horizon, Age 80, Age 85, Age 90)
+  // Header strip with active horizon baseline & ascending Age Tabs (Age 80 -> 85 -> 90 -> 95 -> 100)
   ctx.font = 'bold 21px Consolas, monospace';
   ctx.fillStyle = PAL.gold;
   ctx.fillText(
@@ -2695,11 +2709,14 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   );
 
   if (ageTables.length > 1) {
-    let tabX = 1230;
+    const tabGap = 10;
+    const tabWidths = ageTables.map((_, tIdx) => (tIdx === ageTables.length - 1 ? 116 : 98));
+    const totalTabW = tabWidths.reduce((s, w) => s + w, 0) + tabGap * (ageTables.length - 1);
+    let tabX = 1816 - totalTabW;
     ageTables.forEach((tbl, tIdx) => {
       const isAct = tIdx === activeTableIdx;
-      const lbl = tIdx === 0 ? `HORIZON (${tbl.age})` : `AGE ${tbl.age}`;
-      const tw = tIdx === 0 ? 168 : 116;
+      const lbl = `AGE ${tbl.age}`;
+      const tw = tabWidths[tIdx];
       drawRoundedRect(
         ctx,
         tabX,
@@ -2716,11 +2733,11 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
       ctx.textAlign = 'center';
       ctx.fillText(lbl, tabX + tw / 2, 226);
       ctx.textAlign = 'left';
-      tabX += tw + 12;
+      tabX += tw + tabGap;
     });
   }
 
-  const checkpoints = hasShortfallAtHorizon ? (sens.byAgeCheckpoints || []).slice(0, 3) : [];
+  const checkpoints = (sens.byAgeCheckpoints || []).slice(0, 5);
   const rowStep = checkpoints.length > 0 ? 74 : 88;
   const barH = checkpoints.length > 0 ? 30 : 38;
   // Keep a consistent X-axis scale across all age tables so bars visibly shrink/grow cleanly
@@ -2772,12 +2789,14 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
     ctx.textAlign = 'left';
   });
 
-  // Bottom Age 80 / 85 / 90 Checkpoint Cards (highlighting the currently narrated age!)
+  // Bottom Age 80 -> 85 -> 90 -> 95 -> 100 Checkpoint Cards (highlighting the currently narrated age!)
   if (checkpoints.length > 0) {
     const stripY = Math.min(804, barsBottom + 14);
-    const cardW = 552;
+    const cardGap = 16;
+    const totalStripW = 1704;
+    const cardW = Math.floor((totalStripW - cardGap * (checkpoints.length - 1)) / checkpoints.length);
     checkpoints.forEach((cp, idx) => {
-      const cx = 112 + idx * (cardW + 26);
+      const cx = 112 + idx * (cardW + cardGap);
       const isFocused = activeTable.age === cp.age;
       const cpCol = cp.resilientCount === cp.totalCount ? PAL.emerald : cp.resilientCount >= Math.ceil(cp.totalCount / 2) ? PAL.gold : PAL.rose;
       drawRoundedRect(
@@ -2791,23 +2810,24 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
         isFocused ? PAL.gold : cpCol,
         isFocused ? 2.6 : 1.5
       );
-      ctx.font = 'bold 15px Consolas, monospace';
+      ctx.font = 'bold 14px Consolas, monospace';
       ctx.fillStyle = isFocused ? PAL.goldLight : cpCol;
       ctx.fillText(
-        `${isFocused ? '▶ ' : ''}AGE ${cp.age} CHECKPOINT  ·  ${cp.resilientCount}/${cp.totalCount} SOLVENT`,
-        cx + 18,
-        stripY + 26
+        `${isFocused ? '▶ ' : ''}AGE ${cp.age}  ·  ${cp.resilientCount}/${cp.totalCount} SOLVENT`,
+        cx + 14,
+        stripY + 26,
+        cardW - 24
       );
-      ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+      ctx.font = 'bold 19px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = PAL.text;
-      ctx.fillText(`Base: ${fmtGbp(cp.baselineRealWealth)} Real`, cx + 18, stripY + 54);
-      ctx.font = '14px Consolas, monospace';
+      ctx.fillText(`Base: ${fmtGbp(cp.baselineRealWealth)}`, cx + 14, stripY + 54, cardW - 24);
+      ctx.font = '13px Consolas, monospace';
       ctx.fillStyle = PAL.muted;
       ctx.fillText(
-        `Worst (${cp.worstLabel.slice(0, 18)}): ${cp.worstShortfallAge ? `Shortfall @ ${cp.worstShortfallAge}` : fmtGbp(cp.worstRealWealth)}`,
-        cx + 18,
+        cp.worstShortfallAge ? `Worst: Shortfall @ ${cp.worstShortfallAge}` : `Worst: ${fmtGbp(cp.worstRealWealth)}`,
+        cx + 14,
         stripY + 76,
-        cardW - 32
+        cardW - 24
       );
     });
   }
