@@ -4083,12 +4083,14 @@ function parseAnnuityTypeConfig(type?: string) {
         return { actualDrawn, taxFreeInhDrawn, crystDrawn, uncrystDrawn, lsaTaxFree, totalTaxFree, taxable };
       };
 
-      const getAccessibleIsaNet = (owner: 'primary' | 'partner'): number => {
+      const getAccessibleIsaNet = (owner: 'primary' | 'partner', includePenalisedLisa: boolean = false): number => {
         if (owner === 'primary') {
-          return age >= 60 ? primaryIsaPot : primarySsIsaPot + primaryCashIsaPot + primaryLisaPot * 0.75;
+          const lisaNet = age >= 60 ? primaryLisaPot : (includePenalisedLisa ? primaryLisaPot * 0.75 : 0);
+          return primarySsIsaPot + primaryCashIsaPot + lisaNet;
         }
         if (!profile.isCouplePlanning || partnerDead) return 0;
-        return partnerAge >= 60 ? partnerIsaPot : partnerSsIsaPot + partnerCashIsaPot + partnerLisaPot * 0.75;
+        const lisaNet = partnerAge >= 60 ? partnerLisaPot : (includePenalisedLisa ? partnerLisaPot * 0.75 : 0);
+        return partnerSsIsaPot + partnerCashIsaPot + lisaNet;
       };
 
       let primaryGuaranteedIncome = 0;
@@ -4803,16 +4805,7 @@ function parseAnnuityTypeConfig(type?: string) {
             fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
           }
         }
-        // Pre-60 LISA (25% HMRC penalty) only tapped as safety fallback after penalty-free ISAs, Cash/GIA, and accessible Pensions
-        if (fallbackRemaining > 0 && age < 60 && primaryLisaPot > 0) {
-          const netDrawn = executeDeduct('isa', fallbackRemaining, 'primary', false, true);
-          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
-        }
-        if (profile.isCouplePlanning && !partnerDead && fallbackRemaining > 0 && partnerAge < 60 && partnerLisaPot > 0) {
-          const netDrawn = executeDeduct('isa', fallbackRemaining, 'partner', false, true);
-          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
-        }
-        // Last-resort dip into Protected Cash Buffer only after ISAs, GIA, and Pensions are exhausted
+        // Last-resort dip into Protected Cash Buffer (0% penalty) before pre-60 penalised LISA (25% HMRC penalty), matching MC and Historic
         if (fallbackRemaining > 0 && currentProtectedCashBuffer > 0) {
           if (primaryCashSavingsPot > 0 && fallbackRemaining > 0) {
             const netDrawn = executeDeduct('cashGia', fallbackRemaining, 'primary', true);
@@ -4822,6 +4815,15 @@ function parseAnnuityTypeConfig(type?: string) {
             const netDrawn = executeDeduct('cashGia', fallbackRemaining, 'partner', true);
             fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
           }
+        }
+        // Final last-resort: Pre-60 LISA (25% HMRC penalty) only tapped after penalty-free ISAs, Cash/GIA, accessible Pensions, and Protected Cash Buffer
+        if (fallbackRemaining > 0 && age < 60 && primaryLisaPot > 0) {
+          const netDrawn = executeDeduct('isa', fallbackRemaining, 'primary', false, true);
+          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
+        }
+        if (profile.isCouplePlanning && !partnerDead && fallbackRemaining > 0 && partnerAge < 60 && partnerLisaPot > 0) {
+          const netDrawn = executeDeduct('isa', fallbackRemaining, 'partner', false, true);
+          fallbackRemaining = Math.max(0, fallbackRemaining - netDrawn);
         }
       }
 

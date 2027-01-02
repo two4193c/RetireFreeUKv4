@@ -1028,21 +1028,52 @@ function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
     ctx.fillText(String(r.year), bx + 18, bottom + 54);
   });
 
-  // Protected Cash Floor line
-  if (t.hasProtectedCash && t.protectedCashFloor > 0) {
-    const fy = bottom - Math.round((t.protectedCashFloor / maxV) * (bottom - top));
-    ctx.save();
-    ctx.setLineDash([12, 8]);
-    ctx.strokeStyle = PAL.goldLight;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(left, fy);
-    ctx.lineTo(left + (right - left) * easeOutCubic((p - 0.35) * 2.5), fy);
-    ctx.stroke();
-    ctx.restore();
-    ctx.font = 'bold 17px "Segoe UI", system-ui, sans-serif';
-    ctx.fillStyle = PAL.goldLight;
-    ctx.fillText(`£${t.protectedCashFloor.toLocaleString()}+ CPI Protected Floor`, right - 260, fy - 12);
+  // Protected Cash Floor stepped line (tracks exact age-by-age CPI-indexed & stepped buffer ranges)
+  if (t.hasProtectedCash && rows.length > 0) {
+    const floorVals = rows.map((r) => t.protectedCashFloorByAge?.[r.age] ?? t.protectedCashFloor);
+    const hasPositiveFloor = floorVals.some((v) => v > 0);
+    if (hasPositiveFloor) {
+      const revealW = (right - left) * easeOutCubic((p - 0.35) * 2.5);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left - 2, top - 10, revealW + 4, bottom - top + 20);
+      ctx.clip();
+      ctx.setLineDash([12, 8]);
+      ctx.strokeStyle = PAL.goldLight;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      rows.forEach((r, idx) => {
+        const bx = left + gap + idx * (bw + gap);
+        const fVal = floorVals[idx];
+        const fy = bottom - Math.round((Math.min(maxV, Math.max(0, fVal)) / maxV) * (bottom - top));
+        const xStart = idx === 0 ? left : bx - Math.floor(gap / 2);
+        const xEnd = idx === rows.length - 1 ? right : bx + bw + Math.ceil(gap / 2);
+        if (idx === 0) {
+          ctx.moveTo(xStart, fy);
+        } else {
+          ctx.lineTo(xStart, fy);
+        }
+        ctx.lineTo(xEnd, fy);
+      });
+      ctx.stroke();
+      ctx.restore();
+
+      const lastFloor = floorVals[floorVals.length - 1] || t.protectedCashFloor;
+      const firstFloor = floorVals[0] || t.protectedCashFloor;
+      const lastFy = bottom - Math.round((Math.min(maxV, Math.max(0, lastFloor)) / maxV) * (bottom - top));
+      const isStepped = Math.abs(lastFloor - firstFloor) > Math.max(2500, firstFloor * 0.2);
+      ctx.font = 'bold 16px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PAL.goldLight;
+      ctx.textAlign = 'right';
+      ctx.fillText(
+        isStepped
+          ? `Stepped CPI Floor (${fmtGbp(firstFloor)} → ${fmtGbp(lastFloor)})`
+          : `${fmtGbp(lastFloor)} CPI Protected Floor`,
+        right - 8,
+        Math.max(top + 22, lastFy - 12)
+      );
+      ctx.textAlign = 'left';
+    }
   }
 
   // Right callout cards
@@ -1505,18 +1536,29 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
   if (fullIdx < pcts.length - 1 && frac > 0.001) ctx.lineTo(tipX, gy(lerpVal('p50TotalPot')));
   ctx.stroke();
 
-  // Deterministic Real line
-  const inf = 0.025;
+  // Deterministic Real line (using plan's actual inflation-deflated potBalanceRows when available)
+  const potBal = plan.telemetry.potBalanceRows || [];
   ctx.strokeStyle = PAL.gold;
   ctx.lineWidth = 4;
   ctx.beginPath();
-  const detMaxIdx = Math.min(fullIdx, proj.length - 1);
-  for (let i = 0; i <= detMaxIdx; i++) {
-    const realV = (proj[i].totalPot || 0) / Math.pow(1 + inf, Math.max(0, proj[i].age - minA));
-    const x = gx(proj[i].age);
-    const y = gy(realV);
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+  if (potBal.length >= 2) {
+    const detMaxIdx = Math.min(fullIdx, potBal.length - 1);
+    for (let i = 0; i <= detMaxIdx; i++) {
+      const x = gx(potBal[i].age);
+      const y = gy(potBal[i].totalReal || 0);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+  } else {
+    const inf = 0.025;
+    const detMaxIdx = Math.min(fullIdx, proj.length - 1);
+    for (let i = 0; i <= detMaxIdx; i++) {
+      const realV = (proj[i].totalPot || 0) / Math.pow(1 + inf, Math.max(0, proj[i].age - minA));
+      const x = gx(proj[i].age);
+      const y = gy(realV);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
   }
   ctx.stroke();
 
@@ -2669,30 +2711,56 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
     ? sens.byAgeTables
     : [{ age: plan.telemetry.horizonAge, baselineRealWealth: sens.baselineFinalRealWealth, rows: baseRows }];
 
-  // Synchronise active age table chronologically from Age 80 -> 85 -> 90 -> 95 -> Horizon (100)
-  // First segment holds Age 80 during intro + Age 80 narration, middle ages step evenly,
-  // and final segment holds Horizon Age (100) for the closing verdict.
+  // Synchronise active age table dynamically to exact narration text offsets ("at age 85", "at age 90", ..., "by age 100")
+  // so every tab switch lands on the exact moment the voiceover transitions to that age!
   let activeTableIdx = 0;
   let localReveal = easeOutCubic(Math.min(1, p * 2.4));
   if (ageTables.length > 1) {
     const n = ageTables.length;
-    const firstEnd = n >= 4 ? 0.30 : 0.42;
-    const lastStart = n >= 4 ? 0.76 : 0.68;
-    if (p < firstEnd) {
-      activeTableIdx = 0;
-      localReveal = easeOutCubic(Math.min(1, p / Math.max(0.08, firstEnd * 0.55)));
-    } else if (p >= lastStart) {
-      activeTableIdx = n - 1;
-      const within = (p - lastStart) / Math.max(0.05, 1 - lastStart);
-      localReveal = easeOutCubic(Math.min(1, 0.35 + within * 2.6));
-    } else if (n > 2) {
-      const midCount = n - 2;
-      const midProg = clamp01((p - firstEnd) / Math.max(0.05, lastStart - firstEnd));
-      const midIdx = Math.min(midCount - 1, Math.floor(midProg * midCount));
-      activeTableIdx = 1 + midIdx;
-      const withinStep = (midProg * midCount) - midIdx;
-      localReveal = easeOutCubic(Math.min(1, 0.35 + withinStep * 2.6));
+    const spokenLower = (chapter.narrationText || '').toLowerCase();
+    const spokenLen = Math.max(1, spokenLower.length);
+    // Voice starts after ~0.65s pre-roll (~3% of chapter) and ends ~0.9s before end (~96%)
+    const VOICE_START_P = 0.03;
+    const VOICE_SPAN_P = 0.92;
+    const triggers: number[] = ageTables.map((tbl, idx) => {
+      if (idx === 0) return 0;
+      const isLast = idx === n - 1;
+      const patterns = isLast
+        ? [`by age ${tbl.age}`, `at age ${tbl.age}`]
+        : [`at age ${tbl.age}`, `by age ${tbl.age}`];
+      let charIdx = -1;
+      for (const pat of patterns) {
+        const found = spokenLower.indexOf(pat);
+        if (found >= 0) {
+          charIdx = found;
+          break;
+        }
+      }
+      if (charIdx >= 0) {
+        // Trigger slightly (0.015) before the spoken age word lands so the visual leads naturally
+        return Math.max(0.05, Math.min(0.92, VOICE_START_P + (charIdx / spokenLen) * VOICE_SPAN_P - 0.015));
+      }
+      // Fallback evenly spaced if pattern not found
+      return (idx / n) * 0.85;
+    });
+    // Guarantee strictly non-decreasing trigger thresholds
+    for (let i = 1; i < triggers.length; i++) {
+      if (triggers[i] < triggers[i - 1] + 0.04) {
+        triggers[i] = Math.min(0.95, triggers[i - 1] + 0.04);
+      }
     }
+    for (let i = n - 1; i >= 0; i--) {
+      if (p >= triggers[i]) {
+        activeTableIdx = i;
+        break;
+      }
+    }
+    const segStart = triggers[activeTableIdx];
+    const segEnd = activeTableIdx < n - 1 ? triggers[activeTableIdx + 1] : 1.0;
+    const within = clamp01((p - segStart) / Math.max(0.04, segEnd - segStart));
+    localReveal = activeTableIdx === 0
+      ? easeOutCubic(Math.min(1, p * 2.6))
+      : easeOutCubic(Math.min(1, 0.38 + within * 3.0));
   }
 
   const activeTable = ageTables[activeTableIdx];
@@ -2929,29 +2997,42 @@ async function idbGetTts(key: string): Promise<ArrayBuffer | null> {
   }
 }
 
+let idbWriteCount = 0;
+
 async function idbPutTts(key: string, bytes: ArrayBuffer): Promise<void> {
   try {
     const db = await openTtsIdb();
     if (!db) return;
+    idbWriteCount++;
+    const shouldPrune = idbWriteCount % 10 === 0;
     await new Promise<void>((resolve) => {
       const tx = db.transaction(TTS_IDB_STORE, 'readwrite');
       const store = tx.objectStore(TTS_IDB_STORE);
       store.put({ key, bytes, size: bytes.byteLength, ts: Date.now() });
-      // Prune oldest entries if cache exceeds 40 MB
-      const allReq = store.getAll();
-      allReq.onsuccess = () => {
-        const rows = (allReq.result as Array<{ key: string; size?: number; bytes?: ArrayBuffer; ts?: number }>) || [];
-        let total = rows.reduce((s, r) => s + (r.size ?? r.bytes?.byteLength ?? 0), 0);
-        if (total > TTS_IDB_MAX_BYTES) {
-          rows.sort((a, b) => (a.ts || 0) - (b.ts || 0));
-          for (const r of rows) {
-            if (total <= TTS_IDB_MAX_BYTES * 0.85) break;
-            if (r.key === key) continue;
-            store.delete(r.key);
-            total -= r.size ?? r.bytes?.byteLength ?? 0;
+      // Periodically prune oldest entries via cursor (only metadata retained in RAM) if cache exceeds 40 MB
+      if (shouldPrune) {
+        const meta: Array<{ key: string; size: number; ts: number }> = [];
+        let total = 0;
+        const curReq = store.openCursor();
+        curReq.onsuccess = () => {
+          const cursor = curReq.result;
+          if (cursor) {
+            const val = cursor.value as { key: string; size?: number; bytes?: ArrayBuffer; ts?: number };
+            const sz = val.size ?? val.bytes?.byteLength ?? 0;
+            meta.push({ key: val.key, size: sz, ts: val.ts || 0 });
+            total += sz;
+            cursor.continue();
+          } else if (total > TTS_IDB_MAX_BYTES) {
+            meta.sort((a, b) => a.ts - b.ts);
+            for (const m of meta) {
+              if (total <= TTS_IDB_MAX_BYTES * 0.85) break;
+              if (m.key === key) continue;
+              store.delete(m.key);
+              total -= m.size;
+            }
           }
-        }
-      };
+        };
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     });
@@ -3081,7 +3162,7 @@ async function synthesizeViaBrowserWasmTts(
     };
 
     const needsAnalyst = chapters.some((c) => c.voiceRole === 'analyst');
-    const [, hasAnalystVoice] = await Promise.all([
+    const [hasLeadVoice, hasAnalystVoice] = await Promise.all([
       ensureVoice(leadVoice, 'Host'),
       needsAnalyst ? ensureVoice(analystVoice, 'Analyst') : Promise.resolve(false),
     ]);
@@ -3147,8 +3228,8 @@ async function synthesizeViaBrowserWasmTts(
     };
 
     await Promise.all([
-      runVoiceLane(hostIndices, leadVoice),
-      runVoiceLane(analystIndices, analystVoice),
+      hasLeadVoice ? runVoiceLane(hostIndices, leadVoice) : Promise.resolve(),
+      hasAnalystVoice ? runVoiceLane(analystIndices, analystVoice) : Promise.resolve(),
     ]);
     return buffers;
   } catch (err) {
@@ -3195,36 +3276,61 @@ async function fetchChapterVoiceBuffers(
 
   // 1. Fast probe of local /api/tts on first missing chapter (instant 404 on static hosting / GitHub Pages)
   const fetchOneApi = async (ch: DocumentaryChapter): Promise<AudioBuffer | null> => {
-    try {
-      const voice = ch.voiceRole === 'analyst' ? 'en-GB-SoniaNeural' : 'en-GB-RyanNeural';
-      const rate = ch.voiceRole === 'analyst' ? '-2%' : '-4%';
-      const resp = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: formatTextForSpeech(ch.narrationText), voice, rate }),
-        signal,
-      });
-      if (!resp.ok) return null;
-      const ctype = resp.headers.get('content-type') || '';
-      if (!ctype.includes('audio/')) return null;
-      const arrBuf = await resp.arrayBuffer();
-      const apiCacheKey = getTtsCacheKey(ch, leadVoiceId, analystVoiceId);
-      storeTtsCache(apiCacheKey, arrBuf);
-      idbPutTts(apiCacheKey, arrBuf).catch(() => {});
-      return await audioCtx.decodeAudioData(arrBuf.slice(0));
-    } catch (err) {
-      if (signal?.aborted || (err as Error)?.name === 'AbortError') throw err;
-      return null;
+    const voice = ch.voiceRole === 'analyst' ? 'en-GB-SoniaNeural' : 'en-GB-RyanNeural';
+    const rate = ch.voiceRole === 'analyst' ? '-2%' : '-4%';
+    const spoken = formatTextForSpeech(ch.narrationText);
+    const apiCacheKey = `api:${voice}:${rate}:${spoken}`;
+    let cachedApi = getTtsCacheEntry(apiCacheKey);
+    if (!cachedApi) {
+      const idbApi = await idbGetTts(apiCacheKey);
+      if (idbApi) {
+        storeTtsCache(apiCacheKey, idbApi);
+        cachedApi = idbApi;
+      }
     }
+    if (cachedApi) {
+      try {
+        return await audioCtx.decodeAudioData(cachedApi.slice(0));
+      } catch {
+        deleteTtsCacheEntry(apiCacheKey);
+      }
+    }
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
+        const resp = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: spoken, voice, rate }),
+          signal,
+        });
+        if (resp.status === 503 && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+          continue;
+        }
+        if (!resp.ok) return null;
+        const ctype = resp.headers.get('content-type') || '';
+        if (!ctype.includes('audio/')) return null;
+        const arrBuf = await resp.arrayBuffer();
+        storeTtsCache(apiCacheKey, arrBuf);
+        idbPutTts(apiCacheKey, arrBuf).catch(() => {});
+        return await audioCtx.decodeAudioData(arrBuf.slice(0));
+      } catch (err) {
+        if (signal?.aborted || (err as Error)?.name === 'AbortError') throw err;
+        return null;
+      }
+    }
+    return null;
   };
 
   const firstMissIdx = missingIndices[0];
   const firstApiBuf = await fetchOneApi(chapters[firstMissIdx]);
   if (firstApiBuf) {
     results[firstMissIdx] = firstApiBuf;
-    // Fetch remaining chapters in parallel batches of 5 for 3-4x faster synthesis without overwhelming local server
+    // Match server MAX_CONCURRENT_TTS = 3 so no chapters are dropped with HTTP 503
     const remaining = missingIndices.slice(1);
-    const BATCH = 5;
+    const BATCH = 3;
     for (let b = 0; b < remaining.length; b += BATCH) {
       if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
       const slice = remaining.slice(b, b + BATCH);
@@ -3340,20 +3446,29 @@ async function renderOfflineMasterAudio(
     master.gain.setValueAtTime(0.001, 0);
     master.gain.linearRampToValueAtTime(swellGain, Math.min(1.5, totalDurationSec * 0.15));
     // Automatic dynamic music ducking around every voiceover segment
+    let lastDuckOutSec = 0;
     if (hasAnyVoice) {
       for (const item of voiceTimeline) {
         if (!item.buffer) continue;
         const duckIn = Math.max(0.15, item.startSec - 0.28);
-        const duckOut = Math.min(totalDurationSec - 0.6, item.startSec + item.buffer.duration + 0.10);
+        const duckOut = Math.min(totalDurationSec - 0.45, item.startSec + item.buffer.duration + 0.10);
         if (duckOut > duckIn + 0.2) {
           master.gain.setValueAtTime(swellGain, duckIn);
           master.gain.linearRampToValueAtTime(duckGain, duckIn + 0.26);
           master.gain.setValueAtTime(duckGain, duckOut);
-          master.gain.linearRampToValueAtTime(swellGain, Math.min(totalDurationSec - 0.2, duckOut + 0.35));
+          const recoverAt = Math.min(totalDurationSec - 0.2, duckOut + 0.35);
+          if (recoverAt > duckOut && totalDurationSec - duckOut > 1.2) {
+            master.gain.linearRampToValueAtTime(swellGain, recoverAt);
+          }
+          lastDuckOutSec = Math.max(lastDuckOutSec, duckOut);
         }
       }
     }
-    master.gain.setValueAtTime(swellGain, Math.max(2.2, totalDurationSec - 1.8));
+    if (!hasAnyVoice) {
+      master.gain.setValueAtTime(swellGain, Math.max(2.2, totalDurationSec - 1.8));
+    } else if (lastDuckOutSec > 0) {
+      master.gain.setValueAtTime(duckGain, Math.max(lastDuckOutSec, totalDurationSec - 0.45));
+    }
     master.gain.linearRampToValueAtTime(0.001, totalDurationSec);
     master.connect(offline.destination);
 
@@ -3693,7 +3808,6 @@ export async function exportDocumentaryVideoInBrowser(
     onProgress,
   } = options;
 
-  const { mimeType, extension } = selectSupportedMimeType();
   const images = await preloadImages();
 
   // Reuse pre-unlocked AudioContext (created inside click gesture) or create one and resume it
@@ -4095,7 +4209,8 @@ export async function exportDocumentaryVideoInBrowser(
   }
 
   // FALLBACK PATH: Real-time MediaRecorder (only on older browsers without WebCodecs H.264)
-  const canvasStream = canvas.captureStream(30);
+  const { mimeType, extension } = selectSupportedMimeType();
+  const canvasStream = canvas.captureStream(fps);
   if (audioCtx && audioCtx.state === 'suspended') {
     try {
       await audioCtx.resume();
@@ -4135,7 +4250,7 @@ export async function exportDocumentaryVideoInBrowser(
   recorder.start(1000);
   const startTimeMs = performance.now();
   const totalMs = totalDurationSec * 1000;
-  const FRAME_INTERVAL_MS = 1000 / 30; // Pace cleanly at exact 30fps matching captureStream(30)
+  const FRAME_INTERVAL_MS = 1000 / fps; // Pace cleanly at requested fps matching captureStream(fps)
 
   let rafId: number | null = null;
   let fallbackIntervalId: ReturnType<typeof setInterval> | null = null;

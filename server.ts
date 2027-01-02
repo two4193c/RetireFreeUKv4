@@ -130,11 +130,11 @@ async function startServer() {
   app.post('/api/tts', async (req, res) => {
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (!isLoopbackIp(req.ip || req.socket.remoteAddress)) {
+      return res.status(403).json({ error: 'Non-local TTS requests are not permitted.' });
+    }
     if (originHeader && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(originHeader)) {
       return res.status(403).json({ error: 'Forbidden origin for local TTS endpoint.' });
-    }
-    if (!originHeader && !isLoopbackIp(req.socket.remoteAddress)) {
-      return res.status(403).json({ error: 'Direct non-local TTS requests are not permitted.' });
     }
     if (isTtsRateLimited(clientIp)) {
       return res.status(429).json({ error: 'TTS rate limit exceeded.' });
@@ -189,18 +189,18 @@ async function startServer() {
         });
       }
 
-      // When using a server-side GEMINI_API_KEY without a user-supplied header key, restrict both cross-origin browser calls and non-loopback direct clients
+      // When using a server-side GEMINI_API_KEY without a user-supplied header key, restrict unconditionally to loopback clients plus local origins
       const headerApiKey = typeof req.headers['x-gemini-api-key'] === 'string' ? req.headers['x-gemini-api-key'].trim() : '';
       const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
       if (!headerApiKey && process.env.GEMINI_API_KEY) {
+        if (!isLoopbackIp(req.ip || req.socket.remoteAddress)) {
+          return res.status(403).json({
+            error: 'Server-managed Gemini API key is restricted to local requests; provide x-gemini-api-key header.',
+          });
+        }
         if (originHeader && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(originHeader)) {
           return res.status(403).json({
             error: 'Forbidden origin for server-managed Gemini API key.',
-          });
-        }
-        if (!originHeader && !isLoopbackIp(req.socket.remoteAddress)) {
-          return res.status(403).json({
-            error: 'Server-managed Gemini API key is restricted to local requests; provide x-gemini-api-key header.',
           });
         }
       }
@@ -360,6 +360,12 @@ Return ONLY a valid JSON object matching this TypeScript format:
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    app.use((req, res, next) => {
+      if (/^\/server\.cjs(\.map)?$/i.test(req.path)) {
+        return res.status(404).end();
+      }
+      next();
+    });
     app.use(express.static(distPath));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));

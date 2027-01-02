@@ -51,14 +51,14 @@ describe('defaultData utils', () => {
       expect(result).toEqual(DEFAULT_PARTNER_POTS);
     });
 
-    it('should handle NaN or undefined gracefully to number or 0', () => {
+    it('should handle NaN or undefined gracefully using default fallback', () => {
       const result = sanitizePots({
         // @ts-ignore
         workplacePensionBalance: 'not a number',
         sippBalance: undefined,
       });
-      // workplacePensionBalance will become 0 if Number('not a number') || 0
-      expect(result.workplacePensionBalance).toBe(0);
+      // Malformed NaN values safely fall back to defaultFallback rather than zeroing a pot
+      expect(result.workplacePensionBalance).toBe(DEFAULT_POTS.workplacePensionBalance);
       // sippBalance falls back to default fallback
       expect(result.sippBalance).toBe(DEFAULT_POTS.sippBalance);
     });

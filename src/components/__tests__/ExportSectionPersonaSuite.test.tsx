@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import React from 'react';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { ExportSection } from '../ExportSection';
 import { sanitizeProfile, sanitizePots, ZERO_POTS } from '../../utils/defaultData';
 import { calculateUKTax } from '../../utils/ukTaxEngine';
@@ -107,6 +107,13 @@ const suitePayload = JSON.parse(fs.readFileSync(suitePath, 'utf8')) as {
 };
 
 describe('ExportSection Full PDF Generation Audit across All 10 Test Personas', () => {
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-28T12:00:00Z'));
+  });
+  afterAll(() => {
+    vi.useRealTimers();
+  });
   beforeEach(() => {
     capturedTexts = [];
     capturedCoordIssues = [];

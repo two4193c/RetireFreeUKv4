@@ -19,7 +19,7 @@ import { computePlanInsights, computeCanonicalDecumulationTaxMetrics } from '../
 import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngine';
 import { parseAndValidateImportJson, MAX_IMPORT_FILE_BYTES } from '../utils/importValidation';
 import { formatCsvRow } from '../utils/csvUtils';
-import { DOCUMENTARY_CHAPTER_CATALOG } from '../utils/documentaryScriptEngine';
+import { DOCUMENTARY_CHAPTER_CATALOG } from '../utils/documentaryCatalog';
 import type { DocumentaryLeadVoiceId, DocumentaryAnalystVoiceId } from '../utils/browserVideoExporter';
 import {
   computeCashFlowSankeyData,

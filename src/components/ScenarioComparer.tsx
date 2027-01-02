@@ -21,8 +21,6 @@ import {
   PolarRadiusAxis,
   Radar,
 } from 'recharts';
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
 import { runMonteCarloSimulation, MonteCarloResult } from '../utils/monteCarloEngine';
 import { runHistoricSimulation, HistoricSimulationSummary } from '../utils/historicModelingEngine';
 import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
@@ -971,6 +969,7 @@ export const ScenarioComparer: React.FC<ScenarioComparerProps> = ({
   const handleExportComparisonPDF = async () => {
     try {
       setIsExportingPdf(true);
+      const { jsPDF } = await import('jspdf');
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
       const margin = 14;

@@ -191,7 +191,8 @@ export function runHistoricModelingSimulation(
 
     let primaryUncrystallisedPot = cleanPots.workplacePensionBalance + cleanPots.sippBalance;
     let primaryCrystallisedPot = 0;
-    let primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+    let primaryTaxFreeInheritedPensionPot = 0; // Pre-75 Partner Death Beneficiary FAD (0% Income Tax, ITEPA 2003 s.579CZA)
+    let primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot + primaryTaxFreeInheritedPensionPot;
     let partnerUncrystallisedPot = profile.isCouplePlanning ? (partnerPots.workplacePensionBalance + partnerPots.sippBalance) : 0;
     let partnerCrystallisedPot = 0;
     let partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
@@ -291,6 +292,47 @@ export function runHistoricModelingSimulation(
     for (let yr = 0; yr < numYears; yr++) {
       const age = safeCurrentAge + yr;
       const partnerAge = age + ((profile.partnerCurrentAge ?? profile.currentAge) - profile.currentAge);
+
+      // Partner Mortality Inheritance (start of year loop, matching projectionEngine.ts)
+      if (profile.isCouplePlanning && !partnerDead && partnerAge >= (profile.partnerLifeExpectancyAge ?? profile.lifeExpectancyAge ?? 95)) {
+        partnerDead = true;
+
+        // Pre-75 vs Post-75 Partner Death Beneficiary FAD (ITEPA 2003 s.579CZA)
+        if (partnerAge < 75) {
+          primaryTaxFreeInheritedPensionPot += partnerPensionPot;
+        } else {
+          primaryCrystallisedPot += partnerPensionPot;
+        }
+        primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot + primaryTaxFreeInheritedPensionPot;
+
+        partnerPensionPot = 0;
+        partnerUncrystallisedPot = 0;
+        partnerCrystallisedPot = 0;
+
+        primarySsIsaPot += partnerSsIsaPot;
+        primaryCashIsaPot += partnerCashIsaPot;
+        primaryLisaPot += partnerLisaPot;
+        partnerSsIsaPot = 0;
+        partnerCashIsaPot = 0;
+        partnerLisaPot = 0;
+        primaryGiaPot += partnerGiaPot;
+        primaryCashSavingsPot += partnerCashSavingsPot;
+        const inheritedPb = partnerPremiumBondsPot;
+        partnerGiaPot = 0;
+        partnerCashSavingsPot = 0;
+        partnerPremiumBondsPot = 0;
+        if (inheritedPb > 0) {
+          const pbHeadroom = Math.max(0, 50000 - primaryPremiumBondsPot);
+          const toPb = Math.min(inheritedPb, pbHeadroom);
+          primaryPremiumBondsPot += toPb;
+          primaryCashSavingsPot += inheritedPb - toPb;
+        }
+
+        pensionPot = primaryPensionPot + partnerPensionPot;
+        syncIsaAggregates();
+        syncCashGiaAggregates();
+      }
+
       const effRetAge = getEffectiveRetirementAge(profile, false);
       const isRetired = age >= effRetAge;
       const partnerRetireAge = profile.isCouplePlanning ? getEffectiveRetirementAge(profile, true) : effRetAge;
@@ -420,25 +462,33 @@ export function runHistoricModelingSimulation(
         return primarySsIsaPot + primaryCashIsaPot + lisaNet;
       };
 
+      const getAccessiblePrimaryPensionPot = (): number =>
+        canAccessPension ? primaryPensionPot : (primaryCrystallisedPot + primaryTaxFreeInheritedPensionPot);
+
       const deductProRata = (potType: 'pension' | 'isa' | 'cashGia', amount: number) => {
         if (potType === 'pension') {
-          const priAvail = canAccessPension ? primaryPensionPot : 0;
+          const priAvail = getAccessiblePrimaryPensionPot();
           const partAvail = partnerCanAccessPension ? partnerPensionPot : 0;
           const totalAvail = priAvail + partAvail;
           if (totalAvail > 0) {
             const priRatio = priAvail / totalAvail;
             const primaryDraw = amount * priRatio;
             const partnerDraw = amount * (1 - priRatio);
+            const priTaxFreeInhDrawn = Math.min(primaryTaxFreeInheritedPensionPot, primaryDraw);
+            primaryTaxFreeInheritedPensionPot -= priTaxFreeInhDrawn;
+            const remPriDraw = Math.max(0, primaryDraw - priTaxFreeInhDrawn);
             const usePriUfplsFirst = Boolean(profile.preferUfplsFromUncrystallised) && canAccessPension;
-            const priUncrystDrawn = usePriUfplsFirst
-              ? Math.min(primaryUncrystallisedPot, primaryDraw)
-              : Math.min(primaryUncrystallisedPot, Math.max(0, primaryDraw - Math.min(primaryCrystallisedPot, primaryDraw)));
+            const priUncrystDrawn = canAccessPension
+              ? (usePriUfplsFirst
+                ? Math.min(primaryUncrystallisedPot, remPriDraw)
+                : Math.min(primaryUncrystallisedPot, Math.max(0, remPriDraw - Math.min(primaryCrystallisedPot, remPriDraw))))
+              : 0;
             const priCrystDrawn = usePriUfplsFirst
-              ? Math.min(primaryCrystallisedPot, Math.max(0, primaryDraw - priUncrystDrawn))
-              : Math.min(primaryCrystallisedPot, primaryDraw);
+              ? Math.min(primaryCrystallisedPot, Math.max(0, remPriDraw - priUncrystDrawn))
+              : Math.min(primaryCrystallisedPot, remPriDraw);
             primaryCrystallisedPot -= priCrystDrawn;
             primaryUncrystallisedPot -= priUncrystDrawn;
-            primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot;
+            primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot + primaryTaxFreeInheritedPensionPot;
             const priTf = Math.min(priUncrystDrawn * 0.25, Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn));
             primaryCumulativeTaxFreeDrawn += priTf;
             primaryTaxableDrawnThisYear += Math.max(0, (priCrystDrawn + priUncrystDrawn) - priTf);
@@ -489,20 +539,25 @@ export function runHistoricModelingSimulation(
         if (potType === 'pension') {
           let actualDrawn = 0;
           if (owner === 'primary') {
+            const priTaxFreeInhDrawn = Math.min(primaryTaxFreeInheritedPensionPot, amount);
+            primaryTaxFreeInheritedPensionPot -= priTaxFreeInhDrawn;
+            const remAfterInh = Math.max(0, amount - priTaxFreeInhDrawn);
             const usePriUfplsFirst = Boolean(profile.preferUfplsFromUncrystallised) && canAccessPension;
-            const priUncrystDrawn = usePriUfplsFirst
-              ? Math.min(primaryUncrystallisedPot, amount)
-              : Math.min(primaryUncrystallisedPot, Math.max(0, amount - Math.min(primaryCrystallisedPot, amount)));
+            const priUncrystDrawn = canAccessPension
+              ? (usePriUfplsFirst
+                ? Math.min(primaryUncrystallisedPot, remAfterInh)
+                : Math.min(primaryUncrystallisedPot, Math.max(0, remAfterInh - Math.min(primaryCrystallisedPot, remAfterInh))))
+              : 0;
             const priCrystDrawn = usePriUfplsFirst
-              ? Math.min(primaryCrystallisedPot, Math.max(0, amount - priUncrystDrawn))
-              : Math.min(primaryCrystallisedPot, amount);
+              ? Math.min(primaryCrystallisedPot, Math.max(0, remAfterInh - priUncrystDrawn))
+              : Math.min(primaryCrystallisedPot, remAfterInh);
             primaryCrystallisedPot -= priCrystDrawn;
             primaryUncrystallisedPot -= priUncrystDrawn;
-            primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot;
-            actualDrawn = priCrystDrawn + priUncrystDrawn;
+            primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot + primaryTaxFreeInheritedPensionPot;
+            actualDrawn = priTaxFreeInhDrawn + priCrystDrawn + priUncrystDrawn;
             const priTf = Math.min(priUncrystDrawn * 0.25, Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn));
             primaryCumulativeTaxFreeDrawn += priTf;
-            primaryTaxableDrawnThisYear += Math.max(0, actualDrawn - priTf);
+            primaryTaxableDrawnThisYear += Math.max(0, (priCrystDrawn + priUncrystDrawn) - priTf);
           } else {
             const partCrystDrawn = Math.min(partnerCrystallisedPot, amount);
             const partUncrystDrawn = Math.min(partnerUncrystallisedPot, Math.max(0, amount - partCrystDrawn));
@@ -647,7 +702,7 @@ export function runHistoricModelingSimulation(
             partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
           } else {
             primaryUncrystallisedPot += amount;
-            primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+            primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot + primaryTaxFreeInheritedPensionPot;
           }
           pensionPot = primaryPensionPot + partnerPensionPot;
         } else if (potType === 'isa') {
@@ -770,7 +825,8 @@ export function runHistoricModelingSimulation(
       ) => {
         primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot * (1 + pensionReturn));
         primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot * (1 + pensionReturn));
-        primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+        primaryTaxFreeInheritedPensionPot = Math.max(0, primaryTaxFreeInheritedPensionPot * (1 + pensionReturn));
+        primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot + primaryTaxFreeInheritedPensionPot;
         partnerUncrystallisedPot = Math.max(0, partnerUncrystallisedPot * (1 + pensionReturn));
         partnerCrystallisedPot = Math.max(0, partnerCrystallisedPot * (1 + pensionReturn));
         partnerPensionPot = partnerUncrystallisedPot + partnerCrystallisedPot;
@@ -923,7 +979,7 @@ export function runHistoricModelingSimulation(
           
           primaryCrystallisedPot += (grossCrystallised - pclsAmount);
           
-          primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+          primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot + primaryTaxFreeInheritedPensionPot;
           primaryCumulativeTaxFreeDrawn += pclsAmount;
           const alloc = allocateLumpSumToPots(pclsAmount, tranche.targetPot || profile.lumpSumTargetPot, tranche.splits || profile.lumpSumSplits);
           allocatePclsToPots(alloc, false);
@@ -989,7 +1045,7 @@ export function runHistoricModelingSimulation(
         primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - grossCrystallised);
         primaryCrystallisedPot += Math.max(0, grossCrystallised - pclsAmount);
         
-        primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+        primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot + primaryTaxFreeInheritedPensionPot;
         pensionPot = primaryPensionPot + partnerPensionPot;
         const alloc = allocateLumpSumToPots(pclsAmount, profile.lumpSumTargetPot, profile.lumpSumSplits);
         allocatePclsToPots(alloc, false);
@@ -1190,7 +1246,7 @@ export function runHistoricModelingSimulation(
                 uncrystMoved = Math.min(primaryUncrystallisedPot, Math.max(0, actualTransfer - crystMoved));
                 primaryCrystallisedPot -= crystMoved;
                 primaryUncrystallisedPot -= uncrystMoved;
-                primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot;
+                primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot + primaryTaxFreeInheritedPensionPot;
               } else if (srcIsIsa) {
                 if (transfer.sourcePot === 'cash_isa') {
                   const fromCash = Math.min(primaryCashIsaPot, actualTransfer);
@@ -1223,7 +1279,7 @@ export function runHistoricModelingSimulation(
                 } else {
                   primaryCrystallisedPot += crystMoved;
                   primaryUncrystallisedPot += uncrystMoved;
-                  primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot;
+                  primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot + primaryTaxFreeInheritedPensionPot;
                 }
                 pensionPot = primaryPensionPot + partnerPensionPot;
               } else {
@@ -1514,7 +1570,7 @@ export function runHistoricModelingSimulation(
         // Deduct from sub-pots correctly
         primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - uncrystForAnnuity);
         primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot - crystForAnnuity);
-        primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot;
+        primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot + primaryTaxFreeInheritedPensionPot;
         pensionPot = primaryPensionPot + partnerPensionPot;
 
         const rate = (profile.annuityRatePercent || 4.2) / 100;
@@ -2011,12 +2067,16 @@ export function runHistoricModelingSimulation(
           let taxFree = 0;
 
           if (owner === 'primary') {
-            if (primaryCumulativeTaxFreeDrawn < maxLsa) {
-              const uncrystDrawn = profile.preferUfplsFromUncrystallised && canAccessPension
-                ? Math.min(primaryUncrystallisedPot, grossDraw)
-                : Math.min(primaryUncrystallisedPot, Math.max(0, grossDraw - Math.min(primaryCrystallisedPot, grossDraw)));
-              taxFree = Math.min(uncrystDrawn * 0.25, Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn));
+            const fromTaxFreeInh = Math.min(primaryTaxFreeInheritedPensionPot, grossDraw);
+            const remAfterInh = Math.max(0, grossDraw - fromTaxFreeInh);
+            let lsaTaxFree = 0;
+            if (primaryCumulativeTaxFreeDrawn < maxLsa && canAccessPension) {
+              const uncrystDrawn = profile.preferUfplsFromUncrystallised
+                ? Math.min(primaryUncrystallisedPot, remAfterInh)
+                : Math.min(primaryUncrystallisedPot, Math.max(0, remAfterInh - Math.min(primaryCrystallisedPot, remAfterInh)));
+              lsaTaxFree = Math.min(uncrystDrawn * 0.25, Math.max(0, maxLsa - primaryCumulativeTaxFreeDrawn));
             }
+            taxFree = fromTaxFreeInh + lsaTaxFree;
           } else {
             if (partnerCumulativeTaxFreeDrawn < partnerMaxLsa) {
               const crystDrawn = Math.min(partnerCrystallisedPot, grossDraw);
@@ -2065,10 +2125,10 @@ export function runHistoricModelingSimulation(
           const strategy = (rawStrategy === 'annuity' || rawStrategy === 'hybrid_annuity') ? 'pension_first' : rawStrategy;
 
           const isPrimary = owner === 'primary';
-          const pPot = isPrimary ? primaryPensionPot : partnerPensionPot;
+          const pPot = isPrimary ? getAccessiblePrimaryPensionPot() : partnerPensionPot;
           const iPot = getAccessibleIsaNet(owner);
           const cPot = getSpendableCashGiaForOwner(owner);
-          const hasAccess = isPrimary ? canAccessPension : (profile.isCouplePlanning && partnerCanAccessPension && !partnerDead);
+          const hasAccess = isPrimary ? (canAccessPension || pPot > 0) : (profile.isCouplePlanning && partnerCanAccessPension && !partnerDead);
 
           let remaining = targetNetNeeded;
           let netAchieved = 0;
@@ -2162,13 +2222,22 @@ export function runHistoricModelingSimulation(
               return crystPot + uncrystWithPcls + (remTaxable - maxTaxableWithPcls);
             };
 
-            const preferUfplsFirst = Boolean(isPrimary && profile.preferUfplsFromUncrystallised && hasAccess);
+            const preferUfplsFirst = Boolean(isPrimary && profile.preferUfplsFromUncrystallised && canAccessPension);
+
+            // Pre-75 Partner Death Beneficiary FAD: 0% tax, £0 LSA, accessible pre-NMPA — draw first before taxable pension
+            if (isPrimary && primaryTaxFreeInheritedPensionPot > 0 && remaining > 0) {
+              const inhDraw = Math.min(primaryTaxFreeInheritedPensionPot, remaining);
+              const netDraw = approximateNetFromGrossForOwner(inhDraw, owner);
+              executeDeduct('pension', inhDraw, owner);
+              remaining = Math.max(0, remaining - netDraw);
+              netAchieved += netDraw;
+            }
 
             // Step 1: 0% Personal Allowance pension room, capped strictly at `remaining`
-            const curP1 = isPrimary ? primaryPensionPot : partnerPensionPot;
+            const curP1 = isPrimary ? getAccessiblePrimaryPensionPot() : partnerPensionPot;
             if (hasAccess && curP1 > 0 && paRoom > 0 && remaining > 0) {
               const crystPot = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
-              const uncrystPot = isPrimary ? primaryUncrystallisedPot : partnerUncrystallisedPot;
+              const uncrystPot = isPrimary ? (canAccessPension ? primaryUncrystallisedPot : 0) : partnerUncrystallisedPot;
               const remLsa = Math.max(0, (isPrimary ? maxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
               const maxGrossForPA = getGrossForTaxableTarget(paRoom, crystPot, uncrystPot, remLsa, preferUfplsFirst);
               const grossNeeded = getGrossPensionNeededForNetForOwner(remaining, curP1, owner);
@@ -2181,7 +2250,7 @@ export function runHistoricModelingSimulation(
               }
             }
             // Step 2: 20% Basic Rate pension room (rUK or Scottish intermediate ceiling), capped strictly at `remaining`
-            const curPBr = isPrimary ? primaryPensionPot : partnerPensionPot;
+            const curPBr = isPrimary ? getAccessiblePrimaryPensionPot() : partnerPensionPot;
             if (hasAccess && curPBr > 0 && remaining > 0) {
               const basicRateLimit = singlePersonalAllowance + ((isScot ? scotIntThresh : rukBasicThresh) * inflMult);
               const incomeAlready2 = isPrimary
@@ -2190,7 +2259,7 @@ export function runHistoricModelingSimulation(
               const brRoom = Math.max(0, basicRateLimit - incomeAlready2);
               if (brRoom > 0) {
                 const crystPot2 = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
-                const uncrystPot2 = isPrimary ? primaryUncrystallisedPot : partnerUncrystallisedPot;
+                const uncrystPot2 = isPrimary ? (canAccessPension ? primaryUncrystallisedPot : 0) : partnerUncrystallisedPot;
                 const remLsa2 = Math.max(0, (isPrimary ? maxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
                 const maxGrossForBR = getGrossForTaxableTarget(brRoom, crystPot2, uncrystPot2, remLsa2, preferUfplsFirst);
                 const grossNeeded = getGrossPensionNeededForNetForOwner(remaining, curPBr, owner);
@@ -2220,7 +2289,7 @@ export function runHistoricModelingSimulation(
             }
             // Step 5: Remaining shortfall from Pension into Higher Rate, capped strictly at `remaining`
             if (hasAccess && remaining > 0) {
-              const currentPPot = isPrimary ? primaryPensionPot : partnerPensionPot;
+              const currentPPot = isPrimary ? getAccessiblePrimaryPensionPot() : partnerPensionPot;
               if (currentPPot > 0) {
                 const grossDrawNeeded = getGrossPensionNeededForNetForOwner(remaining, currentPPot, owner);
                 const draw = Math.min(currentPPot, grossDrawNeeded);
@@ -2283,16 +2352,26 @@ export function runHistoricModelingSimulation(
               return crystPot + uncrystWithPcls + (remTaxable - maxTaxableWithPcls);
             };
 
-            const crystPot = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
-            const uncrystPot = isPrimary ? primaryUncrystallisedPot : partnerUncrystallisedPot;
-            const remLsa = Math.max(0, (isPrimary ? maxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
-            const preferUfplsFirst = Boolean(isPrimary && profile.preferUfplsFromUncrystallised && hasAccess);
+            // Pre-75 Partner Death Beneficiary FAD: 0% tax, £0 LSA, accessible pre-NMPA — draw first before taxable pension
+            if (isPrimary && primaryTaxFreeInheritedPensionPot > 0 && remaining > 0) {
+              const inhDraw = Math.min(primaryTaxFreeInheritedPensionPot, remaining);
+              const netDraw = approximateNetFromGrossForOwner(inhDraw, owner);
+              executeDeduct('pension', inhDraw, owner);
+              remaining = Math.max(0, remaining - netDraw);
+              netAchieved += netDraw;
+            }
 
+            const crystPot = isPrimary ? primaryCrystallisedPot : partnerCrystallisedPot;
+            const uncrystPot = isPrimary ? (canAccessPension ? primaryUncrystallisedPot : 0) : partnerUncrystallisedPot;
+            const remLsa = Math.max(0, (isPrimary ? maxLsa : partnerMaxLsa) - (isPrimary ? primaryCumulativeTaxFreeDrawn : partnerCumulativeTaxFreeDrawn));
+            const preferUfplsFirst = Boolean(isPrimary && profile.preferUfplsFromUncrystallised && canAccessPension);
+
+            const curPBracket = isPrimary ? getAccessiblePrimaryPensionPot() : partnerPensionPot;
             const maxGrossForBracket = hasAccess ? getGrossForTaxableTarget(room, crystPot, uncrystPot, remLsa, preferUfplsFirst) : 0;
-            let targetGross = Math.min(hasAccess ? pPot : 0, maxGrossForBracket);
+            let targetGross = Math.min(hasAccess ? curPBracket : 0, maxGrossForBracket);
             if (profile.capBracketFillToSpending && targetGross > 0) {
               const maxNet = approximateNetFromGrossForOwner(targetGross, owner);
-              if (maxNet > remaining) targetGross = getGrossPensionNeededForNetForOwner(remaining, pPot, owner);
+              if (maxNet > remaining) targetGross = getGrossPensionNeededForNetForOwner(remaining, curPBracket, owner);
             }
 
             if (targetGross > 0) {
@@ -2316,7 +2395,7 @@ export function runHistoricModelingSimulation(
             }
             // If spending need still remains after bracket, ISA, and Cash are drawn, draw remaining shortfall from pension
             if (hasAccess && remaining > 0) {
-              const currentPPot = isPrimary ? primaryPensionPot : partnerPensionPot;
+              const currentPPot = isPrimary ? getAccessiblePrimaryPensionPot() : partnerPensionPot;
               if (currentPPot > 0) {
                 const grossDrawNeeded = getGrossPensionNeededForNetForOwner(remaining, currentPPot, owner);
                 const draw = Math.min(currentPPot, grossDrawNeeded);
@@ -2583,7 +2662,7 @@ export function runHistoricModelingSimulation(
             }
           }
         } else {
-          let priAvailTotal = getAccessibleIsaNet('primary') + getSpendableCashGiaForOwner('primary') + (canAccessPension ? primaryPensionPot : 0);
+          let priAvailTotal = getAccessibleIsaNet('primary') + getSpendableCashGiaForOwner('primary') + getAccessiblePrimaryPensionPot();
           let partAvailTotal = 0;
           if (profile.isCouplePlanning && !partnerDead) {
             partAvailTotal = getAccessibleIsaNet('partner') + getSpendableCashGiaForOwner('partner') + (partnerCanAccessPension ? partnerPensionPot : 0);
@@ -2643,9 +2722,10 @@ export function runHistoricModelingSimulation(
             householdShortfall -= draw;
             partAchieved += draw;
           }
-          if (canAccessPension && primaryPensionPot > 0 && householdShortfall > 0) {
-            const grossNeeded = getGrossPensionNeededForNetForOwner(householdShortfall, primaryPensionPot, 'primary');
-            const draw = Math.min(primaryPensionPot, grossNeeded);
+          const priAvailPenFb = getAccessiblePrimaryPensionPot();
+          if (priAvailPenFb > 0 && householdShortfall > 0) {
+            const grossNeeded = getGrossPensionNeededForNetForOwner(householdShortfall, priAvailPenFb, 'primary');
+            const draw = Math.min(priAvailPenFb, grossNeeded);
             if (draw > 0) {
               const netDraw = approximateNetFromGrossForOwner(draw, 'primary');
               executeDeduct('pension', draw, 'primary');
@@ -2747,42 +2827,6 @@ export function runHistoricModelingSimulation(
             depositSurplus(surplus, priReinvestOpt, false);
           }
         }
-      }
-
-      // Partner Mortality Inheritance
-      if (profile.isCouplePlanning && !partnerDead && partnerAge >= (profile.partnerLifeExpectancyAge ?? profile.lifeExpectancyAge ?? 95)) {
-        partnerDead = true;
-        
-        // Issue 4 Fix: Force inherited pension into crystallised pot to prevent further PCLS
-        primaryPensionPot += partnerPensionPot;
-        primaryCrystallisedPot += partnerPensionPot;
-        
-        partnerPensionPot = 0;
-        partnerUncrystallisedPot = 0;
-        partnerCrystallisedPot = 0;
-        
-        primarySsIsaPot += partnerSsIsaPot;
-        primaryCashIsaPot += partnerCashIsaPot;
-        primaryLisaPot += partnerLisaPot;
-        partnerSsIsaPot = 0;
-        partnerCashIsaPot = 0;
-        partnerLisaPot = 0;
-        primaryGiaPot += partnerGiaPot;
-        primaryCashSavingsPot += partnerCashSavingsPot;
-        const inheritedPb = partnerPremiumBondsPot;
-        partnerGiaPot = 0;
-        partnerCashSavingsPot = 0;
-        partnerPremiumBondsPot = 0;
-        if (inheritedPb > 0) {
-          const pbHeadroom = Math.max(0, 50000 - primaryPremiumBondsPot);
-          const toPb = Math.min(inheritedPb, pbHeadroom);
-          primaryPremiumBondsPot += toPb;
-          primaryCashSavingsPot += inheritedPb - toPb;
-        }
-
-        pensionPot = primaryPensionPot + partnerPensionPot;
-        syncIsaAggregates();
-        syncCashGiaAggregates();
       }
 
       const totalPot = pensionPot + isaPot + cashGiaPot + unmaturedGiltValue;

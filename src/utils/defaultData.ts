@@ -641,6 +641,7 @@ export const ZERO_POTS: InvestmentPots = {
   employerMatchPercentage: 0,
   sippBalance: 0,
   sippMonthlyContribution: 0,
+  sippContributionType: 'net',
   stocksAndSharesIsaBalance: 0,
   stocksAndSharesIsaMonthlyContribution: 0,
   cashIsaBalance: 0,

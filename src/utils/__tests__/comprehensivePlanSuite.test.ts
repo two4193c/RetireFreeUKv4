@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import ExcelJS from 'exceljs';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { PlannerScenario } from '../../types';
 import { sanitizeProfile, sanitizePots, ZERO_POTS } from '../defaultData';
 import {
@@ -33,6 +33,13 @@ const suitePayload = JSON.parse(fs.readFileSync(suitePath, 'utf8')) as {
 };
 
 describe('Comprehensive 15-Persona App & Output Audit Suite', () => {
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-28T12:00:00Z'));
+  });
+  afterAll(() => {
+    vi.useRealTimers();
+  });
   it('loads all 15 test scenarios in valid v2 backup JSON schema', () => {
     expect(suitePayload.version).toBe('v2');
     expect(suitePayload.scenarios.length).toBe(15);

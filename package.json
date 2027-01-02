@@ -7,10 +7,10 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist-server/server.cjs",
     "build:exe": "npm run build && electron-builder --win",
-    "start": "node dist/server.cjs",
-    "clean": "node -e \"const fs=require('fs');['dist','release'].forEach(d=>{try{fs.rmSync(d,{recursive:true,force:true})}catch(e){}})\"",
+    "start": "node dist-server/server.cjs",
+    "clean": "node -e \"const fs=require('fs');['dist','dist-server','release'].forEach(d=>{try{fs.rmSync(d,{recursive:true,force:true})}catch(e){}})\"",
     "lint": "tsc --noEmit",
     "lint:strict": "tsc -p tsconfig.strict.json --noEmit",
     "test": "vitest run"
@@ -44,10 +44,8 @@
   "dependencies": {
     "@diffusionstudio/vits-web": "^1.0.3",
     "@google/genai": "^2.4.0",
-    "dotenv": "^17.2.3",
     "exceljs": "^4.4.0",
     "express": "^4.21.2",
-    "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",

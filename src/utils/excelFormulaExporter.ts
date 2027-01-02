@@ -1200,16 +1200,22 @@ export async function generateFormulaExcelWorkbook(
       const rawAmt = c.grossAmount || 0;
       let outOfPocket = rawAmt;
       let relief = 0;
+      let grossInf = rawAmt;
       if (c.targetPot === 'sipp') {
-        if (c.sippContributionType === 'gross') {
+        if (c.sippContributionType === 'employer') {
+          outOfPocket = 0;
+          relief = 0;
+          grossInf = rawAmt;
+        } else if (c.sippContributionType === 'gross') {
           outOfPocket = Math.round(rawAmt * 0.8);
           relief = Math.round(rawAmt * 0.2);
+          grossInf = outOfPocket + relief;
         } else {
           outOfPocket = rawAmt;
           relief = Math.round(rawAmt * 0.25);
+          grossInf = outOfPocket + relief;
         }
       }
-      const grossInf = outOfPocket + relief;
       sumOneOffE += outOfPocket;
       sumOneOffF += relief;
       sumOneOffG += grossInf;
@@ -1609,7 +1615,7 @@ export async function generateFormulaExcelWorkbook(
 
     wsPcls.addRow([
       'YOU',
-      t.name || `Phased Crystallisation Tranche (Age ${tAge})`,
+      sanitizeExcelText(t.name || `Phased Crystallisation Tranche (Age ${tAge})`),
       tAge,
       tYear,
       tPct,
@@ -1753,7 +1759,7 @@ export async function generateFormulaExcelWorkbook(
 
       wsPcls.addRow([
         'PARTNER',
-        t.name || `Partner Phased Crystallisation Tranche (Age ${tAge})`,
+        sanitizeExcelText(t.name || `Partner Phased Crystallisation Tranche (Age ${tAge})`),
         tAge,
         tYear,
         tPct,
@@ -1864,7 +1870,7 @@ export async function generateFormulaExcelWorkbook(
 
       wsPcls.addRow([
         dbOwner,
-        `${db.name || 'Defined Benefit Pension'} (DB Lump Sum)`,
+        sanitizeExcelText(`${db.name || 'Defined Benefit Pension'} (DB Lump Sum)`),
         dbAge,
         dbYear,
         'N/A',
@@ -2098,7 +2104,7 @@ export async function generateFormulaExcelWorkbook(
 
     wsAnnuity.addRow([
       tOwner,
-      t.name || `Custom Annuity Tranche (${tOwner})`,
+      sanitizeExcelText(t.name || `Custom Annuity Tranche (${tOwner})`),
       'Hybrid Tranche Purchase',
       tAge,
       tYear,
@@ -2737,18 +2743,12 @@ export async function generateFormulaExcelWorkbook(
     const yearOneOffs = activeOneOffs.filter((c) => getContributionYear(c, primaryCurrentAge) === calYear);
     const resOneOffInflow = yearOneOffs.reduce((sum, c) => {
       const rawAmt = c.grossAmount || 0;
-      let outOfPocket = rawAmt;
-      let relief = 0;
       if (c.targetPot === 'sipp') {
-        if (c.sippContributionType === 'gross') {
-          outOfPocket = Math.round(rawAmt * 0.8);
-          relief = Math.round(rawAmt * 0.2);
-        } else {
-          outOfPocket = rawAmt;
-          relief = Math.round(rawAmt * 0.25);
-        }
+        if (c.sippContributionType === 'employer') return sum + rawAmt;
+        if (c.sippContributionType === 'gross') return sum + Math.round(rawAmt * 0.8) + Math.round(rawAmt * 0.2);
+        return sum + rawAmt + Math.round(rawAmt * 0.25);
       }
-      return sum + outOfPocket + relief;
+      return sum + rawAmt;
     }, 0);
 
     const yearTransfers = activeTransfers.filter((t) => getTransferYear(t, primaryCurrentAge) === calYear);
@@ -3721,9 +3721,9 @@ export async function generateFormulaExcelWorkbook(
         item.ageLabel,
         item.owner,
         item.category,
-        item.action,
+        sanitizeExcelText(item.action),
         item.amountLabel,
-        item.notes,
+        sanitizeExcelText(item.notes),
         'Pending',
       ]);
       row.height = 28;

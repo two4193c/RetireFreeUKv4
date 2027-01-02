@@ -7,7 +7,7 @@
  * 75-year Historic Observed (27) vs Wrapped (48) stress testing, percentile ordering, real/nominal
  * conversions, and investment fee drag without double-counting.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
 import { calculateUKTax } from './ukTaxEngine';
 import { generateProjections, getProtectedCashBufferForAge } from './projectionEngine';
@@ -156,9 +156,25 @@ function runIndependentFixedMonteCarlo(
 }
 
 describe.skipIf(!HAS_PLAN51)('Independent Green Sign-Off Verification Suite (FIX-01..FIX-24)', () => {
-  const { profile, pots } = HAS_PLAN51 ? loadPlan51Baseline() : ({} as any);
-  const taxResult = HAS_PLAN51 ? calculateUKTax(profile, pots) : ({} as any);
-  const projections = HAS_PLAN51 ? generateProjections(profile, pots, taxResult) : [];
+  let profile: UserProfile;
+  let pots: InvestmentPots;
+  let taxResult: ReturnType<typeof calculateUKTax>;
+  let projections: ReturnType<typeof generateProjections> = [];
+
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-28T12:00:00Z'));
+    if (HAS_PLAN51) {
+      const loaded = loadPlan51Baseline();
+      profile = loaded.profile;
+      pots = loaded.pots;
+      taxResult = calculateUKTax(profile, pots);
+      projections = generateProjections(profile, pots, taxResult);
+    }
+  });
+  afterAll(() => {
+    vi.useRealTimers();
+  });
 
   // =========================================================================
   // STAGE 1: FINANCIAL CORRECTNESS (FIX-05, 06, 07, 08, 09, 10, 11, 16)

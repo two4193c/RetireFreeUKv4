@@ -23,7 +23,7 @@ export default defineConfig(() => {
           manualChunks(id) {
             if (id.includes('node_modules')) {
               if (id.includes('exceljs')) return 'vendor-excel';
-              if (id.includes('jspdf') || id.includes('html2canvas') || id.includes('dompurify')) return 'vendor-pdf';
+              if (id.includes('jspdf') || id.includes('dompurify')) return 'vendor-pdf';
               if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
               if (id.includes('lucide-react')) return 'vendor-icons';
               if (id.includes('motion') || id.includes('framer-motion')) return 'vendor-motion';

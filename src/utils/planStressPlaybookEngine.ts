@@ -270,15 +270,19 @@ export function computeSensitivityMatrix(
       category: 'Policy',
       mod: {
         ...evalProfile,
-        statePensionAmountAnnual: curSp * 0.75,
-        fullStatePensionAmount: (evalProfile.fullStatePensionAmount ?? curSp) * 0.75,
-        partnerStatePensionAmountAnnual: curPartSp * 0.75,
-        partnerFullStatePensionAmount: (evalProfile.partnerFullStatePensionAmount ?? curPartSp) * 0.75,
+        ...(evalProfile.statePensionAmountAnnual !== undefined
+          ? { statePensionAmountAnnual: evalProfile.statePensionAmountAnnual * 0.75 }
+          : {}),
+        fullStatePensionAmount: (evalProfile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL) * 0.75,
+        ...(evalProfile.partnerStatePensionAmountAnnual !== undefined
+          ? { partnerStatePensionAmountAnnual: evalProfile.partnerStatePensionAmountAnnual * 0.75 }
+          : {}),
+        partnerFullStatePensionAmount: (evalProfile.partnerFullStatePensionAmount ?? evalProfile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL) * 0.75,
       },
     },
     {
       id: 'sp_delay_2y',
-      label: 'State Pension Delayed +2 Years (Age 69)',
+      label: `State Pension Delayed +2 Years (Age ${(evalProfile.statePensionAge || 67) + 2})`,
       category: 'Policy',
       mod: {
         ...evalProfile,
@@ -584,11 +588,28 @@ export function computeSurvivorStressTests(
 
   const runPartnerPasses = (deathAgePrimary: number, retention: number) => {
     const partnerDeathAge = deathAgePrimary + ageDelta;
+    // Retain 50% of partner's DB pension(s) for surviving primary spouse from deathAgePrimary (or partner DB start age if later)
+    const partnerDbSurvivorStreams = (profile.dbPensions || [])
+      .filter((d) => d.enabled !== false && d.owner === 'partner' && (d.annualIncome || 0) > 0)
+      .map((d) => ({
+        ...d,
+        id: `${d.id || 'partner_db'}_survivor_50`,
+        name: `${d.name || 'Partner DB'} (50% Survivor)`,
+        owner: 'primary' as const,
+        startAge: Math.max(deathAgePrimary, (d.startAge || 65) - ageDelta),
+        endAge: d.endAge !== undefined && d.endAge > 0 ? Math.max(0, d.endAge - ageDelta) : d.endAge,
+        annualIncome: Math.round((d.annualIncome || 0) * 0.5),
+        taxFreeLumpSum: 0,
+      }));
+    const dbPensionsWithSurvivor = partnerDbSurvivorStreams.length > 0
+      ? [...(profile.dbPensions || []), ...partnerDbSurvivorStreams]
+      : profile.dbPensions;
     // Scale spending ONLY from deathAgePrimary onward (100% couple spending preserved before death!)
     const scaled = scaleSpendingFromAge(
       {
         ...profile,
         partnerLifeExpectancyAge: partnerDeathAge,
+        dbPensions: dbPensionsWithSurvivor,
       },
       deathAgePrimary,
       retention,
