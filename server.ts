@@ -40,7 +40,7 @@ function isTtsRateLimited(ip: string): boolean {
     return false;
   }
   entry.count++;
-  return entry.count > 40;
+  return entry.count > 150;
 }
 
 // Simple in-memory rate limiter
@@ -153,8 +153,8 @@ async function startServer() {
       ? body.rate
       : '-3%';
 
-    if (!rawText || rawText.length > 2500) {
-      return res.status(400).json({ error: 'Text must be between 1 and 2500 characters.' });
+    if (!rawText || rawText.length > 4000) {
+      return res.status(400).json({ error: 'Text must be between 1 and 4000 characters.' });
     }
 
     const tmpFile = path.join(os.tmpdir(), `rf_tts_${crypto.randomBytes(8).toString('hex')}.mp3`);

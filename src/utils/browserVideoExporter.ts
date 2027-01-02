@@ -3200,22 +3200,29 @@ async function synthesizeViaBrowserWasmTts(
       }
     }
 
-    // Synthesise Host & Analyst voices in 2 parallel model lanes (up to ~2x faster cold start)
+    // Synthesise grouped by voice sequentially (Host lane then Analyst lane) so ONNX Runtime WASM
+    // avoids model-thrashing WITHOUT concurrent WASM session corruption/OOM on 23-chapter exports.
     const runVoiceLane = async (indices: number[], voiceId: DocumentaryLeadVoiceId | DocumentaryAnalystVoiceId) => {
       for (const i of indices) {
         if (signal?.aborted) throw new DOMException('Video export cancelled by user.', 'AbortError');
         const cacheKey = getTtsCacheKey(chapters[i], leadVoice, analystVoice);
-        try {
-          const cleanText = formatTextForSpeech(chapters[i].narrationText);
-          const wavBlob = await tts.predict({ text: cleanText, voiceId });
-          const arrBuf = await wavBlob.arrayBuffer();
-          storeTtsCache(cacheKey, arrBuf);
-          idbPutTts(cacheKey, arrBuf).catch(() => {});
-          buffers[i] = await audioCtx.decodeAudioData(arrBuf.slice(0));
-        } catch (chapterErr) {
-          console.warn(`Browser WASM TTS failed for chapter ${i + 1}:`, chapterErr);
-          buffers[i] = null;
+        const cleanText = formatTextForSpeech(chapters[i].narrationText);
+        let decoded: AudioBuffer | null = null;
+        for (let attempt = 0; attempt < 2 && !decoded; attempt++) {
+          try {
+            if (attempt > 0) await new Promise((r) => setTimeout(r, 200));
+            const wavBlob = await tts.predict({ text: cleanText, voiceId });
+            const arrBuf = await wavBlob.arrayBuffer();
+            storeTtsCache(cacheKey, arrBuf);
+            idbPutTts(cacheKey, arrBuf).catch(() => {});
+            decoded = await audioCtx.decodeAudioData(arrBuf.slice(0));
+          } catch (chapterErr) {
+            if (attempt === 1) {
+              console.warn(`Browser WASM TTS failed for chapter ${i + 1} (${chapters[i].id}):`, chapterErr);
+            }
+          }
         }
+        buffers[i] = decoded;
         completedCount++;
         onProgress?.({
           chapterIndex: completedCount,
@@ -3227,10 +3234,12 @@ async function synthesizeViaBrowserWasmTts(
       }
     };
 
-    await Promise.all([
-      hasLeadVoice ? runVoiceLane(hostIndices, leadVoice) : Promise.resolve(),
-      hasAnalystVoice ? runVoiceLane(analystIndices, analystVoice) : Promise.resolve(),
-    ]);
+    if (hasLeadVoice && hostIndices.length > 0) {
+      await runVoiceLane(hostIndices, leadVoice);
+    }
+    if (hasAnalystVoice && analystIndices.length > 0) {
+      await runVoiceLane(analystIndices, analystVoice);
+    }
     return buffers;
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
@@ -3305,8 +3314,8 @@ async function fetchChapterVoiceBuffers(
           body: JSON.stringify({ text: spoken, voice, rate }),
           signal,
         });
-        if (resp.status === 503 && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        if ((resp.status === 503 || resp.status === 429) && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
           continue;
         }
         if (!resp.ok) return null;
@@ -3344,6 +3353,24 @@ async function fetchChapterVoiceBuffers(
         chapterTitle: `Synthesising British voiceover (${Math.min(chapters.length, b + slice.length + 1)}/${chapters.length})…`,
         percent: Math.min(25, 6 + Math.round(((b + slice.length) / Math.max(1, remaining.length)) * 19)),
         stage: 'voice',
+      });
+    }
+    // If any individual chapters failed on /api/tts, automatically backfill them via WASM TTS so no chapter is silent
+    const stillMissingIdx = results
+      .map((buf, idx) => (buf === null ? idx : -1))
+      .filter((idx) => idx >= 0);
+    if (stillMissingIdx.length > 0) {
+      const fallbackChapters = stillMissingIdx.map((idx) => chapters[idx]);
+      const fallbackBufs = await synthesizeViaBrowserWasmTts(
+        audioCtx,
+        fallbackChapters,
+        leadVoiceId,
+        analystVoiceId,
+        signal,
+        onProgress
+      );
+      stillMissingIdx.forEach((origIdx, j) => {
+        if (fallbackBufs[j]) results[origIdx] = fallbackBufs[j];
       });
     }
     return results;
