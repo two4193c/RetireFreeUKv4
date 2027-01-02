@@ -1326,10 +1326,48 @@ function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
   ];
 
   drawRoundedRect(ctx, 72, 185, 1208, 760, 20, PAL.card, PAL.border, 2);
+
+  // Top P10 · ★ P50 (Focus) · P90 Real Annual Spending callout strip
+  const t = plan.telemetry;
+  const pctCards: Array<[string, number, string, boolean]> = [
+    ['P10 DOWNSIDE (1-IN-10)', t.p10RealSpend, PAL.rose, false],
+    ['★ P50 MEDIAN FOCUS', t.p50RealSpend, PAL.emerald, true],
+    ['P90 UPSIDE (TOP 10%)', t.p90RealSpend, PAL.sky, false],
+  ];
+  const cardGap = 18;
+  const stripX = 112;
+  const stripW = 1128;
+  const pCardW = Math.floor((stripW - cardGap * 2) / 3);
+  pctCards.forEach(([lbl, amt, col, isFocus], idx) => {
+    const px = stripX + idx * (pCardW + cardGap);
+    drawRoundedRect(
+      ctx,
+      px,
+      204,
+      pCardW,
+      78,
+      12,
+      isFocus ? 'rgba(16, 185, 129, 0.14)' : '#0E172C',
+      col,
+      isFocus ? 2.4 : 1.4
+    );
+    ctx.font = 'bold 14px Consolas, monospace';
+    ctx.fillStyle = col;
+    ctx.fillText(lbl, px + 16, 228);
+    ctx.font = 'bold 26px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(`${fmtGbp(amt)}/yr`, px + 16, 262);
+    ctx.font = '16px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.textAlign = 'right';
+    ctx.fillText(`£${Math.round(amt / 12).toLocaleString()}/mo`, px + pCardW - 16, 262);
+    ctx.textAlign = 'left';
+  });
+
   const left = 155;
   const right = 1225;
-  const top = 270;
-  const bottom = 795;
+  const top = 318;
+  const bottom = 805;
   const maxPct = Math.max(40, Math.ceil(Math.max(s.noMaterial, s.mild, s.moderate, s.significant, s.severe) / 10) * 10 + 10);
 
   for (let tick = 0; tick <= maxPct; tick += 10) {

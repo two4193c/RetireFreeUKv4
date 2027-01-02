@@ -231,7 +231,9 @@ export interface DocumentaryTelemetry {
   trueUninterruptedPct: number;
   belowTargetPct: number;
   materialCutPct: number;
+  p10RealSpend: number;
   p50RealSpend: number;
+  p90RealSpend: number;
   baselineAvgSpend: number;
   severityBuckets: {
     noMaterial: number;
@@ -1600,6 +1602,10 @@ export function buildDocumentaryPlan(params: {
         return { age: r.age, p10: tgt, p25: tgt, p50: tgt, p75: tgt, p90: tgt, target: tgt, essentialFloor: essentialFloorReal };
       });
 
+  const p90RealSpend = spendingFanRows.length > 0
+    ? Math.round(spendingFanRows.reduce((s, r) => s + r.p90, 0) / spendingFanRows.length)
+    : Math.round(p50RealSpend * 1.15);
+
   const telemetry: DocumentaryTelemetry = {
     scenarioName,
     spokenTitle,
@@ -1642,7 +1648,9 @@ export function buildDocumentaryPlan(params: {
     trueUninterruptedPct,
     belowTargetPct,
     materialCutPct,
+    p10RealSpend,
     p50RealSpend,
+    p90RealSpend,
     baselineAvgSpend,
     severityBuckets,
     recovery,
@@ -1880,8 +1888,12 @@ export function buildDocumentaryPlan(params: {
   const severityRecoveryClause = recovery.medianDurationYrs > 0
     ? `When cuts do occur, they last a median of ${recovery.medianDurationYrs} year${recovery.medianDurationYrs === 1 ? '' : 's'} — stretching to ${recovery.p90StreakYrs} year${recovery.p90StreakYrs === 1 ? '' : 's'} in a one-in-ten prolonged downturn — with ${recovery.recoveryPct.toFixed(1)}% of cut episodes recovering back to full target spending${shortfallMeaningClause}`
     : `With ${recovery.recoveryPct.toFixed(1)}% recovery and a median cut duration of zero years, lifestyle disruption is minimal${shortfallMeaningClause}`;
-  const sevTakeaway = `Takeaway: ${underTenCutPct.toFixed(1)}% stay within ≤10% trim (${severityBuckets.significant.toFixed(1)}% in 10–20%, ${severityBuckets.severe.toFixed(1)}% >20%); ${recovery.recoveryPct.toFixed(1)}% recover (median ${recovery.medianDurationYrs} yr).`;
-  const sevText = `Breaking down worst-year lifestyle impact across ten thousand simulations into all five mutually exclusive cut tiers: ${severityBuckets.noMaterial.toFixed(1)}% require no material cut under half a percent; ${severityBuckets.mild.toFixed(1)}% see only a mild trim of half to five percent; ${severityBuckets.moderate.toFixed(1)}% face a moderate cut of five to ten percent; ${severityBuckets.significant.toFixed(1)}% experience a significant temporary cut of ten to twenty percent; and ${severityBuckets.severe.toFixed(1)}% enter a severe reduction above twenty percent ${severeTierTail}. ${severityDistributionSummary} ${severityRecoveryClause} ${essentialDownsideInsight} Under a permanent two-percent lower return stress with fixed spending, survival holds at ${fixedLowReturnSurvivalPct.toFixed(1)}%.${reviewableBenefitAnnualReal > 0 ? ` Importantly, ${fmtMoneyShort(reviewableBenefitAnnualReal)} a year of tax-free reviewable benefit income is excluded from the statutory floor and must be treated as a reviewable buffer rather than a lifelong guarantee.` : ''}`;
+  const p90UpsideClause = p90RealSpend > p50RealSpend + 1000
+    ? ` By contrast, in a top-ten-percent strong market, P90 prosperity guardrails lift spending to ${fmtMoneyShort(p90RealSpend)} a year.`
+    : '';
+  const p50AnchorClause = `Anchoring on the median P50 expected path, average real spending delivers ${fmtMoneyShort(p50RealSpend)} a year, or £${p50MonthlyReal.toLocaleString()} a month after tax.`;
+  const sevTakeaway = `Takeaway: P50 median ${fmtMoneyShort(p50RealSpend)}/yr (P10 ${fmtMoneyShort(p10RealSpend)} · P90 ${fmtMoneyShort(p90RealSpend)}); ${underTenCutPct.toFixed(1)}% stay within ≤10% trim, ${recovery.recoveryPct.toFixed(1)}% recover.`;
+  const sevText = `${p50AnchorClause} Breaking down worst-year cut risk across all ten thousand simulations into five mutually exclusive tiers: ${severityBuckets.noMaterial.toFixed(1)}% require no material cut under half a percent; ${severityBuckets.mild.toFixed(1)}% see only a mild trim of half to five percent; ${severityBuckets.moderate.toFixed(1)}% face a moderate cut of five to ten percent; ${severityBuckets.significant.toFixed(1)}% experience a significant temporary cut of ten to twenty percent; and ${severityBuckets.severe.toFixed(1)}% enter a severe reduction above twenty percent ${severeTierTail}. ${severityDistributionSummary} ${severityRecoveryClause} ${essentialDownsideInsight}${p90UpsideClause} Under a permanent two-percent lower return stress with fixed spending, survival holds at ${fixedLowReturnSurvivalPct.toFixed(1)}%.${reviewableBenefitAnnualReal > 0 ? ` Importantly, ${fmtMoneyShort(reviewableBenefitAnnualReal)} a year of tax-free reviewable benefit income is excluded from the statutory floor and must be treated as a reviewable buffer rather than a lifelong guarantee.` : ''}`;
 
   const flexHistFailRuns = histFlexRuns.filter((r) => !r.isSuccess);
   const flexHistFailCount = flexHistFailRuns.length;
