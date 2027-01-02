@@ -361,16 +361,90 @@ export function shortenTitleForSpeech(rawTitle: string): string {
  * Converts visual financial notation (e.g. "£17k", "£1.66m", "£37,424/yr", "98.0%", "UFPLS", "RF4-CA133F6F")
  * into natural spoken British English for neural TTS engines while keeping on-screen subtitles compact.
  */
+function intToSpokenWords(n: number): string {
+  const num = Math.floor(Math.abs(n));
+  if (!Number.isFinite(num) || num === 0) return 'zero';
+  const ones = [
+    '', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+    'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
+    'seventeen', 'eighteen', 'nineteen',
+  ];
+  const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+
+  const underThousand = (v: number): string => {
+    const parts: string[] = [];
+    const h = Math.floor(v / 100);
+    const rem = v % 100;
+    if (h > 0) parts.push(`${ones[h]} hundred`);
+    if (rem > 0) {
+      if (h > 0) parts.push('and');
+      if (rem < 20) {
+        parts.push(ones[rem]);
+      } else {
+        const t = Math.floor(rem / 10);
+        const o = rem % 10;
+        parts.push(o > 0 ? `${tens[t]}-${ones[o]}` : tens[t]);
+      }
+    }
+    return parts.join(' ');
+  };
+
+  if (num >= 1_000_000_000) return String(num);
+  const millions = Math.floor(num / 1_000_000);
+  const thousands = Math.floor((num % 1_000_000) / 1_000);
+  const rest = num % 1_000;
+  const out: string[] = [];
+  if (millions > 0) out.push(`${underThousand(millions)} million`);
+  if (thousands > 0) out.push(`${underThousand(thousands)} thousand`);
+  if (rest > 0) {
+    if ((millions > 0 || thousands > 0) && rest < 100) out.push('and');
+    out.push(underThousand(rest));
+  }
+  return out.join(' ');
+}
+
+function decimalToSpokenWords(rawNum: string): string {
+  const cleaned = rawNum.replace(/,/g, '').replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+  const [intPart, decPart] = cleaned.split('.');
+  const intWords = intToSpokenWords(Number(intPart || '0'));
+  if (!decPart) return intWords;
+  const digitWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+  const decWords = decPart.split('').map((d) => digitWords[Number(d)] ?? d).join(' ');
+  return `${intWords} point ${decWords}`;
+}
+
+/**
+ * Formats written captions/narration into crystal-clear spoken prose for Neural TTS
+ * (converting currency symbols/shorthand into explicit English words so Piper WASM & Edge TTS
+ * never mispronounce £36k, £1.02m, £2,333, or financial abbreviations).
+ */
 export function formatTextForSpeech(text: string): string {
   return text
-    // Currency with million suffix: £1.66m -> 1.66 million pounds (strip .00)
-    .replace(/£(\d+(?:\.\d+)?)\s*m\b/gi, (_, num: string) => `${num.replace(/\.00$/, '')} million pounds`)
-    // Currency with thousand suffix: £17k -> 17 thousand pounds
-    .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)\s*k\b/gi, (_, num: string) => `${num.replace(/,/g, '')} thousand pounds`)
-    // Currency per year: £37,424/yr -> 37,424 pounds a year
-    .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)\s*\/\s*yr\b/gi, '$1 pounds a year')
-    // Plain currency: £37,424 -> 37,424 pounds
-    .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)/g, '$1 pounds')
+    // Currency with million suffix (+ optional /yr): £1.66m -> one point six six million pounds
+    .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)\s*m(?:\s*\/\s*yr)?(?=\b|\s|[.,;:!?+\-–—)]|$)/gi, (full, num: string) => {
+      const suffix = /\/\s*yr/i.test(full) ? ' a year' : '';
+      return `${decimalToSpokenWords(num)} million pounds${suffix}`;
+    })
+    // Currency with thousand suffix (+ optional /yr): £36k -> thirty-six thousand pounds; £2.4k -> two thousand four hundred pounds
+    .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)\s*k(?:\s*\/\s*yr)?(?=\b|\s|[.,;:!?+\-–—)]|$)/gi, (full, num: string) => {
+      const suffix = /\/\s*yr/i.test(full) ? ' a year' : '';
+      const val = Number(num.replace(/,/g, ''));
+      if (Number.isFinite(val)) {
+        const expanded = Math.round(val * 1000);
+        return `${intToSpokenWords(expanded)} pounds${suffix}`;
+      }
+      return `${decimalToSpokenWords(num)} thousand pounds${suffix}`;
+    })
+    // Currency per year: £37,424/yr -> thirty-seven thousand four hundred and twenty-four pounds a year
+    .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)\s*\/\s*yr\b/gi, (_, num: string) => {
+      const val = Number(num.replace(/,/g, ''));
+      return `${Number.isInteger(val) ? intToSpokenWords(val) : decimalToSpokenWords(num)} pounds a year`;
+    })
+    // Plain currency: £2,333 -> two thousand three hundred and thirty-three pounds
+    .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)/g, (_, num: string) => {
+      const val = Number(num.replace(/,/g, ''));
+      return `${Number.isInteger(val) ? intToSpokenWords(val) : decimalToSpokenWords(num)} pounds`;
+    })
     // Negative percentages: -2% -> minus 2 percent
     .replace(/(^|[\s(])-(\d+(?:\.\d+)?)%/g, (_, pre: string, num: string) => `${pre}minus ${num.replace(/\.0$/, '')} percent`)
     // Percentages: 98.0% -> 98 percent, 21.2% -> 21.2 percent
