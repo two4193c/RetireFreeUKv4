@@ -391,16 +391,51 @@ export function formatTextForSpeech(text: string): string {
     .replace(/\bCPI\b/g, 'C P I')
     .replace(/\bPIP\b/g, 'P I P')
     .replace(/\bDB\b/g, 'defined benefit')
+    .replace(/\bGOV\.UK\b/gi, 'gov dot U K')
+    .replace(/\bOCFs?\b/g, 'ongoing fund charges')
+    .replace(/\bFCA\b/g, 'F C A')
+    .replace(/\bHMRC\b/g, 'H M R C')
     // Symbols & natural micro-breath punctuation for studio TTS pacing
+    .replace(/\bp\.a\.(?=\s|$|[),.;!?])/gi, 'per year')
+    .replace(/\s*\/\s*yr\b/gi, ' a year')
+    .replace(/([a-zA-Z0-9])\s*\/\s*([a-zA-Z0-9])/g, '$1 and $2')
     .replace(/->|→/g, ' to ')
     .replace(/&/g, ' and ')
     .replace(/\+/g, ' plus ')
+    .replace(/;\s*/g, '. ')
     .replace(/:\s*/g, ', ')
-    .replace(/[—–]/g, ', ')
+    .replace(/\s*[—–]\s*/g, ', ')
     .replace(/£/g, ' pounds ')
     .replace(/[[\]()]/g, ' ')
+    .replace(/\s+([,.;!?])/g, '$1')
+    .replace(/\.\s*\./g, '.')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    // Keep every spoken sentence <= ~185 chars so Piper VITS WASM never slurs long run-on sentences
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => {
+      if (sentence.length <= 185) return sentence;
+      const mid = Math.floor(sentence.length / 2);
+      let bestComma = -1;
+      let bestDist = Infinity;
+      for (let i = 45; i < sentence.length - 45; i++) {
+        if (sentence[i] === ',' && sentence[i + 1] === ' ') {
+          const dist = Math.abs(i - mid);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestComma = i;
+          }
+        }
+      }
+      if (bestComma > 0) {
+        const first = sentence.slice(0, bestComma).trim();
+        const rest = sentence.slice(bestComma + 2).trim();
+        const capRest = rest.length > 0 ? rest[0].toUpperCase() + rest.slice(1) : rest;
+        return `${first}. ${capRest}`;
+      }
+      return sentence;
+    })
+    .join(' ');
 }
 
 function splitIntoCaptions(text: string, maxChars = 92): string[] {
@@ -1465,8 +1500,8 @@ export function buildDocumentaryPlan(params: {
     : `${retirementDateLabel} at age ${retirementAge}`;
   const titleMatchesHousehold = spokenTitle.trim().toLowerCase() === householdLabel.trim().toLowerCase();
   const openIntro = isCouple
-    ? `${titleMatchesHousehold ? `A joint retirement briefing for ${householdLabel}` : `${spokenTitle}: a joint retirement briefing for ${householdLabel}`}. Together targeting ${retWhenStr}, launching a ${retirementHorizonYears}-year couple financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)} in combined household wealth — ${pensionSharePct}% held across pensions and ${accessibleSharePct}% in accessible wrappers — your joint plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.${majorOutflowNote}${moveNote}`
-    : `${titleMatchesHousehold ? `A personal retirement briefing for ${householdLabel}` : `${spokenTitle}: a retirement briefing for ${householdLabel}`}. Target retirement: ${retWhenStr}, launching a ${retirementHorizonYears}-year financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)} — ${pensionSharePct}% held in tax-advantaged pensions and ${accessibleSharePct}% in accessible wrappers — this plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.${majorOutflowNote}${moveNote}`;
+    ? `${titleMatchesHousehold ? `A joint retirement briefing for ${householdLabel}` : `${spokenTitle}: a joint retirement briefing for ${householdLabel}`}. Together targeting ${retWhenStr}, launching a ${retirementHorizonYears}-year couple financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)} in combined household wealth, ${pensionSharePct}% is held across pensions and ${accessibleSharePct}% in accessible wrappers. Your joint plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.${majorOutflowNote}${moveNote}`
+    : `${titleMatchesHousehold ? `A personal retirement briefing for ${householdLabel}` : `${spokenTitle}: a retirement briefing for ${householdLabel}`}. Target retirement is ${retWhenStr}, launching a ${retirementHorizonYears}-year financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)}, ${pensionSharePct}% is held in tax-advantaged pensions and ${accessibleSharePct}% in accessible wrappers. This plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.${majorOutflowNote}${moveNote}`;
   const openText = `${openIntro} Over the next few minutes, we examine whether the early liquidity bridge holds, how reliably the intended lifestyle survives severe markets, and where the biggest tax and estate levers sit.`;
 
   const survivalVerdictInsight = flexSurvivalPct >= 99 && trueUninterruptedPct < 50
@@ -1495,19 +1530,25 @@ export function buildDocumentaryPlan(params: {
   const firstSensAge = sensitivityData.byAgeCheckpoints[0]?.age ?? horizonAge;
   const ageProgressionNarration =
     earlierCheckpoints.length > 0
-      ? ` Stepping chronologically from age ${firstSensAge} toward age ${horizonAge}: ${earlierCheckpoints
+      ? ` ${earlierCheckpoints
           .map((cp, idx) =>
             idx === 0
-              ? `at age ${cp.age}, ${cp.resilientCount} of ${cp.totalCount} stress tests remain solvent with baseline wealth at ${fmtMoneyShort(cp.baselineRealWealth)} real`
-              : `at age ${cp.age}, ${cp.resilientCount} of ${cp.totalCount} stay solvent at ${fmtMoneyShort(cp.baselineRealWealth)}`
+              ? `At age ${cp.age}, ${cp.resilientCount} of ${cp.totalCount} stress tests remain solvent, with baseline wealth at ${fmtMoneyShort(cp.baselineRealWealth)} in today's money.`
+              : `At age ${cp.age}, ${cp.resilientCount} of ${cp.totalCount} stay solvent at ${fmtMoneyShort(cp.baselineRealWealth)}.`
           )
-          .join('; ')}.`
+          .join(' ')}`
       : '';
+  const spokenWorstSensLabel = worstSens.label
+    .replace(/\bp\.a\./gi, 'per year')
+    .replace(/->|→/g, 'to')
+    .replace(/[()]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   const horizonVerdictNarration =
     sensAtRiskCount === 0
-      ? ` By age ${horizonAge}, every single tested shock remains solvent, with the toughest headwind — ${worstSens.label} — still finishing at ${fmtMoneyShort(worstSens.finalRealWealth)} real.`
-      : ` By age ${horizonAge}, ${sensitivityData.rows.length - sensAtRiskCount} of ${sensitivityData.rows.length} tests stay solvent, while the toughest headwind — ${worstSens.label} — trims terminal real wealth by ${fmtMoneyShort(Math.abs(worstSens.deltaRealWealth))}${worstSens.firstShortfallAge ? ` and triggers a shortfall around age ${worstSens.firstShortfallAge}` : ''}.`;
-  const sensitivityText = `Beyond historical sequences, this What-If Stress Matrix isolates individual headwinds at constant uncut spending — testing sustained lower returns, higher inflation, frozen tax bands, and benefit changes.${ageProgressionNarration}${horizonVerdictNarration}`;
+      ? ` By age ${horizonAge}, all ${sensitivityData.rows.length} tested shocks remain solvent. The toughest headwind is ${spokenWorstSensLabel}, still finishing at ${fmtMoneyShort(worstSens.finalRealWealth)} real.`
+      : ` By age ${horizonAge}, ${sensitivityData.rows.length - sensAtRiskCount} of ${sensitivityData.rows.length} tests stay solvent. The toughest headwind is ${spokenWorstSensLabel}, which trims terminal real wealth by ${fmtMoneyShort(Math.abs(worstSens.deltaRealWealth))}${worstSens.firstShortfallAge ? ` and triggers a shortfall around age ${worstSens.firstShortfallAge}` : ''}.`;
+  const sensitivityText = `Beyond historical sequences, this stress matrix isolates individual headwinds at constant uncut spending, testing lower returns, higher inflation, frozen tax bands, and benefit changes.${ageProgressionNarration}${horizonVerdictNarration}`;
 
   const retAccessibleReal = (() => {
     const rr = projections.find((r) => r.age === retirementAge);
@@ -1530,10 +1571,13 @@ export function buildDocumentaryPlan(params: {
         .filter((rng) => (rng.amount || 0) > 0)
         .sort((a, b) => (a.startAge ?? 0) - (b.startAge ?? 0))
     : [];
-  const steppedCashClause = steppedCashRanges.length >= 2 && steppedCashRanges[0].amount !== steppedCashRanges[1].amount
-    ? `stepping from ${fmtMoneyShort(steppedCashRanges[0].amount)} to ${fmtMoneyShort(steppedCashRanges[1].amount)} from age ${steppedCashRanges[1].startAge}`
-    : `${fmtMoneyShort(protectedCashFloor)} CPI-indexed`;
-  const bridgeChartText = `${giltNote ? giltNote.trim() + ' ' : ''}${runwayPinchInsight} On an essential-spending basis, low-risk runway stays at ${telemetry.minEssentialRunwayYears} years.${hasProtectedCash ? ` Crucially, the strict ${steppedCashClause} bank cash reserve stays protected across every retirement year, ${cashHeadroomPhrase}.` : ''}`;
+  const hasSteppedCash = steppedCashRanges.length >= 2 && steppedCashRanges[0].amount !== steppedCashRanges[1].amount;
+  const bridgeCashSentence = !hasProtectedCash
+    ? ''
+    : hasSteppedCash
+      ? ` Crucially, the protected bank cash reserve steps from ${fmtMoneyShort(steppedCashRanges[0].amount)} to ${fmtMoneyShort(steppedCashRanges[1].amount)} from age ${steppedCashRanges[1].startAge}. It stays intact across every retirement year with zero breaches.`
+      : ` Crucially, the strict ${fmtMoneyShort(protectedCashFloor)} CPI-indexed bank cash reserve stays protected across every retirement year, ${cashHeadroomPhrase}.`;
+  const bridgeChartText = `${giltNote ? giltNote.trim() + ' ' : ''}${runwayPinchInsight} On an essential-spending basis, low-risk runway stays at ${telemetry.minEssentialRunwayYears} years.${bridgeCashSentence}`;
 
   const taxBandInsight = higherRateTaxYears === 0
     ? `By coordinating allowances and tax-free wrappers, the plan avoids forty-percent higher-rate Income Tax drag across retirement.`
@@ -1541,12 +1585,18 @@ export function buildDocumentaryPlan(params: {
   const endPensionNom = Math.round(lastRow?.pensionPot || 0);
   const endIsaNom = Math.round(lastRow?.isaPot || 0);
   const pclsIhtTradeoffClause = totalPclsReinvested > 0
-    ? ` There is a deliberate trade-off: crystallising tranches early means withdrawals from the crystallised balance are fully taxable rather than twenty-five percent tax-free under UFPLS, which can add slightly higher lifetime Income Tax — in exchange for shifting substantial long-term compounding into tax-free ISAs (${fmtMoneyShort(endIsaNom)} nominal by age ${horizonAge}) that avoid post-age-seventy-five beneficiary Income Tax and ease post-April 2027 Inheritance Tax drag.`
+    ? ` There is a deliberate trade-off. Crystallising tranches early means withdrawals from the crystallised balance are fully taxable rather than twenty-five percent tax-free under UFPLS, which can add slightly higher lifetime Income Tax. In exchange, substantial long-term compounding shifts into tax-free ISAs, reaching ${fmtMoneyShort(endIsaNom)} nominal by age ${horizonAge}, avoiding post-age-seventy-five beneficiary Income Tax and easing post-April 2027 Inheritance Tax drag.`
     : endPensionNom >= 500_000
-      ? ` Because projected pension wealth still reaches ${fmtMoneyShort(endPensionNom)} nominal by age ${horizonAge}, one optimisation worth evaluating is a targeted five-year phased crystallisation window from age ${pensionAccessAge} — moving twenty thousand pounds a year of tax-free cash into ISAs. Although that carries slightly higher lifetime Income Tax than pure UFPLS, it shifts future growth into tax-free ISAs that escape post-age-seventy-five beneficiary Income Tax and improve post-April 2027 Inheritance Tax flexibility.`
+      ? ` Because projected pension wealth still reaches ${fmtMoneyShort(endPensionNom)} nominal by age ${horizonAge}, one optimisation worth evaluating is a five-year phased crystallisation window from age ${pensionAccessAge}, moving twenty thousand pounds a year of tax-free cash into ISAs. Although that carries slightly higher lifetime Income Tax than pure UFPLS, it shifts future growth into tax-free ISAs that escape post-age-seventy-five beneficiary Income Tax and improve post-April 2027 Inheritance Tax flexibility.`
       : '';
+  const maxAnnualPclsReinv = projections.reduce((m, r) => Math.max(m, Math.round(r.pclsReinvestedToPots || 0)), 0);
+  const isaAllowanceClause = isCouple
+    ? maxAnnualPclsReinv > 20_500
+      ? ` — utilising ${householdLabel}'s annual twenty-thousand-pound ISA allowances, forty thousand pounds a year combined`
+      : ` — staying cleanly within ${primaryNameLabel}'s twenty-thousand-pound annual ISA allowance`
+    : ' — staying cleanly within the twenty-thousand-pound annual ISA allowance';
   const vaultText = totalPclsReinvested > 0
-    ? `From age ${pensionAccessAge}, the drawdown strategy unlocks the pension wrapper systematically: crystallising ${fmtMoneySpoken(totalGrossCrystallised)} in phased tranches and moving ${fmtMoneySpoken(totalPclsReinvested)} of tax-free cash straight into ISAs${isCouple ? ` — utilising ${householdLabel}'s annual twenty-thousand-pound ISA allowances, forty thousand pounds a year combined` : ''}. That transfer is an internal reallocation with zero wealth leakage — sheltering future compounding from Income Tax while keeping the Money Purchase Annual Allowance untouched during pure tax-free cash years.${pclsIhtTradeoffClause}${dbNote}`
+    ? `From age ${pensionAccessAge}, the drawdown strategy unlocks the pension wrapper systematically: crystallising ${fmtMoneySpoken(totalGrossCrystallised)} in phased tranches and moving ${fmtMoneySpoken(totalPclsReinvested)} of tax-free cash straight into ISAs${isaAllowanceClause}. That transfer is an internal reallocation with zero wealth leakage — sheltering future compounding from Income Tax while keeping the Money Purchase Annual Allowance untouched during pure tax-free cash years.${pclsIhtTradeoffClause}${dbNote}`
     : `From age ${pensionAccessAge}, flexible pension drawdowns pair with tax-free ISA balances${isCouple ? ` across ${householdLabel}'s allowances` : ''} to keep annual taxable income tightly managed inside lower tax bands.${pclsIhtTradeoffClause}${dbNote}`;
 
   const swrDropInsight = postSpaEconSwrPct < peakEconSwrPct - 0.5
@@ -1589,8 +1639,8 @@ export function buildDocumentaryPlan(params: {
     : `Taken together, ${underTenCutPct.toFixed(1)}% of all simulations stay within a ten percent trim, leaving only ${overTenCutPct.toFixed(1)}% needing deeper temporary reductions.`;
   const avgShortfallPerYearReal = Math.round(recovery.avgShortfallReal / Math.max(1, retirementHorizonYears));
   const shortfallMeaningClause = recovery.avgShortfallReal > 0
-    ? ` and an average cumulative lifetime shortfall of ${fmtMoneyShort(recovery.avgShortfallReal)} in today's money — meaning the total of all temporary guardrail trims summed across the full ${retirementHorizonYears}-year retirement, not a single-year loss or running out of cash, averaging roughly ${fmtMoneyShort(avgShortfallPerYearReal)} a year in deferred discretionary spending.`
-    : ` with virtually zero cumulative lifetime shortfall across the ${retirementHorizonYears}-year retirement.`;
+    ? `. The average cumulative lifetime shortfall is ${fmtMoneyShort(recovery.avgShortfallReal)} in today's money. That is the sum of all temporary guardrail trims across the full ${retirementHorizonYears}-year retirement, not a single-year loss, averaging roughly ${fmtMoneyShort(avgShortfallPerYearReal)} a year in deferred discretionary spending.`
+    : `, with virtually zero cumulative lifetime shortfall across the ${retirementHorizonYears}-year retirement.`;
   const severityRecoveryClause = recovery.medianDurationYrs > 0
     ? `When cuts do occur, they last a median of ${recovery.medianDurationYrs} year${recovery.medianDurationYrs === 1 ? '' : 's'} — stretching to ${recovery.p90StreakYrs} year${recovery.p90StreakYrs === 1 ? '' : 's'} in a one-in-ten prolonged downturn — with ${recovery.recoveryPct.toFixed(1)}% of cut episodes recovering back to full target spending${shortfallMeaningClause}`
     : `With ${recovery.recoveryPct.toFixed(1)}% recovery and a median cut duration of zero years, lifestyle disruption is minimal${shortfallMeaningClause}`;
@@ -1627,11 +1677,11 @@ export function buildDocumentaryPlan(params: {
     ? `concentrated in cohorts hit early by ${histFailureClusters.join(' or ')}`
     : `led by the ${worstVintageLabel}`;
   const histFlexClause = flexHistFailCount === 0
-    ? `Under flexible guardrails, every single one of the ${totalHistCount} historical start years survives — a 100% pass rate — with a median terminal wealth of ${fmtMoneyShort(telemetry.historicFlexMedianReal)} real, and even the toughest ${worstVintageLabel} still finishes at ${fmtMoneyShort(worstHistoricFinalReal)} real.`
-    : `Under flexible guardrails, ${telemetry.historicFlexSurvivalPct.toFixed(1)}% of all ${totalHistCount} start years survive — with a median terminal wealth of ${fmtMoneyShort(telemetry.historicFlexMedianReal)} real — while ${flexHistFailCount} historical cohort${flexHistFailCount === 1 ? '' : 's'} deplete${flexHistFailCount === 1 ? 's' : ''} before age ${horizonAge}, ${failureClusterPhrase}${bridgeYears > 0 ? ` during the vulnerable ${bridgeYears}-year pre-pension bridge` : ''}.`;
+    ? `Under flexible guardrails, all ${totalHistCount} historical start years survive, with a median terminal wealth of ${fmtMoneyShort(telemetry.historicFlexMedianReal)} real. Even the toughest ${worstVintageLabel} still finishes at ${fmtMoneyShort(worstHistoricFinalReal)} real.`
+    : `Under flexible guardrails, ${telemetry.historicFlexSurvivalPct.toFixed(1)}% of all ${totalHistCount} start years survive, with a median terminal wealth of ${fmtMoneyShort(telemetry.historicFlexMedianReal)} real. However, ${flexHistFailCount} historical cohort${flexHistFailCount === 1 ? '' : 's'} deplete${flexHistFailCount === 1 ? 's' : ''} before age ${horizonAge}, ${failureClusterPhrase}${bridgeYears > 0 ? ` during the ${bridgeYears}-year pre-pension bridge` : ''}.`;
   const histFixedClause = guardrailRescuedCount > 0
-    ? `By contrast, under rigid uncut spending, survival drops to ${telemetry.historicFixedSurvivalPct.toFixed(1)}% overall (${fixedHistFailCount} failure${fixedHistFailCount === 1 ? '' : 's'}) and ${telemetry.historicObservedFixedPct.toFixed(1)}% across the ${telemetry.historicObservedCount} fully observed windows — proving that dynamic guardrails alone rescue ${guardrailRescuedCount} historical crash cohort${guardrailRescuedCount === 1 ? '' : 's'}, lifting survival by ${guardrailLiftPct.toFixed(1)} percentage points.`
-    : `Under rigid uncut spending, survival is ${telemetry.historicFixedSurvivalPct.toFixed(1)}% overall (${fixedHistFailCount} failure${fixedHistFailCount === 1 ? '' : 's'}) and ${telemetry.historicObservedFixedPct.toFixed(1)}% across the ${telemetry.historicObservedCount} fully observed historical windows.`;
+    ? `By contrast, rigid uncut spending drops survival to ${telemetry.historicFixedSurvivalPct.toFixed(1)}% overall, with ${fixedHistFailCount} failure${fixedHistFailCount === 1 ? '' : 's'}, and ${telemetry.historicObservedFixedPct.toFixed(1)}% across the ${telemetry.historicObservedCount} fully observed windows. Dynamic guardrails alone rescue ${guardrailRescuedCount} historical crash cohort${guardrailRescuedCount === 1 ? '' : 's'}, lifting survival by ${guardrailLiftPct.toFixed(1)} percentage points.`
+    : `Under rigid uncut spending, survival is ${telemetry.historicFixedSurvivalPct.toFixed(1)}% overall, with ${fixedHistFailCount} failure${fixedHistFailCount === 1 ? '' : 's'}, and ${telemetry.historicObservedFixedPct.toFixed(1)}% across the ${telemetry.historicObservedCount} fully observed windows.`;
   const histTakeaway = flexHistFailCount === 0
     ? `Takeaway: Flexible guardrails survive 100% of all ${totalHistCount} historical vintages (worst: ${worstHistoricYear} at ${fmtMoneyShort(worstHistoricFinalReal)} real).`
     : `Takeaway: Flexible guardrails lift historical survival from ${telemetry.historicFixedSurvivalPct.toFixed(1)}% to ${telemetry.historicFlexSurvivalPct.toFixed(1)}% (rescuing ${guardrailRescuedCount} crash cohorts; ${flexHistFailCount} extreme vintages deplete).`;
@@ -1639,14 +1689,14 @@ export function buildDocumentaryPlan(params: {
 
   const ihtEstateWrapperNote =
     totalPclsReinvested > 0 && endIsaNom > 0
-      ? ` Phased tax-free cash transfers into ISAs help here by shifting ${fmtMoneyShort(totalPclsReinvested)} early — leaving ${fmtMoneyShort(endIsaNom)} in income-tax-free ISAs versus ${fmtMoneyShort(endPensionNom)} in pensions by age ${horizonAge}, trading slightly higher lifetime Income Tax for substantially lower post-age-seventy-five beneficiary tax drag.`
+      ? ` Phased tax-free cash transfers into ISAs shift ${fmtMoneyShort(totalPclsReinvested)} early, leaving ${fmtMoneyShort(endIsaNom)} in income-tax-free ISAs versus ${fmtMoneyShort(endPensionNom)} in pensions by age ${horizonAge}. That trades slightly higher lifetime Income Tax for substantially lower post-age-seventy-five beneficiary tax drag.`
       : endPensionNom >= 500_000
-        ? ` Note that leaving ${fmtMoneyShort(endPensionNom)} nominal inside pensions past age seventy-five exposes heirs to both post-April 2027 Inheritance Tax and beneficiary Income Tax — making phased PCLS-to-ISA transfers from age ${pensionAccessAge} worth considering even at the cost of slightly higher lifetime Income Tax.`
+        ? ` Leaving ${fmtMoneyShort(endPensionNom)} nominal inside pensions past age seventy-five exposes heirs to both post-April 2027 Inheritance Tax and beneficiary Income Tax. Phased PCLS-to-ISA transfers from age ${pensionAccessAge} are worth considering, even at the cost of slightly higher lifetime Income Tax.`
         : '';
   const ihtStrategicInsight = telemetry.ihtPayableNominal > 0
     ? `Under post-April 2027 Finance Act rules bringing unused pensions inside the estate, the projected Age ${horizonAge} nominal estate of ${fmtMoneyShort(telemetry.ihtGrossEstateNominal)}${telemetry.ihtGrossEstateNominal > 2_000_000 ? ' crosses the two-million-pound Residence Nil-Rate Band taper threshold and' : ''} carries an estimated ${fmtMoneyShort(telemetry.ihtPayableNominal)} Inheritance Tax bill. Rather than simply hoarding late-life surplus, that creates clear scope for earlier family gifting, normal expenditure out of surplus income, or upgrading discretionary spending once State Pensions arrive.${ihtEstateWrapperNote}`
     : `Projected estate values remain cleanly managed within available Inheritance Tax allowances.${ihtEstateWrapperNote}`;
-  const fanText = `Zooming out across the full ${retirementHorizonYears}-year horizon to age ${horizonAge}, the wealth fan reveals the true power of long-term compounding: Monte Carlo median real wealth reaches ${fmtMoneyShort(endRealMcP50)}${endRealMcP10 > 0 ? ` — with even the one-in-ten downside still holding ${fmtMoneyShort(endRealMcP10)} in today's money` : ''} — alongside ${fmtMoneyShort(endRealDeterministic)} real in the deterministic baseline (${fmtMoneyShort(endNominalDeterministic)} nominal). With long-term solvency established, we turn next to the two structural risks most plans overlook: ${isCouple ? 'losing a partner early' : 'late-life care reserves'} and the post-April 2027 Inheritance Tax net.`;
+  const fanText = `Zooming out across the full ${retirementHorizonYears}-year horizon to age ${horizonAge}, the wealth fan shows the power of long-term compounding. Monte Carlo median real wealth reaches ${fmtMoneyShort(endRealMcP50)}${endRealMcP10 > 0 ? `, with even the one-in-ten downside still holding ${fmtMoneyShort(endRealMcP10)} in today's money` : ''}. The deterministic baseline finishes at ${fmtMoneyShort(endRealDeterministic)} real, or ${fmtMoneyShort(endNominalDeterministic)} nominal. With long-term solvency established, we turn next to the two structural risks most plans overlook: ${isCouple ? 'losing a partner early' : 'late-life care reserves'} and the post-April 2027 Inheritance Tax net.`;
 
   const survivorIhtText = `${survivorSummaryNote ? survivorSummaryNote + ' ' : `On a single-person horizon, preserving liquid reserves and care-cost flexibility remains central to late-life security. `}${ihtStrategicInsight}${survivorIhtData.iht.rnrbTaperLossNominal > 0 ? ` Specifically, the two-million-pound taper reduces the Residence Nil-Rate Band by ${fmtMoneyShort(survivorIhtData.iht.rnrbTaperLossNominal)}.` : ''}`;
 
