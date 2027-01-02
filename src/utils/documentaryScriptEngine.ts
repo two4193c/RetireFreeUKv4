@@ -6,7 +6,7 @@
  * any drawdown strategy, any Monte Carlo / Historic telemetry, and verified Assumption Hash).
  */
 
-import type { UserProfile, InvestmentPots, YearProjection } from '../types';
+import type { UserProfile, InvestmentPots, YearProjection, TaxCalculationResult } from '../types';
 import { runMonteCarloSimulation, type MonteCarloResult } from './monteCarloEngine';
 import type { runHistoricSimulation } from './historicModelingEngine';
 type HistoricSimOutput = ReturnType<typeof runHistoricSimulation>;
@@ -189,9 +189,131 @@ export interface RetirementAgeLeverRow {
   deltaEndReal: number;
 }
 
+export interface PrecomputedRetirementAgeLever {
+  rows: RetirementAgeLeverRow[];
+  coupleShiftedTogether: boolean;
+}
+export type RetirementAgeLeverPrecomputed = PrecomputedRetirementAgeLever;
+
+export interface RetirementAgeLeverShiftedSpec {
+  offset: number;
+  targetRetAge: number;
+  colLabel: string;
+  colBridgeYrs: number;
+  shiftedProfile: UserProfile;
+  shiftedFixedProfile: UserProfile;
+  shiftedTax: TaxCalculationResult;
+  shiftedEndRealDet: number;
+  coupleShiftedTogether: boolean;
+}
+
+export function getRetirementAgeLeverShiftedSpecs(
+  profile: UserProfile,
+  pots: InvestmentPots,
+  taxResult?: TaxCalculationResult
+): RetirementAgeLeverShiftedSpec[] {
+  const currentAge = profile.currentAge || 50;
+  const retirementAge = getEffectiveRetirementAge(profile, false);
+  const pensionAccessAge = getPensionAccessAge(profile);
+  const infRate = (profile.expectedInflationRate ?? 2.5) / 100;
+  const isCouple = Boolean(profile.isCouplePlanning);
+  const partnerCurrentAge = isCouple ? (profile.partnerCurrentAge || currentAge) : undefined;
+  const canRetireEarlier = retirementAge > currentAge + 1;
+  const offsets = canRetireEarlier ? [-1, 0, 1, 2] : [0, 1, 2, 3];
+
+  const shiftIsoYear = (iso: string | undefined, deltaYrs: number): string | undefined => {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso;
+    const yr = parseInt(iso.slice(0, 4), 10);
+    if (!Number.isFinite(yr)) return iso;
+    return `${yr + deltaYrs}${iso.slice(4)}`;
+  };
+
+  const partnerRetAgeBase = isCouple ? getEffectiveRetirementAge(profile, true) : undefined;
+  const partnerRetOnPrimaryBase =
+    isCouple && partnerCurrentAge !== undefined && partnerRetAgeBase !== undefined
+      ? currentAge + (partnerRetAgeBase - partnerCurrentAge)
+      : undefined;
+  const coupleShiftedTogether = Boolean(
+    isCouple && partnerRetOnPrimaryBase !== undefined && Math.abs(partnerRetOnPrimaryBase - retirementAge) <= 1
+  );
+
+  const specs: RetirementAgeLeverShiftedSpec[] = [];
+  for (const offset of offsets) {
+    const targetRetAge = retirementAge + offset;
+    const colLabel =
+      offset === 0
+        ? `Base (Age ${targetRetAge})`
+        : offset < 0
+          ? `−${Math.abs(offset)} Yr (Age ${targetRetAge})`
+          : `+${offset} Yr${offset === 1 ? '' : 's'} (Age ${targetRetAge})`;
+    const colBridgeYrs = Math.max(0, pensionAccessAge - targetRetAge);
+
+    const shiftedProfile: UserProfile =
+      offset === 0
+        ? {
+            ...profile,
+            monteCarloParams: {
+              ...(profile.monteCarloParams || {}),
+              numSimulations: 1000,
+            },
+          }
+        : {
+            ...profile,
+            targetRetirementAge: targetRetAge,
+            ...(profile.targetRetirementDate
+              ? { targetRetirementDate: shiftIsoYear(profile.targetRetirementDate, offset) }
+              : {}),
+            ...(coupleShiftedTogether && partnerRetAgeBase !== undefined
+              ? {
+                  partnerTargetRetirementAge: partnerRetAgeBase + offset,
+                  ...(profile.partnerTargetRetirementDate
+                    ? { partnerTargetRetirementDate: shiftIsoYear(profile.partnerTargetRetirementDate, offset) }
+                    : {}),
+                }
+              : {}),
+            monteCarloParams: {
+              ...(profile.monteCarloParams || {}),
+              numSimulations: 1000,
+            },
+          };
+
+    const shiftedFixedProfile: UserProfile = {
+      ...shiftedProfile,
+      dynamicSpendingRules: shiftedProfile.dynamicSpendingRules
+        ? { ...shiftedProfile.dynamicSpendingRules, enabled: false }
+        : undefined,
+    };
+
+    try {
+      const shiftedTax = offset === 0 && taxResult ? taxResult : calculateUKTax(shiftedProfile, pots);
+      const shiftedProj = generateProjections(shiftedProfile, pots, shiftedTax);
+      const shiftedLast = shiftedProj[shiftedProj.length - 1];
+      const shiftedEndRealDet = shiftedLast
+        ? Math.round((shiftedLast.totalPot || 0) / Math.pow(1 + infRate, Math.max(0, shiftedLast.age - currentAge)))
+        : 0;
+
+      specs.push({
+        offset,
+        targetRetAge,
+        colLabel,
+        colBridgeYrs,
+        shiftedProfile,
+        shiftedFixedProfile,
+        shiftedTax,
+        shiftedEndRealDet,
+        coupleShiftedTogether,
+      });
+    } catch {
+      // skip failed shift cleanly
+    }
+  }
+  return specs;
+}
+
 export interface DocumentaryTelemetry {
   scenarioName: string;
   spokenTitle: string;
+  hasStartingAssetsChapter?: boolean;
   isCouple: boolean;
   householdLabel: string;
   primaryNameLabel: string;
@@ -438,7 +560,16 @@ function decimalToSpokenWords(rawNum: string): string {
  * never mispronounce £36k, £1.02m, £2,333, or financial abbreviations).
  */
 export function formatTextForSpeech(text: string): string {
+  const formatPct = (num: string): string => {
+    const stripped = num.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    return stripped.includes('.') ? `${decimalToSpokenWords(stripped)} percent` : `${stripped} percent`;
+  };
+
   return text
+    // Normalize Unicode minus (U+2212) to ASCII hyphen before currency/percentage handling
+    .replace(/\u2212/g, '-')
+    // Handle negative currency prefix: -£50k / −£50k -> minus £50k -> minus fifty thousand pounds
+    .replace(/(^|[\s(])-£/g, '$1minus £')
     // Currency with million suffix (+ optional /yr): £1.66m -> one point six six million pounds
     .replace(/£(\d+(?:,\d+)*(?:\.\d+)?)\s*m(?:\s*\/\s*yr)?(?=\b|\s|[.,;:!?+\-–—)]|$)/gi, (full, num: string) => {
       const suffix = /\/\s*yr/i.test(full) ? ' a year' : '';
@@ -464,18 +595,26 @@ export function formatTextForSpeech(text: string): string {
       const val = Number(num.replace(/,/g, ''));
       return `${Number.isInteger(val) ? intToSpokenWords(val) : decimalToSpokenWords(num)} pounds`;
     })
-    // Negative percentages: -2% -> minus 2 percent
-    .replace(/(^|[\s(])-(\d+(?:\.\d+)?)%/g, (_, pre: string, num: string) => `${pre}minus ${num.replace(/\.0$/, '')} percent`)
-    // Percentages: 98.0% -> 98 percent, 21.2% -> 21.2 percent
-    .replace(/(\d+(?:\.\d+)?)%/g, (_, num: string) => `${num.replace(/\.0$/, '')} percent`)
+    // Negative percentages: -2% -> minus 2 percent, -1.5% -> minus one point five percent
+    .replace(/(^|[\s(])-(\d+(?:\.\d+)?)%/g, (_, pre: string, num: string) => `${pre}minus ${formatPct(num)}`)
+    // Percentages: 98.0% -> 98 percent, 3.52% -> three point five two percent
+    .replace(/(\d+(?:\.\d+)?)%/g, (_, num: string) => formatPct(num))
     // Assumption hash: RF4-CA133F6F -> R F 4, C A 1 3 3 F 6 F
     .replace(/\bRF4-([A-Z0-9]{6,10})\b/g, (_, hex: string) => `R F 4, ${hex.split('').join(' ')}`)
-    // Financial acronyms for crisp pronunciation
+    // Space out percentile tokens: P10 -> P 10, P50 -> P 50
+    .replace(/\bP(10|25|50|75|90)\b/g, 'P $1')
+    // Financial acronyms & UK terms for crisp pronunciation
+    .replace(/\bStudent-t\b/g, 'Student T')
+    .replace(/\bDWP\b/g, 'D W P')
+    .replace(/\bSIPPs\b/g, 'sips')
+    .replace(/\bSIPP\b/g, 'sip')
+    .replace(/\bRNRB\b/g, 'Residence Nil-Rate Band')
+    .replace(/\bNRB\b/g, 'Nil-Rate Band')
+    .replace(/\bs\.21\b/gi, 'section 21')
     .replace(/\bUFPLS\b/g, 'U F P L S')
     .replace(/\bPCLS\b/g, 'tax-free cash')
     .replace(/\bLSA\b/g, 'Lump Sum Allowance')
     .replace(/\bMPAA\b/g, 'Money Purchase Annual Allowance')
-    .replace(/\bRNRB\b/g, 'Residence Nil-Rate Band')
     .replace(/\bGIA\b/g, 'General Investment Account')
     .replace(/\bIRR\b/g, 'internal rate of return')
     .replace(/\bSWR\b/g, 'safe withdrawal rate')
@@ -491,6 +630,8 @@ export function formatTextForSpeech(text: string): string {
     // Symbols & natural micro-breath punctuation for studio TTS pacing
     .replace(/\bp\.a\.(?=\s|$|[),.;!?])/gi, 'per year')
     .replace(/\s*\/\s*yr\b/gi, ' a year')
+    // UK tax-year slash rule BEFORE generic slash rule: 2027/28 -> 2027 to 28
+    .replace(/\b(20\d{2})\/(\d{2})\b/g, '$1 to $2')
     .replace(/([a-zA-Z0-9])\s*\/\s*([a-zA-Z0-9])/g, '$1 and $2')
     .replace(/->|→/g, ' to ')
     .replace(/&/g, ' and ')
@@ -505,7 +646,8 @@ export function formatTextForSpeech(text: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     // Keep every spoken sentence <= ~185 chars so Piper VITS WASM never slurs long run-on sentences
-    .split(/(?<=[.!?])\s+/)
+    // Do not split on abbreviations like e.g., i.e., or s.
+    .split(/(?<=[.!?])(?<!\be\.g\.|\bi\.e\.|\bs\.)\s+/i)
     .map((sentence) => {
       if (sentence.length <= 185) return sentence;
       const mid = Math.floor(sentence.length / 2);
@@ -533,7 +675,7 @@ export function formatTextForSpeech(text: string): string {
 
 function splitIntoCaptions(text: string, maxChars = 92): string[] {
   const sentences = text
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?])(?<!\be\.g\.|\bi\.e\.|\bs\.)\s+/i)
     .map((s) => s.trim())
     .filter(Boolean);
   const out: string[] = [];
@@ -574,20 +716,24 @@ function splitIntoCaptions(text: string, maxChars = 92): string[] {
   return out.length > 0 ? out : [text];
 }
 
-export function buildDocumentaryPlan(params: {
-  profile: UserProfile;
-  pots: InvestmentPots;
-  projections: YearProjection[];
-  mcFlex: MonteCarloResult;
-  mcFixed?: MonteCarloResult | null;
-  mcFixedLow?: MonteCarloResult | null;
-  historicFlex?: HistoricSimOutput | null;
-  historicFixed?: HistoricSimOutput | null;
-  validationReport: ModelValidationReport;
-  mode?: DocumentaryMode;
-  includedChapterIds?: string[];
-  customTitle?: string;
-}): DocumentaryPlan {
+export function buildDocumentaryPlan(
+  params: {
+    profile: UserProfile;
+    pots: InvestmentPots;
+    projections: YearProjection[];
+    mcFlex: MonteCarloResult;
+    mcFixed?: MonteCarloResult | null;
+    mcFixedLow?: MonteCarloResult | null;
+    historicFlex?: HistoricSimOutput | null;
+    historicFixed?: HistoricSimOutput | null;
+    validationReport: ModelValidationReport;
+    mode?: DocumentaryMode;
+    includedChapterIds?: string[];
+    customTitle?: string;
+    precomputedLever?: PrecomputedRetirementAgeLever;
+  },
+  precomputedLeverArg?: PrecomputedRetirementAgeLever
+): DocumentaryPlan {
   const {
     profile,
     pots,
@@ -602,6 +748,14 @@ export function buildDocumentaryPlan(params: {
     includedChapterIds,
     customTitle,
   } = params;
+  const precomputedLever = precomputedLeverArg ?? params.precomputedLever;
+
+  const hasCustomSelection = Array.isArray(includedChapterIds) && includedChapterIds.length > 0;
+  const isChapterSelected = (id: string, inExecutive = false): boolean =>
+    hasCustomSelection ? includedChapterIds!.includes(id) : mode === 'full' || inExecutive;
+  const hasStartingAssetsChapter = isChapterSelected('01b_starting_assets', false);
+  const hasP50SpendingChapter = isChapterSelected('07b_p50_real_spending', false);
+  const hasSurvivorIhtChapter = isChapterSelected('10b_survivor_iht', false);
 
   const currentAge = profile.currentAge || 50;
   const retirementAge = getEffectiveRetirementAge(profile, false);
@@ -1472,110 +1626,61 @@ export function buildDocumentaryPlan(params: {
   const retirementAgeLeverRows: RetirementAgeLeverRow[] = [];
   let coupleShiftedTogether = false;
   if (shouldBuildAgeLever) {
-    const canRetireEarlier = retirementAge > currentAge + 1;
-    const offsets = canRetireEarlier ? [-1, 0, 1, 2] : [0, 1, 2, 3];
-    const shiftIsoYear = (iso: string | undefined, deltaYrs: number): string | undefined => {
-      if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso;
-      const yr = parseInt(iso.slice(0, 4), 10);
-      if (!Number.isFinite(yr)) return iso;
-      return `${yr + deltaYrs}${iso.slice(4)}`;
-    };
-    const partnerRetAgeBase = isCouple ? getEffectiveRetirementAge(profile, true) : undefined;
-    const partnerRetOnPrimaryBase =
-      isCouple && partnerCurrentAge !== undefined && partnerRetAgeBase !== undefined
-        ? currentAge + (partnerRetAgeBase - partnerCurrentAge)
-        : undefined;
-    coupleShiftedTogether = Boolean(
-      isCouple && partnerRetOnPrimaryBase !== undefined && Math.abs(partnerRetOnPrimaryBase - retirementAge) <= 1
-    );
-
-    for (const offset of offsets) {
-      const targetRetAge = retirementAge + offset;
-      const colLabel =
-        offset === 0
-          ? `Base (Age ${targetRetAge})`
-          : offset < 0
-            ? `−${Math.abs(offset)} Yr (Age ${targetRetAge})`
-            : `+${offset} Yr${offset === 1 ? '' : 's'} (Age ${targetRetAge})`;
-      const colBridgeYrs = Math.max(0, pensionAccessAge - targetRetAge);
-
-      if (offset === 0) {
-        retirementAgeLeverRows.push({
-          offsetYears: 0,
-          label: colLabel,
-          retirementAge: targetRetAge,
-          isBaseline: true,
-          bridgeYears: colBridgeYrs,
-          flexSurvivalPct,
-          fixedSurvivalPct,
-          p50RealSpend,
-          endRealDeterministic,
-          endRealMcP50,
-          deltaFlexPct: 0,
-          deltaEndReal: 0,
-        });
-        continue;
+    if (precomputedLever && Array.isArray(precomputedLever.rows) && precomputedLever.rows.length > 0) {
+      retirementAgeLeverRows.push(...precomputedLever.rows);
+      coupleShiftedTogether = Boolean(precomputedLever.coupleShiftedTogether);
+    } else {
+      const specs = getRetirementAgeLeverShiftedSpecs(profile, pots);
+      if (specs.length > 0) {
+        coupleShiftedTogether = specs[0].coupleShiftedTogether;
       }
-
-      try {
-        const shiftedProfile: UserProfile = {
-          ...profile,
-          targetRetirementAge: targetRetAge,
-          ...(profile.targetRetirementDate
-            ? { targetRetirementDate: shiftIsoYear(profile.targetRetirementDate, offset) }
-            : {}),
-          ...(coupleShiftedTogether && partnerRetAgeBase !== undefined
-            ? {
-                partnerTargetRetirementAge: partnerRetAgeBase + offset,
-                ...(profile.partnerTargetRetirementDate
-                  ? { partnerTargetRetirementDate: shiftIsoYear(profile.partnerTargetRetirementDate, offset) }
-                  : {}),
-              }
-            : {}),
-          monteCarloParams: {
-            ...(profile.monteCarloParams || {}),
+      for (const spec of specs) {
+        if (spec.offset === 0) {
+          retirementAgeLeverRows.push({
+            offsetYears: 0,
+            label: spec.colLabel,
+            retirementAge: spec.targetRetAge,
+            isBaseline: true,
+            bridgeYears: spec.colBridgeYrs,
+            flexSurvivalPct,
+            fixedSurvivalPct,
+            p50RealSpend,
+            endRealDeterministic,
+            endRealMcP50,
+            deltaFlexPct: 0,
+            deltaEndReal: 0,
+          });
+          continue;
+        }
+        try {
+          const shiftedMcParams = {
+            ...(spec.shiftedProfile.monteCarloParams || {}),
             numSimulations: 1000,
-          },
-        };
-        const shiftedTax = calculateUKTax(shiftedProfile, pots);
-        const shiftedProj = generateProjections(shiftedProfile, pots, shiftedTax);
-        const shiftedLast = shiftedProj[shiftedProj.length - 1];
-        const shiftedEndRealDet = shiftedLast
-          ? Math.round((shiftedLast.totalPot || 0) / Math.pow(1 + infRate, Math.max(0, shiftedLast.age - currentAge)))
-          : endRealDeterministic;
-        const shiftedMcParams = {
-          ...(shiftedProfile.monteCarloParams || {}),
-          numSimulations: 1000,
-        };
-        const shiftedMcFlex = runMonteCarloSimulation(shiftedProfile, pots, shiftedTax, shiftedMcParams);
-        const shiftedFixedProfile: UserProfile = {
-          ...shiftedProfile,
-          dynamicSpendingRules: shiftedProfile.dynamicSpendingRules
-            ? { ...shiftedProfile.dynamicSpendingRules, enabled: false }
-            : undefined,
-        };
-        const shiftedMcFixed = runMonteCarloSimulation(shiftedFixedProfile, pots, shiftedTax, shiftedMcParams);
-        const sFlexPct = Number((shiftedMcFlex.successRate ?? 0).toFixed(1));
-        const sFixedPct = Number((shiftedMcFixed.successRate ?? 0).toFixed(1));
-        const sP50Spend = Math.round(shiftedMcFlex.dynamicSpendingSummary?.avgLifetimeRealSpendingP50 ?? p50RealSpend);
-        const sPcts = shiftedMcFlex.agePercentiles || [];
-        const sEndMcP50 = Math.round(sPcts[sPcts.length - 1]?.p50TotalPot ?? shiftedMcFlex.medianEndPot ?? shiftedEndRealDet);
-        retirementAgeLeverRows.push({
-          offsetYears: offset,
-          label: colLabel,
-          retirementAge: targetRetAge,
-          isBaseline: false,
-          bridgeYears: colBridgeYrs,
-          flexSurvivalPct: sFlexPct,
-          fixedSurvivalPct: sFixedPct,
-          p50RealSpend: sP50Spend,
-          endRealDeterministic: shiftedEndRealDet,
-          endRealMcP50: sEndMcP50,
-          deltaFlexPct: Number((sFlexPct - flexSurvivalPct).toFixed(1)),
-          deltaEndReal: shiftedEndRealDet - endRealDeterministic,
-        });
-      } catch {
-        // skip failed shift cleanly
+          };
+          const shiftedMcFlex = runMonteCarloSimulation(spec.shiftedProfile, pots, spec.shiftedTax, shiftedMcParams);
+          const shiftedMcFixed = runMonteCarloSimulation(spec.shiftedFixedProfile, pots, spec.shiftedTax, shiftedMcParams);
+          const sFlexPct = Number((shiftedMcFlex.successRate ?? 0).toFixed(1));
+          const sFixedPct = Number((shiftedMcFixed.successRate ?? 0).toFixed(1));
+          const sP50Spend = Math.round(shiftedMcFlex.dynamicSpendingSummary?.avgLifetimeRealSpendingP50 ?? p50RealSpend);
+          const sPcts = shiftedMcFlex.agePercentiles || [];
+          const sEndMcP50 = Math.round(sPcts[sPcts.length - 1]?.p50TotalPot ?? shiftedMcFlex.medianEndPot ?? spec.shiftedEndRealDet);
+          retirementAgeLeverRows.push({
+            offsetYears: spec.offset,
+            label: spec.colLabel,
+            retirementAge: spec.targetRetAge,
+            isBaseline: false,
+            bridgeYears: spec.colBridgeYrs,
+            flexSurvivalPct: sFlexPct,
+            fixedSurvivalPct: sFixedPct,
+            p50RealSpend: sP50Spend,
+            endRealDeterministic: spec.shiftedEndRealDet,
+            endRealMcP50: sEndMcP50,
+            deltaFlexPct: Number((sFlexPct - flexSurvivalPct).toFixed(1)),
+            deltaEndReal: spec.shiftedEndRealDet - endRealDeterministic,
+          });
+        } catch {
+          // skip failed shift cleanly
+        }
       }
     }
   }
@@ -1609,6 +1714,7 @@ export function buildDocumentaryPlan(params: {
   const telemetry: DocumentaryTelemetry = {
     scenarioName,
     spokenTitle,
+    hasStartingAssetsChapter,
     isCouple,
     householdLabel,
     primaryNameLabel,
@@ -1714,9 +1820,16 @@ export function buildDocumentaryPlan(params: {
     ? retirementDateLabel
     : `${retirementDateLabel} at age ${retirementAge}`;
   const titleMatchesHousehold = spokenTitle.trim().toLowerCase() === householdLabel.trim().toLowerCase();
+  const openWealthSentence = hasStartingAssetsChapter
+    ? isCouple
+      ? `Starting from ${fmtMoneySpoken(startingTotalWealth)} in combined household wealth, your joint plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.`
+      : `Starting from ${fmtMoneySpoken(startingTotalWealth)}, this plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.`
+    : isCouple
+      ? `Starting with ${fmtMoneySpoken(startingTotalWealth)} in combined household wealth, ${pensionSharePct}% is held across pensions and ${accessibleSharePct}% in accessible wrappers. Your joint plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.`
+      : `Starting with ${fmtMoneySpoken(startingTotalWealth)}, ${pensionSharePct}% is held in tax-advantaged pensions and ${accessibleSharePct}% in accessible wrappers. This plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.`;
   const openIntro = isCouple
-    ? `${titleMatchesHousehold ? `A joint retirement briefing for ${householdLabel}` : `${spokenTitle}: a joint retirement briefing for ${householdLabel}`}. Together targeting ${retWhenStr}, launching a ${retirementHorizonYears}-year couple financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)} in combined household wealth, ${pensionSharePct}% is held across pensions and ${accessibleSharePct}% in accessible wrappers. Your joint plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.${majorOutflowNote}${moveNote}`
-    : `${titleMatchesHousehold ? `A personal retirement briefing for ${householdLabel}` : `${spokenTitle}: a retirement briefing for ${householdLabel}`}. Target retirement is ${retWhenStr}, launching a ${retirementHorizonYears}-year financial horizon to age ${horizonAge}. Starting with ${fmtMoneySpoken(startingTotalWealth)}, ${pensionSharePct}% is held in tax-advantaged pensions and ${accessibleSharePct}% in accessible wrappers. This plan targets ${phasesSummary}, averaging roughly £${avgMonthlyReal.toLocaleString()} a month after tax in today's money.${majorOutflowNote}${moveNote}`;
+    ? `${titleMatchesHousehold ? `A joint retirement briefing for ${householdLabel}` : `${spokenTitle}: a joint retirement briefing for ${householdLabel}`}. Together targeting ${retWhenStr}, launching a ${retirementHorizonYears}-year couple financial horizon to age ${horizonAge}. ${openWealthSentence}${majorOutflowNote}${moveNote}`
+    : `${titleMatchesHousehold ? `A personal retirement briefing for ${householdLabel}` : `${spokenTitle}: a retirement briefing for ${householdLabel}`}. Target retirement is ${retWhenStr}, launching a ${retirementHorizonYears}-year financial horizon to age ${horizonAge}. ${openWealthSentence}${majorOutflowNote}${moveNote}`;
   const openText = `${openIntro} Over the next few minutes, we examine whether the early liquidity bridge holds, how reliably the intended lifestyle survives severe markets, and where the biggest tax and estate levers sit.`;
 
   const survivalVerdictInsight = flexSurvivalPct >= 99 && trueUninterruptedPct < 50
@@ -1811,15 +1924,16 @@ export function buildDocumentaryPlan(params: {
       : ` Crucially, the strict ${fmtMoneyShort(protectedCashFloor)} CPI-indexed bank cash reserve stays protected across every retirement year, ${cashHeadroomPhrase}.`;
   const bridgeChartText = `${giltNote ? giltNote.trim() + ' ' : ''}${runwayPinchInsight} On an essential-spending basis, low-risk runway stays at ${telemetry.minEssentialRunwayYears} years.${bridgeCashSentence}`;
 
-  const taxBandInsight = higherRateTaxYears === 0
-    ? `By coordinating allowances and tax-free wrappers, the plan avoids forty-percent higher-rate Income Tax drag across retirement.`
-    : `The projection crosses into higher-rate Income Tax in ${higherRateTaxYears} retirement years, signalling potential value in smoothing withdrawals or accelerating ISA funding.`;
   const endPensionNom = Math.round(lastRow?.pensionPot || 0);
   const endIsaNom = Math.round(lastRow?.isaPot || 0);
   const pclsIhtTradeoffClause = totalPclsReinvested > 0
-    ? ` There is a deliberate trade-off. Crystallising tranches early means withdrawals from the crystallised balance are fully taxable rather than twenty-five percent tax-free under UFPLS, which can add slightly higher lifetime Income Tax. In exchange, substantial long-term compounding shifts into tax-free ISAs, reaching ${fmtMoneyShort(endIsaNom)} nominal by age ${horizonAge}, avoiding post-age-seventy-five beneficiary Income Tax and easing post-April 2027 Inheritance Tax drag.`
+    ? hasSurvivorIhtChapter
+      ? ` Crystallising tranches early means withdrawals from the crystallised balance are fully taxable rather than twenty-five percent tax-free under UFPLS, in exchange for shifting long-term compounding into tax-free ISAs reaching ${fmtMoneyShort(endIsaNom)} nominal by age ${horizonAge}; we unpack the forty-percent Inheritance Tax estate trade-off later.`
+      : ` There is a deliberate trade-off. Crystallising tranches early means withdrawals from the crystallised balance are fully taxable rather than twenty-five percent tax-free under UFPLS, which can add slightly higher lifetime Income Tax. In exchange, substantial long-term compounding shifts into tax-free ISAs, reaching ${fmtMoneyShort(endIsaNom)} nominal by age ${horizonAge}, avoiding post-age-seventy-five beneficiary Income Tax and easing post-April 2027 Inheritance Tax drag.`
     : endPensionNom >= 500_000
-      ? ` Because projected pension wealth still reaches ${fmtMoneyShort(endPensionNom)} nominal by age ${horizonAge}, one optimisation worth evaluating is a five-year phased crystallisation window from age ${pensionAccessAge}, moving twenty thousand pounds a year of tax-free cash into ISAs. Although that carries slightly higher lifetime Income Tax than pure UFPLS, it shifts future growth into tax-free ISAs that escape post-age-seventy-five beneficiary Income Tax and improve post-April 2027 Inheritance Tax flexibility.`
+      ? hasSurvivorIhtChapter
+        ? ` Because projected pension wealth still reaches ${fmtMoneyShort(endPensionNom)} nominal by age ${horizonAge}, phased crystallisation into ISAs is a key lever we revisit in the estate and Inheritance Tax chapter.`
+        : ` Because projected pension wealth still reaches ${fmtMoneyShort(endPensionNom)} nominal by age ${horizonAge}, one optimisation worth evaluating is a five-year phased crystallisation window from age ${pensionAccessAge}, moving twenty thousand pounds a year of tax-free cash into ISAs. Although that carries slightly higher lifetime Income Tax than pure UFPLS, it shifts future growth into tax-free ISAs that escape post-age-seventy-five beneficiary Income Tax and improve post-April 2027 Inheritance Tax flexibility.`
       : '';
   const maxAnnualPclsReinv = projections.reduce((m, r) => Math.max(m, Math.round(r.pclsReinvestedToPots || 0)), 0);
   const isaAllowanceClause = isCouple
@@ -1891,7 +2005,9 @@ export function buildDocumentaryPlan(params: {
   const p90UpsideClause = p90RealSpend > p50RealSpend + 1000
     ? ` By contrast, in a top-ten-percent strong market, P90 prosperity guardrails lift spending to ${fmtMoneyShort(p90RealSpend)} a year.`
     : '';
-  const p50AnchorClause = `Anchoring on the median P50 expected path, average real spending delivers ${fmtMoneyShort(p50RealSpend)} a year, or £${p50MonthlyReal.toLocaleString()} a month after tax.`;
+  const p50AnchorClause = hasP50SpendingChapter
+    ? `Building on that P50 median of ${fmtMoneyShort(p50RealSpend)} a year, let's examine how severe any temporary spending cuts get.`
+    : `Anchoring on the median P50 expected path, average real spending delivers ${fmtMoneyShort(p50RealSpend)} a year, or £${p50MonthlyReal.toLocaleString()} a month after tax.`;
   const sevTakeaway = `Takeaway: P50 median ${fmtMoneyShort(p50RealSpend)}/yr (P10 ${fmtMoneyShort(p10RealSpend)} · P90 ${fmtMoneyShort(p90RealSpend)}); ${underTenCutPct.toFixed(1)}% stay within ≤10% trim, ${recovery.recoveryPct.toFixed(1)}% recover.`;
   const sevText = `${p50AnchorClause} Breaking down worst-year cut risk across all ten thousand simulations into five mutually exclusive tiers: ${severityBuckets.noMaterial.toFixed(1)}% require no material cut under half a percent; ${severityBuckets.mild.toFixed(1)}% see only a mild trim of half to five percent; ${severityBuckets.moderate.toFixed(1)}% face a moderate cut of five to ten percent; ${severityBuckets.significant.toFixed(1)}% experience a significant temporary cut of ten to twenty percent; and ${severityBuckets.severe.toFixed(1)}% enter a severe reduction above twenty percent ${severeTierTail}. ${severityDistributionSummary} ${severityRecoveryClause} ${essentialDownsideInsight}${p90UpsideClause} Under a permanent two-percent lower return stress with fixed spending, survival holds at ${fixedLowReturnSurvivalPct.toFixed(1)}%.${reviewableBenefitAnnualReal > 0 ? ` Importantly, ${fmtMoneyShort(reviewableBenefitAnnualReal)} a year of tax-free reviewable benefit income is excluded from the statutory floor and must be treated as a reviewable buffer rather than a lifelong guarantee.` : ''}`;
 
@@ -2112,6 +2228,7 @@ export function buildDocumentaryPlan(params: {
       chapterLabel: 'CHAPTER II · ACCESSIBLE LIQUIDITY',
       title: 'Accessible Bridge & Protected Cash Reserve',
       subtitle: hasProtectedCash ? `£${protectedCashFloor.toLocaleString()} CPI-indexed cash floor + accessible wrappers` : 'Accessible bridge funding across early retirement',
+      currencyBasis: 'NOMINAL',
       voiceRole: 'analyst',
       narrationText: bridgeChartText,
       captionLines: splitIntoCaptions(bridgeChartText),
@@ -2251,7 +2368,7 @@ export function buildDocumentaryPlan(params: {
       subtitle: 'Mutually exclusive worst-year reductions across 10,000 paths',
       takeaway: sevTakeaway,
       currencyBasis: 'REAL',
-      voiceRole: 'analyst',
+      voiceRole: 'lead',
       narrationText: sevText,
       captionLines: splitIntoCaptions(sevText),
       durationSec: dur(22, 28),
@@ -2285,7 +2402,7 @@ export function buildDocumentaryPlan(params: {
               ? `Takeaway: All ${sensitivityData.rows.length} single-factor shocks remain solvent to Age ${horizonAge} (toughest: ${worstSens.label} at ${fmtMoneyShort(worstSens.finalRealWealth)} real).`
               : `Takeaway: ${worstSens.label} is the primary vulnerability (${worstSens.firstShortfallAge ? `shortfall Age ${worstSens.firstShortfallAge}` : `${fmtMoneyShort(worstSens.finalRealWealth)} real`}) — monitor closely.`,
             currencyBasis: 'REAL' as const,
-            voiceRole: 'analyst' as const,
+            voiceRole: 'lead' as const,
             narrationText: sensitivityText,
             captionLines: splitIntoCaptions(sensitivityText),
             durationSec: 25,
@@ -2390,10 +2507,35 @@ export function buildDocumentaryPlan(params: {
       : allChapters;
   const baseChaptersOut = finalChapters.length > 0 ? finalChapters : allChapters;
   const disclaimerChapter = allChapters.find((c) => c.id === '12_disclaimer');
-  const chaptersOut =
+  const rawChaptersOut =
     disclaimerChapter && !baseChaptersOut.some((c) => c.id === '12_disclaimer')
       ? [...baseChaptersOut, disclaimerChapter]
       : baseChaptersOut;
+
+  // Dynamically re-number non-prologue/non-epilogue/non-disclaimer chapters sequentially
+  // and sync silent-mode durationSec to narration word count (~2.4 words/sec + 3s buffer)
+  const nonNumberedIds = new Set(['01_opening_sunrise', '11_closing_horizon', '12_disclaimer']);
+  const numberedTotal = rawChaptersOut.filter((c) => !nonNumberedIds.has(c.id)).length;
+  let chapterSeq = 0;
+  const chaptersOut: DocumentaryChapter[] = rawChaptersOut.map((ch) => {
+    let nextLabel = ch.chapterLabel;
+    if (!nonNumberedIds.has(ch.id)) {
+      chapterSeq += 1;
+      const dotIdx = ch.chapterLabel.indexOf('·');
+      const topicSuffix = dotIdx >= 0 ? ch.chapterLabel.slice(dotIdx + 1).trim() : '';
+      nextLabel = topicSuffix
+        ? `CHAPTER ${chapterSeq} OF ${numberedTotal} · ${topicSuffix}`
+        : `CHAPTER ${chapterSeq} OF ${numberedTotal}`;
+    }
+    const wordCount = ch.narrationText.trim().split(/\s+/).filter(Boolean).length;
+    const syncedDurationSec = Math.max(ch.durationSec, Math.ceil(wordCount / 2.4) + 3);
+    return {
+      ...ch,
+      chapterLabel: nextLabel,
+      durationSec: syncedDurationSec,
+    };
+  });
+
   const totalDurationSec = chaptersOut.reduce((s, c) => s + c.durationSec, 0);
 
   return {

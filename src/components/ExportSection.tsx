@@ -4,7 +4,7 @@ import { UserProfile, InvestmentPots, YearProjection, UKTaxResult, PlannerScenar
 import { DEFAULT_PARTNER_POTS, DEFAULT_POTS, DEFAULT_MORTGAGE, DEFAULT_INVESTMENT_FEES, DEFAULT_SINGLE_POT_FEE, sanitizePots } from '../utils/defaultData';
 import { calculateGiltLadder } from '../utils/giltLadderEngine';
 import { STATE_PENSION_FULL_ANNUAL } from '../config/ukTaxRates';
-import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X, Film, Square } from 'lucide-react';
+import { FileText, Download, Printer, CheckCircle2, Sparkles, ShieldCheck, ArrowUpRight, Table, PieChart, Image as ImageIcon, BarChart3, Upload, FileJson, FileSpreadsheet, RefreshCw, AlertTriangle, X, Film, Square, Volume2, Eye, Trash2, Copy } from 'lucide-react';
 import { getProjectedPensionAtTakeAge, getPensionAccessAge, getPartnerPensionAccessAge, calculateUKTax, calculatePartnerUKTax, calculateMaxPcls, calculatePartnerMaxPcls, getLumpSumTakeAge, getPartnerLumpSumTakeAge, getTaxBandInflationMultiplier, buildLsaAudit, getLsdbaLimit, getPartnerLsdbaLimit } from '../utils/ukTaxEngine';
 import { calculateWeightedAssetReturn, getEffectiveAccumulationReturn, getEffectiveDecumulationReturn } from '../utils/assetAllocation';
 import { runMonteCarloAsync, runHistoricAsync } from '../utils/simulationWorkerClient';
@@ -19,8 +19,14 @@ import { computePlanInsights, computeCanonicalDecumulationTaxMetrics } from '../
 import { computePlanStressPlaybookReport } from '../utils/planStressPlaybookEngine';
 import { parseAndValidateImportJson, MAX_IMPORT_FILE_BYTES } from '../utils/importValidation';
 import { formatCsvRow } from '../utils/csvUtils';
-import { DOCUMENTARY_CHAPTER_CATALOG } from '../utils/documentaryCatalog';
-import type { DocumentaryLeadVoiceId, DocumentaryAnalystVoiceId } from '../utils/browserVideoExporter';
+import {
+  DOCUMENTARY_CHAPTER_CATALOG,
+  DOCUMENTARY_LEAD_VOICES,
+  DOCUMENTARY_ANALYST_VOICES,
+  type DocumentaryLeadVoiceId,
+  type DocumentaryAnalystVoiceId,
+} from '../utils/documentaryCatalog';
+import type { PrecomputedRetirementAgeLever, RetirementAgeLeverRow } from '../utils/documentaryScriptEngine';
 import {
   computeCashFlowSankeyData,
   computeSankeyLayout,
@@ -64,6 +70,17 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
   const [videoQualityPreset, setVideoQualityPreset] = useState<'share' | '720p' | '1080p'>('1080p');
   const [videoCustomTitle, setVideoCustomTitle] = useState('');
   const [lastVideoVtt, setLastVideoVtt] = useState<string | null>(null);
+  const [lastVideoChaptersTxt, setLastVideoChaptersTxt] = useState<string | null>(null);
+  const [lastVideoDownload, setLastVideoDownload] = useState<{ url: string; filename: string } | null>(null);
+  const lastVideoUrlRef = useRef<string | null>(null);
+  const [auditioningVoiceRole, setAuditioningVoiceRole] = useState<'lead' | 'analyst' | null>(null);
+  const [chapterPreviewModal, setChapterPreviewModal] = useState<{
+    chapterId: string;
+    label: string;
+    dataUrl: string | null;
+    loading: boolean;
+    error?: string;
+  } | null>(null);
   const [selectedVideoChapters, setSelectedVideoChapters] = useState<string[]>(() =>
     DOCUMENTARY_CHAPTER_CATALOG.filter((c) => c.inExecutive).map((c) => c.id)
   );
@@ -91,6 +108,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
     mcFixedLow: Awaited<ReturnType<typeof runMonteCarloAsync>>;
     historicFlex: Awaited<ReturnType<typeof runHistoricAsync>>;
     historicFixed: Awaited<ReturnType<typeof runHistoricAsync>>;
+    precomputedLever?: PrecomputedRetirementAgeLever;
   } | null>(null);
   const [exportSuccessMsg, setExportSuccessMsg] = useState<string | null>(null);
   const [exportErrorMsg, setExportErrorMsg] = useState<string | null>(null);
@@ -117,8 +135,114 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       if (successTimerRef.current) clearTimeout(successTimerRef.current);
       if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
       if (videoAbortRef.current) videoAbortRef.current.abort();
+      if (lastVideoUrlRef.current) {
+        URL.revokeObjectURL(lastVideoUrlRef.current);
+        lastVideoUrlRef.current = null;
+      }
     };
   }, []);
+
+  const handleAuditionVoice = async (voiceId: string, role: 'lead' | 'analyst') => {
+    if (auditioningVoiceRole) return;
+    setAuditioningVoiceRole(role);
+    try {
+      const { auditionDocumentaryVoice } = await import('../utils/browserVideoExporter');
+      await auditionDocumentaryVoice(voiceId, role);
+    } catch (err) {
+      showExportError(err instanceof Error ? err.message : 'Unable to audition voice in this browser.');
+    } finally {
+      setAuditioningVoiceRole(null);
+    }
+  };
+
+  const handleClearVoiceCache = async () => {
+    try {
+      const { clearDocumentaryTtsCache } = await import('../utils/browserVideoExporter');
+      clearDocumentaryTtsCache();
+      showExportSuccess('Cleared cached voiceover audio.', 2800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handlePreviewChapter = async (chapterId: string, label: string) => {
+    setChapterPreviewModal({ chapterId, label, dataUrl: null, loading: true });
+    try {
+      const [{ buildDocumentaryPlan }, { renderChapterPreviewDataUrl }] = await Promise.all([
+        import('../utils/documentaryScriptEngine'),
+        import('../utils/browserVideoExporter'),
+      ]);
+      const vidTax = taxResult || calculateUKTax(profile, pots);
+      const vidProj = projections && projections.length > 0 ? projections : generateProjections(profile, pots, vidTax);
+      const horizonAgeVid = getProjectionEndAge(profile);
+      const mcRunsVid = Math.min(2000, Math.max(500, Number(profile.monteCarloParams?.numSimulations) || 2000));
+      const valReportVid = buildModelValidationReport(profile, pots, vidProj, effectivePlanName);
+      const fullTelemetryKey = `${valReportVid.assumptionHash}:${horizonAgeVid}:${Math.min(10000, Math.max(1000, Number(profile.monteCarloParams?.numSimulations) || 10000))}`;
+
+      let mcFlexVid: Awaited<ReturnType<typeof runMonteCarloAsync>>;
+      let mcFixVid: Awaited<ReturnType<typeof runMonteCarloAsync>>;
+      let mcFixLowVid: Awaited<ReturnType<typeof runMonteCarloAsync>>;
+      let histFlexVid: Awaited<ReturnType<typeof runHistoricAsync>>;
+      let histFixVid: Awaited<ReturnType<typeof runHistoricAsync>>;
+      let cachedLever: PrecomputedRetirementAgeLever | undefined;
+
+      if (videoTelemetryCacheRef.current?.key === fullTelemetryKey) {
+        ({
+          mcFlex: mcFlexVid,
+          mcFixed: mcFixVid,
+          mcFixedLow: mcFixLowVid,
+          historicFlex: histFlexVid,
+          historicFixed: histFixVid,
+          precomputedLever: cachedLever,
+        } = videoTelemetryCacheRef.current);
+      } else {
+        const fixedProfVid: UserProfile = {
+          ...profile,
+          dynamicSpendingRules: profile.dynamicSpendingRules
+            ? { ...profile.dynamicSpendingRules, enabled: false }
+            : undefined,
+        };
+        [mcFlexVid, mcFixVid, mcFixLowVid, histFlexVid, histFixVid] = await Promise.all([
+          runMonteCarloAsync(profile, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'standard', maxAge: horizonAgeVid }),
+          runMonteCarloAsync(fixedProfVid, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'standard', maxAge: horizonAgeVid }),
+          runMonteCarloAsync(fixedProfVid, pots, vidTax, { ...(profile.monteCarloParams || {}), numSimulations: mcRunsVid, marketScenario: 'stressed', maxAge: horizonAgeVid }),
+          runHistoricAsync(profile, pots, vidTax, horizonAgeVid),
+          runHistoricAsync(fixedProfVid, pots, vidTax, horizonAgeVid),
+        ]);
+      }
+
+      const previewChapters = selectedVideoChapters.includes(chapterId)
+        ? selectedVideoChapters
+        : [...selectedVideoChapters, chapterId];
+
+      const docPlan = buildDocumentaryPlan({
+        profile,
+        pots,
+        projections: vidProj,
+        mcFlex: mcFlexVid,
+        mcFixed: mcFixVid,
+        mcFixedLow: mcFixLowVid,
+        historicFlex: histFlexVid,
+        historicFixed: histFixVid,
+        validationReport: valReportVid,
+        mode: videoMode,
+        includedChapterIds: previewChapters,
+        customTitle: videoCustomTitle.trim() || undefined,
+        precomputedLever: cachedLever,
+      });
+
+      const dataUrl = await renderChapterPreviewDataUrl(docPlan, chapterId, videoSubtitles);
+      setChapterPreviewModal({ chapterId, label, dataUrl, loading: false });
+    } catch (err) {
+      setChapterPreviewModal({
+        chapterId,
+        label,
+        dataUrl: null,
+        loading: false,
+        error: err instanceof Error ? err.message : 'Unable to render chapter preview.',
+      });
+    }
+  };
 
   const handleCancelVideoExport = () => {
     if (videoAbortRef.current) {
@@ -147,7 +271,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
     (s, c) => s + Math.round(c.estDurationSec * (videoVoiceCommentary ? 1 : 0.72)),
     0
   );
-  const estVideoMbps = videoQualityPreset === 'share' ? 2.95 : videoQualityPreset === '720p' ? 6.15 : 10.15;
+  const estVideoMbps = videoQualityPreset === 'share' ? 2.15 : videoQualityPreset === '720p' ? 3.65 : 5.65;
   const estVideoSizeMb = Math.max(1, Math.round((estVideoDurationSec * estVideoMbps) / 8));
   const estRenderFactor = videoQualityPreset === 'share' ? 0.10 : videoQualityPreset === '720p' ? 0.13 : 0.28;
   const estRenderSec = Math.max(4, Math.round(estVideoDurationSec * estRenderFactor + (videoVoiceCommentary ? selectedCatalogItems.length * 0.45 : 0)));
@@ -156,6 +280,18 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
     const s = sec % 60;
     return m > 0 ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
   };
+  const executiveChapterIds = DOCUMENTARY_CHAPTER_CATALOG.filter((c) => c.inExecutive).map((c) => c.id);
+  const isExactExecutiveSelection =
+    selectedVideoChapters.length === executiveChapterIds.length &&
+    executiveChapterIds.every((id) => selectedVideoChapters.includes(id));
+  const isExactFullSelection =
+    selectedVideoChapters.length === DOCUMENTARY_CHAPTER_CATALOG.length &&
+    DOCUMENTARY_CHAPTER_CATALOG.every((c) => selectedVideoChapters.includes(c.id));
+  const videoSelectionSlug = isExactFullSelection
+    ? 'full'
+    : isExactExecutiveSelection
+      ? 'executive'
+      : `custom_${selectedVideoChapters.length}ch`;
 
   const CHAPTER_GROUPS: Array<'Overview' | 'Bridge & Cash' | 'Tax & Cash Flows' | 'Risk & History' | 'Horizon'> = [
     'Overview',
@@ -256,24 +392,35 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                   {items.map((ch) => {
                     const checked = selectedVideoChapters.includes(ch.id);
                     return (
-                      <label
+                      <div
                         key={ch.id}
-                        className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                        className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border transition-colors ${
                           checked
                             ? 'bg-slate-800/90 border-amber-500/40 text-slate-100'
                             : 'bg-slate-900/50 border-slate-800 text-slate-400 hover:text-slate-200'
                         }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={isExportingVideo}
-                          onChange={() => toggleVideoChapter(ch.id)}
-                          className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
-                        />
-                        <span className="truncate flex-1">{ch.label}</span>
+                        <label className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={isExportingVideo}
+                            onChange={() => toggleVideoChapter(ch.id)}
+                            className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+                          />
+                          <span className="truncate flex-1">{ch.label}</span>
+                        </label>
                         <span className="text-[10px] font-mono text-slate-400 shrink-0">~{ch.estDurationSec}s</span>
-                      </label>
+                        <button
+                          type="button"
+                          disabled={isExportingVideo}
+                          onClick={() => handlePreviewChapter(ch.id, ch.label)}
+                          title={`Preview "${ch.label}" slide`}
+                          className="p-1 rounded hover:bg-slate-700 text-slate-400 hover:text-amber-300 transition-colors cursor-pointer shrink-0"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -310,7 +457,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-slate-300 leading-relaxed max-w-2xl">
-                Renders a bespoke MP4 documentary directly in your browser with dynamically scripted British narration, illustrated Ken Burns scenes, independently animated charts, and ducked ambient stereo score.
+                Renders a bespoke MP4 documentary directly in your browser with dynamically scripted Neural Voiceover, illustrated Ken Burns scenes, independently animated charts, and ducked ambient stereo score.
               </p>
               {/* Live Estimated Duration, File Size & Render Time Badge */}
               <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px] font-mono">
@@ -386,7 +533,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setVideoQualityPreset('share')}
               className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === 'share' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
             >
-              Share (720p 24fps)
+              Share (2.0 Mbps)
             </button>
             <button
               type="button"
@@ -394,7 +541,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setVideoQualityPreset('720p')}
               className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === '720p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
             >
-              720p Fast (24fps)
+              720p Fast (3.5 Mbps)
             </button>
             <button
               type="button"
@@ -402,9 +549,19 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               onClick={() => setVideoQualityPreset('1080p')}
               className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${videoQualityPreset === '1080p' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}
             >
-              1080p HQ
+              1080p HQ (5.5 Mbps)
             </button>
           </div>
+          {lastVideoDownload && (
+            <a
+              href={lastVideoDownload.url}
+              download={lastVideoDownload.filename}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold border bg-amber-500/15 border-amber-400/60 text-amber-300 hover:bg-amber-500/25 cursor-pointer"
+            >
+              <Download className="w-3 h-3" />
+              <span>Download MP4 Again</span>
+            </a>
+          )}
           {lastVideoVtt && (
             <button
               type="button"
@@ -421,8 +578,43 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
               }}
               className="px-2.5 py-1 rounded-lg font-bold border bg-slate-800 border-emerald-500/50 text-emerald-300 hover:bg-slate-700 cursor-pointer"
             >
-              Download .VTT Subtitles
+              Download .VTT
             </button>
+          )}
+          {lastVideoChaptersTxt && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(lastVideoChaptersTxt).then(
+                    () => showExportSuccess('Copied YouTube/VLC chapter timestamps to clipboard.', 2800),
+                    () => showExportError('Could not copy timestamps to clipboard.')
+                  );
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold border bg-slate-800 border-sky-500/50 text-sky-300 hover:bg-slate-700 cursor-pointer"
+                title="Copy chapter timestamps for YouTube descriptions"
+              >
+                <Copy className="w-3 h-3" />
+                <span>Copy Chapters</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const blob = new Blob([lastVideoChaptersTxt], { type: 'text/plain;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${appName.replace(/\s+/g, '_')}_${fileNameSlug}_Chapters.txt`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                }}
+                className="px-2.5 py-1 rounded-lg font-bold border bg-slate-800 border-sky-500/50 text-sky-300 hover:bg-slate-700 cursor-pointer"
+              >
+                Chapters .TXT
+              </button>
+            </>
           )}
         </div>
 
@@ -469,12 +661,20 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                   className="px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-100 text-[11px] font-medium focus:outline-none focus:border-amber-500 cursor-pointer"
                   title="Choose the neural voice used for the male host narration"
                 >
-                  <option value="en_US-hfc_male-medium">Studio Male (HFC) (Default)</option>
-                  <option value="en_GB-northern_english_male-medium">UK Northern Male</option>
-                  <option value="en_US-ryan-high">Broadcast Male (Ryan HQ)</option>
-                  <option value="en_US-joe-medium">Deep Male (Joe)</option>
-                  <option value="en_GB-alan-medium">UK Alan (Original)</option>
+                  {DOCUMENTARY_LEAD_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>{v.label}</option>
+                  ))}
                 </select>
+                <button
+                  type="button"
+                  disabled={isExportingVideo || auditioningVoiceRole !== null}
+                  onClick={() => handleAuditionVoice(videoLeadVoice, 'lead')}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-amber-300 text-[10px] font-bold cursor-pointer"
+                  title="Play a 1-sentence sample of this male voice"
+                >
+                  <Volume2 className="w-3 h-3" />
+                  <span>{auditioningVoiceRole === 'lead' ? 'Playing…' : 'Test'}</span>
+                </button>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider">Female Voice:</span>
@@ -485,15 +685,31 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
                   className="px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-100 text-[11px] font-medium focus:outline-none focus:border-amber-500 cursor-pointer"
                   title="Choose the neural voice used for the female analyst narration"
                 >
-                  <option value="en_GB-cori-medium">UK Cori (Default)</option>
-                  <option value="en_GB-cori-high">UK Cori (HQ)</option>
-                  <option value="en_GB-jenny_dioco-medium">UK Jenny</option>
-                  <option value="en_GB-alba-medium">UK Alba (Scottish)</option>
-                  <option value="en_US-hfc_female-medium">Studio Female (HFC)</option>
-                  <option value="en_US-lessac-high">Broadcast Female (Lessac HQ)</option>
-                  <option value="en_US-amy-medium">Warm Female (Amy)</option>
+                  {DOCUMENTARY_ANALYST_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>{v.label}</option>
+                  ))}
                 </select>
+                <button
+                  type="button"
+                  disabled={isExportingVideo || auditioningVoiceRole !== null}
+                  onClick={() => handleAuditionVoice(videoAnalystVoice, 'analyst')}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-sky-300 text-[10px] font-bold cursor-pointer"
+                  title="Play a 1-sentence sample of this female voice"
+                >
+                  <Volume2 className="w-3 h-3" />
+                  <span>{auditioningVoiceRole === 'analyst' ? 'Playing…' : 'Test'}</span>
+                </button>
               </div>
+              <button
+                type="button"
+                disabled={isExportingVideo}
+                onClick={handleClearVoiceCache}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-800/70 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-slate-200 text-[10px] font-semibold cursor-pointer"
+                title="Clear cached neural voiceover clips from memory"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Clear Voice Cache</span>
+              </button>
             </>
           )}
           <div className="flex items-center gap-1.5 ml-auto">
@@ -510,6 +726,42 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         </div>
 
         {renderVideoChapterPicker()}
+
+        {chapterPreviewModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+            <div className="w-full max-w-4xl rounded-2xl bg-slate-900 border border-amber-500/40 shadow-2xl overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-amber-400" />
+                  <span className="text-sm font-bold text-white">Chapter Preview: {chapterPreviewModal.label}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setChapterPreviewModal(null)}
+                  className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 bg-slate-950 flex items-center justify-center min-h-[260px]">
+                {chapterPreviewModal.loading ? (
+                  <div className="flex items-center gap-2 text-xs text-amber-300 font-semibold">
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Rendering 16:9 chapter preview frame…</span>
+                  </div>
+                ) : chapterPreviewModal.error ? (
+                  <div className="text-xs text-rose-400 font-semibold">{chapterPreviewModal.error}</div>
+                ) : chapterPreviewModal.dataUrl ? (
+                  <img
+                    src={chapterPreviewModal.dataUrl}
+                    alt={`Preview of ${chapterPreviewModal.label}`}
+                    className="w-full rounded-xl border border-slate-800 shadow-lg"
+                  />
+                ) : null}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Multi-Stage Render Progress & Live ETA */}
         {isExportingVideo && videoProgress && (
@@ -584,7 +836,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
     const controller = new AbortController();
     videoAbortRef.current = controller;
     try {
-      const [{ buildDocumentaryPlan }, { exportDocumentaryVideoInBrowser, warmDocumentaryAssets }] = await Promise.all([
+      const [{ buildDocumentaryPlan, getRetirementAgeLeverShiftedSpecs }, { exportDocumentaryVideoInBrowser, warmDocumentaryAssets }] = await Promise.all([
         import('../utils/documentaryScriptEngine'),
         import('../utils/browserVideoExporter'),
       ]);
@@ -596,12 +848,16 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       const mcRunsVid = Math.min(10000, Math.max(1000, Number(profile.monteCarloParams?.numSimulations) || 10000));
       const valReportVid = buildModelValidationReport(profile, pots, vidProj, effectivePlanName);
       const telemetryCacheKey = `${valReportVid.assumptionHash}:${horizonAgeVid}:${mcRunsVid}`;
+      const needsLeverChapter =
+        vidProj.length > 0 &&
+        (videoMode === 'full' || selectedVideoChapters.includes('09c_retirement_age_lever'));
 
       let mcFlexVid: Awaited<ReturnType<typeof runMonteCarloAsync>>;
       let mcFixVid: Awaited<ReturnType<typeof runMonteCarloAsync>>;
       let mcFixLowVid: Awaited<ReturnType<typeof runMonteCarloAsync>>;
       let histFlexVid: Awaited<ReturnType<typeof runHistoricAsync>>;
       let histFixVid: Awaited<ReturnType<typeof runHistoricAsync>>;
+      let precomputedLeverVid: PrecomputedRetirementAgeLever | undefined;
 
       if (videoTelemetryCacheRef.current?.key === telemetryCacheKey) {
         ({
@@ -610,6 +866,7 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
           mcFixedLow: mcFixLowVid,
           historicFlex: histFlexVid,
           historicFixed: histFixVid,
+          precomputedLever: precomputedLeverVid,
         } = videoTelemetryCacheRef.current);
       } else {
         const fixedProfVid: UserProfile = {
@@ -636,6 +893,93 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
       }
       if (controller.signal.aborted) return;
 
+      // Offload 09c_retirement_age_lever shifted Monte Carlo runs to Web Worker so the UI stays responsive
+      if (needsLeverChapter && !precomputedLeverVid) {
+        setVideoProgress({
+          chapterIndex: 0,
+          totalChapters: selectedVideoChapters.length,
+          chapterTitle: 'Running retirement age lever stress scenarios…',
+          percent: 6,
+          stage: 'telemetry',
+        });
+        const specs = getRetirementAgeLeverShiftedSpecs(profile, pots, vidTax);
+        const baseInfRate = (profile.inflationRate ?? 2.5) / 100;
+        const baseStartAge = vidProj[0]?.age ?? profile.currentAge ?? 50;
+        const baseLast = vidProj[vidProj.length - 1];
+        const baseEndRealDet = baseLast
+          ? Math.round((baseLast.totalPot || 0) / Math.pow(1 + baseInfRate, Math.max(0, baseLast.age - baseStartAge)))
+          : 0;
+        const baseFlexPct = Number((mcFlexVid.successRate ?? 0).toFixed(1));
+        const baseFixedPct = Number((mcFixVid.successRate ?? 0).toFixed(1));
+        const baseP50Spend = Math.round(mcFlexVid.dynamicSpendingSummary?.avgLifetimeRealSpendingP50 ?? 0);
+        const basePcts = mcFlexVid.agePercentiles || [];
+        const baseEndMcP50 = Math.round(basePcts[basePcts.length - 1]?.p50TotalPot ?? mcFlexVid.medianEndPot ?? baseEndRealDet);
+
+        const leverRows = await Promise.all(
+          specs.map(async (spec): Promise<RetirementAgeLeverRow | null> => {
+            if (spec.offset === 0) {
+              return {
+                offsetYears: 0,
+                label: spec.colLabel,
+                retirementAge: spec.targetRetAge,
+                isBaseline: true,
+                bridgeYears: spec.colBridgeYrs,
+                flexSurvivalPct: baseFlexPct,
+                fixedSurvivalPct: baseFixedPct,
+                p50RealSpend: baseP50Spend,
+                endRealDeterministic: baseEndRealDet,
+                endRealMcP50: baseEndMcP50,
+                deltaFlexPct: 0,
+                deltaEndReal: 0,
+              };
+            }
+            try {
+              const shiftedMcParams = {
+                ...(spec.shiftedProfile.monteCarloParams || {}),
+                numSimulations: 1000,
+                maxAge: horizonAgeVid,
+              };
+              const [sMcFlex, sMcFixed] = await Promise.all([
+                runMonteCarloAsync(spec.shiftedProfile, pots, spec.shiftedTax, shiftedMcParams),
+                runMonteCarloAsync(spec.shiftedFixedProfile, pots, spec.shiftedTax, shiftedMcParams),
+              ]);
+              const sFlexPct = Number((sMcFlex.successRate ?? 0).toFixed(1));
+              const sFixedPct = Number((sMcFixed.successRate ?? 0).toFixed(1));
+              const sP50Spend = Math.round(sMcFlex.dynamicSpendingSummary?.avgLifetimeRealSpendingP50 ?? baseP50Spend);
+              const sPcts = sMcFlex.agePercentiles || [];
+              const sEndMcP50 = Math.round(sPcts[sPcts.length - 1]?.p50TotalPot ?? sMcFlex.medianEndPot ?? spec.shiftedEndRealDet);
+              return {
+                offsetYears: spec.offset,
+                label: spec.colLabel,
+                retirementAge: spec.targetRetAge,
+                isBaseline: false,
+                bridgeYears: spec.colBridgeYrs,
+                flexSurvivalPct: sFlexPct,
+                fixedSurvivalPct: sFixedPct,
+                p50RealSpend: sP50Spend,
+                endRealDeterministic: spec.shiftedEndRealDet,
+                endRealMcP50: sEndMcP50,
+                deltaFlexPct: Number((sFlexPct - baseFlexPct).toFixed(1)),
+                deltaEndReal: spec.shiftedEndRealDet - baseEndRealDet,
+              };
+            } catch {
+              return null;
+            }
+          })
+        );
+        const validLeverRows = leverRows.filter((r): r is RetirementAgeLeverRow => r !== null);
+        if (validLeverRows.length > 0) {
+          precomputedLeverVid = {
+            rows: validLeverRows,
+            coupleShiftedTogether: specs[0]?.coupleShiftedTogether ?? false,
+          };
+          if (videoTelemetryCacheRef.current?.key === telemetryCacheKey) {
+            videoTelemetryCacheRef.current.precomputedLever = precomputedLeverVid;
+          }
+        }
+      }
+      if (controller.signal.aborted) return;
+
       const docPlan = buildDocumentaryPlan({
         profile,
         pots,
@@ -649,13 +993,14 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         mode: videoMode,
         includedChapterIds: selectedVideoChapters,
         customTitle: videoCustomTitle.trim() || undefined,
+        precomputedLever: precomputedLeverVid,
       });
 
       handedOffAudioCtx = true;
       const result = await exportDocumentaryVideoInBrowser(docPlan, {
         resolution: videoQualityPreset === '1080p' ? '1080p' : '720p',
         fps: videoQualityPreset === '1080p' ? 30 : 24,
-        bitrateMbps: videoQualityPreset === 'share' ? 2.8 : videoQualityPreset === '720p' ? 6.0 : 10.0,
+        bitrateMbps: videoQualityPreset === 'share' ? 2.0 : videoQualityPreset === '720p' ? 3.5 : 5.5,
         includeSubtitles: videoSubtitles,
         includeAmbientScore: videoAmbientScore,
         includeVoiceCommentary: videoVoiceCommentary,
@@ -666,18 +1011,24 @@ export const ExportSection: React.FC<ExportSectionProps> = ({
         onProgress: (info) => setVideoProgress(info),
       });
 
+      if (lastVideoUrlRef.current) {
+        URL.revokeObjectURL(lastVideoUrlRef.current);
+      }
       const url = URL.createObjectURL(result.blob);
+      lastVideoUrlRef.current = url;
+      const downloadFilename = `${appName.replace(/\s+/g, '_')}_${fileNameSlug}_Documentary_${videoSelectionSlug}.${result.extension}`;
+      setLastVideoDownload({ url, filename: downloadFilename });
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${appName.replace(/\s+/g, '_')}_${fileNameSlug}_Documentary_${videoMode}.${result.extension}`;
+      a.download = downloadFilename;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
       if (result.vttSubtitles) setLastVideoVtt(result.vttSubtitles);
+      if (result.chapterTimestampsTxt) setLastVideoChaptersTxt(result.chapterTimestampsTxt);
       const sizeMb = (result.blob.size / (1024 * 1024)).toFixed(1);
       const voiceNote = videoVoiceCommentary
-        ? (result.voiceChaptersCount > 0 ? `with British voice commentary (${result.voiceChaptersCount} chapters)` : 'ambient score only — TTS unavailable')
+        ? (result.voiceChaptersCount > 0 ? `with Neural Voiceover (${result.voiceChaptersCount} chapters)` : 'ambient score only — TTS unavailable')
         : 'ambient score only';
       const encLabel = result.encoderUsed === 'webcodecs'
         ? `${result.resolutionUsed} ${result.fpsUsed}fps CFR (${sizeMb} MB)`

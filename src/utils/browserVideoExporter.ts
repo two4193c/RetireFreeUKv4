@@ -8,40 +8,19 @@
  */
 
 import { formatTextForSpeech, type DocumentaryPlan, type DocumentaryChapter, type DocumentaryImageKey } from './documentaryScriptEngine';
+import {
+  DOCUMENTARY_LEAD_VOICES,
+  DOCUMENTARY_ANALYST_VOICES,
+  type DocumentaryLeadVoiceId,
+  type DocumentaryAnalystVoiceId,
+} from './documentaryCatalog';
 
-export type DocumentaryLeadVoiceId =
-  | 'en_GB-northern_english_male-medium'
-  | 'en_GB-alan-medium'
-  | 'en_US-ryan-high'
-  | 'en_US-joe-medium'
-  | 'en_US-hfc_male-medium';
-
-export const DOCUMENTARY_LEAD_VOICES: ReadonlyArray<{ id: DocumentaryLeadVoiceId; label: string }> = [
-  { id: 'en_US-hfc_male-medium', label: 'Studio Male (HFC) (Default)' },
-  { id: 'en_GB-northern_english_male-medium', label: 'UK Northern Male' },
-  { id: 'en_US-ryan-high', label: 'Broadcast Male (Ryan HQ)' },
-  { id: 'en_US-joe-medium', label: 'Deep Male (Joe)' },
-  { id: 'en_GB-alan-medium', label: 'UK Alan (Original)' },
-];
-
-export type DocumentaryAnalystVoiceId =
-  | 'en_GB-cori-medium'
-  | 'en_GB-cori-high'
-  | 'en_GB-jenny_dioco-medium'
-  | 'en_GB-alba-medium'
-  | 'en_US-hfc_female-medium'
-  | 'en_US-lessac-high'
-  | 'en_US-amy-medium';
-
-export const DOCUMENTARY_ANALYST_VOICES: ReadonlyArray<{ id: DocumentaryAnalystVoiceId; label: string }> = [
-  { id: 'en_GB-cori-medium', label: 'UK Cori (Default)' },
-  { id: 'en_GB-cori-high', label: 'UK Cori (HQ)' },
-  { id: 'en_GB-jenny_dioco-medium', label: 'UK Jenny' },
-  { id: 'en_GB-alba-medium', label: 'UK Alba (Scottish)' },
-  { id: 'en_US-hfc_female-medium', label: 'Studio Female (HFC)' },
-  { id: 'en_US-lessac-high', label: 'Broadcast Female (Lessac HQ)' },
-  { id: 'en_US-amy-medium', label: 'Warm Female (Amy)' },
-];
+export {
+  DOCUMENTARY_LEAD_VOICES,
+  DOCUMENTARY_ANALYST_VOICES,
+  type DocumentaryLeadVoiceId,
+  type DocumentaryAnalystVoiceId,
+};
 
 export interface VideoExportOptions {
   resolution?: '720p' | '1080p';
@@ -78,7 +57,46 @@ export interface VideoExportResult {
   resolutionUsed: '1080p' | '720p';
   fpsUsed: number;
   vttSubtitles: string;
+  chapterTimestampsTxt: string;
   webCodecsError?: string;
+}
+
+interface ChapterProgressMeta {
+  chapterIndex: number;
+  totalChapters: number;
+  boundaryRatios: number[];
+}
+
+function computeChapterBoundaryRatios(chapters: DocumentaryChapter[]): number[] {
+  const total = chapters.reduce((s, c) => s + Math.max(0.1, c.durationSec), 0);
+  if (total <= 0 || chapters.length <= 1) return [];
+  const ratios: number[] = [];
+  let acc = 0;
+  for (let i = 0; i < chapters.length - 1; i++) {
+    acc += Math.max(0.1, chapters[i].durationSec);
+    ratios.push(acc / total);
+  }
+  return ratios;
+}
+
+function drawBottomProgressBar(
+  ctx: CanvasRenderingContext2D,
+  globalProg: number,
+  boundaryRatios?: number[]
+) {
+  ctx.fillStyle = '#162036';
+  ctx.fillRect(0, 1072, 1920, 8);
+  const fillW = Math.round(1920 * clamp01(globalProg));
+  ctx.fillStyle = PAL.gold;
+  ctx.fillRect(0, 1072, fillW, 8);
+  if (boundaryRatios && boundaryRatios.length > 0) {
+    for (const r of boundaryRatios) {
+      if (r <= 0.002 || r >= 0.998) continue;
+      const tx = Math.round(1920 * r);
+      ctx.fillStyle = tx <= fillW ? 'rgba(11, 17, 32, 0.72)' : 'rgba(248, 250, 252, 0.35)';
+      ctx.fillRect(tx, 1072, 2, 8);
+    }
+  }
 }
 
 const IMAGE_FILES: Record<DocumentaryImageKey, string> = {
@@ -221,7 +239,8 @@ function drawHeader(
   hash: string,
   globalProg: number,
   householdBadge?: string,
-  modelValidationStatus?: 'PASS' | 'FAIL' | string
+  modelValidationStatus?: 'PASS' | 'FAIL' | string,
+  chapterMeta?: ChapterProgressMeta
 ) {
   ctx.fillStyle = '#0D1426';
   ctx.fillRect(0, 0, 1920, 148);
@@ -239,7 +258,19 @@ function drawHeader(
   ctx.fillStyle = PAL.gold;
   ctx.fillText(chapter.chapterLabel, 98, 44);
   const labelW = ctx.measureText(chapter.chapterLabel).width;
-  let nextPillX = 98 + labelW + 22;
+  let nextPillX = 98 + labelW + 18;
+
+  if (chapterMeta && chapterMeta.totalChapters > 0) {
+    const chTxt = `CH ${chapterMeta.chapterIndex + 1}/${chapterMeta.totalChapters}`;
+    ctx.font = 'bold 14px Consolas, monospace';
+    const chW = ctx.measureText(chTxt).width + 20;
+    if (nextPillX + chW < 1530) {
+      drawRoundedRect(ctx, nextPillX, 22, chW, 28, 7, 'rgba(245, 158, 11, 0.16)', PAL.gold, 1.4);
+      ctx.fillStyle = PAL.goldLight;
+      ctx.fillText(chTxt, nextPillX + 10, 41);
+      nextPillX += chW + 12;
+    }
+  }
 
   if (householdBadge) {
     ctx.font = 'bold 15px Consolas, monospace';
@@ -299,11 +330,8 @@ function drawHeader(
   ctx.fillText('ILLUSTRATIVE MODELLING · NOT FINANCIAL ADVICE', 1856, 124);
   ctx.textAlign = 'left';
 
-  // Bottom progress bar
-  ctx.fillStyle = '#162036';
-  ctx.fillRect(0, 1072, 1920, 8);
-  ctx.fillStyle = PAL.gold;
-  ctx.fillRect(0, 1072, Math.round(1920 * clamp01(globalProg)), 8);
+  // Bottom progress bar with chapter boundary ticks
+  drawBottomProgressBar(ctx, globalProg, chapterMeta?.boundaryRatios);
 }
 
 function getHouseholdBadge(plan: DocumentaryPlan): string {
@@ -416,15 +444,34 @@ function buildWebVttSubtitles(syncedChapters: DocumentaryChapter[], chapterCues:
   const out: string[] = ['WEBVTT', ''];
   let offset = 0;
   for (let i = 0; i < syncedChapters.length; i++) {
+    const ch = syncedChapters[i];
+    const speakerTag = ch.voiceRole === 'analyst' ? '<v Analyst>' : '<v Host>';
     const cues = chapterCues[i] || [];
     for (const cue of cues) {
       out.push(`${formatVttTimestamp(offset + cue.startSec)} --> ${formatVttTimestamp(offset + cue.endSec)}`);
-      out.push(cue.text);
+      out.push(`${speakerTag}${cue.text}`);
       out.push('');
     }
-    offset += syncedChapters[i].durationSec;
+    offset += ch.durationSec;
   }
   return out.join('\n');
+}
+
+function formatChapterTimestamp(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function buildChapterTimestampsTxt(syncedChapters: DocumentaryChapter[]): string {
+  const lines: string[] = [];
+  let offset = 0;
+  for (const ch of syncedChapters) {
+    lines.push(`${formatChapterTimestamp(offset)} ${ch.chapterLabel} — ${ch.title}`);
+    offset += ch.durationSec;
+  }
+  return lines.join('\n');
 }
 
 function wrapSubtitleTwoLines(ctx: CanvasRenderingContext2D, text: string, maxLineWidth: number): string[] {
@@ -507,7 +554,8 @@ function drawSceneFrame(
   plan: DocumentaryPlan,
   images: Partial<Record<DocumentaryImageKey, SceneSurface>>,
   localProg: number,
-  globalProg: number
+  globalProg: number,
+  chapterMeta?: ChapterProgressMeta
 ) {
   const img = chapter.imageKey ? images[chapter.imageKey] : undefined;
   const [s0, s1, x0, x1, y0, y1] = chapter.kenBurns || [1.0, 1.09, 0, 0, 0, 0];
@@ -540,66 +588,144 @@ function drawSceneFrame(
   ctx.fillStyle = vig;
   ctx.fillRect(0, 620, 1920, 460);
 
-  // Opening Prologue: Left Animated Starting Pot Sizes Card + Right Animated Spending Targets Card
+  // Opening Prologue: Left Card (Retirement Vision if dedicated Starting Assets chapter exists, else Animated Starting Pot Sizes)
   if (chapter.id === '01_opening_sunrise') {
-    // 1. Upper-Left: Animated Starting Pot Sizes Card (animates in immediately as narrator introduces starting wealth)
-    const saOpen = plan.telemetry.startingAssetBreakdown;
+    const tOpen = plan.telemetry;
+    const hasStartingAssetsChapter = Boolean((tOpen as { hasStartingAssetsChapter?: boolean }).hasStartingAssetsChapter);
     const pa = easeOutCubic((localProg - 0.04) * 3.2);
-    if (pa > 0.02 && saOpen.wrappers.length > 0) {
+    if (pa > 0.02) {
       ctx.save();
       ctx.globalAlpha = pa;
       const lx = 80;
       const ly = 84;
       const lw = 1000;
       const lh = 530;
-      drawRoundedRect(ctx, lx, ly, lw, lh, 20, 'rgba(11, 17, 32, 0.90)', PAL.sky, 2);
 
-      const totCount = Math.round(plan.telemetry.startingTotalWealth * easeOutCubic(localProg * 2.4));
-      ctx.font = 'bold 20px Consolas, monospace';
-      ctx.fillStyle = PAL.sky;
-      ctx.fillText(`STARTING POT BALANCES · ${fmtGbp(totCount)} TOTAL`, lx + 30, ly + 42);
+      if (hasStartingAssetsChapter) {
+        drawRoundedRect(ctx, lx, ly, lw, lh, 20, 'rgba(11, 17, 32, 0.90)', PAL.sky, 2);
+        ctx.font = 'bold 20px Consolas, monospace';
+        ctx.fillStyle = PAL.sky;
+        ctx.fillText(`RETIREMENT VISION · ${tOpen.householdLabel.toUpperCase()}`, lx + 30, ly + 42);
 
-      ctx.font = 'bold 14px Consolas, monospace';
-      ctx.fillStyle = PAL.muted;
-      ctx.textAlign = 'right';
-      ctx.fillText(
-        `Pensions ${plan.telemetry.pensionSharePct}% · Accessible ${100 - plan.telemetry.pensionSharePct}%`,
-        lx + lw - 28,
-        ly + 42
-      );
-      ctx.textAlign = 'left';
-
-      const maxAmt = Math.max(50_000, ...saOpen.wrappers.map((w) => w.amount));
-      const items = saOpen.wrappers.slice(0, 6);
-      items.forEach((w, idx) => {
-        const bp = easeOutCubic((localProg - 0.08 - idx * 0.06) * 3.2);
-        const ry = ly + 84 + idx * 64;
-        ctx.font = 'bold 18px "Segoe UI", system-ui, sans-serif';
-        ctx.fillStyle = PAL.text;
-        ctx.fillText(w.label, lx + 30, ry + 16);
-
-        ctx.font = 'bold 17px Consolas, monospace';
-        ctx.fillStyle = w.color;
+        ctx.font = 'bold 14px Consolas, monospace';
+        ctx.fillStyle = PAL.muted;
         ctx.textAlign = 'right';
-        ctx.fillText(fmtGbp(w.amount * bp), lx + lw - 30, ry + 16);
+        ctx.fillText(`Target Horizon: Age ${tOpen.horizonAge} · ${tOpen.retirementDateLabel}`, lx + lw - 28, ly + 42);
         ctx.textAlign = 'left';
 
-        drawRoundedRect(ctx, lx + 30, ry + 26, lw - 60, 18, 6, '#1B2845');
-        const fw = Math.max(8, (w.amount / maxAmt) * (lw - 60) * bp);
-        if (bp > 0.02) drawRoundedRect(ctx, lx + 30, ry + 26, fw, 18, 6, w.color);
-      });
+        const visionTiles: Array<[string, string, string, string]> = [
+          [
+            'STARTING CAPITAL',
+            fmtGbp(Math.round(tOpen.startingTotalWealth * easeOutCubic(localProg * 2.4))),
+            `Pensions ${tOpen.pensionSharePct}% · Accessible ${100 - tOpen.pensionSharePct}%`,
+            PAL.sky,
+          ],
+          [
+            'RETIREMENT LAUNCH',
+            `Age ${tOpen.retirementAge}`,
+            tOpen.bridgeYears > 0 ? `${tOpen.bridgeYears}-yr bridge to Age ${tOpen.pensionAccessAge} NMPA` : `Pension access active from Age ${tOpen.pensionAccessAge}`,
+            PAL.gold,
+          ],
+          [
+            'MEDIAN REAL SPEND (P50)',
+            `${fmtGbp(Math.round(tOpen.p50RealSpend * easeOutCubic(localProg * 2.2)))}/yr`,
+            `£${Math.round(tOpen.p50RealSpend / 12).toLocaleString()}/mo after tax (today's £)`,
+            PAL.emerald,
+          ],
+          [
+            'FLEXIBLE SURVIVAL (10K)',
+            `${(tOpen.flexSurvivalPct * easeOutCubic(localProg * 2.2)).toFixed(1)}%`,
+            tOpen.essentialFloorReal > 0 ? `Essential floor: ${fmtGbp(tOpen.essentialFloorReal)}/yr real` : `State Pension at Age ${tOpen.statePensionAge}`,
+            PAL.violet,
+          ],
+        ];
+        const tw = 456;
+        const th = 166;
+        visionTiles.forEach(([lbl, val, sub, col], idx) => {
+          const tp = easeOutCubic((localProg - 0.08 - idx * 0.07) * 3.0);
+          if (tp <= 0.02) return;
+          const colIdx = idx % 2;
+          const rowIdx = Math.floor(idx / 2);
+          const tx = lx + 30 + colIdx * (tw + 28);
+          const ty = ly + 76 + rowIdx * (th + 22) + Math.round((1 - tp) * 14);
+          ctx.globalAlpha = pa * tp;
+          drawRoundedRect(ctx, tx, ty, tw, th, 14, 'rgba(22, 33, 58, 0.90)', col, 1.8);
+          ctx.font = 'bold 15px Consolas, monospace';
+          ctx.fillStyle = col;
+          ctx.fillText(lbl, tx + 22, ty + 34);
+          ctx.font = 'bold 40px "Segoe UI", system-ui, sans-serif';
+          ctx.fillStyle = PAL.text;
+          ctx.fillText(val, tx + 22, ty + 96, tw - 44);
+          ctx.font = '16px "Segoe UI", system-ui, sans-serif';
+          ctx.fillStyle = PAL.muted;
+          ctx.fillText(sub, tx + 22, ty + 138, tw - 44);
+        });
+        ctx.globalAlpha = pa;
 
-      drawRoundedRect(ctx, lx + 28, ly + lh - 58, lw - 56, 38, 10, 'rgba(22, 33, 58, 0.92)', '#334870', 1);
-      ctx.font = 'bold 15px Consolas, monospace';
-      ctx.fillStyle = PAL.text;
-      ctx.textAlign = 'center';
-      ctx.fillText(
-        `Locked Pensions: ${fmtGbp(plan.telemetry.startingPensionWealth)}  ·  Accessible Bridge: ${fmtGbp(plan.telemetry.startingAccessibleWealth)}${plan.telemetry.hasProtectedCash ? `  ·  Cash Floor: ${fmtGbp(plan.telemetry.protectedCashFloor)}` : ''}`,
-        lx + lw / 2,
-        ly + lh - 33,
-        lw - 80
-      );
-      ctx.textAlign = 'left';
+        drawRoundedRect(ctx, lx + 28, ly + lh - 58, lw - 56, 38, 10, 'rgba(22, 33, 58, 0.92)', '#334870', 1);
+        ctx.font = 'bold 15px Consolas, monospace';
+        ctx.fillStyle = PAL.text;
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          `Baseline Avg Spend: ${fmtGbp(tOpen.baselineAvgSpend)}/yr  ·  Effective Tax: ${tOpen.effectiveRetirementTaxRatePct.toFixed(1)}%  ·  Hash: ${tOpen.assumptionHash}`,
+          lx + lw / 2,
+          ly + lh - 33,
+          lw - 80
+        );
+        ctx.textAlign = 'left';
+      } else {
+        const saOpen = tOpen.startingAssetBreakdown;
+        if (saOpen.wrappers.length > 0) {
+          drawRoundedRect(ctx, lx, ly, lw, lh, 20, 'rgba(11, 17, 32, 0.90)', PAL.sky, 2);
+
+          const totCount = Math.round(tOpen.startingTotalWealth * easeOutCubic(localProg * 2.4));
+          ctx.font = 'bold 20px Consolas, monospace';
+          ctx.fillStyle = PAL.sky;
+          ctx.fillText(`STARTING POT BALANCES · ${fmtGbp(totCount)} TOTAL`, lx + 30, ly + 42);
+
+          ctx.font = 'bold 14px Consolas, monospace';
+          ctx.fillStyle = PAL.muted;
+          ctx.textAlign = 'right';
+          ctx.fillText(
+            `Pensions ${tOpen.pensionSharePct}% · Accessible ${100 - tOpen.pensionSharePct}%`,
+            lx + lw - 28,
+            ly + 42
+          );
+          ctx.textAlign = 'left';
+
+          const maxAmt = Math.max(50_000, ...saOpen.wrappers.map((w) => w.amount));
+          const items = saOpen.wrappers.slice(0, 6);
+          items.forEach((w, idx) => {
+            const bp = easeOutCubic((localProg - 0.08 - idx * 0.06) * 3.2);
+            const ry = ly + 84 + idx * 64;
+            ctx.font = 'bold 18px "Segoe UI", system-ui, sans-serif';
+            ctx.fillStyle = PAL.text;
+            ctx.fillText(w.label, lx + 30, ry + 16);
+
+            ctx.font = 'bold 17px Consolas, monospace';
+            ctx.fillStyle = w.color;
+            ctx.textAlign = 'right';
+            ctx.fillText(fmtGbp(w.amount * bp), lx + lw - 30, ry + 16);
+            ctx.textAlign = 'left';
+
+            drawRoundedRect(ctx, lx + 30, ry + 26, lw - 60, 18, 6, '#1B2845');
+            const fw = Math.max(8, (w.amount / maxAmt) * (lw - 60) * bp);
+            if (bp > 0.02) drawRoundedRect(ctx, lx + 30, ry + 26, fw, 18, 6, w.color);
+          });
+
+          drawRoundedRect(ctx, lx + 28, ly + lh - 58, lw - 56, 38, 10, 'rgba(22, 33, 58, 0.92)', '#334870', 1);
+          ctx.font = 'bold 15px Consolas, monospace';
+          ctx.fillStyle = PAL.text;
+          ctx.textAlign = 'center';
+          ctx.fillText(
+            `Locked Pensions: ${fmtGbp(tOpen.startingPensionWealth)}  ·  Accessible Bridge: ${fmtGbp(tOpen.startingAccessibleWealth)}${tOpen.hasProtectedCash ? `  ·  Cash Floor: ${fmtGbp(tOpen.protectedCashFloor)}` : ''}`,
+            lx + lw / 2,
+            ly + lh - 33,
+            lw - 80
+          );
+          ctx.textAlign = 'left';
+        }
+      }
       ctx.restore();
     }
   }
@@ -769,6 +895,66 @@ function drawSceneFrame(
     ctx.restore();
   }
 
+  // Staggered glassmorphic KPI stat pills on Ken Burns transition scenes (03, 05, 07)
+  if (chapter.id === '03_bridge_scene' || chapter.id === '05_vault_scene' || chapter.id === '07_storm_scene') {
+    const tScene = plan.telemetry;
+    const pills: Array<[string, string, string, string]> =
+      chapter.id === '03_bridge_scene'
+        ? [
+            ['BRIDGE YEARS', `${tScene.bridgeYears} Years`, `Age ${tScene.retirementAge} → ${tScene.pensionAccessAge} NMPA`, PAL.gold],
+            ['ACCESSIBLE POOL', fmtGbp(tScene.startingAccessibleWealth), 'ISAs, Cash, GIA & UK Gilts', PAL.emerald],
+            [
+              'PROTECTED CASH FLOOR',
+              tScene.hasProtectedCash ? fmtGbp(tScene.protectedCashFloor) : 'Flexible',
+              tScene.hasProtectedCash ? 'CPI-indexed buffer · 0 breaches' : 'Dynamic liquidity reserve',
+              PAL.sky,
+            ],
+          ]
+        : chapter.id === '05_vault_scene'
+          ? [
+              ['SIPP / PENSION POT', fmtGbp(tScene.startingPensionWealth), `${tScene.pensionSharePct}% of starting wealth`, PAL.violet],
+              ['ISA & ACCESSIBLE POOL', fmtGbp(tScene.startingAccessibleWealth), 'Tax-free & liquid wrappers', PAL.indigo],
+              ['PENSION ACCESS AGE', `Age ${tScene.pensionAccessAge}`, `State Pension at Age ${tScene.statePensionAge}`, PAL.gold],
+            ]
+          : [
+              ['STOCHASTIC STRESS', '10,000 Paths', 'Monte Carlo sequence-risk engine', PAL.sky],
+              ['FLEXIBLE SURVIVAL', `${tScene.flexSurvivalPct.toFixed(1)}%`, 'Dynamic GK guardrails active', PAL.emerald],
+              [
+                'ESSENTIAL FLOOR',
+                tScene.essentialFloorReal > 0 ? `${fmtGbp(tScene.essentialFloorReal)}/yr` : `${fmtGbp(tScene.p50RealSpend)}/yr`,
+                tScene.essentialFloorReal > 0 ? "Protected real floor (today's £)" : "P50 median real spend",
+                PAL.gold,
+              ],
+            ];
+
+    const pillW = 390;
+    const pillH = 148;
+    const pillGap = 24;
+    const startX = 1840 - (pills.length * pillW + (pills.length - 1) * pillGap);
+    const baseY = 104;
+    pills.forEach(([lbl, val, sub, col], idx) => {
+      const pp = easeOutCubic((localProg - 0.08 - idx * 0.10) * 3.0);
+      if (pp <= 0.02) return;
+      const pxPill = startX + idx * (pillW + pillGap);
+      const pyPill = baseY + Math.round((1 - pp) * 22);
+      ctx.save();
+      ctx.globalAlpha = pp;
+      drawRoundedRect(ctx, pxPill, pyPill, pillW, pillH, 16, 'rgba(11, 17, 32, 0.84)', col, 1.8);
+      ctx.fillStyle = col;
+      ctx.fillRect(pxPill, pyPill + 16, 6, pillH - 32);
+      ctx.font = 'bold 15px Consolas, monospace';
+      ctx.fillStyle = col;
+      ctx.fillText(lbl, pxPill + 24, pyPill + 36);
+      ctx.font = 'bold 38px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PAL.text;
+      ctx.fillText(val, pxPill + 24, pyPill + 92, pillW - 44);
+      ctx.font = '16px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#CBD5E1';
+      ctx.fillText(sub, pxPill + 24, pyPill + 126, pillW - 44);
+      ctx.restore();
+    });
+  }
+
   // Kinetic title reveal
   const ta = easeOutCubic(localProg * 3.2);
   const slide = 24 * (1 - ta);
@@ -779,6 +965,15 @@ function drawSceneFrame(
   ctx.font = 'bold 22px Consolas, monospace';
   ctx.fillStyle = PAL.gold;
   ctx.fillText(chapter.chapterLabel, 112, 750 + slide);
+  if (chapterMeta && chapterMeta.totalChapters > 0) {
+    const chTxt = `CH ${chapterMeta.chapterIndex + 1}/${chapterMeta.totalChapters}`;
+    const lblW = ctx.measureText(chapter.chapterLabel).width;
+    ctx.font = 'bold 14px Consolas, monospace';
+    const chW = ctx.measureText(chTxt).width + 20;
+    drawRoundedRect(ctx, 112 + lblW + 18, 728 + slide, chW, 26, 7, 'rgba(11, 17, 32, 0.85)', PAL.gold, 1.4);
+    ctx.fillStyle = PAL.goldLight;
+    ctx.fillText(chTxt, 112 + lblW + 28, 746 + slide);
+  }
   ctx.font = 'bold 64px Georgia, serif';
   ctx.fillStyle = PAL.text;
   ctx.fillText(chapter.title, 112, 824 + slide, 1020);
@@ -787,10 +982,7 @@ function drawSceneFrame(
   ctx.fillText(chapter.subtitle, 112, 878 + slide, 1020);
   ctx.restore();
 
-  ctx.fillStyle = '#162036';
-  ctx.fillRect(0, 1072, 1920, 8);
-  ctx.fillStyle = PAL.gold;
-  ctx.fillRect(0, 1072, Math.round(1920 * clamp01(globalProg)), 8);
+  drawBottomProgressBar(ctx, globalProg, chapterMeta?.boundaryRatios);
 
   // Subtle persistent disclaimer pill on illustrated scenes (top-right, away from title/subtitles)
   ctx.save();
@@ -808,11 +1000,12 @@ function drawDisclaimerFrame(
   chapter: DocumentaryChapter,
   plan: DocumentaryPlan,
   p: number,
-  gp: number
+  gp: number,
+  chapterMeta?: ChapterProgressMeta
 ) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const cards: Array<{ num: string; title: string; color: string; lines: string[] }> = [
     {
@@ -911,18 +1104,16 @@ function drawDisclaimerFrame(
   );
   ctx.restore();
 
-  ctx.fillStyle = '#162036';
-  ctx.fillRect(0, 1072, 1920, 8);
-  ctx.fillStyle = PAL.gold;
-  ctx.fillRect(0, 1072, Math.round(1920 * clamp01(gp)), 8);
+  drawBottomProgressBar(ctx, gp, chapterMeta?.boundaryRatios);
 }
 
-function drawDashboardFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawDashboardFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const t = plan.telemetry;
+  const isModelPass = t.modelValidationStatus !== 'FAIL';
   const cards: Array<[string, string, string, string, number]> = [
     ['FIXED SURVIVAL (STD)', `${(t.fixedSurvivalPct * easeOutCubic(p * 2.5)).toFixed(1)}%`, 'No spending cuts · 10,000 paths', PAL.emerald, t.fixedSurvivalPct / 100],
     ['FIXED SURVIVAL (-2% RET.)', `${(t.fixedLowReturnSurvivalPct * easeOutCubic((p - 0.07) * 2.5)).toFixed(1)}%`, 'Sustained lower-return stress', PAL.sky, t.fixedLowReturnSurvivalPct / 100],
@@ -931,7 +1122,7 @@ function drawDashboardFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryC
     ['BELOW TARGET (>=0.5%)', `${(t.belowTargetPct * easeOutCubic((p - 0.28) * 2.5)).toFixed(1)}%`, 'Includes inflation-skip freezes', PAL.orange, t.belowTargetPct / 100],
     ['MATERIAL CUT (>10%)', `${(t.materialCutPct * easeOutCubic((p - 0.35) * 2.5)).toFixed(1)}%`, `${t.recovery.recoveryPct.toFixed(1)}% episodes recover`, PAL.rose, t.materialCutPct / 100],
     ['MEDIAN REAL SPEND (P50)', `£${Math.round(t.p50RealSpend * easeOutCubic((p - 0.42) * 2.5)).toLocaleString()}/yr`, `Baseline avg: £${t.baselineAvgSpend.toLocaleString()}/yr`, PAL.violet, 0.85],
-    ['MODEL & EXPORT AUDIT', `GREEN · ${t.modelValidationStatus}`, `0/${t.externalChecks.length} external checks pending`, PAL.teal, 1.0],
+    ['MODEL & EXPORT AUDIT', isModelPass ? 'GREEN · PASS' : 'ALERT · FAIL', `0/${t.externalChecks.length} external checks pending`, isModelPass ? PAL.teal : PAL.rose, 1.0],
   ];
 
   const cw = 415;
@@ -960,10 +1151,10 @@ function drawDashboardFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryC
   });
 }
 
-function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const t = plan.telemetry;
   const endBridgeAge = Math.max(t.retirementAge + 5, t.pensionAccessAge);
@@ -996,9 +1187,11 @@ function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
 
   const bw = Math.max(22, Math.min(110, Math.floor((right - left) / Math.max(1, rows.length) - (rows.length > 9 ? 10 : 24))));
   const gap = Math.max(6, Math.floor((right - left - rows.length * bw) / Math.max(1, rows.length + 1)));
+  const labelStride = rows.length > 10 ? Math.ceil(rows.length / 8) : 1;
   rows.forEach((r, idx) => {
     const bp = easeOutCubic((p - idx * 0.08) * 2.5);
     const bx = left + gap + idx * (bw + gap);
+    const cxBar = bx + bw / 2;
     const layers: Array<[number, string]> = [
       [r.cashSavingsPot || 0, PAL.emerald],
       [r.giltLadderPot || 0, PAL.gold],
@@ -1015,17 +1208,22 @@ function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
         cy -= h;
       }
     });
-    if (bp > 0.35) {
-      ctx.font = 'bold 18px Consolas, monospace';
+    const showLabel = idx % labelStride === 0 || idx === rows.length - 1 || r.age === t.pensionAccessAge;
+    ctx.textAlign = 'center';
+    if (bp > 0.35 && (rows.length <= 10 || showLabel)) {
+      ctx.font = rows.length > 10 ? 'bold 15px Consolas, monospace' : 'bold 18px Consolas, monospace';
       ctx.fillStyle = PAL.text;
-      ctx.fillText(fmtGbp(tot * bp), bx + 6, cy - 12);
+      ctx.fillText(fmtGbp(tot * bp), cxBar, cy - 12);
     }
-    ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
-    ctx.fillStyle = r.age === t.pensionAccessAge ? PAL.gold : PAL.text;
-    ctx.fillText(`Age ${r.age}`, bx + 10, bottom + 30);
-    ctx.font = '16px "Segoe UI", system-ui, sans-serif';
-    ctx.fillStyle = PAL.muted;
-    ctx.fillText(String(r.year), bx + 18, bottom + 54);
+    if (showLabel) {
+      ctx.font = rows.length > 10 ? 'bold 17px "Segoe UI", system-ui, sans-serif' : 'bold 20px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = r.age === t.pensionAccessAge ? PAL.gold : PAL.text;
+      ctx.fillText(`Age ${r.age}`, cxBar, bottom + 30);
+      ctx.font = '16px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PAL.muted;
+      ctx.fillText(String(r.year), cxBar, bottom + 54);
+    }
+    ctx.textAlign = 'left';
   });
 
   // Protected Cash Floor stepped line (tracks exact age-by-age CPI-indexed & stepped buffer ranges)
@@ -1118,10 +1316,83 @@ function drawBridgeFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
   });
 }
 
-function drawSwrFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawStaggeredMilestones(
+  ctx: CanvasRenderingContext2D,
+  plan: DocumentaryPlan,
+  minA: number,
+  maxA: number,
+  left: number,
+  right: number,
+  top: number,
+  bottom: number,
+  gx: (age: number) => number,
+  includeRetirement: boolean = false
+) {
+  const t = plan.telemetry;
+  const milestones: Array<{ plotAge: number; label: string; color: string }> = [];
+  if (includeRetirement) {
+    milestones.push({ plotAge: t.retirementAge, label: `Retire (${t.retirementAge})`, color: PAL.gold });
+  }
+  milestones.push(
+    { plotAge: t.pensionAccessAge, label: `${t.primaryNameLabel} Pension (${t.pensionAccessAge})`, color: PAL.violet },
+    { plotAge: t.statePensionAge, label: `${t.primaryNameLabel} SPA (${t.statePensionAge})`, color: PAL.emerald }
+  );
+  if (t.isCouple && t.partnerNameLabel) {
+    if (t.partnerPensionAccessOnPrimaryAge !== undefined && t.partnerPensionAccessAge !== undefined) {
+      milestones.push({
+        plotAge: t.partnerPensionAccessOnPrimaryAge,
+        label: `${t.partnerNameLabel} Pension (${t.partnerPensionAccessAge})`,
+        color: PAL.sky,
+      });
+    }
+    if (t.partnerStatePensionOnPrimaryAge !== undefined && t.partnerStatePensionAge !== undefined) {
+      milestones.push({
+        plotAge: t.partnerStatePensionOnPrimaryAge,
+        label: `${t.partnerNameLabel} SPA (${t.partnerStatePensionAge})`,
+        color: PAL.teal,
+      });
+    }
+  }
+  const visible = milestones
+    .filter((m) => m.plotAge >= minA && m.plotAge <= maxA)
+    .sort((a, b) => a.plotAge - b.plotAge);
+
+  const placedRowLastX: number[] = [];
+  visible.forEach((m) => {
+    const mx = gx(m.plotAge);
+    ctx.save();
+    ctx.strokeStyle = m.color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(mx, top);
+    ctx.lineTo(mx, bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.font = 'bold 14px Consolas, monospace';
+    const pillW = Math.min(240, ctx.measureText(m.label).width + 22);
+    const pillX = Math.max(left + 4, Math.min(right - pillW - 4, mx - pillW / 2));
+    let rowIdx = 0;
+    while (rowIdx < placedRowLastX.length && placedRowLastX[rowIdx] > pillX - 10) {
+      rowIdx++;
+    }
+    placedRowLastX[rowIdx] = pillX + pillW;
+    const pillY = top + 6 + rowIdx * 34;
+
+    drawRoundedRect(ctx, pillX, pillY, pillW, 28, 7, 'rgba(11, 17, 32, 0.92)', m.color, 1.5);
+    ctx.fillStyle = m.color;
+    ctx.textAlign = 'center';
+    ctx.fillText(m.label, pillX + pillW / 2, pillY + 19, pillW - 12);
+    ctx.textAlign = 'left';
+    ctx.restore();
+  });
+}
+
+function drawSwrFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const proj = plan.telemetry.projections;
   const ret = proj.filter((r) => r.isRetired);
@@ -1221,61 +1492,7 @@ function drawSwrFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
 
   // Vertical Milestone Markers: Primary & Partner Pension Access Age and State Pension Age
   const tSwr = plan.telemetry;
-  const swrMilestones: Array<{ plotAge: number; label: string; color: string }> = [
-    { plotAge: tSwr.pensionAccessAge, label: `${tSwr.primaryNameLabel} Pension (${tSwr.pensionAccessAge})`, color: PAL.violet },
-    { plotAge: tSwr.statePensionAge, label: `${tSwr.primaryNameLabel} SPA (${tSwr.statePensionAge})`, color: PAL.emerald },
-  ];
-  if (tSwr.isCouple && tSwr.partnerNameLabel) {
-    if (tSwr.partnerPensionAccessOnPrimaryAge !== undefined && tSwr.partnerPensionAccessAge !== undefined) {
-      swrMilestones.push({
-        plotAge: tSwr.partnerPensionAccessOnPrimaryAge,
-        label: `${tSwr.partnerNameLabel} Pension (${tSwr.partnerPensionAccessAge})`,
-        color: PAL.sky,
-      });
-    }
-    if (tSwr.partnerStatePensionOnPrimaryAge !== undefined && tSwr.partnerStatePensionAge !== undefined) {
-      swrMilestones.push({
-        plotAge: tSwr.partnerStatePensionOnPrimaryAge,
-        label: `${tSwr.partnerNameLabel} SPA (${tSwr.partnerStatePensionAge})`,
-        color: PAL.teal,
-      });
-    }
-  }
-  const visibleMilestones = swrMilestones
-    .filter((m) => m.plotAge >= minA && m.plotAge <= maxA)
-    .sort((a, b) => a.plotAge - b.plotAge);
-
-  // Auto-stagger pill rows so closely spaced primary & partner ages never overlap
-  const placedRowLastX: number[] = [];
-  visibleMilestones.forEach((m) => {
-    const mx = gx(m.plotAge);
-    ctx.save();
-    ctx.strokeStyle = m.color;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 5]);
-    ctx.beginPath();
-    ctx.moveTo(mx, top);
-    ctx.lineTo(mx, bottom);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.font = 'bold 14px Consolas, monospace';
-    const pillW = Math.min(240, ctx.measureText(m.label).width + 22);
-    const pillX = Math.max(left + 4, Math.min(right - pillW - 4, mx - pillW / 2));
-    let rowIdx = 0;
-    while (rowIdx < placedRowLastX.length && placedRowLastX[rowIdx] > pillX - 10) {
-      rowIdx++;
-    }
-    placedRowLastX[rowIdx] = pillX + pillW;
-    const pillY = top + 6 + rowIdx * 34;
-
-    drawRoundedRect(ctx, pillX, pillY, pillW, 28, 7, 'rgba(11, 17, 32, 0.92)', m.color, 1.5);
-    ctx.fillStyle = m.color;
-    ctx.textAlign = 'center';
-    ctx.fillText(m.label, pillX + pillW / 2, pillY + 19, pillW - 12);
-    ctx.textAlign = 'left';
-    ctx.restore();
-  });
+  drawStaggeredMilestones(ctx, plan, minA, maxA, left, right, top, bottom, gx, false);
 
   // Top-right Milestone Summary Strip for Primary & Partner
   if (tSwr.isCouple && tSwr.partnerNameLabel && tSwr.partnerPensionAccessAge && tSwr.partnerStatePensionAge) {
@@ -1310,10 +1527,10 @@ function drawSwrFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
   drawTakeawayBanner(ctx, chapter.takeaway);
 }
 
-function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const s = plan.telemetry.severityBuckets;
   const r = plan.telemetry.recovery;
@@ -1325,7 +1542,7 @@ function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
     ['Severe Cut', '(> 20%)', s.severe, PAL.rose],
   ];
 
-  drawRoundedRect(ctx, 72, 185, 1208, 760, 20, PAL.card, PAL.border, 2);
+  drawRoundedRect(ctx, 72, 185, 1208, 705, 20, PAL.card, PAL.border, 2);
 
   // Top P10 · ★ P50 (Focus) · P90 Real Annual Spending callout strip
   const t = plan.telemetry;
@@ -1366,8 +1583,8 @@ function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
 
   const left = 155;
   const right = 1225;
-  const top = 318;
-  const bottom = 805;
+  const top = 312;
+  const bottom = 785;
   const maxPct = Math.max(40, Math.ceil(Math.max(s.noMaterial, s.mild, s.moderate, s.significant, s.severe) / 10) * 10 + 10);
 
   for (let tick = 0; tick <= maxPct; tick += 10) {
@@ -1397,10 +1614,10 @@ function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
     }
     ctx.font = 'bold 18px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.text;
-    ctx.fillText(l1, bx + 8, bottom + 34);
+    ctx.fillText(l1, bx + 8, bottom + 30);
     ctx.font = '17px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.muted;
-    ctx.fillText(l2, bx + 22, bottom + 60);
+    ctx.fillText(l2, bx + 22, bottom + 55);
   });
 
   const rx = 1318;
@@ -1412,47 +1629,76 @@ function drawSeverityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
   ];
   recs.forEach(([lbl, val, sub, col], idx) => {
     const ep = easeOutCubic((p - 0.2 - idx * 0.09) * 2.8);
-    const ry = 185 + idx * 195 + (1 - ep) * 20;
-    drawRoundedRect(ctx, rx, ry, 530, 170, 16, PAL.card, col, 2);
+    const ry = 185 + idx * 181 + (1 - ep) * 18;
+    drawRoundedRect(ctx, rx, ry, 530, 162, 16, PAL.card, col, 2);
     ctx.font = 'bold 18px Consolas, monospace';
     ctx.fillStyle = col;
-    ctx.fillText(lbl, rx + 26, ry + 36);
-    ctx.font = 'bold 38px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(lbl, rx + 26, ry + 34);
+    ctx.font = 'bold 36px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.text;
-    ctx.fillText(val, rx + 26, ry + 96);
+    ctx.fillText(val, rx + 26, ry + 90);
     ctx.font = '18px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.muted;
-    ctx.fillText(sub, rx + 26, ry + 138);
+    ctx.fillText(sub, rx + 26, ry + 132);
   });
+  drawTakeawayBanner(ctx, chapter.takeaway);
 }
 
-function drawHistoricFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawHistoricFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const t = plan.telemetry;
+  const obsCutoff = 2024 - Math.max(1, t.projections.length) + 1;
   const panels: Array<[string, typeof t.historicFlexRuns, number, number, number]> = [
-    [`FLEXIBLE PLAN (GK) — ${t.historicFlexSurvivalPct.toFixed(1)}% SURVIVAL`, t.historicFlexRuns, t.historicFlexMedianReal, 185, 545],
-    [`FIXED SPENDING PLAN — ${t.historicFixedSurvivalPct.toFixed(1)}% OVERALL | ${t.historicObservedFixedPct.toFixed(1)}% OBSERVED`, t.historicFixedRuns, t.historicFixedMedianReal, 575, 935],
+    [`FLEXIBLE PLAN (GK) — ${t.historicFlexSurvivalPct.toFixed(1)}% SURVIVAL`, t.historicFlexRuns, t.historicFlexMedianReal, 185, 520],
+    [`FIXED SPENDING PLAN — ${t.historicFixedSurvivalPct.toFixed(1)}% OVERALL | ${t.historicObservedFixedPct.toFixed(1)}% OBSERVED`, t.historicFixedRuns, t.historicFixedMedianReal, 540, 885],
   ];
   const waveSweep = easeInOut(Math.min(1, p * 1.25));
   panels.forEach(([title, runs, med, yTop, yBot]) => {
     drawRoundedRect(ctx, 72, yTop, 1776, yBot - yTop, 18, PAL.card, PAL.border, 2);
-    ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
+    ctx.font = 'bold 22px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.text;
-    ctx.fillText(title, 104, yTop + 40);
-    ctx.font = 'bold 20px Consolas, monospace';
+    ctx.fillText(title, 104, yTop + 36, 1120);
+
+    // Survived / Depleted legend
+    drawRoundedRect(ctx, 1254, yTop + 20, 16, 14, 3, PAL.emerald);
+    ctx.font = 'bold 15px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText('Survived', 1278, yTop + 33);
+    drawRoundedRect(ctx, 1368, yTop + 20, 16, 14, 3, PAL.rose);
+    ctx.fillStyle = PAL.text;
+    ctx.fillText('Depleted', 1392, yTop + 33);
+
+    ctx.font = 'bold 19px Consolas, monospace';
     ctx.fillStyle = PAL.sky;
-    ctx.fillText(`Median Real: ${fmtGbp(med)}`, 1540, yTop + 40);
+    ctx.textAlign = 'right';
+    ctx.fillText(`Median Real: ${fmtGbp(med)}`, 1812, yTop + 36);
+    ctx.textAlign = 'left';
 
     if (!runs.length) return;
-    const left = 165;
+    const left = 180;
     const right = 1810;
-    const baseY = yBot - 48;
-    const plotTop = yTop + 66;
-    const maxB = Math.max(500_000, ...runs.map((r) => r.finalRealBalance));
+    const baseY = yBot - 42;
+    const plotTop = yTop + 62;
+    const maxB = Math.max(500_000, ...runs.map((r) => r.finalRealBalance)) * 1.08;
     const bw = (right - left) / runs.length;
+
+    // Horizontal Y-axis gridlines + £ tick labels
+    for (let tickIdx = 0; tickIdx <= 3; tickIdx++) {
+      const val = (maxB * tickIdx) / 3;
+      const gyLine = baseY - (tickIdx / 3) * (baseY - plotTop);
+      ctx.strokeStyle = '#1E2D4A';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(left, gyLine);
+      ctx.lineTo(right, gyLine);
+      ctx.stroke();
+      ctx.font = '15px Consolas, monospace';
+      ctx.fillStyle = PAL.muted;
+      ctx.fillText(fmtGbp(val), 88, gyLine + 5);
+    }
 
     for (let i = 0; i < runs.length; i++) {
       const barProg = easeOutCubic((waveSweep * 1.15 - (i / runs.length)) * 6.5);
@@ -1469,6 +1715,32 @@ function drawHistoricFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
         ctx.fillText(String(r.startYear), bx - 10, baseY + 24);
       }
     }
+
+    // Vertical dashed divider marking obsCutoff (Observed windows vs Circularly Wrapped sequences)
+    const cutoffIdx = runs.findIndex((r) => r.startYear > obsCutoff);
+    if (cutoffIdx > 0 && cutoffIdx < runs.length) {
+      const cutX = left + cutoffIdx * bw;
+      ctx.save();
+      ctx.strokeStyle = PAL.gold;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(cutX, plotTop - 4);
+      ctx.lineTo(cutX, baseY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const lblTxt = `Observed ≤ ${obsCutoff} | Wrapped →`;
+      ctx.font = 'bold 13px Consolas, monospace';
+      const lblW = ctx.measureText(lblTxt).width + 18;
+      const lblX = Math.max(left + 4, Math.min(right - lblW - 4, cutX - lblW / 2));
+      drawRoundedRect(ctx, lblX, plotTop - 2, lblW, 24, 6, 'rgba(11, 17, 32, 0.92)', PAL.gold, 1.3);
+      ctx.fillStyle = PAL.goldLight;
+      ctx.textAlign = 'center';
+      ctx.fillText(lblTxt, lblX + lblW / 2, plotTop + 14);
+      ctx.textAlign = 'left';
+      ctx.restore();
+    }
+
     ctx.strokeStyle = '#64748B';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1476,12 +1748,13 @@ function drawHistoricFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCh
     ctx.lineTo(right, baseY);
     ctx.stroke();
   });
+  drawTakeawayBanner(ctx, chapter.takeaway);
 }
 
-function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const pcts = plan.telemetry.mcAgePercentiles;
   const proj = plan.telemetry.projections;
@@ -1600,7 +1873,18 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
   }
   ctx.stroke();
 
-  if (p > 0.65) {
+  // X-axis age labels (dual-partner ages for couples)
+  const fanStep = Math.max(5, Math.round((maxA - minA) / 9));
+  for (let a = minA; a <= maxA; a += fanStep) {
+    ctx.font = '17px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(fmtDualAge(plan, a), gx(a) - 24, bottom + 34);
+  }
+
+  const termAlpha = easeOutCubic((p - 0.62) * 3.5);
+  if (termAlpha > 0.02) {
+    ctx.save();
+    ctx.globalAlpha = termAlpha;
     drawRoundedRect(ctx, 215, 225, 580, 122, 16, 'rgba(15, 26, 48, 0.94)', PAL.gold, 2);
     ctx.font = 'bold 18px Consolas, monospace';
     ctx.fillStyle = PAL.gold;
@@ -1608,6 +1892,7 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
     ctx.font = 'bold 26px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.text;
     ctx.fillText(`MC Median: ${fmtGbp(plan.telemetry.endRealMcP50)}  |  Determ: ${fmtGbp(plan.telemetry.endRealDeterministic)}`, 242, 310);
+    ctx.restore();
   }
 
   ([
@@ -1623,10 +1908,10 @@ function drawFanFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter
   });
 }
 
-function drawOptimiserFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawOptimiserFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const t = plan.telemetry;
   const opt = t.optimiser;
@@ -1713,10 +1998,10 @@ function drawOptimiserFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryC
   });
 }
 
-function drawStreamgraphFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawStreamgraphFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const rows = plan.telemetry.streamgraphRows;
   drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
@@ -1795,32 +2080,8 @@ function drawStreamgraphFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   }
   ctx.restore();
 
-  // Milestone vertical markers (Pension Access & State Pension)
-  const milestones: Array<[number, string, string]> = [
-    [plan.telemetry.pensionAccessAge, `Pension Access (Age ${plan.telemetry.pensionAccessAge})`, PAL.violet],
-    [plan.telemetry.statePensionAge, `State Pension (Age ${plan.telemetry.statePensionAge})`, PAL.emerald],
-  ];
-  milestones.forEach(([mAge, mLbl, mCol]) => {
-    if (mAge >= minA && mAge <= maxA) {
-      const mx = gx(mAge);
-      ctx.save();
-      ctx.strokeStyle = mCol;
-      ctx.lineWidth = 2.5;
-      ctx.setLineDash([7, 5]);
-      ctx.beginPath();
-      ctx.moveTo(mx, top);
-      ctx.lineTo(mx, bottom);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      drawRoundedRect(ctx, mx - 108, top + 6, 216, 30, 8, 'rgba(11,17,32,0.9)', mCol, 1.5);
-      ctx.font = 'bold 15px Consolas, monospace';
-      ctx.fillStyle = mCol;
-      ctx.textAlign = 'center';
-      ctx.fillText(mLbl, mx, top + 26);
-      ctx.textAlign = 'left';
-      ctx.restore();
-    }
-  });
+  // Milestone vertical markers (auto-staggered Primary & Partner Pension Access & State Pension)
+  drawStaggeredMilestones(ctx, plan, minA, maxA, left, right, top, bottom, gx, false);
 
   // X-axis age labels
   const step = Math.max(5, Math.round((maxA - minA) / 9));
@@ -1831,10 +2092,10 @@ function drawStreamgraphFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   }
 }
 
-function drawConsumptionMixFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawConsumptionMixFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const mix = plan.telemetry.consumptionMix;
   const sweep = easeOutCubic(Math.min(1, p * 1.35));
@@ -1917,10 +2178,10 @@ function drawConsumptionMixFrame(ctx: CanvasRenderingContext2D, chapter: Documen
   if (taxW > 0) drawRoundedRect(ctx, 824 + 984 - taxW, splitY + 16, taxW, 34, 8, PAL.rose);
 }
 
-function drawSankeyFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawSankeyFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const timeline = plan.telemetry.sankeyTimeline;
   drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
@@ -2001,11 +2262,15 @@ function drawSankeyFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
   const flowReveal = easeOutCubic(Math.min(1, p * 4.5));
 
   const layoutColumn = (items: Array<{ label: string; amount: number; color: string }>) => {
-    const gap = 18;
+    const gap = items.length >= 5 ? 14 : 18;
     const usableH = availH - Math.max(0, items.length - 1) * gap;
+    const minNodeH = Math.min(26, Math.max(14, Math.floor(usableH / Math.max(1, items.length * 1.4))));
+    const rawHeights = items.map((it) => Math.max(minNodeH, (it.amount / totalFlow) * usableH));
+    const sumH = rawHeights.reduce((a, b) => a + b, 0);
+    const scale = sumH > usableH && sumH > 0 ? usableH / sumH : 1;
     let curY = topY;
-    return items.map((it) => {
-      const h = Math.max(26, (it.amount / totalFlow) * usableH);
+    return items.map((it, i) => {
+      const h = rawHeights[i] * scale;
       const node = { ...it, y: curY, h };
       curY += h + gap;
       return node;
@@ -2105,10 +2370,10 @@ function drawSankeyFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
   });
 }
 
-function drawPotBalancesFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawPotBalancesFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const rows = plan.telemetry.potBalanceRows;
   drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
@@ -2195,32 +2460,7 @@ function drawPotBalancesFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   ctx.stroke();
   ctx.restore();
 
-  const milestones: Array<[number, string, string]> = [
-    [plan.telemetry.retirementAge, `Retire (${plan.telemetry.retirementAge})`, PAL.gold],
-    [plan.telemetry.pensionAccessAge, `Pension (${plan.telemetry.pensionAccessAge})`, PAL.violet],
-    [plan.telemetry.statePensionAge, `State Pension (${plan.telemetry.statePensionAge})`, PAL.emerald],
-  ];
-  milestones.forEach(([mAge, mLbl, mCol]) => {
-    if (mAge >= minA && mAge <= maxA) {
-      const mx = gx(mAge);
-      ctx.save();
-      ctx.strokeStyle = mCol;
-      ctx.lineWidth = 2;
-      ctx.setLineDash([6, 5]);
-      ctx.beginPath();
-      ctx.moveTo(mx, top);
-      ctx.lineTo(mx, bottom);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      drawRoundedRect(ctx, mx - 82, top + 6, 164, 28, 7, 'rgba(11,17,32,0.92)', mCol, 1.5);
-      ctx.font = 'bold 14px Consolas, monospace';
-      ctx.fillStyle = mCol;
-      ctx.textAlign = 'center';
-      ctx.fillText(mLbl, mx, top + 25);
-      ctx.textAlign = 'left';
-      ctx.restore();
-    }
-  });
+  drawStaggeredMilestones(ctx, plan, minA, maxA, left, right, top, bottom, gx, true);
 
   const endRow = rows[rows.length - 1];
   if (p > 0.55) {
@@ -2244,19 +2484,19 @@ function drawPotBalancesFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   }
 }
 
-function drawP50SpendingFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawP50SpendingFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const rows = plan.telemetry.spendingFanRows;
-  drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
+  drawRoundedRect(ctx, 72, 185, 1776, 705, 18, PAL.card, PAL.border, 2);
   if (!rows.length) return;
 
   const left = 185;
   const right = 1800;
   const top = 265;
-  const bottom = 835;
+  const bottom = 800;
   const minA = rows[0].age;
   const maxA = rows[rows.length - 1].age;
   const maxY = Math.max(25_000, ...rows.map((r) => Math.max(r.p90, r.target))) * 1.15;
@@ -2378,23 +2618,24 @@ function drawP50SpendingFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
     ['P10–P90 Band', PAL.indigo, 1185],
     ['Essential Floor', PAL.rose, 1450],
   ] as const).forEach(([lbl, col, x]) => {
-    drawRoundedRect(ctx, x, 892, 28, 14, 4, col);
+    drawRoundedRect(ctx, x, 862, 28, 14, 4, col);
     ctx.font = '19px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = PAL.text;
-    ctx.fillText(lbl, x + 38, 905);
+    ctx.fillText(lbl, x + 38, 875);
   });
+  drawTakeawayBanner(ctx, chapter.takeaway);
 }
 
-function drawSurvivorIhtFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawSurvivorIhtFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const data = plan.telemetry.survivorIhtData;
   const iht = data.iht;
 
   // Left Panel: First-Death Survivor Stress ("The Widow's Tax Trap")
-  drawRoundedRect(ctx, 72, 185, 860, 755, 18, PAL.card, PAL.border, 2);
+  drawRoundedRect(ctx, 72, 185, 860, 705, 18, PAL.card, PAL.border, 2);
   ctx.font = 'bold 23px "Segoe UI", system-ui, sans-serif';
   ctx.fillStyle = PAL.text;
   ctx.fillText(
@@ -2407,30 +2648,30 @@ function drawSurvivorIhtFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
     const scenarios = data.survivorScenarios.slice(0, 4);
     scenarios.forEach((sc, idx) => {
       const ep = easeOutCubic((p - idx * 0.08) * 2.8);
-      const sy = 276 + idx * 158 + (1 - ep) * 18;
+      const sy = 270 + idx * 146 + (1 - ep) * 18;
       const col = sc.isSolvent ? PAL.emerald : PAL.rose;
-      drawRoundedRect(ctx, 108, sy, 788, 138, 14, '#0F182D', col, 1.8);
+      drawRoundedRect(ctx, 108, sy, 788, 128, 14, '#0F182D', col, 1.8);
 
       ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = PAL.text;
-      ctx.fillText(sc.label.slice(0, 44), 134, sy + 38);
+      ctx.fillText(sc.label.slice(0, 44), 134, sy + 34);
 
-      drawRoundedRect(ctx, 724, sy + 14, 150, 32, 8, sc.isSolvent ? 'rgba(16,185,129,0.18)' : 'rgba(244,63,94,0.20)', col, 1.5);
+      drawRoundedRect(ctx, 724, sy + 12, 150, 32, 8, sc.isSolvent ? 'rgba(16,185,129,0.18)' : 'rgba(244,63,94,0.20)', col, 1.5);
       ctx.font = 'bold 15px Consolas, monospace';
       ctx.fillStyle = col;
       ctx.textAlign = 'center';
-      ctx.fillText(sc.isSolvent ? '100% SOLVENT' : `SHORTFALL ${sc.firstShortfallAge ?? ''}`, 799, sy + 35);
+      ctx.fillText(sc.isSolvent ? '100% SOLVENT' : `SHORTFALL ${sc.firstShortfallAge ?? ''}`, 799, sy + 33);
       ctx.textAlign = 'left';
 
       ctx.font = 'bold 22px Consolas, monospace';
       ctx.fillStyle = PAL.sky;
-      ctx.fillText(`End Real: ${fmtGbp(sc.finalRealWealth)}`, 134, sy + 82);
+      ctx.fillText(`End Real: ${fmtGbp(sc.finalRealWealth)}`, 134, sy + 76);
       ctx.font = '18px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = PAL.muted;
       ctx.fillText(
         `Lost Guaranteed: ${fmtGbp(sc.lostGuaranteedIncomeAnnual)}/yr  ·  Extra Single-Allowance Tax: ${sc.lifetimeTaxDeltaReal > 0 ? '+' : ''}${fmtGbp(sc.lifetimeTaxDeltaReal)}`,
         134,
-        sy + 116,
+        sy + 108,
         740
       );
     });
@@ -2447,7 +2688,7 @@ function drawSurvivorIhtFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   }
 
   // Right Panel: Post-April 2027 Estate & IHT Waterfall (Age Horizon — Nominal & Real)
-  drawRoundedRect(ctx, 964, 185, 884, 710, 18, PAL.card, PAL.border, 2);
+  drawRoundedRect(ctx, 964, 185, 884, 705, 18, PAL.card, PAL.border, 2);
   ctx.font = 'bold 22px "Segoe UI", system-ui, sans-serif';
   ctx.fillStyle = PAL.text;
   ctx.fillText(`POST-APRIL 2027 ESTATE & IHT (AGE ${iht.horizonAge})`, 1000, 232);
@@ -2489,10 +2730,10 @@ function drawSurvivorIhtFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   drawTakeawayBanner(ctx, chapter.takeaway);
 }
 
-function drawRoadmapFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawRoadmapFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const items = plan.telemetry.actionRoadmap.slice(0, 8);
   drawRoundedRect(ctx, 72, 185, 1776, 710, 18, PAL.card, PAL.border, 2);
@@ -2558,10 +2799,10 @@ function drawRoadmapFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryCha
   drawTakeawayBanner(ctx, chapter.takeaway);
 }
 
-function drawStartingAssetsFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawStartingAssetsFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const t = plan.telemetry;
   const sa = t.startingAssetBreakdown;
@@ -2646,10 +2887,10 @@ function drawStartingAssetsFrame(ctx: CanvasRenderingContext2D, chapter: Documen
   });
 }
 
-function drawTaxLsaFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawTaxLsaFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const tx = plan.telemetry.taxLsaData;
   const rows = tx.annualRows;
@@ -2699,9 +2940,26 @@ function drawTaxLsaFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
       if (i % 8 === 0 || i === rows.length - 1) {
         ctx.font = '15px "Segoe UI", system-ui, sans-serif';
         ctx.fillStyle = PAL.muted;
-        ctx.fillText(`${r.age}`, bx, bottom + 28);
+        ctx.textAlign = 'center';
+        ctx.fillText(fmtDualAge(plan, r.age), bx + bw / 2, bottom + 28);
+        ctx.textAlign = 'left';
       }
     }
+
+    // 3-dot legend for tax rate bands
+    ([
+      ['Zero Tax', PAL.emerald, 165],
+      ['Basic Rate', PAL.sky, 345],
+      ['Higher Rate', PAL.rose, 535],
+    ] as const).forEach(([lbl, col, lx]) => {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(lx, 906, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = 'bold 16px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PAL.text;
+      ctx.fillText(lbl, lx + 16, 912);
+    });
   }
 
   // Right Panel: HMRC Lump Sum Allowance (£268,275) Gauge
@@ -2735,10 +2993,10 @@ function drawTaxLsaFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChap
   });
 }
 
-function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const sens = plan.telemetry.sensitivityData;
   drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
@@ -2940,21 +3198,21 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   drawTakeawayBanner(ctx, chapter.takeaway);
 }
 
-function drawRetirementAgeLeverFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+function drawRetirementAgeLeverFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number, chapterMeta?: ChapterProgressMeta) {
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, 1920, 1080);
-  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus, chapterMeta);
 
   const rows = plan.telemetry.retirementAgeLeverRows || [];
-  drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
+  drawRoundedRect(ctx, 72, 185, 1776, 705, 18, PAL.card, PAL.border, 2);
   if (!rows.length) return;
 
   const n = rows.length;
   const padX = 104;
   const gap = 24;
   const cardW = Math.floor((1712 - gap * (n - 1)) / n);
-  const cardTop = 218;
-  const cardH = 682;
+  const cardTop = 208;
+  const cardH = 668;
   const maxEndReal = Math.max(250_000, ...rows.map((r) => Math.max(r.endRealDeterministic, r.endRealMcP50)));
 
   rows.forEach((r, idx) => {
@@ -3051,16 +3309,16 @@ function drawRetirementAgeLeverFrame(ctx: CanvasRenderingContext2D, chapter: Doc
 
     ctx.font = '16px Consolas, monospace';
     ctx.fillStyle = PAL.muted;
-    ctx.fillText(`MC P50: ${fmtGbp(r.endRealMcP50)}`, cx + 22, cy + 622);
+    ctx.fillText(`MC P50: ${fmtGbp(r.endRealMcP50)}`, cx + 22, cy + 616);
     if (!r.isBaseline) {
       const wSign = r.deltaEndReal >= 0 ? '+' : '';
       ctx.font = 'bold 16px Consolas, monospace';
       ctx.fillStyle = r.deltaEndReal >= 0 ? PAL.emerald : PAL.rose;
-      ctx.fillText(`vs Base: ${wSign}${fmtGbp(r.deltaEndReal)}`, cx + 22, cy + 652);
+      ctx.fillText(`vs Base: ${wSign}${fmtGbp(r.deltaEndReal)}`, cx + 22, cy + 644);
     } else {
       ctx.font = 'bold 16px Consolas, monospace';
       ctx.fillStyle = PAL.gold;
-      ctx.fillText('Active Plan Baseline', cx + 22, cy + 652);
+      ctx.fillText('Active Plan Baseline', cx + 22, cy + 644);
     }
     ctx.restore();
   });
@@ -3116,6 +3374,22 @@ function storeTtsCache(key: string, bytes: ArrayBuffer) {
   }
   ttsAudioBytesCache.set(key, bytes);
   ttsAudioCacheBytes += bytes.byteLength;
+}
+
+export function clearDocumentaryTtsCache(): void {
+  ttsAudioBytesCache.clear();
+  ttsAudioCacheBytes = 0;
+  openTtsIdb()
+    .then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(TTS_IDB_STORE, 'readwrite');
+        tx.objectStore(TTS_IDB_STORE).clear();
+      } catch {
+        // ignore
+      }
+    })
+    .catch(() => {});
 }
 
 // Persistent IndexedDB cache for synthesised TTS audio (40 MB LRU) — survives page reloads & resolution switches
@@ -3271,20 +3545,131 @@ const STATIC_CHART_THRESHOLD: Partial<Record<DocumentaryChapter['kind'], number>
   chart_dashboard: 0.60,
   chart_bridge: 0.78,
   chart_optimiser: 0.66,
-  chart_streamgraph: 0.76,
+  chart_streamgraph: 0.86,
   chart_consumption_mix: 0.68,
-  chart_pot_balances: 0.78,
+  chart_pot_balances: 0.86,
   chart_tax_lsa: 0.75,
-  chart_swr: 0.78,
-  chart_p50_spending: 0.78,
+  chart_swr: 0.82,
+  chart_p50_spending: 0.86,
   chart_severity: 0.66,
   chart_historic: 0.80,
   chart_retirement_age_lever: 0.72,
-  chart_fan: 0.80,
+  chart_fan: 0.86,
   chart_survivor_iht: 0.72,
   chart_roadmap: 0.70,
   disclaimer: 0.50,
 };
+
+function renderChapterFrame(
+  ctx: CanvasRenderingContext2D,
+  chapter: DocumentaryChapter,
+  plan: DocumentaryPlan,
+  images: Partial<Record<DocumentaryImageKey, SceneSurface>>,
+  localProg: number,
+  globalProg: number,
+  chapterMeta?: ChapterProgressMeta
+) {
+  if (chapter.kind === 'scene' || chapter.kind === 'scene_closing') {
+    drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_starting_assets') {
+    drawStartingAssetsFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_dashboard') {
+    drawDashboardFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_bridge') {
+    drawBridgeFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_optimiser') {
+    drawOptimiserFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_streamgraph') {
+    drawStreamgraphFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_consumption_mix') {
+    drawConsumptionMixFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_sankey') {
+    drawSankeyFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_pot_balances') {
+    drawPotBalancesFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_tax_lsa') {
+    drawTaxLsaFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_swr') {
+    drawSwrFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_p50_spending') {
+    drawP50SpendingFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_severity') {
+    drawSeverityFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_historic') {
+    drawHistoricFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_sensitivity') {
+    drawSensitivityFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_retirement_age_lever') {
+    drawRetirementAgeLeverFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_fan') {
+    drawFanFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_survivor_iht') {
+    drawSurvivorIhtFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'chart_roadmap') {
+    drawRoadmapFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  } else if (chapter.kind === 'disclaimer') {
+    drawDisclaimerFrame(ctx, chapter, plan, localProg, globalProg, chapterMeta);
+  }
+}
+
+export async function renderChapterPreviewDataUrl(
+  plan: DocumentaryPlan,
+  chapterId: string,
+  includeSubtitles = false
+): Promise<string> {
+  const chIdx = plan.chapters.findIndex((c) => c.id === chapterId);
+  const idx = chIdx >= 0 ? chIdx : 0;
+  const chapter = plan.chapters[idx];
+  if (!chapter) return '';
+
+  const needsImages = chapter.kind === 'scene' || chapter.kind === 'scene_closing';
+  const images = needsImages ? await preloadImages() : {};
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1280;
+  canvas.height = 720;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) {
+    canvas.width = 0;
+    canvas.height = 0;
+    return '';
+  }
+
+  try {
+    const boundaryRatios = computeChapterBoundaryRatios(plan.chapters);
+    const totalDur = Math.max(0.1, plan.chapters.reduce((s, c) => s + Math.max(0.1, c.durationSec), 0));
+    const priorDur = plan.chapters.slice(0, idx).reduce((s, c) => s + Math.max(0.1, c.durationSec), 0);
+    const p = 0.85;
+    const globalProg = clamp01((priorDur + chapter.durationSec * p) / totalDur);
+    const chapterMeta: ChapterProgressMeta = {
+      chapterIndex: idx,
+      totalChapters: plan.chapters.length,
+      boundaryRatios,
+    };
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.scale(1280 / 1920, 720 / 1080);
+    renderChapterFrame(ctx, chapter, plan, images, p, globalProg, chapterMeta);
+    if (includeSubtitles && chapter.captionLines.length > 0) {
+      const cues = buildChapterCaptionCues(chapter.captionLines, chapter.durationSec, 0.5, null);
+      drawSubtitles(ctx, cues, chapter.durationSec * p);
+    }
+    ctx.restore();
+
+    return canvas.toDataURL('image/jpeg', 0.9);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    Object.values(images).forEach((surf) => {
+      if (surf instanceof HTMLCanvasElement) {
+        surf.width = 0;
+        surf.height = 0;
+      }
+    });
+  }
+}
 
 async function synthesizeViaBrowserWasmTts(
   audioCtx: AudioContext,
@@ -3455,12 +3840,12 @@ async function fetchChapterVoiceBuffers(
     const voice = ch.voiceRole === 'analyst' ? 'en-GB-SoniaNeural' : 'en-GB-RyanNeural';
     const rate = ch.voiceRole === 'analyst' ? '-2%' : '-4%';
     const spoken = formatTextForSpeech(ch.narrationText);
-    const apiCacheKey = `api:${voice}:${rate}:${spoken}`;
-    let cachedApi = getTtsCacheEntry(apiCacheKey);
+    const cacheKey = getTtsCacheKey(ch, leadVoiceId, analystVoiceId);
+    let cachedApi = getTtsCacheEntry(cacheKey);
     if (!cachedApi) {
-      const idbApi = await idbGetTts(apiCacheKey);
+      const idbApi = await idbGetTts(cacheKey);
       if (idbApi) {
-        storeTtsCache(apiCacheKey, idbApi);
+        storeTtsCache(cacheKey, idbApi);
         cachedApi = idbApi;
       }
     }
@@ -3468,7 +3853,7 @@ async function fetchChapterVoiceBuffers(
       try {
         return await audioCtx.decodeAudioData(cachedApi.slice(0));
       } catch {
-        deleteTtsCacheEntry(apiCacheKey);
+        deleteTtsCacheEntry(cacheKey);
       }
     }
 
@@ -3489,8 +3874,8 @@ async function fetchChapterVoiceBuffers(
         const ctype = resp.headers.get('content-type') || '';
         if (!ctype.includes('audio/')) return null;
         const arrBuf = await resp.arrayBuffer();
-        storeTtsCache(apiCacheKey, arrBuf);
-        idbPutTts(apiCacheKey, arrBuf).catch(() => {});
+        storeTtsCache(cacheKey, arrBuf);
+        idbPutTts(cacheKey, arrBuf).catch(() => {});
         return await audioCtx.decodeAudioData(arrBuf.slice(0));
       } catch (err) {
         if (signal?.aborted || (err as Error)?.name === 'AbortError') throw err;
@@ -3547,6 +3932,100 @@ async function fetchChapterVoiceBuffers(
   return synthesizeViaBrowserWasmTts(audioCtx, chapters, leadVoiceId, analystVoiceId, signal, onProgress);
 }
 
+function normalizeAudioBufferRms(
+  buf: AudioBuffer,
+  targetRmsDb = -18,
+  peakLimitDb = -1
+): AudioBuffer {
+  const numChannels = buf.numberOfChannels;
+  if (numChannels === 0 || buf.length === 0) return buf;
+
+  let sumSq = 0;
+  let activeSamples = 0;
+  const silenceFloor = 0.004;
+  for (let c = 0; c < numChannels; c++) {
+    const data = buf.getChannelData(c);
+    for (let i = 0; i < data.length; i++) {
+      const s = data[i];
+      if (Math.abs(s) > silenceFloor) {
+        sumSq += s * s;
+        activeSamples++;
+      }
+    }
+  }
+  if (activeSamples < 64) return buf;
+
+  const currentRms = Math.sqrt(sumSq / activeSamples);
+  if (!Number.isFinite(currentRms) || currentRms <= 1e-6) return buf;
+
+  const targetRms = Math.pow(10, targetRmsDb / 20);
+  const peakLimit = Math.pow(10, peakLimitDb / 20);
+  const gain = Math.min(4.0, Math.max(0.25, targetRms / currentRms));
+  const softKneeStart = peakLimit * 0.88;
+  const kneeRange = Math.max(1e-4, peakLimit - softKneeStart);
+
+  for (let c = 0; c < numChannels; c++) {
+    const data = buf.getChannelData(c);
+    for (let i = 0; i < data.length; i++) {
+      let v = data[i] * gain;
+      const av = Math.abs(v);
+      if (av > softKneeStart) {
+        const excess = (av - softKneeStart) / kneeRange;
+        v = Math.sign(v) * (softKneeStart + kneeRange * Math.tanh(excess));
+      }
+      data[i] = Math.max(-peakLimit, Math.min(peakLimit, v));
+    }
+  }
+  return buf;
+}
+
+export async function auditionDocumentaryVoice(
+  voiceId: string,
+  role: 'lead' | 'analyst'
+): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return;
+
+  const audioCtx = new AudioCtx();
+  try {
+    if (audioCtx.state === 'suspended') {
+      await audioCtx.resume().catch(() => {});
+    }
+    const sampleText =
+      role === 'analyst'
+        ? 'Under dynamic guardrails, your tax-free ISA and pension drawdown sequence keeps effective UK tax firmly under control.'
+        : 'Good evening. Your UK retirement plan has been stress-tested across ten thousand market paths and seventy-five years of history.';
+    const sampleChapter: DocumentaryChapter = {
+      id: `audition_${role}_${voiceId}`,
+      kind: 'scene',
+      chapterLabel: 'VOICE AUDITION',
+      title: 'Voice Audition',
+      subtitle: '',
+      voiceRole: role,
+      narrationText: sampleText,
+      captionLines: [sampleText],
+      durationSec: 6,
+    };
+    const leadId = (role === 'lead' ? voiceId : 'en_US-hfc_male-medium') as DocumentaryLeadVoiceId;
+    const analystId = (role === 'analyst' ? voiceId : 'en_GB-cori-medium') as DocumentaryAnalystVoiceId;
+    const [buf] = await fetchChapterVoiceBuffers(audioCtx, [sampleChapter], leadId, analystId);
+    if (!buf) return;
+    normalizeAudioBufferRms(buf);
+    await new Promise<void>((resolve) => {
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(audioCtx.destination);
+      src.onended = () => resolve();
+      src.start();
+    });
+  } finally {
+    if (audioCtx.state !== 'closed') {
+      audioCtx.close().catch(() => {});
+    }
+  }
+}
+
 function buildMasterWebAudioTrack(
   audioCtx: AudioContext,
   totalDurationSec: number,
@@ -3562,12 +4041,41 @@ function buildMasterWebAudioTrack(
 
   if (includeAmbientScore) {
     const master = audioCtx.createGain();
-    const scoreGain = hasAnyVoice ? 0.065 : 0.14;
+    const swellGain = hasAnyVoice ? 0.125 : 0.14;
+    const duckGain = 0.042;
     master.gain.setValueAtTime(0.001, baseTime);
-    master.gain.linearRampToValueAtTime(scoreGain, baseTime + 2.0);
-    master.gain.setValueAtTime(scoreGain, baseTime + Math.max(2.5, totalDurationSec - 2.5));
+    master.gain.linearRampToValueAtTime(swellGain, baseTime + Math.min(1.5, totalDurationSec * 0.15));
+    let lastDuckOutSec = 0;
+    if (hasAnyVoice) {
+      for (const item of voiceTimeline) {
+        if (!item.buffer) continue;
+        const duckIn = Math.max(0.15, item.startSec - 0.28);
+        const duckOut = Math.min(totalDurationSec - 0.45, item.startSec + item.buffer.duration + 0.10);
+        if (duckOut > duckIn + 0.2) {
+          master.gain.setValueAtTime(swellGain, baseTime + duckIn);
+          master.gain.linearRampToValueAtTime(duckGain, baseTime + duckIn + 0.26);
+          master.gain.setValueAtTime(duckGain, baseTime + duckOut);
+          const recoverAt = Math.min(totalDurationSec - 0.2, duckOut + 0.35);
+          if (recoverAt > duckOut && totalDurationSec - duckOut > 1.2) {
+            master.gain.linearRampToValueAtTime(swellGain, baseTime + recoverAt);
+          }
+          lastDuckOutSec = Math.max(lastDuckOutSec, duckOut);
+        }
+      }
+    }
+    if (!hasAnyVoice) {
+      master.gain.setValueAtTime(swellGain, baseTime + Math.max(2.2, totalDurationSec - 1.8));
+    } else if (lastDuckOutSec > 0) {
+      master.gain.setValueAtTime(duckGain, baseTime + Math.max(lastDuckOutSec, totalDurationSec - 0.45));
+    }
     master.gain.linearRampToValueAtTime(0.001, baseTime + totalDurationSec);
     master.connect(dest);
+
+    const padFilter = audioCtx.createBiquadFilter();
+    padFilter.type = 'lowpass';
+    padFilter.frequency.setValueAtTime(760, baseTime);
+    padFilter.Q.setValueAtTime(0.7, baseTime);
+    padFilter.connect(master);
 
     const chords = [
       [146.83, 220.0, 277.18, 369.99],
@@ -3583,23 +4091,30 @@ function buildMasterWebAudioTrack(
       chord.forEach((freq) => {
         const osc = audioCtx.createOscillator();
         const g = audioCtx.createGain();
-        osc.type = 'sine';
+        osc.type = 'triangle';
         osc.frequency.setValueAtTime(freq, start);
         g.gain.setValueAtTime(0.001, start);
-        g.gain.linearRampToValueAtTime(0.18, start + 1.4);
+        g.gain.linearRampToValueAtTime(0.14, start + 1.4);
         g.gain.linearRampToValueAtTime(0.001, start + barSec);
         osc.connect(g);
-        g.connect(master);
+        g.connect(padFilter);
         osc.start(start);
         osc.stop(start + barSec + 0.05);
       });
     }
   }
 
-  // Schedule decoded neural British voice commentary directly into the recorded MediaStream
+  // Schedule decoded neural British voice commentary directly into the recorded MediaStream via gentle dynamics compressor
   const voiceGain = audioCtx.createGain();
   voiceGain.gain.setValueAtTime(0.95, baseTime);
-  voiceGain.connect(dest);
+  const compressor = audioCtx.createDynamicsCompressor();
+  compressor.threshold.setValueAtTime(-18, baseTime);
+  compressor.knee.setValueAtTime(12, baseTime);
+  compressor.ratio.setValueAtTime(3, baseTime);
+  compressor.attack.setValueAtTime(0.005, baseTime);
+  compressor.release.setValueAtTime(0.15, baseTime);
+  voiceGain.connect(compressor);
+  compressor.connect(dest);
   for (const item of voiceTimeline) {
     if (!item.buffer) continue;
     const src = audioCtx.createBufferSource();
@@ -3624,7 +4139,8 @@ async function renderOfflineMasterAudio(
   totalDurationSec: number,
   includeAmbientScore: boolean,
   voiceTimeline: Array<{ startSec: number; buffer: AudioBuffer | null }>,
-  sampleRate: 32000 | 44100 | 48000 = 44100
+  sampleRate: 32000 | 44100 | 48000 = 48000,
+  chapterStartsSec: number[] = []
 ): Promise<AudioBuffer | null> {
   if (typeof OfflineAudioContext === 'undefined') return null;
   const hasAnyVoice = voiceTimeline.some((v) => v.buffer !== null);
@@ -3666,37 +4182,123 @@ async function renderOfflineMasterAudio(
     master.gain.linearRampToValueAtTime(0.001, totalDurationSec);
     master.connect(offline.destination);
 
-    const chords = [
-      [146.83, 220.0, 277.18, 369.99],
-      [123.47, 185.0, 220.0, 293.66],
-      [98.0, 196.0, 246.94, 369.99],
-      [110.0, 164.81, 220.0, 277.18],
+    // Warm low-passed triangle pad bus + slow harmonic variation across documentary acts
+    const padFilter = offline.createBiquadFilter();
+    padFilter.type = 'lowpass';
+    padFilter.frequency.setValueAtTime(740, 0);
+    padFilter.Q.setValueAtTime(0.75, 0);
+    padFilter.connect(master);
+
+    const bassFilter = offline.createBiquadFilter();
+    bassFilter.type = 'lowpass';
+    bassFilter.frequency.setValueAtTime(240, 0);
+    bassFilter.connect(master);
+
+    const actProgressions: number[][][] = [
+      // Act 1: Warm D Major cinematic opening (Dmaj7 - Bm7 - Gmaj7 - A6)
+      [
+        [146.83, 220.0, 277.18, 369.99],
+        [123.47, 185.0, 220.0, 293.66],
+        [98.0, 196.0, 246.94, 369.99],
+        [110.0, 164.81, 220.0, 277.18],
+      ],
+      // Act 2: Reflective analytical movement (Bm9 - Gmaj7 - Dadd9 - Asus4)
+      [
+        [123.47, 185.0, 277.18, 293.66],
+        [98.0, 146.83, 246.94, 369.99],
+        [146.83, 220.0, 329.63, 369.99],
+        [110.0, 146.83, 220.0, 329.63],
+      ],
+      // Act 3: Stress-test tension & resolution (Em7 - Gmaj7 - F#m7 - A7sus4)
+      [
+        [164.81, 196.0, 246.94, 293.66],
+        [98.0, 196.0, 246.94, 369.99],
+        [185.0, 220.0, 277.18, 329.63],
+        [110.0, 164.81, 196.0, 293.66],
+      ],
+      // Act 4: Horizon uplift (Dmaj9 - F#m7 - Gmaj9 - Dmaj7)
+      [
+        [146.83, 220.0, 277.18, 329.63],
+        [185.0, 220.0, 277.18, 369.99],
+        [98.0, 146.83, 220.0, 246.94],
+        [146.83, 220.0, 277.18, 369.99],
+      ],
     ];
+
     const barSec = 6.0;
     const bars = Math.ceil(totalDurationSec / barSec);
     for (let b = 0; b < bars; b++) {
       const start = b * barSec;
-      const chord = chords[b % chords.length];
-      chord.forEach((freq) => {
+      const actIdx = Math.floor(b / 4) % actProgressions.length;
+      const chord = actProgressions[actIdx][b % 4];
+      const rootFreq = chord[0];
+
+      // 1. Warm low-passed triangle pad chord voicing
+      chord.forEach((freq, noteIdx) => {
         const osc = offline.createOscillator();
         const g = offline.createGain();
-        osc.type = 'sine';
+        osc.type = 'triangle';
+        // Subtle detune on upper voices for lush stereo warmth
         osc.frequency.setValueAtTime(freq, start);
+        osc.detune.setValueAtTime(noteIdx % 2 === 0 ? -3.5 : 3.5, start);
         g.gain.setValueAtTime(0.001, start);
-        g.gain.linearRampToValueAtTime(0.18, start + 1.4);
+        g.gain.linearRampToValueAtTime(0.13, start + 1.5);
+        g.gain.setValueAtTime(0.12, start + barSec - 1.6);
         g.gain.linearRampToValueAtTime(0.001, start + barSec);
         osc.connect(g);
-        g.connect(master);
+        g.connect(padFilter);
         osc.start(start);
         osc.stop(start + barSec + 0.05);
       });
+
+      // 2. Soft octave bass root foundation
+      const bassOsc = offline.createOscillator();
+      const bassGain = offline.createGain();
+      bassOsc.type = 'sine';
+      bassOsc.frequency.setValueAtTime(Math.max(48, rootFreq * 0.5), start);
+      bassGain.gain.setValueAtTime(0.001, start);
+      bassGain.gain.linearRampToValueAtTime(0.16, start + 1.2);
+      bassGain.gain.linearRampToValueAtTime(0.001, start + barSec);
+      bassOsc.connect(bassGain);
+      bassGain.connect(bassFilter);
+      bassOsc.start(start);
+      bassOsc.stop(start + barSec + 0.05);
     }
+
+    // 3. Subtle harmonic chime swell near chapter transitions
+    const chimeNotes = [587.33, 659.25, 739.99, 880.0];
+    chapterStartsSec.forEach((chStart, idx) => {
+      if (chStart <= 0.5 || chStart >= totalDurationSec - 1.2) return;
+      const t0 = Math.max(0.05, chStart - 0.08);
+      const baseNote = chimeNotes[idx % chimeNotes.length];
+      [baseNote, baseNote * 1.5].forEach((freq, harmonicIdx) => {
+        const osc = offline.createOscillator();
+        const g = offline.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t0);
+        const peak = harmonicIdx === 0 ? 0.048 : 0.022;
+        g.gain.setValueAtTime(0.0005, t0);
+        g.gain.linearRampToValueAtTime(peak, t0 + 0.14);
+        g.gain.exponentialRampToValueAtTime(0.0005, t0 + 1.85);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(t0);
+        osc.stop(t0 + 1.9);
+      });
+    });
   }
 
   if (hasAnyVoice) {
     const voiceGain = offline.createGain();
     voiceGain.gain.setValueAtTime(0.95, 0);
-    voiceGain.connect(offline.destination);
+    const compressor = offline.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-18, 0);
+    compressor.knee.setValueAtTime(12, 0);
+    compressor.ratio.setValueAtTime(3, 0);
+    compressor.attack.setValueAtTime(0.005, 0);
+    compressor.release.setValueAtTime(0.15, 0);
+    voiceGain.connect(compressor);
+    compressor.connect(offline.destination);
     for (const item of voiceTimeline) {
       if (!item.buffer) continue;
       const src = offline.createBufferSource();
@@ -3822,6 +4424,7 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
     prevStaticKey?: string | null
   ) => { reused: boolean; staticReuseKey: string | null };
   preEncodedAudio: PreEncodedAudioTrack | null;
+  chapterBoundaryFrames?: Set<number>;
   hardwareAcceleration?: HardwareAcceleration;
   signal?: AbortSignal;
 }): Promise<Blob | null> {
@@ -3834,13 +4437,14 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
     totalDurationSec,
     renderAt,
     preEncodedAudio,
+    chapterBoundaryFrames,
     hardwareAcceleration = 'no-preference',
     signal,
   } = params;
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
 
   // Probe supported H.264 profile — Level 4.2 (0x2a) supports 1080p@30fps; Level 3.1 (0x1f) supports 720p@30fps
-  const bitrate = bitrateMbps ? Math.round(bitrateMbps * 1_000_000) : (width >= 1920 ? 10_000_000 : 6_000_000);
+  const bitrate = bitrateMbps ? Math.round(bitrateMbps * 1_000_000) : (width >= 1920 ? 5_500_000 : 3_500_000);
   const levelHex = width >= 1920 ? '2a' : '1f';
   const codecCandidates = [
     `avc1.6400${levelHex}`, // High Profile
@@ -3952,7 +4556,8 @@ async function tryEncodeDeterministicWebCodecsMp4(params: {
           prevStaticKey = null;
         }
       }
-      videoEncoder.encode(frame, { keyFrame: f % keyFrameInterval === 0 });
+      const isKeyFrame = f % keyFrameInterval === 0 || Boolean(chapterBoundaryFrames?.has(f));
+      videoEncoder.encode(frame, { keyFrame: isKeyFrame });
       frame.close();
 
       while (videoEncoder.encodeQueueSize > 20) {
@@ -4036,6 +4641,7 @@ export async function exportDocumentaryVideoInBrowser(
         const selectedLeadVoice: DocumentaryLeadVoiceId = options.leadVoiceId || 'en_US-hfc_male-medium';
         const selectedAnalystVoice: DocumentaryAnalystVoiceId = options.analystVoiceId || 'en_GB-cori-medium';
         voiceBuffers = await fetchChapterVoiceBuffers(audioCtx, plan.chapters, selectedLeadVoice, selectedAnalystVoice, signal, onProgress);
+        voiceBuffers = voiceBuffers.map((buf) => (buf ? normalizeAudioBufferRms(buf) : null));
       }
     }
 
@@ -4052,10 +4658,16 @@ export async function exportDocumentaryVideoInBrowser(
     buildChapterCaptionCues(ch.captionLines, ch.durationSec, VOICE_PRE_ROLL_SEC, voiceBuffers[idx])
   );
   const vttSubtitles = buildWebVttSubtitles(syncedChapters, chapterCaptionCues);
+  const chapterTimestampsTxt = buildChapterTimestampsTxt(syncedChapters);
   const totalDurationSec = syncedChapters.reduce((s, c) => s + c.durationSec, 0);
+  const boundaryRatios = computeChapterBoundaryRatios(syncedChapters);
+  const chapterStartsSec: number[] = [];
+  const chapterBoundaryFrames = new Set<number>([0]);
   const voiceTimeline: Array<{ startSec: number; buffer: AudioBuffer | null }> = [];
   let cursorSec = 0;
   syncedChapters.forEach((ch, idx) => {
+    chapterStartsSec.push(cursorSec);
+    chapterBoundaryFrames.add(Math.round(cursorSec * fps));
     voiceTimeline.push({ startSec: cursorSec + VOICE_PRE_ROLL_SEC, buffer: voiceBuffers[idx] });
     cursorSec += ch.durationSec;
   });
@@ -4160,6 +4772,11 @@ export async function exportDocumentaryVideoInBrowser(
     const staticThresh = STATIC_CHART_THRESHOLD[chapter.kind];
     const xfadeElapsed = elapsedSec - chapterTransitionStartSec;
     const inXfade = xfadeElapsed >= 0 && xfadeElapsed < XFADE_SEC;
+    const chapterMeta: ChapterProgressMeta = {
+      chapterIndex: index,
+      totalChapters: syncedChapters.length,
+      boundaryRatios,
+    };
 
     if (staticThresh !== undefined && localProg >= staticThresh && !inXfade && staticChartCtx) {
       const subKey = getActiveSubtitleStateKey(chapterCaptionCues[index] || [], chapterElapsedSec);
@@ -4175,10 +4792,7 @@ export async function exportDocumentaryVideoInBrowser(
           ctx.drawImage(staticChartCanvas, 0, 0);
           ctx.save();
           ctx.scale(scaleFactor, scaleFactor);
-          ctx.fillStyle = '#162036';
-          ctx.fillRect(0, 1072, 1920, 8);
-          ctx.fillStyle = PAL.gold;
-          ctx.fillRect(0, 1072, Math.round(1920 * globalProg), 8);
+          drawBottomProgressBar(ctx, globalProg, boundaryRatios);
           if (includeSubtitles) {
             drawSubtitles(ctx, chapterCaptionCues[index] || [], chapterElapsedSec);
           }
@@ -4192,24 +4806,7 @@ export async function exportDocumentaryVideoInBrowser(
         ctx.imageSmoothingQuality = 'high';
         ctx.scale(scaleFactor, scaleFactor);
         try {
-          if (chapter.kind === 'chart_starting_assets') drawStartingAssetsFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_dashboard') drawDashboardFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_bridge') drawBridgeFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_optimiser') drawOptimiserFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_streamgraph') drawStreamgraphFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_consumption_mix') drawConsumptionMixFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_pot_balances') drawPotBalancesFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_tax_lsa') drawTaxLsaFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_swr') drawSwrFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_p50_spending') drawP50SpendingFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_severity') drawSeverityFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_historic') drawHistoricFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_sensitivity') drawSensitivityFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_retirement_age_lever') drawRetirementAgeLeverFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_fan') drawFanFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_survivor_iht') drawSurvivorIhtFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'chart_roadmap') drawRoadmapFrame(ctx, chapter, plan, 1, globalProg);
-          else if (chapter.kind === 'disclaimer') drawDisclaimerFrame(ctx, chapter, plan, 1, globalProg);
+          renderChapterFrame(ctx, chapter, plan, images, 1, globalProg, chapterMeta);
         } catch (frameErr) {
           console.warn('Documentary static frame cache fallback:', frameErr);
         }
@@ -4230,53 +4827,13 @@ export async function exportDocumentaryVideoInBrowser(
       ctx.imageSmoothingQuality = 'high';
       ctx.scale(scaleFactor, scaleFactor);
       try {
-        if (chapter.kind === 'scene' || chapter.kind === 'scene_closing') {
-          drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg);
-        } else if (chapter.kind === 'chart_starting_assets') {
-          drawStartingAssetsFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_dashboard') {
-          drawDashboardFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_bridge') {
-          drawBridgeFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_optimiser') {
-          drawOptimiserFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_streamgraph') {
-          drawStreamgraphFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_consumption_mix') {
-          drawConsumptionMixFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_sankey') {
-          drawSankeyFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_pot_balances') {
-          drawPotBalancesFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_tax_lsa') {
-          drawTaxLsaFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_swr') {
-          drawSwrFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_p50_spending') {
-          drawP50SpendingFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_severity') {
-          drawSeverityFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_historic') {
-          drawHistoricFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_sensitivity') {
-          drawSensitivityFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_retirement_age_lever') {
-          drawRetirementAgeLeverFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_fan') {
-          drawFanFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_survivor_iht') {
-          drawSurvivorIhtFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'chart_roadmap') {
-          drawRoadmapFrame(ctx, chapter, plan, localProg, globalProg);
-        } else if (chapter.kind === 'disclaimer') {
-          drawDisclaimerFrame(ctx, chapter, plan, localProg, globalProg);
-        }
+        renderChapterFrame(ctx, chapter, plan, images, localProg, globalProg, chapterMeta);
         if (includeSubtitles) {
           drawSubtitles(ctx, chapterCaptionCues[index] || [], chapterElapsedSec);
         }
       } catch (frameErr) {
         console.warn('Documentary frame draw fallback:', frameErr);
-        drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg);
+        drawSceneFrame(ctx, chapter, plan, images, localProg, globalProg, chapterMeta);
       }
       ctx.restore();
     }
@@ -4317,8 +4874,14 @@ export async function exportDocumentaryVideoInBrowser(
   if (typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined') {
     let preEncodedAudio: PreEncodedAudioTrack | null = null;
     try {
-      const audioSampleRate = resolution === '1080p' ? 44100 : 32000;
-      const mixedAudio = await renderOfflineMasterAudio(totalDurationSec, includeAmbientScore, voiceTimeline, audioSampleRate);
+      const audioSampleRate = 48000;
+      const mixedAudio = await renderOfflineMasterAudio(
+        totalDurationSec,
+        includeAmbientScore,
+        voiceTimeline,
+        audioSampleRate,
+        chapterStartsSec
+      );
       preEncodedAudio = await encodeOfflineAudioChunks(mixedAudio, signal);
     } catch (audioMixErr) {
       if ((audioMixErr as Error)?.name === 'AbortError') throw audioMixErr;
@@ -4341,7 +4904,25 @@ export async function exportDocumentaryVideoInBrowser(
             { res: '720p', hw: 'prefer-software' },
           ];
 
-    for (const attempt of attempts) {
+    for (let attemptIdx = 0; attemptIdx < attempts.length; attemptIdx++) {
+      const attempt = attempts[attemptIdx];
+      if (attemptIdx > 0) {
+        const retryLabel =
+          attempt.res === '720p' && resolution === '1080p'
+            ? attempt.hw === 'prefer-software'
+              ? 'Falling back to 720p WebCodecs (software mode)...'
+              : 'Falling back to 720p WebCodecs...'
+            : attempt.hw === 'prefer-software'
+              ? 'Retrying WebCodecs in software mode...'
+              : 'Retrying WebCodecs in balanced mode...';
+        onProgress?.({
+          chapterIndex: 0,
+          totalChapters: syncedChapters.length,
+          chapterTitle: retryLabel,
+          percent: 0,
+          stage: 'encoding',
+        });
+      }
       const targetW = attempt.res === '1080p' ? 1920 : 1280;
       const targetH = attempt.res === '1080p' ? 1080 : 720;
       if (outW !== targetW || outH !== targetH) {
@@ -4372,6 +4953,7 @@ export async function exportDocumentaryVideoInBrowser(
           totalDurationSec,
           renderAt,
           preEncodedAudio,
+          chapterBoundaryFrames,
           hardwareAcceleration: attempt.hw,
           signal,
         });
@@ -4386,6 +4968,7 @@ export async function exportDocumentaryVideoInBrowser(
             resolutionUsed: attempt.res,
             fpsUsed: fps,
             vttSubtitles,
+            chapterTimestampsTxt,
           };
         }
         webCodecsError = `No H.264 WebCodecs config supported (${attempt.res}, ${attempt.hw})`;
@@ -4422,9 +5005,10 @@ export async function exportDocumentaryVideoInBrowser(
   const combinedStream = new MediaStream(tracks);
 
   const chunks: BlobPart[] = [];
+  const is1080 = outW >= 1920;
   const recorder = new MediaRecorder(combinedStream, {
     ...(mimeType ? { mimeType } : {}),
-    videoBitsPerSecond: resolution === '1080p' ? 12_000_000 : 8_000_000,
+    videoBitsPerSecond: options.bitrateMbps ? Math.round(options.bitrateMbps * 1_000_000) : (is1080 ? 5_500_000 : 3_500_000),
   });
   recorder.ondataavailable = (e) => {
     if (e.data && e.data.size > 0) chunks.push(e.data);
@@ -4573,6 +5157,7 @@ export async function exportDocumentaryVideoInBrowser(
     resolutionUsed: outW >= 1920 ? '1080p' : '720p',
     fpsUsed: fps,
     vttSubtitles,
+    chapterTimestampsTxt,
     webCodecsError,
   };
   } finally {
