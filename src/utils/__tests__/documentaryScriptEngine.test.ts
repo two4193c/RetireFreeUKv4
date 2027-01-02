@@ -54,7 +54,7 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     });
 
     expect(plan.mode).toBe('full');
-    expect(plan.chapters.length).toBe(23);
+    expect(plan.chapters.length).toBe(24);
     expect(plan.telemetry.isCouple).toBe(true);
     expect(plan.telemetry.householdLabel).toBe('Richard & Natasha');
     expect(plan.telemetry.spokenTitle).toBe('Test Horizon Plan');
@@ -85,6 +85,8 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
     expect(plan.chapters.some((c) => c.kind === 'chart_starting_assets')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_tax_lsa')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_sensitivity')).toBe(true);
+    expect(plan.chapters.some((c) => c.kind === 'chart_retirement_age_lever')).toBe(true);
+    expect(plan.telemetry.retirementAgeLeverRows.length).toBeGreaterThanOrEqual(3);
     expect(plan.chapters.some((c) => c.kind === 'chart_historic')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_survivor_iht')).toBe(true);
     expect(plan.chapters.some((c) => c.kind === 'chart_roadmap')).toBe(true);
@@ -137,7 +139,7 @@ describe('documentaryScriptEngine — dynamic in-browser documentary scripting',
       mode: 'executive',
       includedChapterIds: customIds,
     });
-    expect(DOCUMENTARY_CHAPTER_CATALOG.length).toBe(23);
+    expect(DOCUMENTARY_CHAPTER_CATALOG.length).toBe(24);
     // 12_disclaimer is always appended for regulatory compliance
     expect(plan.chapters.map((c) => c.id)).toEqual([...customIds, '12_disclaimer']);
   });

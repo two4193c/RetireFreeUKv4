@@ -7,13 +7,13 @@
  */
 
 import type { UserProfile, InvestmentPots, YearProjection } from '../types';
-import type { MonteCarloResult } from './monteCarloEngine';
+import { runMonteCarloSimulation, type MonteCarloResult } from './monteCarloEngine';
 import type { runHistoricSimulation } from './historicModelingEngine';
 type HistoricSimOutput = ReturnType<typeof runHistoricSimulation>;
 import type { ModelValidationReport } from './planAuditAssertions';
 import { getEffectiveRetirementAge } from './dateAgeUtils';
-import { getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit } from './ukTaxEngine';
-import { getProtectedCashBufferForAge } from './projectionEngine';
+import { calculateUKTax, getPensionAccessAge, getPartnerPensionAccessAge, getLsaLimit } from './ukTaxEngine';
+import { generateProjections, getProtectedCashBufferForAge } from './projectionEngine';
 import { computeCanonicalDecumulationTaxMetrics, computePlanInsights } from './planInsightsEngine';
 import { computeLiquidityRunway, computeSurvivorStressTests, computeSensitivityMatrix, buildActionPlaybook } from './planStressPlaybookEngine';
 import { calculateIhtAtAge } from './ihtCalculator';
@@ -41,6 +41,7 @@ export type DocumentaryChapterKind =
   | 'chart_severity'
   | 'chart_historic'
   | 'chart_sensitivity'
+  | 'chart_retirement_age_lever'
   | 'chart_fan'
   | 'chart_survivor_iht'
   | 'chart_roadmap';
@@ -173,6 +174,21 @@ export interface RoadmapMilestoneItem {
   amountLabel: string;
 }
 
+export interface RetirementAgeLeverRow {
+  offsetYears: number;
+  label: string;
+  retirementAge: number;
+  isBaseline: boolean;
+  bridgeYears: number;
+  flexSurvivalPct: number;
+  fixedSurvivalPct: number;
+  p50RealSpend: number;
+  endRealDeterministic: number;
+  endRealMcP50: number;
+  deltaFlexPct: number;
+  deltaEndReal: number;
+}
+
 export interface DocumentaryTelemetry {
   scenarioName: string;
   spokenTitle: string;
@@ -302,6 +318,7 @@ export interface DocumentaryTelemetry {
   startingAssetBreakdown: StartingAssetBreakdown;
   taxLsaData: TaxLsaTelemetry;
   sensitivityData: SensitivityTelemetry;
+  retirementAgeLeverRows: RetirementAgeLeverRow[];
   survivorIhtData: SurvivorIhtTelemetry;
   actionRoadmap: RoadmapMilestoneItem[];
   spendingFanRows: Array<{
@@ -1446,6 +1463,121 @@ export function buildDocumentaryPlan(params: {
   } catch {
     // ignore sensitivity error
   }
+  // --- 4f. Retirement Age Lever (−1 Yr Earlier | Base | +1 Yr Later | +2 Yrs Later) ---
+  const shouldBuildAgeLever =
+    projections.length > 0 &&
+    (mode === 'full' || (Array.isArray(includedChapterIds) && includedChapterIds.includes('09c_retirement_age_lever')));
+  const retirementAgeLeverRows: RetirementAgeLeverRow[] = [];
+  let coupleShiftedTogether = false;
+  if (shouldBuildAgeLever) {
+    const canRetireEarlier = retirementAge > currentAge + 1;
+    const offsets = canRetireEarlier ? [-1, 0, 1, 2] : [0, 1, 2, 3];
+    const shiftIsoYear = (iso: string | undefined, deltaYrs: number): string | undefined => {
+      if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso;
+      const yr = parseInt(iso.slice(0, 4), 10);
+      if (!Number.isFinite(yr)) return iso;
+      return `${yr + deltaYrs}${iso.slice(4)}`;
+    };
+    const partnerRetAgeBase = isCouple ? getEffectiveRetirementAge(profile, true) : undefined;
+    const partnerRetOnPrimaryBase =
+      isCouple && partnerCurrentAge !== undefined && partnerRetAgeBase !== undefined
+        ? currentAge + (partnerRetAgeBase - partnerCurrentAge)
+        : undefined;
+    coupleShiftedTogether = Boolean(
+      isCouple && partnerRetOnPrimaryBase !== undefined && Math.abs(partnerRetOnPrimaryBase - retirementAge) <= 1
+    );
+
+    for (const offset of offsets) {
+      const targetRetAge = retirementAge + offset;
+      const colLabel =
+        offset === 0
+          ? `Base (Age ${targetRetAge})`
+          : offset < 0
+            ? `−${Math.abs(offset)} Yr (Age ${targetRetAge})`
+            : `+${offset} Yr${offset === 1 ? '' : 's'} (Age ${targetRetAge})`;
+      const colBridgeYrs = Math.max(0, pensionAccessAge - targetRetAge);
+
+      if (offset === 0) {
+        retirementAgeLeverRows.push({
+          offsetYears: 0,
+          label: colLabel,
+          retirementAge: targetRetAge,
+          isBaseline: true,
+          bridgeYears: colBridgeYrs,
+          flexSurvivalPct,
+          fixedSurvivalPct,
+          p50RealSpend,
+          endRealDeterministic,
+          endRealMcP50,
+          deltaFlexPct: 0,
+          deltaEndReal: 0,
+        });
+        continue;
+      }
+
+      try {
+        const shiftedProfile: UserProfile = {
+          ...profile,
+          targetRetirementAge: targetRetAge,
+          ...(profile.targetRetirementDate
+            ? { targetRetirementDate: shiftIsoYear(profile.targetRetirementDate, offset) }
+            : {}),
+          ...(coupleShiftedTogether && partnerRetAgeBase !== undefined
+            ? {
+                partnerTargetRetirementAge: partnerRetAgeBase + offset,
+                ...(profile.partnerTargetRetirementDate
+                  ? { partnerTargetRetirementDate: shiftIsoYear(profile.partnerTargetRetirementDate, offset) }
+                  : {}),
+              }
+            : {}),
+          monteCarloParams: {
+            ...(profile.monteCarloParams || {}),
+            numSimulations: 1000,
+          },
+        };
+        const shiftedTax = calculateUKTax(shiftedProfile, pots);
+        const shiftedProj = generateProjections(shiftedProfile, pots, shiftedTax);
+        const shiftedLast = shiftedProj[shiftedProj.length - 1];
+        const shiftedEndRealDet = shiftedLast
+          ? Math.round((shiftedLast.totalPot || 0) / Math.pow(1 + infRate, Math.max(0, shiftedLast.age - currentAge)))
+          : endRealDeterministic;
+        const shiftedMcParams = {
+          ...(shiftedProfile.monteCarloParams || {}),
+          numSimulations: 1000,
+        };
+        const shiftedMcFlex = runMonteCarloSimulation(shiftedProfile, pots, shiftedTax, shiftedMcParams);
+        const shiftedFixedProfile: UserProfile = {
+          ...shiftedProfile,
+          dynamicSpendingRules: shiftedProfile.dynamicSpendingRules
+            ? { ...shiftedProfile.dynamicSpendingRules, enabled: false }
+            : undefined,
+        };
+        const shiftedMcFixed = runMonteCarloSimulation(shiftedFixedProfile, pots, shiftedTax, shiftedMcParams);
+        const sFlexPct = Number((shiftedMcFlex.successRate ?? 0).toFixed(1));
+        const sFixedPct = Number((shiftedMcFixed.successRate ?? 0).toFixed(1));
+        const sP50Spend = Math.round(shiftedMcFlex.dynamicSpendingSummary?.avgLifetimeRealSpendingP50 ?? p50RealSpend);
+        const sPcts = shiftedMcFlex.agePercentiles || [];
+        const sEndMcP50 = Math.round(sPcts[sPcts.length - 1]?.p50TotalPot ?? shiftedMcFlex.medianEndPot ?? shiftedEndRealDet);
+        retirementAgeLeverRows.push({
+          offsetYears: offset,
+          label: colLabel,
+          retirementAge: targetRetAge,
+          isBaseline: false,
+          bridgeYears: colBridgeYrs,
+          flexSurvivalPct: sFlexPct,
+          fixedSurvivalPct: sFixedPct,
+          p50RealSpend: sP50Spend,
+          endRealDeterministic: shiftedEndRealDet,
+          endRealMcP50: sEndMcP50,
+          deltaFlexPct: Number((sFlexPct - flexSurvivalPct).toFixed(1)),
+          deltaEndReal: shiftedEndRealDet - endRealDeterministic,
+        });
+      } catch {
+        // skip failed shift cleanly
+      }
+    }
+  }
+
   // --- 5. P50 Real Annual Spending Fan Chart data (50th Percentile — Median Expected Path) ---
   const retiredMcRows = mcPctRows.filter((r) => r.isRetired && r.age >= retirementAge);
   const spendingFanRows = retiredMcRows.length > 0
@@ -1554,6 +1686,7 @@ export function buildDocumentaryPlan(params: {
     startingAssetBreakdown,
     taxLsaData,
     sensitivityData,
+    retirementAgeLeverRows,
     survivorIhtData,
     actionRoadmap,
     spendingFanRows,
@@ -1623,6 +1756,23 @@ export function buildDocumentaryPlan(params: {
       ? ` By age ${horizonAge}, all ${sensitivityData.rows.length} tested shocks remain solvent. The toughest headwind is ${spokenWorstSensLabel}, still finishing at ${fmtMoneyShort(worstSens.finalRealWealth)} real.`
       : ` By age ${horizonAge}, ${sensitivityData.rows.length - sensAtRiskCount} of ${sensitivityData.rows.length} tests stay solvent. The toughest headwind is ${spokenWorstSensLabel}, which trims terminal real wealth by ${fmtMoneyShort(Math.abs(worstSens.deltaRealWealth))}${worstSens.firstShortfallAge ? ` and triggers a shortfall around age ${worstSens.firstShortfallAge}` : ''}.`;
   const sensitivityText = `Beyond historical sequences, this stress matrix isolates individual headwinds at constant uncut spending, testing lower returns, higher inflation, frozen tax bands, and benefit changes.${ageProgressionNarration}${horizonVerdictNarration}`;
+
+  const leverEarlier = retirementAgeLeverRows.find((r) => r.offsetYears === -1);
+  const leverPlus1 = retirementAgeLeverRows.find((r) => r.offsetYears === 1);
+  const leverPlus2 = retirementAgeLeverRows.find((r) => r.offsetYears === 2);
+  const leverEarlierClause = leverEarlier
+    ? ` Retiring one year earlier at age ${leverEarlier.retirementAge} trims flexible survival to ${leverEarlier.flexSurvivalPct.toFixed(1)}% and reduces terminal real wealth to ${fmtMoneyShort(leverEarlier.endRealDeterministic)}.`
+    : '';
+  const leverPlus1Clause = leverPlus1
+    ? ` Waiting one extra year to age ${leverPlus1.retirementAge} lifts flexible survival to ${leverPlus1.flexSurvivalPct.toFixed(1)}% and raises median real spending to ${fmtMoneyShort(leverPlus1.p50RealSpend)} a year, adding ${fmtMoneyShort(Math.max(0, leverPlus1.deltaEndReal))} to terminal real wealth.`
+    : '';
+  const leverPlus2Clause = leverPlus2
+    ? ` Extending two years to age ${leverPlus2.retirementAge} pushes flexible survival to ${leverPlus2.flexSurvivalPct.toFixed(1)}% and fixed survival to ${leverPlus2.fixedSurvivalPct.toFixed(1)}%, with terminal real wealth reaching ${fmtMoneyShort(leverPlus2.endRealDeterministic)}.`
+    : '';
+  const retireAgeLeverTakeaway = leverPlus1 && leverPlus2
+    ? `Takeaway: +1 yr (Age ${leverPlus1.retirementAge}) lifts flexible survival to ${leverPlus1.flexSurvivalPct.toFixed(1)}% (${leverPlus1.deltaFlexPct >= 0 ? '+' : ''}${leverPlus1.deltaFlexPct.toFixed(1)} pts); +2 yrs reaches ${leverPlus2.flexSurvivalPct.toFixed(1)}%.`
+    : `Takeaway: Retirement timing compounds three levers at once — extra savings, extra growth, and a shorter bridge.`;
+  const retireAgeLeverText = `Retirement timing is the single most powerful lever in any plan. Each extra year of work compounds three benefits at once: one more year of contributions, one more year of growth, and one year less of early bridge drawdown.${leverEarlierClause}${leverPlus1Clause}${leverPlus2Clause}`;
 
   const retAccessibleReal = (() => {
     const rr = projections.find((r) => r.age === retirementAge);
@@ -1837,10 +1987,12 @@ export function buildDocumentaryPlan(params: {
   let p50DivergenceCommentary = '';
   let p50Takeaway = `Takeaway: P50 median spending averages ${fmtMoneyShort(p50RealSpend)}/yr (£${p50MonthlyReal.toLocaleString()}/mo real) vs ${fmtMoneyShort(p50AvgTargetReal)}/yr planned target.`;
 
+  const dipArticle = maxDipPct === 8 || maxDipPct === 11 || maxDipPct === 18 || (maxDipPct >= 80 && maxDipPct <= 89) ? 'an' : 'a';
+
   if (maxDipRow && maxSurgeRow) {
     p50DivergenceCommentary =
       ` Watch closely where the emerald P50 line diverges from the dashed gold planned target. ` +
-      `First, P50 dips below target around age ${maxDipRow.age} — delivering ${fmtMoneyShort(maxDipRow.p50)} versus the ${fmtMoneyShort(maxDipRow.target)} plan, a ${maxDipPct}% trim. ` +
+      `First, P50 dips below target around age ${maxDipRow.age} — delivering ${fmtMoneyShort(maxDipRow.p50)} versus the ${fmtMoneyShort(maxDipRow.target)} plan, ${dipArticle} ${maxDipPct}% trim. ` +
       `That downward gap means that even in a typical market, early sequence pressure triggers ${guardrailsActive ? 'dynamic guardrail trims or skipped inflation rises' : 'portfolio draw pressure'} to protect long-term solvency before guaranteed pensions arrive. ` +
       `Then, from age ${firstAboveRow!.age} onward, the emerald P50 path climbs cleanly above the gold target, peaking at ${fmtMoneyShort(maxSurgeRow.p50)} versus ${fmtMoneyShort(maxSurgeRow.target)} at age ${maxSurgeRow.age} — ${maxSurgePct}% above plan. ` +
       `That upward divergence means compounding has outpaced withdrawals${guardrailsActive ? ' and triggered Guyton-Klinger prosperity raises' : ''}, unlocking real discretionary surplus you can spend, gift earlier, or retain as legacy.`;
@@ -1855,7 +2007,7 @@ export function buildDocumentaryPlan(params: {
       ? ` Reassuringly, even at that low point, median spending remains above your ${fmtMoneyShort(essentialFloorReal)} essential floor.`
       : '';
     p50DivergenceCommentary =
-      ` Notice where the emerald P50 line diverges below the dashed gold planned target — most clearly around age ${maxDipRow.age} at ${fmtMoneyShort(maxDipRow.p50)} versus the ${fmtMoneyShort(maxDipRow.target)} target, a ${maxDipPct}% shortfall. ` +
+      ` Notice where the emerald P50 line diverges below the dashed gold planned target — most clearly around age ${maxDipRow.age} at ${fmtMoneyShort(maxDipRow.p50)} versus the ${fmtMoneyShort(maxDipRow.target)} target, ${dipArticle} ${maxDipPct}% shortfall. ` +
       `When the median expected path sits below your planned target, it signals that the headline spending plan is stretched: even in an average market, ${guardrailsActive ? 'guardrails must trim discretionary spending or skip inflation adjustments' : 'the portfolio cannot sustain the full real target'} to keep the plan solvent.${floorReassurance}`;
     p50Takeaway = `Takeaway: P50 dips −${maxDipPct}% below target at age ${maxDipRow.age} — headline budget relies on guardrail trims even in median markets.`;
   } else {
@@ -2113,6 +2265,23 @@ export function buildDocumentaryPlan(params: {
             narrationText: sensitivityText,
             captionLines: splitIntoCaptions(sensitivityText),
             durationSec: 25,
+          },
+        ]
+      : []),
+    ...(includeFullPool && retirementAgeLeverRows.length >= 2
+      ? [
+          {
+            id: '09c_retirement_age_lever',
+            kind: 'chart_retirement_age_lever' as const,
+            chapterLabel: 'CHAPTER V · RETIREMENT TIMING LEVER',
+            title: 'Retirement Age Lever (−1 Yr · Base · +1 Yr · +2 Yrs)',
+            subtitle: `${coupleShiftedTogether ? 'Joint retirement age' : `${primaryNameLabel}'s retirement age`} sensitivity across survival, P50 spend & real terminal wealth`,
+            takeaway: retireAgeLeverTakeaway,
+            currencyBasis: 'REAL' as const,
+            voiceRole: 'analyst' as const,
+            narrationText: retireAgeLeverText,
+            captionLines: splitIntoCaptions(retireAgeLeverText),
+            durationSec: 23,
           },
         ]
       : []),

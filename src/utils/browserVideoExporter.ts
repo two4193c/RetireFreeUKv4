@@ -2902,6 +2902,134 @@ function drawSensitivityFrame(ctx: CanvasRenderingContext2D, chapter: Documentar
   drawTakeawayBanner(ctx, chapter.takeaway);
 }
 
+function drawRetirementAgeLeverFrame(ctx: CanvasRenderingContext2D, chapter: DocumentaryChapter, plan: DocumentaryPlan, p: number, gp: number) {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 1920, 1080);
+  drawHeader(ctx, chapter, plan.telemetry.assumptionHash, gp, getHouseholdBadge(plan), plan.telemetry.modelValidationStatus);
+
+  const rows = plan.telemetry.retirementAgeLeverRows || [];
+  drawRoundedRect(ctx, 72, 185, 1776, 755, 18, PAL.card, PAL.border, 2);
+  if (!rows.length) return;
+
+  const n = rows.length;
+  const padX = 104;
+  const gap = 24;
+  const cardW = Math.floor((1712 - gap * (n - 1)) / n);
+  const cardTop = 218;
+  const cardH = 682;
+  const maxEndReal = Math.max(250_000, ...rows.map((r) => Math.max(r.endRealDeterministic, r.endRealMcP50)));
+
+  rows.forEach((r, idx) => {
+    const cp = easeOutCubic((p - idx * 0.10) * 2.5);
+    const cx = padX + idx * (cardW + gap);
+    const cy = cardTop + Math.round((1 - cp) * 24);
+    const borderCol = r.isBaseline ? PAL.gold : r.offsetYears < 0 ? PAL.rose : PAL.emerald;
+    const bgFill = r.isBaseline ? 'rgba(245, 158, 11, 0.10)' : '#0E172C';
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.05, cp);
+    drawRoundedRect(ctx, cx, cy, cardW, cardH, 16, bgFill, borderCol, r.isBaseline ? 3 : 1.8);
+
+    // Top badge
+    const badgeH = 44;
+    drawRoundedRect(ctx, cx + 18, cy + 18, cardW - 36, badgeH, 10, r.isBaseline ? 'rgba(245, 158, 11, 0.24)' : 'rgba(30, 41, 59, 0.85)', borderCol, 1.4);
+    ctx.font = 'bold 18px Consolas, monospace';
+    ctx.fillStyle = r.isBaseline ? PAL.goldLight : borderCol;
+    ctx.textAlign = 'center';
+    ctx.fillText(r.isBaseline ? `★ ${r.label.toUpperCase()}` : r.label.toUpperCase(), cx + cardW / 2, cy + 46);
+    ctx.textAlign = 'left';
+
+    // Metric 1: MC Flexible Survival %
+    ctx.font = 'bold 14px Consolas, monospace';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText('MC FLEXIBLE SURVIVAL', cx + 22, cy + 94);
+    const flexCol = r.flexSurvivalPct >= 95 ? PAL.emerald : r.flexSurvivalPct >= 85 ? PAL.gold : PAL.rose;
+    ctx.font = 'bold 46px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = flexCol;
+    ctx.fillText(`${(r.flexSurvivalPct * cp).toFixed(1)}%`, cx + 22, cy + 148);
+
+    if (!r.isBaseline) {
+      const sign = r.deltaFlexPct >= 0 ? '+' : '';
+      const dCol = r.deltaFlexPct >= 0 ? PAL.emerald : PAL.rose;
+      drawRoundedRect(ctx, cx + cardW - 134, cy + 114, 112, 32, 8, 'rgba(11, 17, 32, 0.9)', dCol, 1.4);
+      ctx.font = 'bold 15px Consolas, monospace';
+      ctx.fillStyle = dCol;
+      ctx.textAlign = 'center';
+      ctx.fillText(`${sign}${r.deltaFlexPct.toFixed(1)} pts`, cx + cardW - 78, cy + 135);
+      ctx.textAlign = 'left';
+    }
+
+    // Flex gauge bar
+    const barW = cardW - 44;
+    drawRoundedRect(ctx, cx + 22, cy + 166, barW, 14, 7, '#1B2845');
+    drawRoundedRect(ctx, cx + 22, cy + 166, Math.max(8, (barW * Math.min(100, r.flexSurvivalPct) / 100) * cp), 14, 7, flexCol);
+
+    // Metric 2: Fixed (Uncut) Survival %
+    ctx.font = 'bold 14px Consolas, monospace';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText('FIXED (UNCUT) SURVIVAL', cx + 22, cy + 216);
+    ctx.font = 'bold 28px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(`${(r.fixedSurvivalPct * cp).toFixed(1)}%`, cx + 22, cy + 252);
+    drawRoundedRect(ctx, cx + 22, cy + 266, barW, 10, 5, '#1B2845');
+    drawRoundedRect(ctx, cx + 22, cy + 266, Math.max(6, (barW * Math.min(100, r.fixedSurvivalPct) / 100) * cp), 10, 5, PAL.sky);
+
+    // Divider
+    ctx.strokeStyle = '#1E2D4A';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + 22, cy + 300);
+    ctx.lineTo(cx + cardW - 22, cy + 300);
+    ctx.stroke();
+
+    // Metric 3: P50 Real Spending
+    ctx.font = 'bold 14px Consolas, monospace';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText("P50 MEDIAN REAL SPEND", cx + 22, cy + 332);
+    ctx.font = 'bold 30px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.emerald;
+    ctx.fillText(`${fmtGbp(r.p50RealSpend)}/yr`, cx + 22, cy + 372);
+    ctx.font = '16px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(`£${Math.round(r.p50RealSpend / 12).toLocaleString()}/mo after tax`, cx + 22, cy + 400);
+
+    // Metric 4: Pre-Pension Bridge
+    ctx.font = 'bold 14px Consolas, monospace';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText('PRE-PENSION BRIDGE', cx + 22, cy + 446);
+    ctx.font = 'bold 26px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.text;
+    ctx.fillText(r.bridgeYears > 0 ? `${r.bridgeYears} Years` : '0 Years (Immediate)', cx + 22, cy + 480);
+
+    // Metric 5: Terminal Real Wealth (Deterministic + MC P50)
+    ctx.font = 'bold 14px Consolas, monospace';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(`AGE ${plan.telemetry.horizonAge} REAL WEALTH`, cx + 22, cy + 530);
+    ctx.font = 'bold 28px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PAL.goldLight;
+    ctx.fillText(fmtGbp(r.endRealDeterministic * cp), cx + 22, cy + 568);
+    drawRoundedRect(ctx, cx + 22, cy + 584, barW, 12, 6, '#1B2845');
+    drawRoundedRect(ctx, cx + 22, cy + 584, Math.max(8, (barW * (r.endRealDeterministic / maxEndReal)) * cp), 12, 6, PAL.gold);
+
+    ctx.font = '16px Consolas, monospace';
+    ctx.fillStyle = PAL.muted;
+    ctx.fillText(`MC P50: ${fmtGbp(r.endRealMcP50)}`, cx + 22, cy + 622);
+    if (!r.isBaseline) {
+      const wSign = r.deltaEndReal >= 0 ? '+' : '';
+      ctx.font = 'bold 16px Consolas, monospace';
+      ctx.fillStyle = r.deltaEndReal >= 0 ? PAL.emerald : PAL.rose;
+      ctx.fillText(`vs Base: ${wSign}${fmtGbp(r.deltaEndReal)}`, cx + 22, cy + 652);
+    } else {
+      ctx.font = 'bold 16px Consolas, monospace';
+      ctx.fillStyle = PAL.gold;
+      ctx.fillText('Active Plan Baseline', cx + 22, cy + 652);
+    }
+    ctx.restore();
+  });
+
+  drawTakeawayBanner(ctx, chapter.takeaway);
+}
+
 // Module-level cache of raw synthesised TTS audio bytes keyed by `${voiceRole}:${spokenText}`
 // Saves 100% of TTS network/WASM synthesis time on repeat exports or Executive <-> Full switches.
 const ttsAudioBytesCache = new Map<string, ArrayBuffer>();
@@ -3113,6 +3241,7 @@ const STATIC_CHART_THRESHOLD: Partial<Record<DocumentaryChapter['kind'], number>
   chart_p50_spending: 0.78,
   chart_severity: 0.66,
   chart_historic: 0.80,
+  chart_retirement_age_lever: 0.72,
   chart_fan: 0.80,
   chart_survivor_iht: 0.72,
   chart_roadmap: 0.70,
@@ -4038,6 +4167,7 @@ export async function exportDocumentaryVideoInBrowser(
           else if (chapter.kind === 'chart_severity') drawSeverityFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_historic') drawHistoricFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_sensitivity') drawSensitivityFrame(ctx, chapter, plan, 1, globalProg);
+          else if (chapter.kind === 'chart_retirement_age_lever') drawRetirementAgeLeverFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_fan') drawFanFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_survivor_iht') drawSurvivorIhtFrame(ctx, chapter, plan, 1, globalProg);
           else if (chapter.kind === 'chart_roadmap') drawRoadmapFrame(ctx, chapter, plan, 1, globalProg);
@@ -4092,6 +4222,8 @@ export async function exportDocumentaryVideoInBrowser(
           drawHistoricFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_sensitivity') {
           drawSensitivityFrame(ctx, chapter, plan, localProg, globalProg);
+        } else if (chapter.kind === 'chart_retirement_age_lever') {
+          drawRetirementAgeLeverFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_fan') {
           drawFanFrame(ctx, chapter, plan, localProg, globalProg);
         } else if (chapter.kind === 'chart_survivor_iht') {

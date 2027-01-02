@@ -32,6 +32,7 @@ export const DOCUMENTARY_CHAPTER_CATALOG: DocumentaryChapterCatalogItem[] = [
   { id: '08_severity_chart', label: 'Spending-Cut Severity & Recovery', group: 'Risk & History', inExecutive: true, isChart: true, estDurationSec: 30 },
   { id: '09_historic_chart', label: '75-Year Historical Backtest', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 24 },
   { id: '09b_sensitivity_matrix', label: 'What-If Stress Matrix', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 26 },
+  { id: '09c_retirement_age_lever', label: 'Retirement Age Lever (−1 / +1 / +2 Yrs)', group: 'Risk & History', inExecutive: false, isChart: true, estDurationSec: 23 },
   { id: '10_wealth_fan', label: 'Real Portfolio Wealth Fan', group: 'Horizon', inExecutive: true, isChart: true, estDurationSec: 22 },
   { id: '10b_survivor_iht', label: "Survivor Stress & Post-2027 IHT", group: 'Horizon', inExecutive: false, isChart: true, estDurationSec: 22 },
   { id: '10c_action_roadmap', label: 'Year-by-Year Execution Roadmap', group: 'Horizon', inExecutive: false, isChart: true, estDurationSec: 20 },
