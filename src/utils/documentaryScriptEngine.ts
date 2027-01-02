@@ -1801,7 +1801,17 @@ export function buildDocumentaryPlan(params: {
   const sankeyText = `Now watch the animated cash-flow Sankey step cleanly across ${sankeyTimeline.length} milestone years from retirement at age ${sankeyFirstAge} through to steady state at age ${sankeyEndAge}. Early bridge years route ${earlySankeyWrappersPhrase} straight into living costs; ${totalPclsReinvested > 0 ? `at age ${pensionAccessAge}, phased tax-free cash ribbons redirect cleanly into ISAs without inflating consumption; ` : ''}and by age ${sankeyEndAge}, guaranteed pensions anchor the household cash pool so portfolio draws settle into a low, steady rhythm.`;
 
   const endPotRow = potBalanceRows[potBalanceRows.length - 1] || { pensions: 0, isa: 0, bankCash: 0, giaPremiumBonds: 0, gilts: 0, totalReal: endRealDeterministic, totalNominal: endNominalDeterministic };
-  const potBalText = `Tracking deterministic ${isCouple ? 'combined couple ' : ''}pot balances over time in today's money reveals how each wrapper carries its share of the ${retirementHorizonYears}-year plan. ${hasGiltsInPlan ? 'Accessible cash, gilts, and ISAs' : 'Accessible ISAs and cash'} absorb early retirement spending while pensions continue compounding${totalPclsReinvested > 0 ? '; then tax-free cash transfers rebuild ISA reserves in the late fifties' : '; then flexible pension drawdowns join from age ' + pensionAccessAge}. By age ${horizonAge}, deterministic real wealth reaches ${fmtMoneyShort(endPotRow.totalReal)} — split between ${fmtMoneyShort(endPotRow.pensions)} in pensions, ${fmtMoneyShort(endPotRow.isa)} in ISAs, and ${fmtMoneyShort(endPotRow.bankCash + endPotRow.giaPremiumBonds)} in cash, GIA, and Premium Bonds.`;
+  const hasGiaInPlan = projections.some((r) => (r.giaPot || 0) > 0);
+  const hasPbInPlan = projections.some((r) => (r.premiumBondsPot || 0) > 0);
+  const liquidEndLabel =
+    hasGiaInPlan && hasPbInPlan
+      ? 'cash, GIA, and Premium Bonds'
+      : hasGiaInPlan
+        ? 'cash and GIA'
+        : hasPbInPlan
+          ? 'cash and Premium Bonds'
+          : 'bank cash';
+  const potBalText = `Tracking deterministic ${isCouple ? 'combined couple ' : ''}pot balances over time in today's money reveals how each wrapper carries its share of the ${retirementHorizonYears}-year plan. ${hasGiltsInPlan ? 'Accessible cash, gilts, and ISAs' : 'Accessible ISAs and cash'} absorb early retirement spending while pensions continue compounding${totalPclsReinvested > 0 ? '; then tax-free cash transfers rebuild ISA reserves in the late fifties' : '; then flexible pension drawdowns join from age ' + pensionAccessAge}. By age ${horizonAge}, deterministic real wealth reaches ${fmtMoneyShort(endPotRow.totalReal)} — split between ${fmtMoneyShort(endPotRow.pensions)} in pensions, ${fmtMoneyShort(endPotRow.isa)} in ISAs, and ${fmtMoneyShort(endPotRow.bankCash + endPotRow.giaPremiumBonds)} in ${liquidEndLabel}.`;
 
   const p50MinAgeRow = spendingFanRows.reduce((min, r) => (r.p50 < min.p50 ? r : min), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend, target: baselineAvgSpend, essentialFloor: essentialFloorReal });
   const p50MaxAgeRow = spendingFanRows.reduce((max, r) => (r.p50 > max.p50 ? r : max), spendingFanRows[0] || { age: retirementAge, p50: p50RealSpend, target: baselineAvgSpend, essentialFloor: essentialFloorReal });
