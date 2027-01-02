@@ -1221,6 +1221,7 @@ export async function generateFormulaExcelWorkbook(
       sumOneOffG += grossInf;
 
       const nextR = wsOneOff.lastRow!.number + 1;
+      const isEmployerDirectSipp = c.targetPot === 'sipp' && c.sippContributionType === 'employer';
       wsOneOff.addRow([
         sanitizeExcelText(c.name || 'One-Off Contribution'),
         cOwner,
@@ -1228,7 +1229,7 @@ export async function generateFormulaExcelWorkbook(
         cYear,
         outOfPocket,
         relief,
-        { formula: `E${nextR}+F${nextR}`, result: grossInf },
+        isEmployerDirectSipp ? grossInf : { formula: `E${nextR}+F${nextR}`, result: grossInf },
         c.targetPot
       ]);
     });
@@ -2369,7 +2370,7 @@ export async function generateFormulaExcelWorkbook(
   })();
 
   phasedRanges.forEach((r) => {
-    wsPhased.addRow([r.name, r.startAge, r.endAge, r.incomeAnnual, r.notes]);
+    wsPhased.addRow([sanitizeExcelText(r.name), r.startAge, r.endAge, r.incomeAnnual, sanitizeExcelText(r.notes)]);
   });
 
   const curPhasedRows = wsPhased.lastRow!.number;
@@ -2415,7 +2416,7 @@ export async function generateFormulaExcelWorkbook(
         const mEnd = mortYears[mortYears.length - 1].age;
         const mAnnual = Math.round(mortYears[0].mortgagePaymentThisYear || 0);
         wsPhased.addRow([
-          `${profile.mortgage.propertyName || 'Mortgage'} Repayments`,
+          sanitizeExcelText(`${profile.mortgage.propertyName || 'Mortgage'} Repayments`),
           mStart,
           mEnd,
           mAnnual,
@@ -2428,7 +2429,7 @@ export async function generateFormulaExcelWorkbook(
       .filter((o) => o.enabled !== false && (o.amount || 0) > 0)
       .forEach((o) => {
         wsPhased.addRow([
-          `${profile.mortgage!.propertyName || 'Mortgage'} Overpayment: ${o.name || 'Lump Sum'}`,
+          sanitizeExcelText(`${profile.mortgage!.propertyName || 'Mortgage'} Overpayment: ${o.name || 'Lump Sum'}`),
           o.age,
           o.age,
           Math.round(o.amount || 0),
@@ -2442,7 +2443,7 @@ export async function generateFormulaExcelWorkbook(
       const payoffAmt = Math.round(prevProj?.remainingMortgageBalance || profile.mortgage.currentBalance || 0);
       if (payoffAmt > 0 && retProj) {
         wsPhased.addRow([
-          `${profile.mortgage.propertyName || 'Mortgage'} Payoff at Retirement`,
+          sanitizeExcelText(`${profile.mortgage.propertyName || 'Mortgage'} Payoff at Retirement`),
           retProj.age,
           retProj.age,
           payoffAmt,
@@ -2465,7 +2466,7 @@ export async function generateFormulaExcelWorkbook(
     const signedAmt = e.type === 'income' ? -rawAmt : rawAmt;
     const baseName = e.name || (e.type === 'income' ? 'Life Event Inflow' : 'Life Event Outlay');
     wsPhased.addRow([
-      isPartnerEv ? `${baseName} (Partner Age ${rawAge})` : baseName,
+      sanitizeExcelText(isPartnerEv ? `${baseName} (Partner Age ${rawAge})` : baseName),
       eStart,
       eEnd,
       signedAmt,

@@ -2,6 +2,7 @@ import { UserProfile, InvestmentPots, YearProjection, SpendingPhasesConfig, Annu
 import { generateProjections } from './projectionEngine';
 import { calculateUKTax, getPensionAccessAge, getProjectedPensionAtTakeAge } from './ukTaxEngine';
 import { DEFAULT_PARTNER_POTS } from './defaultData';
+import { getEffectiveRetirementAge } from './dateAgeUtils';
 
 export type AnnuityFloorMode = 'none' | 'target_floor' | 'custom_percent';
 
@@ -122,7 +123,7 @@ export function getOriginalBaseIncome(profile: UserProfile): number {
   }
   if (profile.spendingPhases?.enabled) {
     if (profile.spendingPhases.customRanges && profile.spendingPhases.customRanges.length > 0) {
-      const retAge = profile.targetRetirementAge || 60;
+      const retAge = getEffectiveRetirementAge(profile, false);
       const match = profile.spendingPhases.customRanges.find(r => r.startAge <= retAge && (!r.endAge || r.endAge >= retAge));
       return match ? match.annualTargetIncome : profile.spendingPhases.customRanges[0].annualTargetIncome;
     }
@@ -327,7 +328,7 @@ export function createCandidateProfile(
   // Apply Annuity Floor configuration if enabled
   if (annuityFloorOpts && annuityFloorOpts.annuityFloorMode && annuityFloorOpts.annuityFloorMode !== 'none') {
     const mode = annuityFloorOpts.annuityFloorMode;
-    const retAge = candidate.targetRetirementAge || 60;
+    const retAge = getEffectiveRetirementAge(candidate, false);
     const pensionAccessAge = getPensionAccessAge(candidate);
     const purchaseAge = Math.max(pensionAccessAge, annuityFloorOpts.annuityFloorAge || retAge);
     const ratePercent = annuityFloorOpts.annuityRatePercent || 6.0;
@@ -364,8 +365,9 @@ export function createCandidateProfile(
   if (pattern === 'uniform') {
     maxPhases = { enabled: false };
   } else if (pattern === 'front_loaded') {
-    const goGoEnd = Math.min(candidate.targetRetirementAge + 10, 75);
-    const slowGoEnd = Math.min(candidate.targetRetirementAge + 20, 85);
+    const effCandRetAge = getEffectiveRetirementAge(candidate, false);
+    const goGoEnd = Math.min(effCandRetAge + 10, 75);
+    const slowGoEnd = Math.min(effCandRetAge + 20, 85);
     maxPhases = {
       enabled: true,
       goGoEndAge: goGoEnd,
@@ -400,8 +402,9 @@ export function createCandidateProfile(
       }
       maxPhases = clonedPhases;
     } else {
-      const goGoEnd = Math.min(candidate.targetRetirementAge + 10, 75);
-      const slowGoEnd = Math.min(candidate.targetRetirementAge + 20, 85);
+      const effCandRetAge = getEffectiveRetirementAge(candidate, false);
+      const goGoEnd = Math.min(effCandRetAge + 10, 75);
+      const slowGoEnd = Math.min(effCandRetAge + 20, 85);
       maxPhases = {
         enabled: true,
         goGoEndAge: goGoEnd,
@@ -481,7 +484,7 @@ export function createCandidateProfile(
  * can optimize post-access pension wealth to £0 without early depletion during bridge years.
  */
 function clampBridgeRangesIfNeeded(candidateProfile: UserProfile, pots: InvestmentPots): UserProfile {
-  const retAge = candidateProfile.targetRetirementAge || 60;
+  const retAge = getEffectiveRetirementAge(candidateProfile, false);
   const pensionAccessAge = getPensionAccessAge(candidateProfile);
 
   if (retAge >= pensionAccessAge || !candidateProfile.maximizedSpendConfig) {
@@ -607,7 +610,7 @@ export function testFeasibility(
     return { feasible: false, finalPot: 0, projections: [] };
   }
 
-  const retAge = candidateProfile.targetRetirementAge || 60;
+  const retAge = getEffectiveRetirementAge(candidateProfile, false);
   let depletedAge: number | undefined;
 
   // Check year-by-year from retirement age up to targetEndAge for premature pot depletion or income shortfall
@@ -652,7 +655,7 @@ export function solveMaximizedSpend(options: SolveMaximizedSpendOptions): SolveM
     annuityFloorMode = options.annuityFloorMode ?? cfg?.annuityFloorMode ?? 'none',
     annuityFloorIncomeTarget = options.annuityFloorIncomeTarget ?? cfg?.annuityFloorIncomeTarget ?? 15000,
     annuityFloorPercent = options.annuityFloorPercent ?? cfg?.annuityFloorPercent ?? 40,
-    annuityFloorAge = options.annuityFloorAge ?? cfg?.annuityFloorAge ?? profile.annuityPurchaseAge ?? profile.targetRetirementAge ?? 60,
+    annuityFloorAge = options.annuityFloorAge ?? cfg?.annuityFloorAge ?? profile.annuityPurchaseAge ?? getEffectiveRetirementAge(profile, false),
     annuityRatePercent = options.annuityRatePercent ?? cfg?.annuityRatePercent ?? profile.annuityRatePercent ?? 6.0,
     annuityType = options.annuityType ?? cfg?.annuityType ?? profile.annuityType ?? 'inflation_linked_single',
     annuityDurationOption = options.annuityDurationOption ?? cfg?.annuityDurationOption ?? profile.annuityDurationOption ?? 'lifetime',
@@ -679,7 +682,7 @@ export function solveMaximizedSpend(options: SolveMaximizedSpendOptions): SolveM
   const { evalProfile, evalPots } = getScopeEvaluationInputs(profile, pots, coupleScope);
 
   const originalAnnualIncome = Math.round(getOriginalBaseIncome(evalProfile));
-  const retAge = evalProfile.targetRetirementAge || 60;
+  const retAge = getEffectiveRetirementAge(evalProfile, false);
   const pensionAccessAge = getPensionAccessAge(evalProfile);
   const clampedEndAge = Math.max(retAge + 1, Math.min(100, targetEndAge));
 

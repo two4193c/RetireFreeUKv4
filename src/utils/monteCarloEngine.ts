@@ -1476,23 +1476,29 @@ function parseAnnuityTypeConfig(type?: string) {
             // Deduct from source
             let transferredCrystPortion = 0;
             let transferredUncrystPortion = 0;
+            let taxFreeInhMoved = 0;
             if (srcIsPension) {
               if (dstIsPension) {
-                // Pension -> Pension preserves uncryst/cryst ratio
-                const srcTotal = isSrcPartner ? partnerPensionPot : primaryPensionPot;
-                const srcCryst = isSrcPartner ? partnerCrystallisedPot : primaryCrystallisedPot;
-                const crystRatio = srcTotal > 0 ? srcCryst / srcTotal : 0;
-                transferredCrystPortion = actualTransfer * crystRatio;
-                transferredUncrystPortion = actualTransfer - transferredCrystPortion;
                 if (isSrcPartner) {
+                  // Pension -> Pension preserves uncryst/cryst ratio for partner
+                  const srcTotal = partnerPensionPot;
+                  const crystRatio = srcTotal > 0 ? partnerCrystallisedPot / srcTotal : 0;
+                  transferredCrystPortion = Math.min(partnerCrystallisedPot, actualTransfer * crystRatio);
+                  transferredUncrystPortion = Math.min(partnerUncrystallisedPot, Math.max(0, actualTransfer - transferredCrystPortion));
                   partnerCrystallisedPot = Math.max(0, partnerCrystallisedPot - transferredCrystPortion);
                   partnerUncrystallisedPot = Math.max(0, partnerUncrystallisedPot - transferredUncrystPortion);
                 } else {
-                  primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot - transferredCrystPortion);
-                  primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - transferredUncrystPortion);
+                  const crystMoved = Math.min(primaryCrystallisedPot, actualTransfer);
+                  const uncrystMoved = Math.min(primaryUncrystallisedPot, Math.max(0, actualTransfer - crystMoved));
+                  taxFreeInhMoved = Math.min(primaryTaxFreeInheritedPensionPot, Math.max(0, actualTransfer - crystMoved - uncrystMoved));
+                  transferredCrystPortion = crystMoved;
+                  transferredUncrystPortion = uncrystMoved;
+                  primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot - crystMoved);
+                  primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - uncrystMoved);
+                  primaryTaxFreeInheritedPensionPot = Math.max(0, primaryTaxFreeInheritedPensionPot - taxFreeInhMoved);
                 }
               } else {
-                // Pension -> non-pension deducts crystallised first, then uncrystallised
+                // Pension -> non-pension deducts inherited/crystallised/uncrystallised via deductOwnerPot
                 deductOwnerPot('pension', actualTransfer, isSrcPartner);
               }
             } else if (srcIsCashIsa) {
@@ -1519,6 +1525,14 @@ function parseAnnuityTypeConfig(type?: string) {
               if (srcIsPension) {
                 addProRata('pension', transferredCrystPortion, isDstPartner, 'crystallised');
                 addProRata('pension', transferredUncrystPortion, isDstPartner);
+                if (taxFreeInhMoved > 0) {
+                  if (!isDstPartner) {
+                    primaryTaxFreeInheritedPensionPot += taxFreeInhMoved;
+                  } else {
+                    addProRata('pension', taxFreeInhMoved, true, 'crystallised');
+                  }
+                  syncPotTotals();
+                }
               } else {
                 let addedAmount = actualTransfer;
                 if (dstIsSipp && dstOwnerAge < 75) {
@@ -1615,9 +1629,7 @@ function parseAnnuityTypeConfig(type?: string) {
               partnerSsIsaPot -= partDraw;
               addProRata('cashGia', partDraw, true, 'cash_savings');
             }
-            primaryIsaPot = primarySsIsaPot + primaryCashIsaPot;
-            partnerIsaPot = partnerSsIsaPot + partnerCashIsaPot;
-            isaPot = primaryIsaPot + partnerIsaPot;
+            syncPotTotals();
             shortfall -= ssIsaDraw;
           }
           
@@ -1941,6 +1953,8 @@ function parseAnnuityTypeConfig(type?: string) {
           const grossPotForAnnuity = primaryPensionPot * (allocPercent / 100);
           const fromUncryst = Math.min(primaryUncrystallisedPot, grossPotForAnnuity);
           const fromCryst = Math.min(primaryCrystallisedPot, Math.max(0, grossPotForAnnuity - fromUncryst));
+          const remAnnuityCap = Math.max(0, grossPotForAnnuity - fromUncryst - fromCryst);
+          const fromTaxFreeInh = Math.min(primaryTaxFreeInheritedPensionPot, remAnnuityCap);
           let actualCapitalToAnnuity = grossPotForAnnuity;
 
           if (fromUncryst > 0 && primaryCumulativeTaxFreeDrawn < maxLsa) {
@@ -1953,6 +1967,7 @@ function parseAnnuityTypeConfig(type?: string) {
 
           primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - fromUncryst);
           primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot - fromCryst);
+          primaryTaxFreeInheritedPensionPot = Math.max(0, primaryTaxFreeInheritedPensionPot - fromTaxFreeInh);
           syncPotTotals();
 
           const rate = (profile.annuityRatePercent || 4.2) / 100;
@@ -2030,6 +2045,8 @@ function parseAnnuityTypeConfig(type?: string) {
               const grossPotForAnnuity = primaryPensionPot * (allocPercent / 100);
               const fromUncryst = Math.min(primaryUncrystallisedPot, grossPotForAnnuity);
               const fromCryst = Math.min(primaryCrystallisedPot, Math.max(0, grossPotForAnnuity - fromUncryst));
+              const remAnnuityCap = Math.max(0, grossPotForAnnuity - fromUncryst - fromCryst);
+              const fromTaxFreeInh = Math.min(primaryTaxFreeInheritedPensionPot, remAnnuityCap);
               let actualCapitalToAnnuity = grossPotForAnnuity;
 
               if (fromUncryst > 0 && primaryCumulativeTaxFreeDrawn < maxLsa) {
@@ -2042,6 +2059,7 @@ function parseAnnuityTypeConfig(type?: string) {
 
               primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - fromUncryst);
               primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot - fromCryst);
+              primaryTaxFreeInheritedPensionPot = Math.max(0, primaryTaxFreeInheritedPensionPot - fromTaxFreeInh);
               syncPotTotals();
 
               const rate = (t.annuityRatePercent || 4.2) / 100;
@@ -2685,7 +2703,7 @@ function parseAnnuityTypeConfig(type?: string) {
                   netAchieved += draw;
                 }
               } else if (potType === 'pension' && hasAccess) {
-                const curP = isPrimary ? primaryPensionPot : partnerPensionPot;
+                const curP = isPrimary ? getAccessiblePrimaryPensionPot() : partnerPensionPot;
                 if (curP > 0) {
                   const grossDrawNeeded = getGrossPensionNeededForNetForOwner(remaining, curP, owner);
                   executePensionDeduct(grossDrawNeeded);

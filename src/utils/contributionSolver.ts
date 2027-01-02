@@ -1,6 +1,7 @@
 import { UserProfile, InvestmentPots, YearProjection } from '../types';
 import { generateProjections } from './projectionEngine';
 import { calculateUKTax, isCurrentTaxYearContribution } from './ukTaxEngine';
+import { getEffectiveRetirementAge } from './dateAgeUtils';
 
 export interface ContributionSolution {
   potType: 'sipp' | 'isa' | 'workplace';
@@ -40,7 +41,7 @@ export function solveContributionIncrease(
   adjustInflation: boolean = true
 ): ContributionAnalysisResult {
   const currentAge = profile.currentAge || 35;
-  const retAge = profile.targetRetirementAge || 60;
+  const retAge = getEffectiveRetirementAge(profile, false);
   const workingYearsRemaining = Math.max(0, retAge - currentAge);
   const activePots = pots || ({} as InvestmentPots);
 

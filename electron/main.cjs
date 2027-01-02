@@ -6,6 +6,7 @@ function sanitiseForPrompt(value, maxLength = 500) {
   return String(value)
     .replace(/<[^>]*>/g, '')
     .replace(/[<>]/g, '')
+    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
     .trim()
     .slice(0, maxLength);
 }
@@ -149,10 +150,20 @@ function createWindow() {
 
   mainWindow.setMenuBarVisibility(false);
 
-  // Lock down external navigation and popup windows
+  // Lock down external navigation and popup windows using strict URL parsing
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    const isAllowedLocal = url.startsWith('file://') || url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:');
+  mainWindow.webContents.on('will-navigate', (event, rawUrl) => {
+    let isAllowedLocal = false;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === 'file:') {
+        isAllowedLocal = true;
+      } else if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+        isAllowedLocal = true;
+      }
+    } catch {
+      isAllowedLocal = false;
+    }
     if (!isAllowedLocal) {
       event.preventDefault();
     }

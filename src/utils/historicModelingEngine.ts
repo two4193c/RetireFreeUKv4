@@ -1189,6 +1189,7 @@ export function runHistoricModelingSimulation(
             // Deduct from source pot (for pensions, deduct crystallised first then uncrystallised so growPots never duplicates)
             let crystMoved = 0;
             let uncrystMoved = 0;
+            let taxFreeInhMoved = 0;
             const deductCashGiaSubpot = (amt: number, isPartnerSrc: boolean, pref: string) => {
               let rem = amt;
               if (isPartnerSrc) {
@@ -1244,8 +1245,10 @@ export function runHistoricModelingSimulation(
               if (srcIsPension) {
                 crystMoved = Math.min(primaryCrystallisedPot, actualTransfer);
                 uncrystMoved = Math.min(primaryUncrystallisedPot, Math.max(0, actualTransfer - crystMoved));
+                taxFreeInhMoved = Math.min(primaryTaxFreeInheritedPensionPot, Math.max(0, actualTransfer - crystMoved - uncrystMoved));
                 primaryCrystallisedPot -= crystMoved;
                 primaryUncrystallisedPot -= uncrystMoved;
+                primaryTaxFreeInheritedPensionPot = Math.max(0, primaryTaxFreeInheritedPensionPot - taxFreeInhMoved);
                 primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot + primaryTaxFreeInheritedPensionPot;
               } else if (srcIsIsa) {
                 if (transfer.sourcePot === 'cash_isa') {
@@ -1273,12 +1276,13 @@ export function runHistoricModelingSimulation(
               if (srcIsPension) {
                 // Pension -> Pension: preserve crystallised / uncrystallised split, NO +25% relief
                 if (isDstPartner) {
-                  partnerCrystallisedPot += crystMoved;
+                  partnerCrystallisedPot += crystMoved + taxFreeInhMoved;
                   partnerUncrystallisedPot += uncrystMoved;
                   partnerPensionPot = partnerCrystallisedPot + partnerUncrystallisedPot;
                 } else {
                   primaryCrystallisedPot += crystMoved;
                   primaryUncrystallisedPot += uncrystMoved;
+                  primaryTaxFreeInheritedPensionPot += taxFreeInhMoved;
                   primaryPensionPot = primaryCrystallisedPot + primaryUncrystallisedPot + primaryTaxFreeInheritedPensionPot;
                 }
                 pensionPot = primaryPensionPot + partnerPensionPot;
@@ -1552,10 +1556,15 @@ export function runHistoricModelingSimulation(
 
         const grossPotForAnnuity = primaryPensionPot * (allocPercent / 100);
 
-        // Fix Issue 2: PCLS only from uncrystallised portion; deduct proportionally from both sub-pots
+        // Fix Issue 2: PCLS only from uncrystallised portion; deduct proportionally across all 3 sub-pots (£0 PCLS on inherited)
         const uncrystFraction = primaryPensionPot > 0 ? primaryUncrystallisedPot / primaryPensionPot : 0;
-        const uncrystForAnnuity = grossPotForAnnuity * uncrystFraction;
-        const crystForAnnuity = grossPotForAnnuity * (1 - uncrystFraction);
+        const crystFraction = primaryPensionPot > 0 ? primaryCrystallisedPot / primaryPensionPot : 0;
+        const uncrystForAnnuity = Math.min(primaryUncrystallisedPot, grossPotForAnnuity * uncrystFraction);
+        const crystForAnnuity = Math.min(primaryCrystallisedPot, grossPotForAnnuity * crystFraction);
+        const taxFreeInhForAnnuity = Math.min(
+          primaryTaxFreeInheritedPensionPot,
+          Math.max(0, grossPotForAnnuity - uncrystForAnnuity - crystForAnnuity)
+        );
 
         let pclsFromAnnuity = 0;
         if (primaryCumulativeTaxFreeDrawn < maxLsa && uncrystForAnnuity > 0) {
@@ -1570,6 +1579,7 @@ export function runHistoricModelingSimulation(
         // Deduct from sub-pots correctly
         primaryUncrystallisedPot = Math.max(0, primaryUncrystallisedPot - uncrystForAnnuity);
         primaryCrystallisedPot = Math.max(0, primaryCrystallisedPot - crystForAnnuity);
+        primaryTaxFreeInheritedPensionPot = Math.max(0, primaryTaxFreeInheritedPensionPot - taxFreeInhForAnnuity);
         primaryPensionPot = primaryUncrystallisedPot + primaryCrystallisedPot + primaryTaxFreeInheritedPensionPot;
         pensionPot = primaryPensionPot + partnerPensionPot;
 

@@ -488,6 +488,17 @@ function scaleSpendingFromAge(profile: UserProfile, fromAge: number, factor: num
   };
 }
 
+function computeProRataStatePension(
+  explicitAnnual: number | undefined,
+  qualifyingYears: number | undefined,
+  fullAmount: number | undefined
+): number {
+  if (explicitAnnual !== undefined) return explicitAnnual;
+  const years = qualifyingYears ?? 35;
+  const fullAmt = fullAmount ?? STATE_PENSION_FULL_ANNUAL;
+  return years >= 10 ? Math.round((Math.min(35, years) / 35) * fullAmt * 100) / 100 : 0;
+}
+
 export function computeSurvivorStressTests(
   profile: UserProfile,
   pots: InvestmentPots,
@@ -513,8 +524,16 @@ export function computeSurvivorStressTests(
       .reduce((s, r) => s + (r.totalTaxPaid || 0) / Math.pow(1 + infRate, Math.max(0, r.age - currentAge)), 0)
   );
 
-  const primarySp = profile.includeStatePension !== false ? (profile.statePensionAmountAnnual ?? STATE_PENSION_FULL_ANNUAL) : 0;
-  const partnerSp = profile.partnerIncludeStatePension !== false ? (profile.partnerStatePensionAmountAnnual ?? STATE_PENSION_FULL_ANNUAL) : 0;
+  const primarySp = profile.includeStatePension !== false
+    ? computeProRataStatePension(profile.statePensionAmountAnnual, profile.qualifyingYears, profile.fullStatePensionAmount)
+    : 0;
+  const partnerSp = profile.partnerIncludeStatePension !== false
+    ? computeProRataStatePension(
+        profile.partnerStatePensionAmountAnnual,
+        profile.partnerQualifyingYears,
+        profile.partnerFullStatePensionAmount ?? profile.fullStatePensionAmount
+      )
+    : 0;
   const primaryDbAnnual = (profile.dbPensions || [])
     .filter((d) => d.enabled !== false && (d.owner || 'primary') !== 'partner')
     .reduce((s, d) => s + (d.annualIncome || 0), 0);
@@ -674,6 +693,7 @@ export function computeSurvivorStressTests(
         pensionAccessAge: getPartnerPensionAccessAge(profile),
         statePensionAge: profile.partnerStatePensionAge || 67,
         includeStatePension: profile.partnerIncludeStatePension !== false,
+        qualifyingYears: profile.partnerQualifyingYears,
         statePensionAmountAnnual: partnerSp,
         grossAnnualSalary: 0,
         isCouplePlanning: false,
@@ -695,6 +715,9 @@ export function computeSurvivorStressTests(
             ...d,
             owner: 'primary' as const,
             startAge: Math.max(survivorAgeAtDeath, (d.owner === 'partner' ? d.startAge : d.startAge + ageDelta)),
+            endAge: (d.owner || 'primary') !== 'partner' && d.endAge !== undefined && d.endAge > 0
+              ? Math.max(0, d.endAge + ageDelta)
+              : d.endAge,
             annualIncome: (d.owner || 'primary') !== 'partner' ? Math.round((d.annualIncome || 0) * 0.5) : d.annualIncome,
             taxFreeLumpSum: 0,
           })),
@@ -1205,9 +1228,7 @@ export function buildActionPlaybook(profile: UserProfile, projections?: YearProj
   // 8. State Pensions (only emit when actual expected State Pension > £0)
   const priDefBoost = 1 + 0.058 * (profile.statePensionDeferralYears || 0);
   const priSpAnnual =
-    (profile.statePensionAmountAnnual !== undefined
-      ? profile.statePensionAmountAnnual
-      : (profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL)) * priDefBoost;
+    computeProRataStatePension(profile.statePensionAmountAnnual, profile.qualifyingYears, profile.fullStatePensionAmount) * priDefBoost;
   if (profile.includeStatePension !== false && priSpAnnual > 0) {
     const spAge = (profile.statePensionAge || 67) + (profile.statePensionDeferralYears || 0);
     const y = yearForPrimaryAge(spAge);
@@ -1225,9 +1246,11 @@ export function buildActionPlaybook(profile: UserProfile, projections?: YearProj
   }
   const partDefBoost = 1 + 0.058 * (profile.partnerStatePensionDeferralYears || 0);
   const partSpAnnual =
-    (profile.partnerStatePensionAmountAnnual !== undefined
-      ? profile.partnerStatePensionAmountAnnual
-      : (profile.partnerFullStatePensionAmount ?? profile.fullStatePensionAmount ?? STATE_PENSION_FULL_ANNUAL)) * partDefBoost;
+    computeProRataStatePension(
+      profile.partnerStatePensionAmountAnnual,
+      profile.partnerQualifyingYears,
+      profile.partnerFullStatePensionAmount ?? profile.fullStatePensionAmount
+    ) * partDefBoost;
   if (profile.isCouplePlanning && profile.partnerIncludeStatePension !== false && partSpAnnual > 0) {
     const pSpAge = (profile.partnerStatePensionAge || 67) + (profile.partnerStatePensionDeferralYears || 0);
     const priAgeAtPSp = pSpAge - (partnerCurrentAge - currentAge);

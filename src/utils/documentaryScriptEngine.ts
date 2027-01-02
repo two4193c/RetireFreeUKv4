@@ -1234,15 +1234,23 @@ export function buildDocumentaryPlan(params: {
     yearsToRetirement: Math.max(0, retirementAge - currentAge),
   };
 
-  // --- 4d. Annual Tax-Efficiency & Lump Sum Allowance (LSA) Audit ---
+  // --- 4d. Annual Tax-Efficiency & Lump Sum Allowance (LSA) Audit (Primary-only consistent accounting) ---
   const lsaLimit = getLsaLimit(profile);
   const primaryDbs = activeDbs.filter((d) => (d.owner || 'primary') !== 'partner');
   const dbLumpSumUsed = Math.round(primaryDbs.reduce((s, d) => s + (d.taxFreeLumpSum || 0), 0));
-  const totalPclsTaken = Math.round(
-    projections.reduce((s, r) => s + Math.max(0, r.pclsTaxFreeDrawnThisYear || 0), 0)
-  );
-  const pclsUsed = Math.min(lsaLimit, Math.max(Math.round(totalPclsReinvested), totalPclsTaken));
   const totalLsaUsed = Math.max(0, lsaLimit - lsaRemainingAtEnd);
+  const primaryPclsReinv = Math.round(
+    projections.reduce((s, r) => s + Math.max(0, r.primaryPclsReinvestedToPots ?? (isCouple ? 0 : (r.pclsReinvestedToPots || 0))), 0)
+  );
+  const primaryPclsDrawn = Math.round(
+    projections.reduce((s, r) => {
+      const hhPcls = Math.max(0, r.pclsTaxFreeDrawnThisYear || 0);
+      if (!isCouple) return s + hhPcls;
+      const partPclsReinv = Math.max(0, r.partnerPclsReinvestedToPots || 0);
+      return s + Math.max(0, hhPcls - partPclsReinv);
+    }, 0)
+  );
+  const pclsUsed = Math.min(Math.max(0, totalLsaUsed - dbLumpSumUsed), Math.max(primaryPclsReinv, primaryPclsDrawn));
   const ufplsTaxFreeUsed = Math.max(0, totalLsaUsed - pclsUsed - dbLumpSumUsed);
   const taxLsaData: TaxLsaTelemetry = {
     annualRows: retiredRows.map((r) => {
